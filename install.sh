@@ -1202,8 +1202,8 @@ service_hint() {
         tts)        lines=("Replies read aloud, text into audio files. Without: text only.") ;;
         stt)        lines=("Speak into the chat with the mic, record in the transcribe app. Without: typing only.") ;;
         embedding)  lines=("Long-term memory: contacts remember facts and find them and earlier conversations again. Without: no memories.") ;;
-        decision)   lines=("Laya picks the tools for each message, fast and accurate, and filters earlier conversations for memory search."
-                           "Without: the LLM picks the tools, this will be significantly slower.") ;;
+        decision)   lines=("Laya spots the tools each message needs, fast and accurate, and filters earlier conversations for memory search."
+                           "Without: the LLM has to judge every message, this will be significantly slower.") ;;
         cloudflare) lines=("Reach the hub from outside your network through a Cloudflare tunnel, requires no open ports.") ;;
         file_share) lines=("Mount the AI's files (one folder per contact) as a network drive on your computers, log in with your hub user."
                            "webdav: through the hub's address, also from outside. smb: faster, your computers' own network drive, this network only (port 445 unless changed)."

@@ -22,7 +22,7 @@ class ShareFileTool(Tool):
     description = prompts.SHARE_FILE_DESCRIPTION
     sequential = True           # runs after the round's bash calls that make the files
     offered_with = ("bash",)    # also offered (optional) with bash when the detection did not pick it
-    thresholds = (0.5, 0.7)     # (recommended, mandatory) for the laya questions, the detection defaults
+    thresholds = (0.55, 0.95)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
     question = [
         "Does the user ask to attach or send them a file that is already in the files?",
     ]
