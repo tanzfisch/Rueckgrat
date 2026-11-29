@@ -66,7 +66,7 @@ def get_weather(location: str) -> str:
 class WeatherTool(Tool):
     description = prompts.WEATHER_DESCRIPTION
     requires = ("internet",)
-    thresholds = (0.45, 0.6)    # (recommended, mandatory) for the laya questions, from laya_tune/tune.sh
+    thresholds = (0.5, 0.85)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
     question = [
         "Does the user want a weather forecast or the current temperature for a place?",
         "Does the user ask if they need an umbrella, a jacket or sunscreen?",

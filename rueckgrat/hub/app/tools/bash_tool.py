@@ -39,7 +39,7 @@ class BashTool(Tool):
     functions (RESTORE), running processes do not"""
     description = prompts.BASH_DESCRIPTION
     sequential = True
-    thresholds = (0.6, 0.75)    # (recommended, mandatory) for the laya questions, from laya_tune/tune.sh
+    thresholds = (0.75, 0.95)   # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
     caps = ("generate_image",)  # a write-and-run text score: generate_image stays recommended at most
     question = [
         "Does the message ask to copy, move, rename, delete, list or unzip files or folders that already exist?",

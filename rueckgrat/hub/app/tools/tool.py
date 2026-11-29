@@ -8,7 +8,7 @@ logger = get_logger()
 class Tool(Task):
     description = ""    # one line for the tool index, every tool sets its own
     question = []       # yes/no decision questions: does the request involve this tool's purpose. the tool counts with its most likely question
-    thresholds = None   # (recommended, mandatory) for the question scores, None: ToolDetectionTask's RECOMMENDED_THRESHOLD and MANDATORY_THRESHOLD
+    thresholds = None   # (recommended, mandatory): a laya score below recommended is no, at mandatory trusted, between them the llm classifier decides. None: ToolDetectionTask's RECOMMENDED_THRESHOLD and MANDATORY_THRESHOLD
     whole_message = False   # its questions are also judged on the whole message, not only part by part (a plan of several steps)
     text_only = False   # no laya questions: text_score alone detects it (fetch_url: a link in the message)
     sequential = False  # the calls of sequential tools in one round run one after another in their order (they share the sandbox files)

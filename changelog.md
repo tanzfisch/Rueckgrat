@@ -5,6 +5,10 @@ Changelog
 ------
 
 - #238 display markdown files properly
+- #240 attempt to improve tool detection
+  - the tuner (tune.sh) searches the thresholds by cost under a classifier call budget and prints the classifier share, stack mode records the classifier's verdicts and reasons
+  - bash thresholds raised to (0.75, 0.95) after the stack tune (fewer false positives on code a follow-up asks to run)
+  - tool detection trusts only very strong Laya scores (the thresholds are raised, only spawn_job's recommended one is lowered to 0.7 because the classifier now judges its wide band); a score between a tool's thresholds, a failed Laya and a follow-up go to one LLM classifier that judges each tool from its full description and Laya questions with the chat's history window (mandatory, recommended or none, with a reason)
 
 0.34.1
 ------

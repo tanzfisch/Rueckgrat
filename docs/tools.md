@@ -12,9 +12,9 @@ A tool class describes itself with a few attributes:
 
 | Attribute | Meaning |
 | --- | --- |
-| `description` | one line for the tool index and the LLM pick |
+| `description` | one line for the tool index and the LLM classifier (given in full) |
 | `question` | the yes/no questions Laya is asked about the message |
-| `thresholds` | (recommended, mandatory) for the scores, default (0.5, 0.7) |
+| `thresholds` | (recommended, mandatory) for the scores, default (0.55, 0.9): a Laya score below recommended is no, at mandatory Laya is trusted, in between the LLM classifier decides |
 | `whole_message` | its questions are also judged on the whole message |
 | `text_only` | no Laya questions, only `text_score` detects it |
 | `text_score()` | a score from code (a pattern or the message's shape), on the same scale as Laya's |
@@ -32,32 +32,32 @@ There are 25 tools, registered in this order in `ToolRegistry.__init__`.
 
 | Tool | With Laya | Without Laya | Priority | Kind | Needs |
 | --- | --- | --- | --- | --- | --- |
-| `websearch` | Laya (recommended 0.2, never forced); always offered to a job's worker and a companion `news` pass's lookup | LLM pick; the same always-runs | | detected | internet or library |
-| `generate_image` | Laya | LLM pick | | detected, detached | image |
+| `websearch` | Laya (recommended 0.2, never forced); always offered to a job's worker and a companion `news` pass's lookup | LLM classifier; the same always-runs | | detected | internet or library |
+| `generate_image` | Laya | LLM classifier | | detected, detached | image |
 | `take_photo` | not detected: a prompt tool; in a chat turn a reply tool | the same | | optional, detached | image |
-| `convert` | Laya | LLM pick | | detected | |
-| `calculate` | Laya | LLM pick | | detected | |
-| `current_time` | Laya | LLM pick | | detected | |
-| `date_calc` | Laya | LLM pick | | detected | |
-| `weather` | Laya | LLM pick | | detected | internet |
-| `fetch_url` | only its text score: a link in the message (mandatory) | the same (never in the LLM pick) | | detected | |
+| `convert` | Laya | LLM classifier | | detected | |
+| `calculate` | Laya | LLM classifier | | detected | |
+| `current_time` | Laya | LLM classifier | | detected | |
+| `date_calc` | Laya | LLM classifier | | detected | |
+| `weather` | Laya | LLM classifier | | detected | internet |
+| `fetch_url` | only its text score: a link in the message (mandatory) | the same (never given to the LLM classifier) | | detected | |
 | `remember` | not detected: a prompt tool; in a chat turn a reply tool | the same | | optional, detached | embedding |
 | `search_memory` | not detected: a prompt tool | the same | | optional | embedding |
-| `spawn_job` | Laya, also on the whole message; text score for a complex message; the project questions | LLM pick, sure when picked; the text score; no project questions | yes, second; ends the setup | detected | |
-| `poll` | Laya | LLM pick | | detected, detached | |
-| `show_map` | Laya; text score for a short "where is ..." | LLM pick; the text score | | detected, detached | internet or offline map |
-| `price_finder` | Laya | LLM pick | | detected, overrides `websearch` | internet |
-| `bash` | Laya; the project questions | LLM pick; no project questions | | detected, sequential | |
+| `spawn_job` | Laya, also on the whole message; text score for a complex message; the project questions | LLM classifier, sure when wanted; the text score; no project questions | yes, second; ends the setup | detected | |
+| `poll` | Laya | LLM classifier | | detected, detached | |
+| `show_map` | Laya; text score for a short "where is ..." | LLM classifier; the text score | | detected, detached | internet or offline map |
+| `price_finder` | Laya | LLM classifier | | detected, overrides `websearch` | internet |
+| `bash` | Laya; the project questions | LLM classifier; no project questions | | detected, sequential | |
 | `read_file` | not detected: a worker's loop tool | the same | | loop, sequential | |
 | `edit_file` | not detected: a worker's loop tool | the same | | loop, sequential | |
-| `write_file` | Laya; the project questions | LLM pick; no project questions | | detected, detached | |
-| `share_file` | Laya; also a companion of `bash` when the detection did not pick it | LLM pick; the same companion offer | | detected, companion, sequential | |
+| `write_file` | Laya; the project questions | LLM classifier; no project questions | | detected, detached | |
+| `share_file` | Laya; also a companion of `bash` when the detection did not pick it | LLM classifier; the same companion offer | | detected, companion, sequential | |
 | `find_tools` | not detected: a prompt tool | the same | | optional | |
-| `task` | Laya | LLM pick, sure when picked | yes, first; ends the setup | detected | |
-| `text_to_speech` | Laya | LLM pick | | detected, detached | tts |
-| `join_files` | Laya | LLM pick | | detected | |
+| `task` | Laya | LLM classifier, sure when wanted | yes, first; ends the setup | detected | |
+| `text_to_speech` | Laya | LLM classifier | | detected, detached | tts |
+| `join_files` | Laya | LLM classifier | | detected | |
 
-Without Laya, an LLM pick makes a picked tool recommended, a picked `task` or `spawn_job` sure; if the pick fails, only the text scores count. The kinds:
+Without Laya, the LLM classifier judges every candidate: its mandatory verdict makes a tool mandatory (recommended for a tool never forced, mandatory 1.0), recommended recommended, and a `task` or `spawn_job` it wants is sure; if it fails, only the text scores count. The kinds:
 
 - detected: the detection decides whether it is mandatory, recommended or not offered.
 - optional: one of the `PROMPT_TOOLS` (`remember`, `search_memory`, `take_photo`, `find_tools`). Every tool setup offers them, and the model decides on its own whether to call them.
@@ -112,33 +112,36 @@ The rules for the two priority tools, `task` and `spawn_job`, are part of this o
 
 ## Detection
 
-`ToolDetectionTask` (`tasks/tool_detection_task.py`) scores every candidate tool. The candidates are the tools that can be used now, minus the excluded ones and minus the optional ones (prompt tools, and companions that have no questions of their own). A companion with questions (`share_file`) is a candidate, so Laya and the follow-up pick can choose it; it is still offered with `bash` when the detection did not pick it. The source of the decision is recorded (`source()`):
+`ToolDetectionTask` (`tasks/tool_detection_task.py`) scores every candidate tool. The candidates are the tools that can be used now, minus the excluded ones and minus the optional ones (prompt tools, and companions that have no questions of their own). A companion with questions (`share_file`) is a candidate, so Laya and the LLM classifier can choose it; it is still offered with `bash` when the detection did not pick it. The source of the decision is recorded (`source()`):
 
 | Source | When | How the scores come about |
 | --- | --- | --- |
 | `gate` | P(chat)+P(scene) reaches `GATE_THRESHOLD` (0.8) and the follow-up score is below 0.4 | only the tools' text scores. The per-tool questions are not asked |
-| `laya` | Laya answers and the follow-up score is below 0.4 | one Laya question per tool question (`Tool.question`, or one made from the description; `text_only` tools get none). A `whole_message` tool (`spawn_job`) is also judged on the whole message. A tool's score is its best answer. The text scores are max'd in |
-| `followup` | the follow-up noul reaches 0.4 (`FOLLOWUP_RECOMMENDED_THRESHOLD`) or 0.65 (`FOLLOWUP_MANDATORY_THRESHOLD`) | at 0.65 the LLM pick (`_pick`) decides alone, Laya's per-tool scores (if already asked) stay in the trace only, the text scores are max'd in. Between 0.4 and 0.65 Laya's bands stay and what the pick chooses is added as recommended (a picked `PRIORITY_TOOLS` tool gets its mandatory threshold, as without Laya). The pick prompt then also gets a line about whether the contact's files already hold a project (`TOOL_PICK_PROJECT_HINT` or `TOOL_PICK_NO_PROJECT_HINT`); no line when there is no volume to check. The without-Laya pick does not get that line |
-| `llm` | Laya is down (`decide_whole` returns `None`) and the LLM picks | one LLM call (`TOOL_PICK_PROMPT`, temperature 0, a JSON schema that only allows the candidates' names) picks from the names and descriptions, with the same conversation history a chat reply sees when the detection has a `db` and `conversation_id`. A picked tool gets its recommended threshold, a picked `PRIORITY_TOOLS` tool its mandatory threshold, so it is sure exactly as when Laya is sure of it. The text scores are max'd in |
-| `text` | Laya is down and the LLM pick failed | only the text scores |
+| `laya` | Laya answers, the follow-up score is below 0.4 and no tool is unclear | one Laya question per tool question (`Tool.question`, or one made from the description; `text_only` tools get none). A `whole_message` tool (`spawn_job`) is also judged on the whole message. A tool's score is its best answer. The text scores are max'd in |
+| `unclear` | Laya answers, the follow-up score is below 0.4, and at least one tool's Laya score sits between its thresholds (`_uncertain`) | Laya's strong tools (at mandatory) stay, tools below recommended are no, and the LLM classifier (`_classify`) decides only the unclear ones: mandatory, recommended or none. A tool whose text score already reaches recommended is not unclear, and a tool that is never forced (mandatory 1.0, `websearch`) does not call the classifier on its own. Without verdicts the unclear tools stay recommended |
+| `followup` | the follow-up noul reaches 0.4 (`FOLLOWUP_RECOMMENDED_THRESHOLD`) or 0.65 (`FOLLOWUP_MANDATORY_THRESHOLD`) | at 0.65 the classifier judges every candidate alone, Laya's per-tool scores (if already asked) stay in the trace only, the text scores are max'd in. Between 0.4 and 0.65 the classifier also judges every candidate: Laya's strong tools stay, an unclear one gets its verdict, and one Laya ruled out is raised to recommended at most (a `PRIORITY_TOOLS` tool to mandatory). One LLM call either way |
+| `llm` | Laya is down (`decide_whole` returns `None`) and the classifier answers | the classifier judges every candidate. The text scores are max'd in |
+| `text` | Laya is down and the classifier failed | only the text scores |
 
-A tool is mandatory when its score reaches its mandatory threshold and recommended when it reaches its recommended threshold. The defaults are 0.5 and 0.7 (`RECOMMENDED_THRESHOLD`, `MANDATORY_THRESHOLD`). Most tools set their own in their code (`Tool.thresholds`).
+The LLM classifier is one call (`TOOL_CLASSIFY_PROMPT`, temperature 0, a JSON schema with one `{"verdict", "reason"}` object per tool). Each tool comes with its full description and its Laya questions as the criteria, after the conversation history a chat reply sees (`ChatTask.conversation_messages`, the same history window, not the whole conversation) when the detection has a `db` and `conversation_id`, and a line about whether the contact's files already hold a project (`TOOL_CLASSIFY_PROJECT_HINT` or `TOOL_CLASSIFY_NO_PROJECT_HINT`; none without a volume). A mandatory verdict puts the tool at its mandatory threshold (recommended for a tool never forced), recommended at its recommended threshold, a `PRIORITY_TOOLS` tool at mandatory either way (`ToolDetectionTask.verdict_floor`), none at 0. The verdicts and their reasons go into the scores (`<tool>__llm`) and the trace (`verdicts`).
+
+A tool is mandatory when its score reaches its mandatory threshold and recommended when it reaches its recommended threshold. The defaults are 0.55 and 0.9 (`RECOMMENDED_THRESHOLD`, `MANDATORY_THRESHOLD`). Most tools set their own in their code (`Tool.thresholds`). Since #240 they are high, so only a very strong Laya signal is trusted on its own; a Laya score between the two goes to the classifier. A text score counts as before.
 
 The text scores:
 
 - `fetch_url` scores 1.0 when the message holds a link (`URL_PATTERN`), so it is mandatory.
-- `spawn_job` scores its recommended threshold (0.85) when `MessageShape(prompt).complexity()` is at least 0.35 (`JOB_COMPLEXITY`), a message of several steps. A text score never makes it mandatory.
-- `bash` scores its recommended threshold (0.6) when the message asks to write or create a script or program and also to run or execute it. A text score never makes it mandatory. It does not fire on writing a script alone, or on running code the user already gave.
+- `spawn_job` scores its recommended threshold (0.7) when `MessageShape(prompt).complexity()` is at least 0.35 (`JOB_COMPLEXITY`), a message of several steps. A text score never makes it mandatory.
+- `bash` scores its recommended threshold (0.75) when the message asks to write or create a script or program and also to run or execute it. A text score never makes it mandatory. It does not fire on writing a script alone, or on running code the user already gave.
 When a tool's text_score reaches recommended, the tools in its `caps` list stay recommended at most (`ToolDetectionTask._cap`). `bash` caps `generate_image`, so a write-and-run script does not force image generation.
-- `show_map` scores 0.6 (above its mandatory threshold) for a short question like "where is ..." (`SHORT_WHERE`), unless the place is a word like "the" without a name after it.
+- `show_map` scores 0.8 (`WHERE_SCORE`, its mandatory threshold) for a short question like "where is ..." (`SHORT_WHERE`), unless the place is a word like "the" without a name after it.
 
-In a chat turn the detection also gets the contact's `SandboxVolume`, and Laya is asked the `PROJECT_QUESTIONS` too: does the user report a bug in a program, or ask for a fix or change to something made earlier? If that score reaches 0.5 and the contact's files hold a project (`SandboxVolume.has_project`), the `PROJECT_TOOLS` (`spawn_job`, `bash`, `write_file`) get that score.
+In a chat turn the detection also gets the contact's `SandboxVolume`, and Laya is asked the `PROJECT_QUESTIONS` too: does the user report a bug in a program, or ask for a fix or change to something made earlier? If that score reaches 0.55 (`RECOMMENDED_THRESHOLD`) and the contact's files hold a project (`SandboxVolume.has_project`), the `PROJECT_TOOLS` (`spawn_job`, `bash`, `write_file`) get that score.
 
 A chat/scene/work choice gate (`GATE_KEY`) runs first: three rotations of the same question in one `decide` call. When P(chat)+P(scene) reaches `GATE_THRESHOLD` (0.8), the per-tool questions are skipped, except when a text_score already reaches recommended (a link: `fetch_url`).
 
 The same gate batch also asks one follow-up noul question (`FOLLOWUP_KEY`, `FOLLOWUP_QUESTION`): is the user continuing, changing, or stopping something from an earlier turn, rather than starting a new task? That is how a short follow-up is not lost when the gate would skip. When a text_score vetoes the gate, the same question goes in the per-tool `decide_whole` batch instead, still no extra round trip. Short messages go through the gate and the follow-up question like any other message.
 
-A chat turn passes the conversation's `db` and `conversation_id` into the detection, so `_pick` reuses `ChatTask.conversation_messages` (the same history a reply sees). `find_tools` does not: it detects a task string, and the conversation would re-offer tools for the original message. On a follow-up pick, a chat turn also tells the LLM whether the contact's files already hold a project; the tuner (no sandbox volume) leaves that line out.
+A chat turn passes the conversation's `db` and `conversation_id` into the detection, so `_classify` reuses `ChatTask.conversation_messages` (the same history a reply sees). `find_tools` does not: it detects a task string, and the conversation would re-offer tools for the original message. A chat turn also tells the classifier whether the contact's files already hold a project; the tuner (no sandbox volume) leaves that line out.
 
 ## Bands
 
@@ -210,13 +213,16 @@ Laya itself is not trained in this repository. What is tuned are the tools' Laya
 
 - `dataset.jsonl`: one example per line, `{"lang": "en", "text": "Quiz me on capitals", "labels": {"poll": "M"}}`. `"M"` means the tool should be mandatory, `"r"` that recommended or mandatory are both fine. A tool not in `labels` should stay below its recommended threshold. It has 534 examples, all in English, 82 of them without any label.
 - `tune.sh`: runs `tune.py` in the `rueckgrat-hub` image (host network) with the current `hub/app` and the chat's `app/common` mounted, so edited questions count without a rebuild. `LAYA_DECIDE=host:port` picks the `text_to_decision` node.
-- `tune.py`: scores every example the way the hub does. It runs the real `ToolDetectionTask` on the text and takes `tool_scores()`: the best of each tool's questions, also on the whole message for a `whole_message` tool, max'd with its text score. Only `decide` is used: the `Infrastructure` has no config and no node connections, and no contact files, so the project questions are not asked.
+- `tune.py`: scores every example the way the hub does. It runs the real `ToolDetectionTask` on the text (without the chat-excluded tools) and takes each tool's Laya score (the best of its questions, also on the whole message for a `whole_message` tool), its text score and the follow-up noul, all from one `decide_whole` batch. Only `decide` is used: the `Infrastructure` has no config and no node connections, and no contact files, so the project questions are not asked.
+- `band_tuning.py` (`BandTuning`): the threshold search. A pair sorts each tool on each row as ok, a forced false positive (3), an offered false positive (1), a wanted tool that is only recommended (0.5), a miss (2: Laya never offers a labelled tool, so no classifier sees it) or a classifier call (0.25). The calls are held to `CALL_BUDGET` (60% of the rows, follow-up rows included): while over it, the band that saves the most calls per new error is narrowed.
 
 For each language and each tool with questions, `tune.py` prints:
 
-- how many examples the current thresholds get right (`M`: the score reaches mandatory; `r`: it reaches recommended; no label: it stays below recommended);
-- a recommended (recommended, mandatory) pair: the pair with the most correct examples on a grid of 0.20 to 0.95 in steps of 0.05, mandatory at least 0.5 and recommended below it, the one nearest the current pair on a tie. A tool with fewer than 3 labelled examples gets no recommendation;
-- the total over all tools, in percent.
+- the tally of the current thresholds (forced+offered false positives, wanted tools only recommended, misses, classifier calls) and of the recommended (recommended, mandatory) pair, from a grid of 0.20 to 0.95 in steps of 0.05, mandatory also 1.0 (never forced), the cheapest pair, the one nearest the current pair on a tie. `websearch` (set by hand) and a tool with fewer than 3 labelled examples keep their pair;
+- the classifier share: the rows that would go to the classifier now and with the recommended pairs (the chat/scene/work gate is not simulated);
+- the follow-up file's examples, and for each nearby follow-up pair how many follow-ups it gets right against how many standalone dataset rows it sends to the classifier.
+
+Stack mode (`--stack`) also prints the share of rows that went to the classifier with the seconds per row by source, and the classifier's verdicts against the labels with its own reasons for the wrong ones. `--judge-all` adds one classifier call per row on every candidate, so the lever advisor knows the verdict of any tool a changed threshold makes unsure.
 
 The same dataset was used to measure `MessageShape` (`utils/message_shape.py`), whose complexity gives `spawn_job` its text score.
 
@@ -304,7 +310,7 @@ Writes one text file (`path`, `content`) into the contact's files and offers it 
 
 ## share_file
 
-Offers files that are already in the contact's files to the user as download cards, without writing anything. A `path` (or a list) is a file or a folder: all its files up to 50, without `.git`, caches and packages. Relative paths start at the conversation's bash folder. It has its own Laya question (thresholds (0.5, 0.7)): does the user ask to attach or send them a file that is already in the files? A follow-up that asks for such a file can pick it directly. It is still offered whenever `bash` is, and runs after their calls in the same round. For a job, a task pass or a companion pass the files are held and attached to the message the agent posts later.
+Offers files that are already in the contact's files to the user as download cards, without writing anything. A `path` (or a list) is a file or a folder: all its files up to 50, without `.git`, caches and packages. Relative paths start at the conversation's bash folder. It has its own Laya question (thresholds (0.55, 0.95)): does the user ask to attach or send them a file that is already in the files? A follow-up that asks for such a file can pick it directly. It is still offered whenever `bash` is, and runs after their calls in the same round. For a job, a task pass or a companion pass the files are held and attached to the message the agent posts later.
 
 ## find_tools
 
