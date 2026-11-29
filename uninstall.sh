@@ -40,7 +40,8 @@ if [ -n "$d" ]; then
     running=$($d ps -q --filter "$p")
     # built by the compose project, the pulled ones its containers run (llama.cpp, cloudflared) and the hub's sandbox image
     # (rueckgrat/sandbox, built only, no compose container runs it: the hub starts its containers)
-    images=$( { $d images -q --no-trunc --filter "$p"; $d images -q --no-trunc rueckgrat-sandbox:latest
+    images=$( { $d images -q --no-trunc --filter "$p"; $d images -q --no-trunc rueckgrat-sandbox:latest; $d images -q --no-trunc ghcr.io/tanzfisch/rueckgrat-sandbox
+                $d images -q --no-trunc ghcr.io/tanzfisch/rueckgrat-node-cuda; $d images -q --no-trunc ghcr.io/tanzfisch/rueckgrat-node-rocm; $d images -q --no-trunc ghcr.io/tanzfisch/rueckgrat-node-local
                 [ -z "$sandboxes" ] || $d inspect --format '{{.Image}}' $sandboxes
                 [ -z "$containers" ] || $d inspect --format '{{.Image}}' $containers; } | sort -u)
     volumes=$($d volume ls -q --filter "$p")

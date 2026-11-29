@@ -53,7 +53,7 @@ APT_PACKAGES = ".cache/rueckgrat/apt-packages"   # one package a line, apt's Pos
 HASH_CHARS = 12         # of the sha256 of a document's (or audio file's) content, its folder in DOCUMENTS (TTS)
 # the image of the bash sandbox and the reader containers (rueckgrat/sandbox/Dockerfile, built by compose): the python
 # sandbox with C and C++ builds (cmake, ninja), it has find
-SANDBOX_IMAGE = "rueckgrat-sandbox:latest"
+SANDBOX_IMAGE = os.environ.get("HUB_SANDBOX_IMAGE") or "ghcr.io/tanzfisch/rueckgrat-sandbox:latest"
 MAX_PROJECT_NAME = 40   # characters of a project's folder name (project_name)
 MAX_PROJECT_TRIES = 99  # a new project's folder: its name, then name_2 up to name_<this> (reserve_project)
 READER_TIMEOUT = 30     # seconds for listing a folder

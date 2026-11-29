@@ -44,6 +44,8 @@ Changelog
 0.35.0
 ------
 
+- #241 use GHCR for the hub, caddy, sandbox and smb images when HEAD is exactly a release tag on master; caddy mounts its certificate at run time instead of baking it into the image
+  - a full node (all services) is published for CUDA and ROCm and pulled on that same tag; any other node build stays local
 - #238 display markdown files properly
 - #240 attempt to improve tool detection
   - the tuner (tune.sh) searches the thresholds by cost under a classifier call budget and prints the classifier share, stack mode records the classifier's verdicts and reasons

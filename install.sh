@@ -1435,6 +1435,15 @@ confirm_install_configuration() {
     fi
 }
 
+# release_tag - the git tag when HEAD is exactly that tag on master (the same rule as the chat APK).
+# Usage: release_tag [dir]
+# Prints the tag and returns 0, otherwise prints nothing and returns 1. not RUECKGRAT_VERSION (that is the nearest tag).
+release_tag() {
+    local dir="${1:-${WORKING_DIR:-.}}"
+    git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null | grep -qx master || return 1
+    git -C "$dir" describe --tags --exact-match HEAD 2>/dev/null || return 1
+}
+
 # deploy_hub - Build and start Hub + Caddy containers
 # Usage: deploy_hub
 # No arguments
@@ -1505,10 +1514,24 @@ deploy_hub() {
         docker compose --profile smb rm -f smb >/dev/null 2>&1 || true
     fi
     # the image of the contacts' sandbox containers and the hub's reader and backup containers (rueckgrat/sandbox): part
-    # of the hub, so always built with it (no question). built only, the hub starts its containers itself. before the hub:
-    # it needs the image from its start, and makes the sandbox containers of an older image again
-    docker compose --profile sandbox build ${DOCKER_QUIET_BUILD:-} ${NO_CACHE:-} sandbox || { echo "❌ Error: Docker compose build of the sandbox image failed."; popd; exit 1; }
-    docker compose "${profile[@]}" build ${DOCKER_QUIET_BUILD:-} ${NO_CACHE:-} "${services[@]}" || { echo "❌ Error: Docker compose build of hub & caddy failed."; popd; exit 1; }
+    # of the hub (no question). the compose sandbox service is only pulled or built, the hub starts its containers
+    # itself. before the hub: it needs the image from its start, and makes the sandbox containers of an older image again.
+    # pre-built GHCR images only when HEAD is exactly a release tag on master (release_tag, the same rule as the APK),
+    # tagged with that tag, not :latest; any other checkout, or a failed pull, builds from this tree as before
+    local image_tag pull_q=()
+    [[ -n "${DOCKER_QUIET_BUILD:-}" ]] && pull_q=(--quiet)
+    if image_tag=$(release_tag "$WORKING_DIR"); then
+        set_env_value RUECKGRAT_IMAGE_TAG "$image_tag"
+        echo "   images      ghcr.io/tanzfisch/rueckgrat-*:$image_tag"
+    else
+        set_env_value RUECKGRAT_IMAGE_TAG "latest"
+        image_tag=""
+    fi
+    if [[ -z "$image_tag" ]] || ! docker compose --profile sandbox pull "${pull_q[@]}" sandbox \
+        || ! docker compose "${profile[@]}" pull "${pull_q[@]}" "${services[@]}"; then
+        docker compose --profile sandbox build ${DOCKER_QUIET_BUILD:-} ${NO_CACHE:-} sandbox || { echo "❌ Error: Docker compose build of the sandbox image failed."; popd; exit 1; }
+        docker compose "${profile[@]}" build ${DOCKER_QUIET_BUILD:-} ${NO_CACHE:-} "${services[@]}" || { echo "❌ Error: Docker compose build of hub & caddy failed."; popd; exit 1; }
+    fi
     docker compose "${profile[@]}" up -d "${services[@]}" || { echo "❌ Error: Docker compose up of hub & caddy failed."; popd; exit 1; }
     popd > /dev/null
 
@@ -1643,6 +1666,33 @@ deploy_node() {
     echo "   build_args  ${BUILD_ARGS[*]:-none}"
     [ "${GPU_VENDOR:-}" = "amd" ] && echo "   amd_gids=video:$HOST_AMD_VIDEO render:$HOST_AMD_RENDER"
 
+    # pre-built GHCR node only when HEAD is exactly a release tag on master (release_tag, the same
+    # rule as the APK and the hub images) and this is a full build (every INSTALL_* on) with cuda
+    # or rocm. tagged with that tag, not :latest. any other checkout or config, or a failed pull,
+    # builds from this tree as before
+    local image_tag="" pull_variant="" pull_q=()
+    [[ -n "${DOCKER_QUIET_BUILD:-}" ]] && pull_q=(--quiet)
+    if image_tag=$(release_tag "$WORKING_DIR") \
+        && [ "$INSTALL_IMAGE_GEN" = true ] && [ "$INSTALL_TTS" = true ] \
+        && [ "$INSTALL_STT" = true ] && [ "$INSTALL_EMBEDDING" = true ] \
+        && [ "$INSTALL_DECISION" = true ] && [ "$INSTALL_LLAMA" = true ]; then
+        case "${TORCH_BACKEND:-cpu}" in
+            cuda)
+                # the published image is the cu128 wheel (Dockerfile / workflow default)
+                [ "${TORCH_CUDA_INDEX:-cu128}" = cu128 ] && pull_variant=cuda
+                ;;
+            rocm)
+                # the published image is the rocm6.3 wheel
+                [ "${TORCH_ROCM_INDEX:-rocm6.3}" = rocm6.3 ] && pull_variant=rocm
+                ;;
+        esac
+    fi
+    set_env_value RUECKGRAT_IMAGE_TAG "${image_tag:-latest}"
+    set_env_value RUECKGRAT_NODE_VARIANT "${pull_variant:-local}"
+    if [ -n "$pull_variant" ]; then
+        echo "   images      ghcr.io/tanzfisch/rueckgrat-node-$pull_variant:$image_tag"
+    fi
+
     pushd rueckgrat > /dev/null
     if [ "${GPU_VENDOR:-}" = "amd" ]; then
         set_env_value HOST_AMD_VIDEO "$HOST_AMD_VIDEO"
@@ -1650,9 +1700,11 @@ deploy_node() {
     fi
 
     docker compose "${COMPOSE_FILES[@]}" stop node 2>/dev/null || true
-    docker compose "${COMPOSE_FILES[@]}" \
-        build ${DOCKER_QUIET_BUILD:-} ${NO_CACHE:-} "${BUILD_ARGS[@]}" node \
-        || { echo "❌ Error: Docker compose build of node failed."; popd; exit 1; }
+    if [[ -z "$pull_variant" ]] || ! docker compose "${COMPOSE_FILES[@]}" pull "${pull_q[@]}" node; then
+        docker compose "${COMPOSE_FILES[@]}" \
+            build ${DOCKER_QUIET_BUILD:-} ${NO_CACHE:-} "${BUILD_ARGS[@]}" node \
+            || { echo "❌ Error: Docker compose build of node failed."; popd; exit 1; }
+    fi
     docker compose "${COMPOSE_FILES[@]}" up -d node \
         || { echo "❌ Error: Docker compose up of node failed."; popd; exit 1; }
     popd > /dev/null
@@ -1838,11 +1890,8 @@ build_chat_apk() {
     local chat_dir="$WORKING_DIR/rueckgrat/chat"
     local apk_src="$chat_dir/build/apk/chat.apk"
     local apk_version=""
-    if git -C "$WORKING_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null | grep -qx master && \
-    git -C "$WORKING_DIR" describe --tags --exact-match HEAD &>/dev/null; then
-        local git_tag
-        git_tag="$(git -C "$WORKING_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
-        [[ -n "$git_tag" ]] && apk_version+="-$git_tag"
+    if git_tag=$(release_tag "$WORKING_DIR"); then
+        apk_version+="-$git_tag"
     else
         local git_hash
         git_hash="$(git -C "$WORKING_DIR" rev-parse --short HEAD 2>/dev/null || true)"
@@ -2123,6 +2172,8 @@ write_default_env() {
 
     set_env_value HUB_PORT "$HUB_PORT_DEFAULT"
     set_env_value NODE_PORT "$NODE_PORT_DEFAULT"
+    set_env_value RUECKGRAT_IMAGE_TAG "latest"
+    set_env_value RUECKGRAT_NODE_VARIANT "local"
 }
 
 # deploy_components - Local component installer
