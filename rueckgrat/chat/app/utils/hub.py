@@ -579,6 +579,28 @@ class Hub:
         return None
 
     @classmethod
+    def get_image_generation(cls, file_key: str) -> dict | None:
+        """#249 everything that went into one image (GET /images/{file_key}/generation): the image request without its
+        output, {positive_prompt, negative_prompt, seed, width, height, steps, cfg, model, reference_image_key (only
+        with a face reference)}. {} if the hub has none for it (404: not the user's image, or not generated, e.g. an
+        upload). None if the hub could not be asked"""
+        try:
+            response = requests.get(
+                f"{cls.url}/images/{file_key}/generation",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return response.json().get("generation") or {}
+            if response.status_code == 404:
+                return {}
+            logger.error(f"get image generation - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.error(f"failed to get_image_generation {repr(e)}")
+        return None
+
+    @classmethod
     def _transcripts(cls, send, route: str = "", timeout: float = 10, **kwargs):
         """#198 the hub's json answer of /transcripts{route}, None on an error"""
         try:
@@ -1184,6 +1206,25 @@ class Hub:
             logger.error(f"failed to get attachments {repr(e)}")
 
         return []
+
+    @classmethod
+    def get_diagram(cls, source: str, mode: str, background: str) -> bytes | None:
+        """png bytes of a mermaid diagram the hub draws in the chat's mode ("light", "dark") on background (#rrggbb, what
+        it sits on). None when it can not be drawn (not valid mermaid, no hub). an older hub draws it light on white"""
+        try:
+            response = requests.post(
+                f"{cls.url}/diagrams",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                json={"source": source, "theme": mode, "background": background},
+                timeout=90,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return response.content
+            logger.info(f"diagram not drawn - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.error(f"failed to get_diagram {repr(e)}")
+        return None
 
     @classmethod
     def get_map_tile(cls, z: int, x: int, y: int) -> bytes | None:

@@ -1,6 +1,37 @@
 Changelog
 =========
 
+0.37.0
+------
+
+- #249 wide view mode
+  - a very wide window (from 1200, the files dock still docks from 840) shows the parent's list on the left of the page: the contacts beside a contact's conversations, a contact's conversations beside the chat, the tools as a vertical list beside the characters, translate, image generation, the gallery, transcribe and the Backroom (their tools button hides meanwhile); below 1200, on a phone and in the default window the pages stay as they were
+  - the open contact, conversation or tool is framed in that list, a tap opens another like on its own page, back still goes up one page
+  - in the contacts menu the contact's image is smaller and on the right, the name and role beside it and the persona under both; the contacts page keeps the larger image on the left
+  - the menu on the left has a header: the logo as the R of Rückgrat
+  - the conversation, the conversations list and the contacts list are at most 1200 wide and centred on the window (pushed aside only as far as the menu or a docked panel needs), their header still goes all the way across
+  - the menu on the left and the panel on the right grow a little with the window (a tenth of the extra width, at most 480)
+  - from a window width of 2150 the panel on the right opens by itself (the contact's files beside the chat and the conversations, the image details on the image page and the gallery) and closes again below it if it opened so; a panel the user opened or closed stays that way
+  - a reply in another conversation or of another contact shows a number on it in the conversations and contacts lists while they are shown (not kept: it starts at nothing on every page)
+  - the image page and the gallery show the details of an image on the right (prompt, negative prompt, model, resolution, seed, steps, cfg, face reference; the gallery also its contact, date and conversation): the last generated image or the one whose info button was pressed (that button is on each listed image and also opens the details; a tap still only opens the image full screen; the header info button opens or closes the details), docked on a wide window and opened with the page, over the images on a narrow one; the gallery picker has none
+  - the image details ask the hub with the same image ownership as the gallery, so image-tool and conversation images get their generation info too (hub restart needed)
+
+
+0.36.0
+------
+
+- #243 improve Laya questions
+  - bash asks whether the message wants a command like ls, rm, cp, mv, mkdir, df, du, wc, find, chmod, unzip or git run; convert asks whether an amount is wanted in another unit of measure or currency; websearch asks for a country's capital or population, who won an election, and the opening hours of any named place
+  - laya_tune: the intentional typo copies are dropped from dataset.jsonl, and the rephrased shopping and phone price rows carry the labels of the rows they rephrase
+- #247 PDF tool and mermaid diagrams
+  - make_pdf makes a PDF from markdown written into the call or from markdown files in the contact's files (headings, lists, tables, code, quotes), and attaches it like write_file; ```mermaid blocks are drawn as flow charts and other charts (sequence, pie, xychart bar and line, gantt, mindmap, ...), a diagram mermaid can not read stays code and its error goes to the reply
+  - the chat draws ```mermaid blocks in its bubbles as diagrams (the hub draws them, POST /diagrams), a tap enlarges one
+  - the preview of a .md file shows it block by block like a chat bubble, its ```mermaid blocks drawn as diagrams
+  - diagrams in the chat and the .md preview follow the light/dark theme, drawn on the colour they sit on (user bubble, assistant bubble, preview); PDFs stay a light printed page (hub rebuild needed, an older hub draws them light)
+  - a PDF in the file explorer or attached to a message opens in the system's default PDF viewer (desktop; the web and android save it)
+  - the hub image gets markdown-it-py and mermaid.js (rebuild needed)
+- light theme: user bubbles and chrome use a bluish grey family instead of mint (user bubble, icon buttons, input bar, quote bands, slider handle)
+
 0.35.0
 ------
 

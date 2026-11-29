@@ -24,6 +24,7 @@ MIME = {
     "py": "text/x-python", "svg": "image/svg+xml", "xml": "application/xml",
     "csv": "text/csv", "ts": "text/typescript", "tsx": "text/tsx", "jsx": "text/jsx",
 }
+BINARY_MIME = {"pdf": "application/pdf"}    # binary files the chat knows by their type (it opens a pdf with the system's viewer)
 
 
 def sanitize_relative_path(path: str) -> str | None:
@@ -81,9 +82,9 @@ def _extension(real_name: str) -> str:
 def mime_type(real_name: str, data: bytes | None = None) -> str:
     """by the extension, text/plain when unknown. binary data is application/octet-stream: an image/ type would make
     the chat take the file for an image of the image store"""
-    if data is not None and not is_text(data):
-        return "application/octet-stream"
     ext = _extension(real_name)[1:]
+    if data is not None and not is_text(data):
+        return BINARY_MIME.get(ext, "application/octet-stream")
     return MIME.get(ext, "text/plain")
 
 

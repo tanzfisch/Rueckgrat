@@ -11,7 +11,8 @@ logger = get_logger()
 # what write_file refuses: it writes text, a "file" like these would be text with the wrong name (a placeholder mp3)
 REFUSED_EXTENSIONS = frozenset({".mp3", ".wav", ".ogg", ".opus", ".flac", ".m4a", ".aac", ".wma",      # audio
                                 ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic",     # images
-                                ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"})     # archives
+                                ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar",     # archives
+                                ".pdf"})
 
 
 class WriteFileTool(ShareFileTool):
@@ -19,7 +20,7 @@ class WriteFileTool(ShareFileTool):
     like share_file does (one file as itself, the files of one answer also as a zip in the chat). a plain name is kept as
     DOCUMENTS/<hash>/<path> (SandboxVolume.document_path: it never overwrites another file), a full path (~/projects/x/a.md,
     /home/...: SandboxVolume.file_path) is written there, a file that is there is replaced only when the call says overwrite
-    (ShareFileTool._write). text only: audio, image and archive names (REFUSED_EXTENSIONS) are refused"""
+    (ShareFileTool._write). text only: audio, image, archive and pdf names (REFUSED_EXTENSIONS) are refused"""
     description = prompts.WRITE_FILE_DESCRIPTION
     sequential = False
     offered_with = ()

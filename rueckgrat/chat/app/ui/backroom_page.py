@@ -4,7 +4,7 @@ import flet as ft
 from app.ui import theme
 
 from app.ui import BasePage
-from app.ui.widgets import Header, MessageBox, OneLineBubble, BackroomJobCard, show_protocol
+from app.ui.widgets import Header, MessageBox, OneLineBubble, BackroomJobCard, SideMenu, show_protocol
 from app.utils import Hub, Backroom
 from app.common import get_logger
 
@@ -48,13 +48,13 @@ class BackroomPage(BasePage):
         self._task_buttons: dict[int, ft.IconButton] = {}   # task id -> its protocol button
         self._contacts: list[dict] = []
         self._ticking = False
-        self.controls = [
-            ft.Container(
-                expand=True,
-                margin=20,
-                content=ft.Column(expand=True, controls=[self._header, self._title, self._list_view]),
-            ),
-        ]
+        # #249 the tools on the left of a very wide window
+        self._side_menu = SideMenu(ft.Container(
+            expand=True,
+            margin=20,
+            content=ft.Column(expand=True, controls=[self._header, self._title, self._list_view]),
+        ), build=lambda: self._header.tools_menu("backroom"), on_shown=lambda shown: self._header.show_tools_button(not shown))
+        self.controls = [self._side_menu]
 
     @staticmethod
     def _section(text: str) -> ft.Control:
@@ -70,8 +70,10 @@ class BackroomPage(BasePage):
         Hub.get_jobs()      # fresh, the listener shows it
         self._ticking = True
         self.page.run_task(self._tick)
+        self._side_menu.attach()
 
     def on_leave(self):
+        self._side_menu.detach()
         self._ticking = False
         Backroom.remove_listener(self._on_jobs)
 

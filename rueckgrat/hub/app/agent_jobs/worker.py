@@ -51,7 +51,7 @@ PASS_CALLS = 8              # tool calls of a task's or companion pass's lookup 
 # files itself, Controller) or the chat's tools (spawn_job, remember, poll, show_map, task, find_tools)
 JOB_TOOLS = ("bash", "read_file", "edit_file", "write_file", "reset_sandbox", "websearch", "fetch_url",
              "calculate", "convert", "current_time", "date_calc", "weather", "price_finder", "generate_image",
-             "join_files", "text_to_speech", "search_memory")
+             "join_files", "text_to_speech", "make_pdf", "search_memory")
 CHANGING_TOOLS = {"bash", "edit_file"}  # a worker with one of them backs the files up before it starts (_back_up)
 EXIT_CODE = re.compile(r"^exit code (-?\d+)( \(stopped)?", re.MULTILINE)     # a bash result (BashTool._run)
 THINK = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL)

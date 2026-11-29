@@ -5,7 +5,8 @@ import flet as ft
 from app.ui import theme
 
 from app.ui import BasePage
-from app.ui.widgets import ChatBubble, CopyButton, Header, EmojiPicker, StatusWidget, PollView, MapView, PriceView, FileCards, FilesDock, MessageBox, show_protocol
+from app.ui.conversations_page import ConversationsPage
+from app.ui.widgets import ChatBubble, CopyButton, Header, EmojiPicker, StatusWidget, PollView, MapView, PriceView, FileCards, FilesDock, SideMenu, CenteredBody, MessageBox, show_protocol
 from app.audio import Text_To_Speech
 from app.utils import Hub, Contact, Paths, AudioStreamer, RueckgratConfig, Capabilities, ContactFiles, Backroom
 from app.common import get_logger, Utils
@@ -154,22 +155,29 @@ class ChatPage(BasePage):
             content=ft.Column(
                 expand=True,
                 controls=[
-                    self.header,
-                    self.history,
-                    self.bubble,
+                    self.header,        # all the way across
+                    # #249 the history and the input at most CONTENT_MAX_WIDTH, centred on the window
+                    CenteredBody(ft.Column(expand=True, controls=[self.history, self.bubble]),
+                                 left=lambda: self.side_menu.content_left() + 20),
                 ],
             ),
         )
-        self.files_dock = FilesDock(self.conversation)     # the contact's files, docked right or over the conversation
-        self.controls = [self.files_dock]
+        self.files_dock = FilesDock(self.conversation, source=self._files)    # the contact's files, docked right or over the conversation
+        self.side_menu = SideMenu(self.files_dock)          # #249 the contact's conversations on the left of a very wide window
+        self.controls = [self.side_menu]
 
     def did_mount(self):
         self.page.on_keyboard_event = self._on_keyboard
         self.files_dock.attach()
 
     def toggle_files(self):
+        self.files_dock.toggle(self._files())
+
+    def _files(self) -> ContactFiles | None:
         """the contact's files: the same for all its conversations, reached through this one"""
-        self.files_dock.toggle(ContactFiles(self.contact_id, self.conversation_id, self.contact.get_name() if self.contact else ""))
+        if self.contact_id is None or self.conversation_id is None:
+            return None
+        return ContactFiles(self.contact_id, self.conversation_id, self.contact.get_name() if self.contact else "")
 
     def _on_keyboard(self, e: ft.KeyboardEvent):
         if e.key == "Enter" and e.ctrl and self._input_focused and not self._enter_sends:   # enter_sends: on_submit sends
@@ -243,10 +251,15 @@ class ChatPage(BasePage):
         self._told_typing = False
         Hub.register_connection_state(self._on_connection_state)
         Hub.contact_opened(self.contact_id, self.conversation_id)
+        # the parent's list on the left: the contact's conversations, this one framed
+        self.side_menu.set_build(lambda: ConversationsPage.menu(self.navigator, self.contact_id, self.conversation_id,
+                                                                on_deleted=self._on_conversation_deleted))
+        self.side_menu.attach()     # after the files dock: its resize listener is given back first
 
     def on_leave(self):
         if self.page:
             self.page.run_task(self._stop_mic)
+            self.side_menu.detach()
             self.files_dock.detach()
         if self.contact_id is not None:
             Hub.contact_closed(self.contact_id)
@@ -254,6 +267,11 @@ class ChatPage(BasePage):
         Hub.unregister_incomming_message(self.on_incomming_message)
         Capabilities.unlisten(self._on_capabilities)
         Backroom.remove_listener(self._on_jobs)
+
+    def _on_conversation_deleted(self, conversation_id: int):
+        """deleted in the menu: the open one is gone, back to where the chat was opened from"""
+        if conversation_id == self.conversation_id:
+            self.navigator.back()
 
     def _on_connection_state(self, state: str):
         """#167 after a reconnect the hub no longer knows this contact is open"""

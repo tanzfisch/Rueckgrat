@@ -28,7 +28,7 @@ A tool class describes itself with a few attributes:
 
 # All tools
 
-There are 25 tools, registered in this order in `ToolRegistry.__init__`.
+There are 26 tools, registered in this order in `ToolRegistry.__init__`.
 
 | Tool | With Laya | Without Laya | Priority | Kind | Needs |
 | --- | --- | --- | --- | --- | --- |
@@ -56,6 +56,7 @@ There are 25 tools, registered in this order in `ToolRegistry.__init__`.
 | `task` | Laya | LLM classifier, sure when wanted | yes, first; ends the setup | detected | |
 | `text_to_speech` | Laya | LLM classifier | | detected, detached | tts |
 | `join_files` | Laya | LLM classifier | | detected | |
+| `make_pdf` | Laya | LLM classifier | | detected | |
 
 Without Laya, the LLM classifier judges every candidate: its mandatory verdict makes a tool mandatory (recommended for a tool never forced, mandatory 1.0), recommended recommended, and a `task` or `spawn_job` it wants is sure; if it fails, only the text scores count. The kinds:
 
@@ -95,6 +96,7 @@ Without Laya, the LLM classifier judges every candidate: its mandatory verdict m
 | `task` | ✓ |  |  |  |
 | `text_to_speech` | ✓ | ✓ |  |  |
 | `join_files` | ✓ | ✓ |  |  |
+| `make_pdf` | ✓ | ✓ |  |  |
 
 ¹ Not in the tool setup: the chat reply calls it itself at its end (`REPLY_TOOLS`).
 ² Only when the contact's settings allow photos.
@@ -165,7 +167,7 @@ A chat turn passes the conversation's `db` and `conversation_id` into the detect
 4  convert
 5  calculate, bash, read_file, edit_file, share_file
 6  show_map, poll, write_file, generate_image, take_photo, remember
-7  text_to_speech
+7  text_to_speech, make_pdf
 8  join_files
 ```
 
@@ -327,3 +329,9 @@ Speaks a short `text`, or text files of the contact's files in their order, into
 ## join_files
 
 Joins `files` of the contact's files in their order into one new file `name`. An audio name (`.wav`, `.ogg`, `.mp3`) joins audio files, with a pause between them and converted to the first file's format; any other name joins text files, with a blank line between them (at most 10 MB). The file is kept and offered like `write_file`'s. A chat turn can use it after `text_to_speech` (several chapters or episodes into one file), and a job's workers can too.
+
+## make_pdf
+
+Makes one PDF `name` from `markdown` written into the call, or from markdown or text `files` of the contact's files in their order (a blank line between them, at most 2 MB each). `.pdf` is added to the name. A plain name is kept under `data/documents/<hash>/`, a full path is written there (replaced only with `overwrite`), and the file is offered like `write_file`'s. `utils/document_render.py` (`Document`) reads the markdown as CommonMark with GitHub's tables and strikethrough (`markdown-it-py`; raw HTML is shown as text) and prints it in the hub's headless Chromium (`page_render.chromium`, the same browser slots as the `websearch` page fallback): A4, page numbers, no network (remote images stay empty). A fenced block with the language `mermaid` is drawn by mermaid.js (`/hub/assets/mermaid.min.js`, a pinned release added by the hub's Dockerfile): flowchart, sequence, class, state, ER, gantt, pie, xychart (bar and line), mindmap, timeline and the rest of mermaid. A diagram mermaid can not parse stays its code, and the result names its error so the reply can fix the diagram or tell the user. Laya thresholds (0.6, 0.9), not tuned yet. It is not detached: the reply waits a few seconds for the result. A chat turn can use it after `write_file` or `bash`, and a job's workers can too.
+
+The chat draws the ` ```mermaid ` blocks of its bubbles the same way: it posts each complete block to the hub's `POST /diagrams` (`Diagram`, a PNG at twice the size, the last 64 kept), and shows the PNG in place of the code block. A block that is still streamed, one mermaid can not read (422) and a hub that can not draw it (503) stay code.
