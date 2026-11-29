@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -29,7 +29,7 @@ LLM = os.environ.get("LLM_CHAT", "192.168.2.39:7346")
 IMAGE = os.environ.get("IMAGE_NODE", "192.168.2.239:7346")
 TTS = os.environ.get("TTS_NODE", LAYA)    # the laya node also serves tts when no TTS_NODE is set
 
-# a short earlier exchange so the pick and the setup see a normal chat, not an empty conversation.
+# a short earlier exchange so the classifier and the setup see a normal chat, not an empty conversation.
 # a plain hello, not an offer to help: a self-contained new task must not look like a follow-up to "how can I help you"
 NEUTRAL_HISTORY = (
     {"role": "user", "content": "Hello."},
@@ -143,12 +143,19 @@ def _meta(text: str, db: TuneDb, registry: ToolRegistry, infrastructure: Infrast
 
 
 def run_row(text: str, registry: ToolRegistry, infrastructure: Infrastructure,
-            history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
-    """one row through detect_and_setup, with a fresh in-memory conversation"""
+            history: Optional[List[Dict[str, str]]] = None, judge_all: bool = False) -> Dict[str, Any]:
+    """one row through detect_and_setup, with a fresh in-memory conversation. judge_all: one more classifier call on
+    every candidate, whatever route the row took, recorded as judged and judged_reasons (the lever advisor then knows
+    the verdict of any tool a changed threshold makes unsure). it is not part of the row's seconds"""
     db = TuneDb(history if history is not None else list(NEUTRAL_HISTORY))
     started = time.monotonic()
-    result = _meta(text, db, registry, infrastructure).detect_and_setup()
+    meta = _meta(text, db, registry, infrastructure)
+    result = meta.detect_and_setup()
     result["seconds"] = round(time.monotonic() - started, 3)
+    if judge_all:
+        judged = meta._detection_task().classify_all()
+        result["judged"] = {name: verdict for name, (verdict, _) in judged.items()}
+        result["judged_reasons"] = {name: reason for name, (_, reason) in judged.items()}
     result["text"] = text
     result["complexity"] = MessageShape(text).complexity()
     result["where_hit"] = MapTool.text_score(text) > 0
@@ -186,6 +193,7 @@ def report(rows: List[dict], tools: List[str], out: Path, title: str, registry=N
     sources = Counter(r.get("source") or "none" for r in rows)
     emit(f"{title}: {n} examples, {total_s:.1f}s total, {total_s / n if n else 0:.2f}s per row")
     emit("sources: " + ", ".join(f"{name}={sources[name]}" for name in sorted(sources)))
+    emit(_classifier_share(rows))
     emit(f"{'tool':<16}{'labelled':>9}{'M':>6}{'called':>8}  recall     precision   FP")
     per: Dict[str, Any] = {}
     for tool in tools:
@@ -226,6 +234,9 @@ def report(rows: List[dict], tools: List[str], out: Path, title: str, registry=N
         if len(rec["false_positives"]) > 8:
             emit(f"  ... {len(rec['false_positives']) - 8} more FPs")
 
+    for line in _classifier_report(rows, tools):
+        emit(line)
+
     advisor = LeverAdvisor(rows, registry, tools=tools)
     payload = advisor.recommend()
     (out / "levers.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
@@ -240,6 +251,61 @@ def report(rows: List[dict], tools: List[str], out: Path, title: str, registry=N
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     emit(f"wrote {out / 'tune.out'}, scores.jsonl, summary.json, levers.json")
+
+
+def _classifier_share(rows: List[dict]) -> str:
+    """how many rows went to the classifier (a verdict was recorded: sources unclear, followup, llm) and what a row of
+    each source costs in seconds, setup rounds included"""
+    n = len(rows)
+    called = [r for r in rows if r.get("verdicts") is not None]
+    by_source: Dict[str, List[float]] = {}
+    for row in rows:
+        by_source.setdefault(row.get("source") or "none", []).append(row.get("seconds") or 0.0)
+    seconds = ", ".join(f"{name} {sum(values) / len(values):.2f}s" for name, values in sorted(by_source.items()))
+    return (f"classifier: {len(called)}/{n} rows = {100 * len(called) / n if n else 0:.1f}% went to the classifier; "
+            f"seconds per row by source: {seconds}")
+
+
+def _verdict_rows(rows: List[dict]) -> List[Tuple[dict, Dict[str, str], Dict[str, str]]]:
+    """(row, verdict per tool, reason per tool) of the rows with verdicts: every candidate's when the run judged all
+    (judged), else the route's own"""
+    items = []
+    for row in rows:
+        judged = row.get("judged")
+        verdicts = judged if judged is not None else row.get("verdicts")
+        if verdicts:
+            reasons = (row.get("judged_reasons") if judged is not None else row.get("verdict_reasons")) or {}
+            items.append((row, verdicts, reasons))
+    return items
+
+
+def _classifier_report(rows: List[dict], tools: List[str]) -> List[str]:
+    """the classifier against the labels, for the rows that have verdicts: a labelled tool should get mandatory or
+    recommended, any other tool none. the wrong ones with the classifier's own reason, to tune the descriptions and the
+    laya questions it reads"""
+    items = _verdict_rows(rows)
+    if not items:
+        return []
+    right = wrong = 0
+    errors: List[Tuple[str, str, str, str]] = []
+    for row, verdicts, reasons in items:
+        for tool in tools:
+            if tool not in verdicts:
+                continue
+            wanted = (row.get("labels") or {}).get(tool) in ("M", "r")
+            if wanted == (verdicts[tool] != "none"):
+                right += 1
+            else:
+                wrong += 1
+                errors.append((tool, "MISS" if wanted else "FP", row.get("text") or "", reasons.get(tool, "")))
+    judged_all = any(row.get("judged") is not None for row in rows)
+    lines = ["", f"classifier verdicts against the labels ({'every candidate of every row' if judged_all else 'the tools it was asked about'}): "
+                 f"{right}/{right + wrong} right over {len(items)} rows"]
+    for tool, kind, text, reason in errors[:20]:
+        lines.append(f"  {kind:<4} {tool:<16} {' '.join(text.split())[:70]}  -> {reason[:90]}")
+    if len(errors) > 20:
+        lines.append(f"  ... {len(errors) - 20} more")
+    return lines
 
 
 def load_rows(path: Path, limit: Optional[int] = None) -> Tuple[List[dict], List[dict]]:
@@ -261,7 +327,7 @@ def load_rows(path: Path, limit: Optional[int] = None) -> Tuple[List[dict], List
 
 def run_dataset(path: Path, out: Path, *, infrastructure: Infrastructure, registry: ToolRegistry,
                 tools: List[str], limit: Optional[int] = None, followup: bool = False,
-                title: Optional[str] = None) -> List[dict]:
+                title: Optional[str] = None, judge_all: bool = False) -> List[dict]:
     examples, malformed = load_rows(path, limit)
     print(f"{path.name}: {len(examples)} ok, {len(malformed)} malformed")
     progress = Progress()
@@ -271,11 +337,11 @@ def run_dataset(path: Path, out: Path, *, infrastructure: Infrastructure, regist
         text = example["text"]
         history = prior_messages(text, example.get("followup") or "") if followup else list(NEUTRAL_HISTORY)
         try:
-            result = run_row(text, registry, infrastructure, history=history)
+            result = run_row(text, registry, infrastructure, history=history, judge_all=judge_all)
         except Exception as e:
             result = {"text": text, "source": "error", "called": [], "calls": [], "scores": {},
                       "laya_scores": {}, "text_scores": {}, "gate": {}, "followup_score": 0,
-                      "project": 0, "picked": None, "tool_names": [], "recommended": [],
+                      "project": 0, "verdicts": None, "verdict_reasons": {}, "tool_names": [], "recommended": [],
                       "offered_mandatory": [], "offered_recommended": [], "seconds": 0, "error": repr(e)}
         result["line"] = example["line"]
         result["labels"] = example.get("labels") or {}
@@ -304,7 +370,8 @@ def _chat_request_works() -> bool:
         return False
 
 
-def run(out: Path, *, dataset: Path, followup: Optional[Path] = None, limit: Optional[int] = None) -> None:
+def run(out: Path, *, dataset: Path, followup: Optional[Path] = None, limit: Optional[int] = None,
+        judge_all: bool = False) -> None:
     logging.disable(logging.INFO)
     if not _chat_request_works():
         raise RuntimeError("stack mode needs a real ChatRequest (install pydantic and json-repair; "
@@ -319,8 +386,8 @@ def run(out: Path, *, dataset: Path, followup: Optional[Path] = None, limit: Opt
     progress = Progress()
     progress.start("stack tune")
     run_dataset(dataset, out, infrastructure=infrastructure, registry=registry, tools=tools,
-                limit=limit, title=dataset.name)
+                limit=limit, title=dataset.name, judge_all=judge_all)
     if followup is not None and followup.exists():
         run_dataset(followup, out / "followup", infrastructure=infrastructure, registry=registry, tools=tools,
-                    limit=limit, followup=True, title=followup.name)
+                    limit=limit, followup=True, title=followup.name, judge_all=judge_all)
     progress.done()

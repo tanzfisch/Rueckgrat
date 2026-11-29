@@ -8,7 +8,7 @@ logger = get_logger()
 
 class ImageGenTool(ImageTool):
     description = prompts.IMAGE_GEN_DESCRIPTION
-    thresholds = (0.5, 0.66)    # (recommended, mandatory) for the laya questions, from laya_tune/tune.sh
+    thresholds = (0.55, 0.85)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
     question = [
         "Does the user ask you to paint, draw or generate a picture of something?",
         "Does the user ask for a logo, a poster or an app icon as a designed graphic?",

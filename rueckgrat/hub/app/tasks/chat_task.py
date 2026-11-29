@@ -80,7 +80,7 @@ class ChatTask(Task):
     def conversation_messages(cls, db, conversation_id: int) -> tuple:
         """the user and assistant messages a reply sees, and the leftover note of a trailing assistant
         answer (sources, a poll, a map, prices). same count and notes as execute, without the system
-        prompt, the situation prompt or the tool results. ToolDetectionTask._pick reuses this"""
+        prompt, the situation prompt or the tool results. ToolDetectionTask._classify reuses this"""
         messages, note = [], ""
         for message in db.get_messages_by_conversation(conversation_id, cls.history_size(db, conversation_id)) or []:
             content = message["content"]
