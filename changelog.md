@@ -1,6 +1,20 @@
 Changelog
 =========
 
+0.37.0
+------
+
+- #251 trust on first use of the hub's certificate
+  - a hub on the local network (caddy's own certificate) is trusted on first use: the chat shows the SHA-256 fingerprint of the certificate the hub presents, and once the user trusts it only that certificate is accepted for this host and port
+  - a hub that presents a different certificate later is refused with an error that shows both fingerprints, nothing connects until the old certificate is forgotten under Settings, Network (Hub certificate, Forget certificate), then the chat asks again
+  - each hub (host and port) keeps its own certificate, so another hub in the network settings and back again needs no new trust
+  - the certificate install.sh copies next to the chat is pinned without asking when the hub presents it, existing installs keep working
+  - a certificate that does not fit the name the chat connects with, or has expired, is reported instead of offered
+  - through the Cloudflare tunnel (a publicly trusted certificate) nothing changes, the public CAs verify it and nothing is pinned
+  - Android: reopening the app after the first setup no longer starts on the network settings again, while Android kept the app's process alive the chat did not notice the settings were saved
+  - the host and port saved in the network settings before logging in are kept after a restart, the login wrote the settings the chat had read at its start over them (same for theme, font size and enter sends changed before a token refresh)
+  - another host or port saved in the network settings is used right away, no restart: the session of the old hub is logged out, the login page of the new one opens and its certificate is checked (trusted on first use on the LAN), the certificates trusted for other hubs stay. the same host and port again changes nothing
+
 0.36.0
 ------
 

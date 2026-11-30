@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 import time
 import atexit
@@ -7,6 +8,7 @@ import flet as ft
 
 from app.audio import Text_To_Speech
 from app.utils.hub import Hub
+from app.utils.hub_trust import HubTrust
 from app.ui import (
     LoginPage,
     ContactsPage,
@@ -90,12 +92,10 @@ class App:
         self.connection_banner = ConnectionBanner()
         page.overlay.append(self.connection_banner)
         Hub.register_connection_state(self._on_connection_state)
+        Hub.register_hub_switch(lambda: page.run_task(self._hub_switched))
+        self._trust_check = asyncio.Lock()     # one certificate dialog at a time: start, heartbeat, hub switch
 
-        if has_config and Hub.has_stored_session():
-            page.run_task(self._restore_session)
-        else:
-            self.navigate("login" if has_config else "initial_settings")
-        page.run_task(self._heartbeat_loop)
+        page.run_task(self._start, has_config)
 
     def navigate(self, page_name: str, **kwargs):
         if page_name in ROOT_PAGES:
@@ -215,6 +215,58 @@ class App:
         if state == "rejected":
             self.page.run_task(self._session_expired)
 
+    async def _start(self, has_config: bool):
+        """#251 the hub's certificate first (trust on first use), the login page and the session talk to the hub.
+        without a config the hub is checked by the heartbeat once the network settings are done"""
+        if has_config:
+            await self._check_trust()
+        if has_config and Hub.has_stored_session():
+            self.page.run_task(self._restore_session)
+        else:
+            self.navigate("login" if has_config else "initial_settings")
+        await self._heartbeat_loop()
+
+    async def _hub_switched(self):
+        """#251 the network settings switched to another hub: its login page (the session was the old hub's), its
+        certificate first, then its capabilities"""
+        if self._current_name != "initial_settings":
+            self.navigate("login")
+        await self._check_trust()
+        await self._check_health()
+
+    async def _check_trust(self):
+        """#251 checks the hub's certificate off the ui loop. a new one (LAN hub, first use): the user compares the
+        fingerprint and trusts it or not. a changed or unusable one: an error, nothing connects.
+        skipped while a check is running (its dialog may be open)"""
+        if self._trust_check.locked():
+            return
+        async with self._trust_check:
+            await self._ask_trust()
+
+    async def _ask_trust(self):
+        state = await asyncio.to_thread(Hub.check_trust)
+        trust = Hub.hub_trust()
+        if state == HubTrust.UNKNOWN:
+            message = (f"This is the first connection to the hub {trust.key()}. Its certificate is not signed by a public "
+                       f"authority, so check that its fingerprint is the one of your hub (rueckgrat-caddy.cert on the hub, "
+                       f"openssl x509 -noout -fingerprint -sha256 -in rueckgrat-caddy.cert):\n\nSHA-256 {trust.fingerprint()}\n\n"
+                       f"Trust it, and the app only connects to this hub while it shows this certificate.")
+            if await MessageBox.open(self.page, message, title="New hub certificate", ok_text="Trust"):
+                Hub.trust_certificate()
+                if self._current_name == "login":
+                    self.navigate("login")   # built while the hub was not trusted: without its users
+            else:
+                Hub.decline_certificate()
+        elif state == HubTrust.CHANGED:
+            MessageBox.error(self.page, f"The hub {trust.key()} shows a different certificate than the one trusted before, "
+                                        f"the app does not connect to it.\n\ntrusted: SHA-256 {trust.pinned_fingerprint()}\n"
+                                        f"shown now: SHA-256 {trust.fingerprint()}\n\nIf the hub got a new certificate on purpose, "
+                                        f"forget the old one under Settings, Network.", title="Hub certificate changed")
+        elif state == HubTrust.INVALID:
+            MessageBox.error(self.page, f"The certificate of the hub {trust.key()} can not be used: {trust.error()}\n\n"
+                                        f"Connect with a name the certificate is made for (e.g. rueckgrat.hub) or renew it "
+                                        f"on the hub.", title="Hub certificate")
+
     async def _restore_session(self):
         """stay logged in after a restart. hub not reachable: contacts anyway, the banner shows it and the heartbeat retries"""
         restored = await Hub.refresh_session()
@@ -232,6 +284,9 @@ class App:
         await self._check_health()      # right away: the capabilities before the first page is used
         while True:
             await asyncio.sleep(10)
+            # #251 not reachable at the start, or the user forgot the pin: checked before anything else talks to it
+            if Hub.hub_trust().pending() and self._current_name != "initial_settings":
+                await self._check_trust()
             await self._check_health()
 
             if Hub.refresh_token and (not Hub.access_token or time.time() - Hub.token_time > TOKEN_REFRESH_SECONDS):
@@ -310,6 +365,8 @@ def main():
         AlarmBox.attach(page)
         KeepAlive.attach(page)
         page.padding = 0
+        # once per process on the desktop, on Android again for every reopen while the process lives on (#251)
+        logger.info(f"session start, pid {os.getpid()}, config set up: {config.has_config()}")
         App(page, config.has_config())
 
     ft.run(flet_main)
