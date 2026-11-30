@@ -37,6 +37,11 @@ templates, filled with str.format (literal braces doubled):
   JOIN_FILES_MADE_PART                        name: the joined file, count: how many files, length: JOIN_FILES_AUDIO_PART or ""
   JOIN_FILES_AUDIO_PART                       minutes: the audio's length
   JOIN_FILES_FAILED_PART                      name: the call's name, reason: what went wrong
+  MAKE_PDF_PROMPT                             files: the sandbox files folder, documents: the folder a plain name is kept in
+  MAKE_PDF_MADE_PART                          name: the pdf
+  MAKE_PDF_DIAGRAMS_PART                      errors: "diagram n: why" of each diagram not drawn, "; " separated
+  MAKE_PDF_NOT_TEXT_PART                      name: the file that is not text
+  MAKE_PDF_FAILED_PART                        name: the call's name, reason: what went wrong
   BASH_PROMPT                                 files: the sandbox files folder, timeout: seconds per command, workdir: the
                                               conversation's own folder, project_dir, documents, images: the folders of
                                               the layout, projects: BASH_PROJECT_LINE lines, BASH_NO_PROJECTS_PART or
@@ -87,6 +92,8 @@ TOOL_NOTE_SPAWN_JOB_TASK = ("spawn_job is for work now, not for anything at a la
                             "every hour, watching a price): that is task.")
 TOOL_NOTE_WRITE_FILE_TEXT_TO_SPEECH = ("write_file writes text only, never audio. An audio file comes from text_to_speech: write a "
                                        "long text into files first, then text_to_speech speaks the files.")
+TOOL_NOTE_WRITE_FILE_MAKE_PDF = ("A PDF comes from make_pdf, write_file can not write one: make_pdf takes the markdown itself, "
+                                 "or the markdown files written before.")
 TOOL_NOTE_TEXT_TO_SPEECH_JOIN_FILES = ("Audio made of several parts (chapters, episodes, scenes) is one text_to_speech call over all its "
                                        "text files in order, or one text_to_speech call per part followed by join_files, which joins the "
                                        "audio files in order.")
@@ -719,7 +726,7 @@ WRITE_FILE_NOT_ATTACHED_PART = ("Not attached: {problems}. Tell the user, do not
 
 WRITE_FILE_SAVED_PART = "Kept in your files as {paths}."
 
-WRITE_FILE_REFUSED_PART = "{name}: write_file writes text files only, it can not write audio, images or archives"
+WRITE_FILE_REFUSED_PART = "{name}: write_file writes text files only, it can not write audio, images, archives or PDFs"
 
 FILE_EXISTS_PART = "{path}: the file exists, pass \"overwrite\": true to replace it"
 
@@ -729,7 +736,7 @@ FILE_TOO_LARGE_PART = ("It is {size} MB, too large to attach (more than {limit} 
 WRITE_FILE_PROMPT = """
 WRITE_FILE:
 Writes one text file and puts it under your answer as a download button, the user saves it from there. For a short note, a small list, a small single script, or one text of a bigger job, like a chapter.
-Text only: it can not write audio (.mp3, .wav, .ogg ...), images or archives, such a name is refused. One file per call, not a software project.
+Text only: it can not write audio (.mp3, .wav, .ogg ...), images, archives or PDFs, such a name is refused. One file per call, not a software project.
 - path: a plain file name (shopping.txt, notes/todo.md) is kept in {documents}/<hash>/<path>, a new folder for every content, so it never overwrites another file.
   When the task names where the file goes, or later steps read it from a known place, give the full path in your files instead (~/projects/sea_book/chapter_01.md or {files}/projects/sea_book/chapter_01.md): the file is written exactly there. The tool result tells where the file was kept.
 - overwrite: a file that is at the full path already is an error, unless "overwrite": true replaces it. Only for a file the task itself made or is told to replace.
@@ -804,6 +811,41 @@ Parameters:
 Examples:
 {{"tool": "join_files", "files": ["{files}/projects/sea_book/chapter_01.mp3", "{files}/projects/sea_book/chapter_02.mp3"], "name": "~/projects/sea_book/sea_book.mp3"}}
 {{"tool": "join_files", "files": ["notes/part_1.md", "notes/part_2.md"], "name": "notes.md"}}
+"""
+
+# ---------------------------------------------------------------- make_pdf
+
+MAKE_PDF_DESCRIPTION = ("makes a PDF document from markdown, with flow charts and other charts drawn from mermaid blocks, "
+                        "and attaches it to your answer for the user to download")
+
+MAKE_PDF_MADE_PART = "{name} was made."
+
+MAKE_PDF_DIAGRAMS_PART = ("These diagrams could not be read and are printed as their code: {errors}. Fix their mermaid and "
+                          "make the PDF again, or tell the user.")
+
+MAKE_PDF_NOT_TEXT_PART = "{name} is not a text file, a PDF is made from markdown or text files"
+
+MAKE_PDF_FAILED_PART = "The PDF {name} was not made: {reason}. Tell the user, do not claim a PDF was made or attached."
+
+MAKE_PDF_PROMPT = """
+MAKE_PDF:
+Makes a PDF document from markdown and puts it under your answer as a download button, the user opens or saves it from there. For a document the user wants as a PDF: a report, a plan, a guide, a summary to keep or print, also markdown files that are in your sandbox files already.
+- markdown: the whole document written into the call, in markdown: headings, lists, tables, quotes, code blocks, links. Images from the web are not loaded. Or
+- files: markdown or text files that are in your sandbox files, one after another in the given order. A folder takes all its files in name order. Relative to your current folder (where your last command ended), or absolute under {files}.
+- Charts: a fenced code block with the language mermaid is drawn as a diagram: flowchart, sequenceDiagram, classDiagram, stateDiagram-v2, erDiagram, gantt, pie, xychart-beta (bar and line charts), mindmap, timeline. Write exact mermaid syntax, put a label with brackets, colons or quotes in double quotes. A diagram that can not be read is printed as its code and the result names its error.
+- name: the PDF's name, .pdf is added. A plain name is kept in {documents}/<hash>/. When the task names where the PDF goes, give its full path instead (~/projects/garden/plan.pdf or {files}/projects/garden/plan.pdf).
+- overwrite: a file that is at the full path already is an error, unless "overwrite": true replaces it. Only for a file the task itself made or is told to replace.
+Escape quotes and newlines inside markdown so the line stays valid JSON.
+
+Parameters:
+- markdown (string): the document, or
+- files (string or list of strings): the markdown files, in order
+- name (string, required): the PDF's name, or its full path under ~/ ({files}/)
+- overwrite (boolean, optional): replace a file at the full path, default false
+
+Examples:
+{{"tool": "make_pdf", "name": "watering_plan", "markdown": "# Watering plan\\n\\n1. Read the sensor\\n2. Water when the soil is dry\\n\\n```mermaid\\nflowchart TD\\n  A[Read sensor] --> B{{Soil dry?}}\\n  B -- yes --> C[Water 10 min]\\n  B -- no --> D[Skip]\\n```\\n\\n```mermaid\\npie title Litres per week\\n  \\"Tomatoes\\" : 42\\n  \\"Beans\\" : 25\\n```\\n"}}
+{{"tool": "make_pdf", "files": ["{files}/projects/sea_book/chapter_01.md", "{files}/projects/sea_book/chapter_02.md"], "name": "~/projects/sea_book/sea_book.pdf"}}
 """
 
 SHARE_FILE_PROMPT = """

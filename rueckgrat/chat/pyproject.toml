@@ -1,7 +1,7 @@
 [tool.flet.app]
 path = "."
 module = "main"
-exclude = [".venv", "build", ".vscode", "app/build", "extensions"]
+exclude = [".venv", "build", ".vscode", "app/build", "extensions", "tests"]
 
 # Foreground service (type specialUse while logged in, plus microphone while recording): keeps the network
 # and the mic alive while the app is in the background / the screen is locked. Android 14+ needs the type

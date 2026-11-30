@@ -23,6 +23,7 @@ soundfile
 pmtiles
 mapbox-vector-tile
 Pillow
+markdown-it-py
 fonttools
 wsgidav
 a2wsgi

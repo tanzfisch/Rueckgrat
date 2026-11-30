@@ -23,7 +23,10 @@ from .file_card import FileCard, FileCards
 from .file_open_button import FileOpenButton
 from .audio_player import AudioPlayer
 from .files_panel import FilesPanel
-from .files_dock import FilesDock
+from .files_dock import FilesDock, SideDock
+from .side_menu import SideMenu
+from .centered_body import CenteredBody, CONTENT_MAX_WIDTH
+from .image_details import ImageDetailsPanel
 from .alarm_box import AlarmBox
 from .backroom_job_card import BackroomJobCard
 from .protocol_view import ProtocolView, show_protocol
@@ -59,6 +62,11 @@ __all__ = [
     "AudioPlayer",
     "FilesPanel",
     "FilesDock",
+    "SideDock",
+    "SideMenu",
+    "CenteredBody",
+    "CONTENT_MAX_WIDTH",
+    "ImageDetailsPanel",
     "AlarmBox",
     "BackroomJobCard",
     "ProtocolView",

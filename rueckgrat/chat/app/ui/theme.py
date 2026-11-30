@@ -43,22 +43,22 @@ PALETTES = {
         SCHEME={},                     # flutter's own role colours
     ),
     LIGHT: dict(
-        BACKGROUND="#F4F6F6",
-        SURFACE="#BCC7C9",             # buttons and fields: a clearly darker grey than the background
-        SURFACE_2="#EEF1F1",
-        SURFACE_3="#B3BEC1",
+        BACKGROUND="#F6F6F6",
+        SURFACE="#E4E4E4",             # buttons and fields: a clearly darker grey than the background
+        SURFACE_2="#D9D9D9",
+        SURFACE_3="#D4D4D4",
         SURFACE_4="#E6EAEB",
-        SURFACE_FIELD="#C3CDCF",
-        PRESSED="#9AA5A7",
-        CODE_BORDER="#9AA5A7",
-        TEAL="#CFE8EB",
+        SURFACE_FIELD="#D1D1D1",
+        PRESSED="#C8C8C8",
+        CODE_BORDER="#B0B6BA",
+        TEAL="#A4B7C0",
         TEAL_FILL="#0b6b78",
         TEAL_BRIGHT="#0b6b78",
-        TEAL_HANDLE="#9FCFD5",
+        TEAL_HANDLE="#8AA3AD",
         ACCENT="#0D7377",
         FOCUS="#0b6b78",
         TEXT="#1B1F20",
-        BLOCKQUOTE="#C9DDE0",          # quote band: a step deeper than the page, dark text stays readable
+        BLOCKQUOTE="#C5D0D6",          # quote band: a step deeper than the page, dark text stays readable
         TEXT_DIM="#5F6B6D",
         TEXT_LABEL="#3A4446",
         ON_ACCENT="#FFFFFF",
@@ -69,9 +69,9 @@ PALETTES = {
         ICON_SUFFIX="",                # the dark drawn icons
         # flutter's light role colours are near white: input bars, cards, input bar icons, switch track and border
         SCHEME=dict(
-            surface_container_high="#C8D2D4",
-            surface_container="#D3DBDD",
-            surface_container_highest="#B3BEC1",
+            surface_container_high="#D0D4DB",
+            surface_container="#E4E8EB",
+            surface_container_highest="#D5DADC",
             on_surface_variant="#3A4446",
             outline="#5F6B6D",
         ),

@@ -4,7 +4,7 @@ import flet as ft
 from app.ui import theme
 
 from app.ui import BasePage
-from app.ui.widgets import ChatBubble, Header, LanguagePicker, MessageBox, flag_text
+from app.ui.widgets import ChatBubble, Header, LanguagePicker, MessageBox, SideMenu, flag_text
 from app.audio import Text_To_Speech
 from app.utils import Hub, AudioStreamer, RueckgratConfig, Capabilities
 from app.common import get_logger
@@ -131,13 +131,13 @@ class TranslatePage(BasePage):
         self._playing = None                         # row whose speech was started last
         self.set_active(self.upper)
 
-        self.controls = [
-            ft.Container(
-                expand=True,
-                margin=20,
-                content=ft.Column(expand=True, controls=[self.header, self.upper, self.lower]),
-            ),
-        ]
+        # #249 the tools on the left of a very wide window
+        self.side_menu = SideMenu(ft.Container(
+            expand=True,
+            margin=20,
+            content=ft.Column(expand=True, controls=[self.header, self.upper, self.lower]),
+        ), build=lambda: self.header.tools_menu("translate"), on_shown=lambda shown: self.header.show_tools_button(not shown))
+        self.controls = [self.side_menu]
 
     def did_mount(self):
         self.page.on_keyboard_event = self._on_keyboard
@@ -152,8 +152,10 @@ class TranslatePage(BasePage):
     def on_enter(self, **kwargs):
         Hub.register_incomming_message(self.on_incomming_message)
         Capabilities.listen(self._on_capabilities)
+        self.side_menu.attach()
 
     def on_leave(self):
+        self.side_menu.detach()
         Hub.unregister_incomming_message(self.on_incomming_message)
         Capabilities.unlisten(self._on_capabilities)
         if self._playing:

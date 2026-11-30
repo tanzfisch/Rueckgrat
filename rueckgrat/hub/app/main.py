@@ -40,6 +40,7 @@ from app.companion import CompanionScheduler
 from app.companion.outreach import Outreach
 from app.companion.user_tasks import UserTasks, TaskError, TaskNotFound
 from app.utils.clock import user_timezone_name, valid_timezone
+from app.utils.document_render import Diagram, DiagramFailed
 from app.maintenance import MaintenanceSweeper, maintenance_tasks
 from collections import Counter
 from argon2 import PasswordHasher
@@ -1118,7 +1119,7 @@ def get_image_generation(file_key: str, username: str = Depends(get_current_user
     """everything that went into one image (prompts, seed, model, size, steps, cfg)"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
-        if not app.state.db.owns_image(user_id, file_key):
+        if not app.state.db.user_has_image(user_id, file_key):
             raise HTTPException(status_code=404, detail="no generation info for this image")
         generation = app.state.db.get_image_generation(file_key)
         if generation is None:
@@ -1376,6 +1377,26 @@ async def get_map_tile(z: int, x: int, y: int, username: str = Depends(get_curre
     if tile is None:
         raise HTTPException(status_code=404, detail="tile not available")
     return Response(content=tile, media_type="image/png", headers={"Cache-Control": "max-age=604800"})
+
+########### diagrams
+class DiagramRequest(BaseModel):
+    source: str
+    theme: str = "light"    # the chat's mode, light or dark
+    background: str = ""    # #rrggbb of what the diagram sits on, "" the theme's default
+
+@app.post("/diagrams")
+async def draw_diagram(request: DiagramRequest, username: str = Depends(get_current_user)):
+    """a ```mermaid block of a chat bubble as a png (Diagram) in the chat's theme on the bubble's background, the chat
+    shows it in place of the code. 422 with mermaid's error when it can not be read (or for an unknown theme or a
+    background that is not #rrggbb), 503 when the hub can not draw it now"""
+    try:
+        png = await run_in_threadpool(Diagram(request.source, request.theme, request.background).png)
+    except DiagramFailed as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        logger.warning(f"diagram not drawn: {repr(e)}")
+        raise HTTPException(status_code=503, detail="diagrams can not be drawn now")
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "max-age=604800"})
 
 @app.get("/messages/{message_id}/files/{stored_name}")
 def download_message_file(message_id: int, stored_name: str, username: str = Depends(get_current_user)):

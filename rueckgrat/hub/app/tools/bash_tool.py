@@ -50,6 +50,7 @@ class BashTool(Tool):
         "Does the message ask to change the permissions of a file?",
         "Does the message ask to search inside files or count the lines of a file?",
         "Does the message ask to make a new directory with mkdir?",
+        "Does the user ask to run a command like ls, rm, cp, mv, mkdir, df, du, wc, find, chmod, unzip or git?",
     ]
 
     @classmethod

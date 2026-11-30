@@ -1,5 +1,5 @@
 """a text file shown over the page to scroll through, with syntax colours by its extension, or as markdown when its
-name ends in .md. the bytes are fetched on each open and only kept by the overlay, nothing goes into the database or
+name ends in .md, block by block like a chat bubble (MarkdownBlocks: ```mermaid blocks drawn as diagrams). the bytes are fetched on each open and only kept by the overlay, nothing goes into the database or
 the cache"""
 import asyncio
 import posixpath
@@ -8,6 +8,7 @@ import flet as ft
 from app.ui import theme
 from .message_box import MessageBox
 from .copy_button import CopyButton
+from .markdown_blocks import MarkdownBlocks
 
 from app.common import get_logger
 logger = get_logger()
@@ -74,18 +75,11 @@ class TextPreview(ft.Container):
         """True when the file name ends in .md, any case"""
         return posixpath.basename(name).lower().endswith(".md")
 
-    def _body(self, name: str, text: str) -> ft.Markdown:
-        """the file as rendered markdown (the same Markdown as a chat bubble), or as a syntax-coloured code block"""
+    def _body(self, name: str, text: str) -> ft.Control:
+        """the file as markdown blocks (the same as a chat bubble's, [IMAGE: ...] and [MOOD: ...] stay text), or as a
+        syntax-coloured code block"""
         if self.is_markdown(name):
-            return ft.Markdown(
-                value=text,
-                selectable=True,
-                extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,
-                code_theme=theme.CODE_THEME,
-                on_tap_link=self._open_link,
-                shrink_wrap=True,
-                md_style_sheet=theme.MARKDOWN_STYLE,
-            )
+            return MarkdownBlocks(theme.BACKGROUND, text)     # on the card's colour
         # a fence longer than any backtick run in the text, so the text can not end the code block
         fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
         return ft.Markdown(
@@ -94,11 +88,6 @@ class TextPreview(ft.Container):
             extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,
             code_theme=theme.CODE_THEME,
         )
-
-    async def _open_link(self, e):
-        url = e.data
-        if url:
-            await ft.UrlLauncher().launch_url(url)
 
     def _close(self, e=None):
         if self.page and self in self.page.overlay:

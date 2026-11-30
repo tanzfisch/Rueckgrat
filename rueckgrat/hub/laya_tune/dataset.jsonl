@@ -211,22 +211,22 @@
 {"lang": "en", "text": "Code a Tetris clone in JavaScript.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Best current price for Sony WH-1000XM5 in NZ?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Cheapest place to buy iPhone 16 Pro right now?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Find a petrol lawn mower with 21-inch cut.", "labels": {"websearch": "M"}}
+{"lang": "en", "text": "Find a petrol lawn mower with 21-inch cut.", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Current price of Nintendo Switch 2?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Best espresso machines under $500?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Good deal on a 27-inch 4K gaming monitor?", "labels": {"websearch": "M"}}
+{"lang": "en", "text": "Best espresso machines under $500?", "labels": {"price_finder": "M", "websearch": "r"}}
+{"lang": "en", "text": "Good deal on a 27-inch 4K gaming monitor?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Cheapest Raspberry Pi 5 available?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Best price for Asics Gel-Kayano 31?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Any deals on AirPods Pro 2?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Best value cordless drill to buy?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "4-person tent with vestibule under $400?", "labels": {"websearch": "M"}}
+{"lang": "en", "text": "Best value cordless drill to buy?", "labels": {"price_finder": "M", "websearch": "r"}}
+{"lang": "en", "text": "4-person tent with vestibule under $400?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Cheapest PS5 right now?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Compare prices for Makita 18V impact driver.", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Price of Weber Q1200 BBQ in New Zealand?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Compare Dyson V15 prices.", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "You are Alex. Plan the rest of your day.", "labels": {}}
 {"lang": "en", "text": "Bought a new hedge trimmer yesterday, works well.", "labels": {}}
-{"lang": "en", "text": "My new phone was $1400, was that overpriced?", "labels": {}}
+{"lang": "en", "text": "My new phone was $1400, was that overpriced?", "labels": {"websearch": "r"}}
 {"lang": "en", "text": "What features matter in a good hedge trimmer?", "labels": {"websearch": "r"}}
 {"lang": "en", "text": "Will it rain in Wellington tomorrow?", "labels": {"weather": "M"}}
 {"lang": "en", "text": "What time is it in Paris now?", "labels": {"current_time": "M"}}
@@ -318,7 +318,7 @@
 {"lang": "en", "text": "Develop an expense tracker desktop app.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Full e-commerce site with cart and admin.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Best price for a 65-inch OLED TV in NZ?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Cheapest Kindle Paperwhite right now?", "labels": {"price_finder": "M", "websearch": "r"}}
+{"lang": "en", "text": "Cheapest Kindle Paperwhite right now?", "labels": {"price_finder": "M"}}
 {"lang": "en", "text": "Compare prices for Sony A7 IV.", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Best deal on a standing desk?", "labels": {"price_finder": "M", "websearch": "r"}}
 {"lang": "en", "text": "Weather in Christchurch this weekend?", "labels": {"weather": "M"}}
@@ -401,35 +401,6 @@
 {"lang": "en", "text": "My alarm clock broke this morning, so I was late for work.", "labels": {}}
 {"lang": "en", "text": "Build a band website with gallery, tour dates and contact form.", "labels": {"spawn_job": "M"}}
 
-{"lang": "en", "text": "Quiz me on the captiols of Europe, one question at a time.", "labels": {"poll": "M"}, "comment": "below this typos on purpose"}
-{"lang": "en", "text": "Help me decide wich laptop to buy by asking me a few questions.", "labels": {"websearch": "r", "poll": "M"}}
-{"lang": "en", "text": "Can you make a little survery for me about my eating habits?", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Ask me some questins to figure out which dog breed suits me.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "I can't decide where to go on holliday, guide me with a few multiple choice questions.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "What is the capital of Austrailia and how many people live there?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Who won the electon in Germany last week?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Can you explian how vaccines work in the human body?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Write a customer satisfacton questionnaire as a Word document I can print.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Create a python script that reads a CSV file and plots a chartt.", "labels": {"spawn_job": "r"}}
-{"lang": "en", "text": "I'd like to start a new coding project, set up a Flask app with a login pag.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Build a complete snake game in python with seperate files for the game logic and the graphics.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Write a bash script that backs up my home folder every nite.", "labels": {"write_file": "M", "spawn_job": "r"}}
-{"lang": "en", "text": "Design a logo for my coffee shop called Bean Theree.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "What's the best price for Sony WH-1000XM5 headphons in New Zealand?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Where can I get the cheapest iPhone 16 Proo?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Find me a lawn mower with 21 inch cutting width and a petrol engin.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Will it rain in Auckand tomorrow?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "What time is it in Tokio right now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Convert 5 kg to pound please.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "What is an 18% tip on a 64 dollar bil?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "How many days are left until Chrismas?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Show me where the Eifel Tower is on a map.", "labels": {"show_map": "M", "websearch": "r"}}
-{"lang": "en", "text": "Draw a cat wearing a space helmit.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "List all the files in the current directry.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Run this: print(sum(range(100)) )", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Check the bitcoin price every hour and tell me when it drops below 50k.", "labels": {"task": "M"}}
-{"lang": "en", "text": "What's the weater like in Wellington today?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Who wrote Pride and Prejudic?", "labels": {"websearch": "M"}}
 {"lang": "en", "text": "Every 15 minutes, find me the cheapest price for a Sony WH-1000XM5.", "labels": {"task": "M"}}
 {"lang": "en", "text": "Create a task: check the weather in Wellington every morning at 7.", "labels": {"task": "M"}}
 {"lang": "en", "text": "Run a web search for news about the Rueckgrat project every day at noon.", "labels": {"task": "M"}}
@@ -538,3 +509,15 @@
 {"lang": "en", "text": "Kai, that only set a reminder again, nothing is running. Please start the background project job on wordstat now with the link fix from my last message.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Works perfectly now, thank you! One more small change and a quick experiment:\n1. Add an option `--color RRGGBB` (hex, default 2a7ad9) to wordstat_chart for the bar color, reject invalid values with the usage message and exit code 1, and add a ctest that renders with --color ff0000 and checks that red pixels are in the BMP.\n2. Experiment: in one command start `python3 -m http.server 8765` in the background (with &), then in a separate later command check with curl whether it still answers. Also run `sleep 200; echo finished` as its own command. Tell me exactly what happened in both cases.\nPlease attach the red chart.bmp to your final message.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Kai, that was only a reminder again, nothing is running. Please start the background project job on wordstat now for the --color option and the experiment from my last message.", "labels": {"spawn_job": "M"}, "comment": "checked by human until here"}
+{"lang": "en", "text": "Can you turn the watering plan you just wrote into a PDF?", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "Make me a PDF of that report, with a flow chart of the approval process.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "Export our project summary as a PDF I can print.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "Put the chapters in my sea_book folder together into one PDF.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "Create a PDF with a pie chart of my monthly expenses: rent 1800, food 600, car 300.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "Write a short setup guide for my new router as a pdf, with a flowchart for when the internet drops.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "I need this comparison table as a PDF for my boss.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "Save the meeting notes as a PDF please.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "Convert notes.md to pdf.", "labels": {"make_pdf": "M"}}
+{"lang": "en", "text": "I read a PDF about composting yesterday, what's the best ratio of greens to browns?", "labels": {}}
+{"lang": "en", "text": "Draw me a flowchart of how a bill becomes law in New Zealand.", "labels": {}}
+{"lang": "en", "text": "My printer keeps jamming when I print PDFs, any idea why?", "labels": {}}

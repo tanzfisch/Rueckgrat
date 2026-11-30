@@ -16,6 +16,12 @@ create a task that runs every day "find me the best price for Kenwood Chef KVC31
 Create a small website for my bakery with an index.html and a css/style.css file I can download.
 ```
 
+### make_pdf
+
+```
+Make me a PDF guide for watering my vegetable beds, with a flow chart of when to water and a pie chart of the water each bed gets.
+```
+
 ### websearch, fetch_url
 
 ```

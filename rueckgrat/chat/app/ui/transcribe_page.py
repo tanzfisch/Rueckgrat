@@ -4,7 +4,7 @@ from app.ui import theme
 
 from app.ui import BasePage
 from app.ui.widgets.files_dock import WIDE_MIN_WIDTH
-from app.ui.widgets import Header, LanguagePicker, MessageBox, flag_text
+from app.ui.widgets import Header, LanguagePicker, MessageBox, SideMenu, flag_text
 from app.utils import Hub, Capabilities
 from app.utils.transcript import Transcript, Bookmark, Segment, Item, clock, local_time
 from app.common.transcript_command import TranscriptCommand
@@ -126,17 +126,17 @@ class TranscribePage(BasePage):
             content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_EVENLY,
                            controls=[self.record_btn, self.elapsed, self.bookmark_btn, self.heading_btn]),
         )
-        self.controls = [
-            ft.Container(
-                expand=True,
-                margin=20,
-                content=ft.Column(expand=True, controls=[
-                    self.header, ft.Row([self.title]), self.busy_row, self.summary_box, self.bookmark_bar,
-                    ft.Row(expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[self.text, self.bookmark_side]),
-                    bar,
-                ]),
-            ),
-        ]
+        # #249 the tools on the left of a very wide window
+        self.side_menu = SideMenu(ft.Container(
+            expand=True,
+            margin=20,
+            content=ft.Column(expand=True, controls=[
+                self.header, ft.Row([self.title]), self.busy_row, self.summary_box, self.bookmark_bar,
+                ft.Row(expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH, controls=[self.text, self.bookmark_side]),
+                bar,
+            ]),
+        ), build=lambda: self.header.tools_menu("transcribe"), on_shown=lambda shown: self.header.show_tools_button(not shown))
+        self.controls = [self.side_menu]
 
     def on_go_back(self, e=None):
         self.navigator.back()
@@ -153,8 +153,10 @@ class TranscribePage(BasePage):
             self._show_buttons()
             self.page.run_task(self._open_latest)
         self.page.run_task(self._clock_loop)
+        self.side_menu.attach()     # after the page's own resize listener: given back first
 
     def on_leave(self):
+        self.side_menu.detach()
         self._active = False
         Capabilities.unlisten(self._on_capabilities)
         if self.page and self.page.on_resize == self._on_resize:
