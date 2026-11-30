@@ -24,6 +24,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk && \
     rm -rf /var/lib/apt/lists/*
 
+# mermaid.js draws the diagrams of the pdfs and of the chat's mermaid blocks in chromium (utils/document_render.py), ~6 MB
+ADD --chmod=644 --checksum=sha256:c0891e4c0413d0710ad193b431d8cbbe9d031636e51c467d11daa4721ba22094 \
+    https://cdn.jsdelivr.net/npm/mermaid@12.4.0/dist/mermaid.min.js /hub/assets/mermaid.min.js
+RUN chmod 755 /hub/assets
+
 COPY app app
 
 USER hubuser

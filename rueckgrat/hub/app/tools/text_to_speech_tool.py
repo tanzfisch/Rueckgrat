@@ -1,10 +1,10 @@
 import posixpath
-from typing import Dict, Any, Iterator, List, Tuple
+from typing import Dict, Any, List, Tuple
 from . import prompts
 from .share_file_tool import ShareFileTool
 from app.utils.speech_file import SpeechFile, SpeechFailed
 from app.utils.audio_file import FORMATS, MAX_AUDIO_BYTES
-from app.utils.text_files import sanitize_relative_path, is_text
+from app.utils.text_files import sanitize_relative_path
 from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, TTS
 
 from app.common import get_logger, MessageQueue, Utils
@@ -51,25 +51,9 @@ class TextToSpeechTool(ShareFileTool):
         name = full or sanitize_relative_path(given)
         if not name:
             raise ValueError("no valid name, give a file name like story or books/chapter_1, or a full path like ~/projects/book/book")
-        text = self.tool_call.get("text")
-        text = text.strip() if isinstance(text, str) else ""
-        paths = self.tool_call.get("files")
-        paths = [paths] if isinstance(paths, str) else [path for path in paths or [] if isinstance(path, str) and path.strip()]
-        if bool(text) == bool(paths):
-            raise ValueError("give either text or files")
+        text, paths = self._text_or_files("text")
         base, extension = posixpath.splitext(name)
         return base, extension, full is not None, text, paths
-
-    def _texts(self, text: str, paths: List[str]) -> Iterator[Tuple[str, str]]:
-        """(where it is from, the text) in the order to speak: the call's text, or the files one at a time, a folder's
-        files by name (SandboxVolume.read_paths). ValueError for a path that is not a text file in the sandbox files"""
-        if text:
-            yield "text", text
-            return
-        for name, data in self.volume().read_paths(paths, self.get_conversation_id(), MAX_TEXT_BYTES):
-            if not is_text(data):
-                raise ValueError(prompts.TEXT_TO_SPEECH_NOT_TEXT_PART.format(name=name))
-            yield name, data.decode("utf-8")
 
     def _voice(self) -> str:
         """the voice the user chose for this tool (user settings, while it is still one of their voices), else the
@@ -89,7 +73,7 @@ class TextToSpeechTool(ShareFileTool):
             if full and wanted.lower() in FORMATS:     # known before speaking: no minutes of work for a file that is there
                 self._check_free(f"{base}{wanted.lower()}", True)
             with SpeechFile(self.infrastructure, self._voice(), str(self.tool_call.get("language") or ""), background=self.background()) as speech:
-                for source, content in self._texts(text, paths):
+                for source, content in self._texts(text, paths, MAX_TEXT_BYTES, prompts.TEXT_TO_SPEECH_NOT_TEXT_PART):
                     logger.debug(f"text_to_speech: speaking {source}")
                     speech.speak(content)
                 extension, data = speech.finish(wanted)

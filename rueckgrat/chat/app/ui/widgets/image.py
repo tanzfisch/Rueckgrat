@@ -5,6 +5,7 @@ from pathlib import Path
 import flet as ft
 
 from .image_overlay import ImageOverlay
+from app.ui import theme
 
 from app.common import get_logger
 from app.utils import Paths
@@ -13,9 +14,12 @@ logger = get_logger()
 ASSETS_DIR = os.getenv("FLET_ASSETS_DIR") or "assets"
 
 
-class Image(ft.GestureDetector):
-    def __init__(self, image_path: Path, size: tuple[int, int] | None = None, fit: ft.BoxFit = ft.BoxFit.CONTAIN, fill: bool = False, max_edge: int | None = None, **kwargs):
+class Image(ft.Stack):
+    def __init__(self, image_path: Path, size: tuple[int, int] | None = None, fit: ft.BoxFit = ft.BoxFit.CONTAIN, fill: bool = False, max_edge: int | None = None, on_info=None, **kwargs):
+        """a tap opens it full screen. on_info(): the info button on this image (#249 the image and gallery pages
+        select it for its details; without it there is no button)"""
         self.image_path = Path(image_path) if image_path else Path()
+        self._on_info = on_info
         self.fixed_size = size
         self.max_edge = max_edge     # the longer side is at most this, sized once the file exists
         self._poll_task = None
@@ -44,7 +48,31 @@ class Image(ft.GestureDetector):
             alignment=ft.Alignment.CENTER,
         )
 
-        super().__init__(content=self.stack, on_tap=self._open, **kwargs)
+        # the tap is only the photo, so the info button never also opens it full screen
+        self._tap = ft.GestureDetector(content=self.stack, on_tap=self._open)
+        layers = [self._tap]
+        if on_info:
+            layers.append(ft.Container(
+                top=4, right=4,
+                content=ft.IconButton(
+                    icon=ft.Icons.INFO_OUTLINE,
+                    tooltip="image details",
+                    width=40,
+                    height=40,
+                    style=theme.STYLES["icon_button"]["style"],
+                    on_click=lambda e: self._on_info(),
+                ),
+            ))
+        super().__init__(layers, width=w, height=h, **kwargs)
+
+    @property
+    def on_tap(self):
+        return self._tap.on_tap
+
+    @on_tap.setter
+    def on_tap(self, handler):
+        """the gallery picker replaces the tap: it chooses the image instead of opening it"""
+        self._tap.on_tap = handler
 
     def did_mount(self):
         self._poll_task = self.page.run_task(self._poll)

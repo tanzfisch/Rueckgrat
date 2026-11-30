@@ -1,8 +1,8 @@
 import posixpath
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, Iterator, List, Tuple
 from .tool import Tool
 from . import prompts
-from app.utils.text_files import attach_message_file, sanitize_relative_path, MAX_ATTACH_BYTES
+from app.utils.text_files import attach_message_file, sanitize_relative_path, is_text, MAX_ATTACH_BYTES
 from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH
 
 MAX_ATTACH_FILES = 50   # files one call offers, a folder with more is cut there
@@ -17,8 +17,9 @@ class ShareFileTool(Tool):
     relative to the conversation's current bash folder or absolute under MOUNT_PATH. without a message (an agent job's
     worker, a companion pass) the files are held in the result's "attachments", attached to the message the job posts
     (attach_held).
-    offering is shared with the tools that write a file (WriteFileTool, TextToSpeechTool, JoinFilesTool: _offered, _kept,
-    attach_held, merge), and so is writing it without replacing a file unless the call says overwrite (_write)"""
+    offering is shared with the tools that write a file (WriteFileTool, TextToSpeechTool, JoinFilesTool, MakePdfTool:
+    _offered, _kept, attach_held, merge), and so is writing it without replacing a file unless the call says overwrite
+    (_write) and reading the text a file is made from (_text_or_files, _texts)"""
     description = prompts.SHARE_FILE_DESCRIPTION
     sequential = True           # runs after the round's bash calls that make the files
     offered_with = ("bash",)    # also offered (optional) with bash when the detection did not pick it
@@ -49,6 +50,29 @@ class ShareFileTool(Tool):
         a plain name is kept under its content's hash (SandboxVolume.document_path, tts_path): never another file"""
         if full and not self._overwrite() and self.volume().has_file(stored):
             raise ValueError(prompts.FILE_EXISTS_PART.format(path=f"{MOUNT_PATH}/{stored}"))
+
+    def _text_or_files(self, text_key: str) -> Tuple[str, List[str]]:
+        """(the call's text under text_key or "", the paths of its "files") of a tool that makes a file from either,
+        ValueError when it gives both or neither"""
+        text = self.tool_call.get(text_key)
+        text = text.strip() if isinstance(text, str) else ""
+        paths = self.tool_call.get("files")
+        paths = [paths] if isinstance(paths, str) else [path for path in paths or [] if isinstance(path, str) and path.strip()]
+        if bool(text) == bool(paths):
+            raise ValueError(f"give either {text_key} or files")
+        return text, paths
+
+    def _texts(self, text: str, paths: List[str], max_bytes: int, not_text: str) -> Iterator[Tuple[str, str]]:
+        """(where it is from, the text) in order: the call's text, or the files one at a time, a folder's files by name
+        (SandboxVolume.read_paths, each at most max_bytes). ValueError for a path that is not a text file in the sandbox
+        files, not_text with {name} for one that is not text"""
+        if text:
+            yield "text", text
+            return
+        for name, data in self.volume().read_paths(paths, self.get_conversation_id(), max_bytes):
+            if not is_text(data):
+                raise ValueError(not_text.format(name=name))
+            yield name, data.decode("utf-8")
 
     def _write(self, stored: str, data: bytes, full: bool) -> None:
         """writes the file the call made (_check_free first)"""

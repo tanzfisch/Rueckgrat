@@ -499,6 +499,7 @@ class ConversionTool(Tool):
         "Is one amount given in a metric unit and another in an imperial unit?",
         "Does the user ask to convert Fahrenheit to Celsius or Celsius to Fahrenheit?",
         "Does the user ask how much an amount is in another currency?",
+        "Does the user want an amount turned into a different unit of measure, like ml into cups or mph into km/h, or into another currency?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

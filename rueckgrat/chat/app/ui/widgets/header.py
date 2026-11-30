@@ -137,25 +137,7 @@ class Header(ft.Row):
             page.pop_dialog()
             self.navigator(route)
 
-        tiles = [
-            ft.Container(
-                bgcolor=theme.SURFACE_3,
-                border_radius=theme.RADIUS,
-                padding=8,
-                ink=True,
-                on_click=lambda e, r=route: pick(r),
-                tooltip=label,
-                content=ft.Column(
-                    [ft.Icon(icon, size=32, badge=self._running_badge() if route == BACKROOM else None),
-                     ft.Text(label, text_align=ft.TextAlign.CENTER, color=theme.TEXT)],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=6,
-                    tight=True,
-                ),
-            )
-            for route, icon, label, needs in TOOLS if Capabilities.has(*needs)
-        ]
+        tiles = self.tool_tiles(pick)
         tile, gap, columns = 120, 10, 2      # square tiles, the dialog is as high as its rows
         rows = (len(tiles) + columns - 1) // columns
         self.page.show_dialog(ft.AlertDialog(
@@ -168,6 +150,77 @@ class Header(ft.Row):
                 content=ft.GridView(controls=tiles, runs_count=columns, child_aspect_ratio=1.0, spacing=gap, run_spacing=gap),
             ),
         ))
+
+    @classmethod
+    def offered_tools(cls) -> list[tuple[str, str, str]]:
+        """(route, icon, label) of each tool the hub can serve (Capabilities), in TOOLS order"""
+        return [(route, icon, label) for route, icon, label, needs in TOOLS if Capabilities.has(*needs)]
+
+    @classmethod
+    def tool_tiles(cls, on_pick, current: str | None = None) -> list[ft.Control]:
+        """a tile (icon + label) per offered tool, on_pick(route) on a tap. the tools dialog shows these, current is framed"""
+        return [
+            ft.Container(
+                bgcolor=theme.SURFACE_3,
+                border_radius=theme.RADIUS,
+                border=ft.Border.all(2, theme.ACCENT) if route == current else None,
+                padding=8,
+                ink=True,
+                on_click=lambda e, r=route: on_pick(r),
+                tooltip=label,
+                data=route,
+                content=ft.Column(
+                    [ft.Icon(icon, size=32, badge=cls._running_badge() if route == BACKROOM else None),
+                     ft.Text(label, text_align=ft.TextAlign.CENTER, color=theme.TEXT)],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=6,
+                    tight=True,
+                ),
+            )
+            for route, icon, label in cls.offered_tools()
+        ]
+
+    @classmethod
+    def tool_rows(cls, on_pick, current: str | None = None) -> list[ft.Control]:
+        """#249 a list row (icon + label) per offered tool, on_pick(route) on a tap. the tools menu on the left shows
+        these, current is framed. the Backroom row shows how many jobs and passes run"""
+        return [
+            ft.Container(
+                content=ft.Row(
+                    [ft.Icon(icon, size=24, color=theme.TEXT, badge=cls._running_badge() if route == BACKROOM else None),
+                     ft.Text(label, color=theme.TEXT, expand=True)],
+                    spacing=12,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+                border_radius=theme.RADIUS,
+                border=ft.Border.all(2, theme.ACCENT) if route == current else None,
+                ink=True,
+                on_click=lambda e, r=route: on_pick(r),
+                data=route,
+            )
+            for route, icon, label in cls.offered_tools()
+        ]
+
+    def tools_menu(self, current: str) -> "ToolsMenu":
+        """#249 the parent menu of the tool pages (SideMenu), characters included: the tools as a vertical list, current
+        framed. while it shows, the page hides the tools button (show_tools_button)"""
+        return ToolsMenu(self.navigator, current)
+
+    @property
+    def tools_button_shown(self) -> bool:
+        return self._tools_btn is not None and self._tools_btn.visible is not False
+
+    def show_tools_button(self, visible: bool) -> None:
+        """#249 hidden while the tools menu is on the left, the same tools would be there twice"""
+        if self._tools_btn is None or self._tools_btn.visible == visible:
+            return
+        self._tools_btn.visible = visible
+        try:
+            self._tools_btn.update()
+        except RuntimeError:
+            pass    # not on the page yet: drawn with it
 
     def set_contact(self, contact: Contact):
         self.contact = contact
@@ -188,3 +241,32 @@ class Header(ft.Row):
 
     def handle_open_menu(self, e):
         self.navigator("settings")
+
+
+class ToolsMenu(ft.ListView):
+    """#249 the offered tools as a vertical list on the left of a tool page (Header.tools_menu), the open one framed.
+    a tap switches to the tool like in the tools dialog. the Backroom row follows the running jobs"""
+
+    def __init__(self, navigator, current: str):
+        self._navigator = navigator
+        self._current = current
+        self._running = Backroom.running_count()    # the count the Backroom row shows
+        super().__init__(controls=Header.tool_rows(navigator, current), spacing=4, padding=0, expand=True)
+
+    def did_mount(self):
+        Backroom.add_listener(self._on_jobs)
+
+    def will_unmount(self):
+        Backroom.remove_listener(self._on_jobs)
+
+    def _on_jobs(self, job_id=None):
+        """Backroom changed: the rows again when the running count on the Backroom row changed"""
+        running = Backroom.running_count()
+        if running == self._running:
+            return
+        self._running = running
+        self.controls = Header.tool_rows(self._navigator, self._current)
+        try:
+            self.update()
+        except RuntimeError:
+            Backroom.remove_listener(self._on_jobs)     # not on the page any more

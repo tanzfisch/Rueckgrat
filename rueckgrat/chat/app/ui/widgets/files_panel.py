@@ -1,7 +1,7 @@
 """a contact's sandbox files (ContactFiles: what the AI wrote, on the hub's docker volume, the same for all its
 conversations): a folder listing to walk through, save one file, or save a folder as zip, with or without .git, caches
 and installed packages. FilesDock puts it over a page's content on a narrow window and docks it to the right of it on a
-wide one (dock)"""
+wide one"""
 import asyncio
 import posixpath
 import time
@@ -56,12 +56,6 @@ class FilesPanel(ft.Container):
             bgcolor=theme.BACKGROUND, padding=ft.Padding(left=12, top=8, right=8, bottom=8),
             top=0, bottom=0, right=0, visible=False,
         )
-
-    def dock(self, wide: bool) -> None:
-        """wide: a WIDTH column at the right edge with a line to the conversation, else over all of the conversation"""
-        self.left = None if wide else 0
-        self.width = self.WIDTH if wide else None
-        self.border = ft.Border(left=ft.BorderSide(1, theme.CODE_BORDER)) if wide else None
 
     def show(self, source) -> None:
         """visible with the root folder of source's files (ContactFiles), the folder shown before when they are the same"""

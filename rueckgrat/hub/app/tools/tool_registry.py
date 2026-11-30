@@ -32,6 +32,7 @@ from .find_tools_tool import FindToolsTool
 from .task_tool import TaskTool
 from .text_to_speech_tool import TextToSpeechTool
 from .join_files_tool import JoinFilesTool
+from .make_pdf_tool import MakePdfTool
 
 from app.common import get_logger, Utils, MessageQueue
 logger = get_logger()
@@ -45,7 +46,7 @@ class ToolRegistry:
         "convert",
         ("calculate", "reset_sandbox", "bash", "read_file", "edit_file", "share_file"),    # share_file in bash's round: it runs after the calls that make the files
         ("show_map", "poll", "write_file", "generate_image", "take_photo", "remember"),
-        "text_to_speech",   # after write_file and bash: it speaks the files they wrote
+        ("text_to_speech", "make_pdf"),   # after write_file and bash: they speak or print the files those wrote
         "join_files",       # after text_to_speech: it joins the audio files it made
     ]
 
@@ -75,6 +76,7 @@ class ToolRegistry:
         (("spawn_job", "task"), prompts.TOOL_NOTE_SPAWN_JOB_TASK),
         (("write_file", "text_to_speech"), prompts.TOOL_NOTE_WRITE_FILE_TEXT_TO_SPEECH),
         (("text_to_speech", "join_files"), prompts.TOOL_NOTE_TEXT_TO_SPEECH_JOIN_FILES),
+        (("write_file", "make_pdf"), prompts.TOOL_NOTE_WRITE_FILE_MAKE_PDF),
     ]
 
     def __init__(self, db, infrastructure, task_queue, execute_tools: bool = True):
@@ -109,6 +111,7 @@ class ToolRegistry:
         self._register_tool(TaskTool)
         self._register_tool(TextToSpeechTool)
         self._register_tool(JoinFilesTool)
+        self._register_tool(MakePdfTool)
 
         temp = ", ".join(self._registered)
         logger.debug(f"registered tools: {temp}")
