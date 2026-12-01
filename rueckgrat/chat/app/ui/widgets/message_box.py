@@ -80,7 +80,7 @@ class MessageBox:
         cls.show(page, message, title, "question", lambda result: on_confirm() if result else None, ok_text)
 
     @classmethod
-    async def open(cls, page: ft.Page, message="Are you sure?", title: str | None = None, kind: str = "question") -> bool:
+    async def open(cls, page: ft.Page, message="Are you sure?", title: str | None = None, kind: str = "question", ok_text: str = "Ok") -> bool:
         # shows the box and waits until it is closed, returns True for ok
         future = asyncio.get_running_loop().create_future()
 
@@ -88,5 +88,5 @@ class MessageBox:
             if not future.done():
                 future.set_result(result)
 
-        cls.show(page, message, title, kind, on_result)
+        cls.show(page, message, title, kind, on_result, ok_text)
         return await future

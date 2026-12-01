@@ -76,6 +76,7 @@ class NetworkSettingsPage(ft.Column):
 
         self.host_input = ft.TextField(label="Host", value=self.config.host, **theme.STYLES["field"])
         self.port_input = ft.TextField(label="Port", value=self.config.port, **theme.STYLES["field"])
+        self._certificate_section = self._certificate()
 
         self.controls = [
             _section(
@@ -85,12 +86,40 @@ class NetworkSettingsPage(ft.Column):
                 self.port_input,
                 ft.Button("Save", on_click=self._ok, style=theme.STYLES["button"]["style"]),
             ),
+            *self._certificate_section,
             *([_file_share(share)] if share else []),
         ]
+
+    def _certificate(self) -> list:
+        """#251 the certificate pinned for the connected hub and a way to forget it, nothing for a public one"""
+        trust = Hub.hub_trust()
+        fingerprint = trust.pinned_fingerprint() if trust else ""
+        if not fingerprint:
+            return []
+        return [_section(
+            "Hub certificate",
+            ft.Text(f"the app trusts only this certificate for {trust.key()}, other hubs keep their own",
+                    color=theme.TEXT_DIM, size=12, no_wrap=False),
+            ft.Row([ft.Text(f"SHA-256 {fingerprint}", size=12, no_wrap=False, selectable=True, expand=True),
+                    CopyButton(fingerprint)], vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Button("Forget certificate", on_click=self._forget_certificate, style=theme.STYLES["button"]["style"]),
+        )]
+
+    def _forget_certificate(self, e=None):
+        message = (f"Forget the certificate of {Hub.hub_trust().key()}? Only do this when the hub got a new certificate. "
+                   f"The app asks again to trust the certificate the hub shows next.")
+        MessageBox.confirm(self.page, message, self._forgotten, title="Forget certificate", ok_text="Forget")
+
+    def _forgotten(self):
+        Hub.forget_certificate()
+        self.controls = [c for c in self.controls if c not in self._certificate_section]
+        self._certificate_section = []
+        self.update()
 
     def _ok(self, e=None):
         self.config.host = self.host_input.value or ""
         self.config.port = self.port_input.value or ""
+        self.page.run_task(Hub.switch_hub)     # #251 another hub is used right away
         if self.on_ok:
             self.on_ok()
 
