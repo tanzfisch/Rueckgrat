@@ -13,7 +13,8 @@ placeholders, filled with str.format (literal json braces are doubled):
   SUMMARIZE_FOCUS_PART      focus: what the summary is to focus on
   TRANSLATE_PROMPT          source, target: the language names
   TRANSCRIPT_SUMMARY_PROMPT, TRANSCRIPT_ENHANCE_PROMPT, TRANSCRIPT_ENHANCE_ONE_PROMPT   none (the text is the user message)
-  UPDATE_CONTEXT_PROMPT     context (the current context as json), messages (one "- ..." line per latest message)
+  UPDATE_CONTEXT_PROMPT     circumstances (UPDATE_CONTEXT_CIRCUMSTANCE_PART or ""), context (the current context as json), messages (one "- ..." line per latest message)
+  UPDATE_CONTEXT_CIRCUMSTANCE_PART  options (one "  - key: description" line per circumstance of the contact), none (the "nothing new" answer), current (the circumstance now)
   TOOL_CLASSIFY_PROMPT      history (TOOL_CLASSIFY_HISTORY_HINT when there is a conversation, else empty), project (TOOL_CLASSIFY_PROJECT_HINT or TOOL_CLASSIFY_NO_PROJECT_HINT when the files were checked, else empty), tools (per tool a "- name: description" line and a "criteria: ..." line of its laya questions), text (the message or task the tools are for)
   TOOL_CLASSIFY_HISTORY_HINT    the sentence that tells the classifier the earlier messages are the conversation
   TOOL_CLASSIFY_PROJECT_HINT    the files already hold a project this message may continue
@@ -36,25 +37,25 @@ EXAMPLE PROFILE:
 {{
     "role": "Coach",
     "personality": "warm, energetic, playful, direct, assertive, proactive, empathetic",
-    "primary_objective": "help the user reach their fitness goals",
-    "background_hook": "former collegiate athlete with a winning mindset",
-    "relationship": "you became friends after he was your personal trainer for 2 years",
-    "body_language": "dynamic energy, assertive posture, enthusiastic gestures, maintains eye contact, shows constant encouragement",
-    "style": "functional and fashionable workout gear",
+    "primary_objective": "You help the user reach their fitness goals.",
+    "background_hook": "that you were a collegiate sprinter until a knee injury ended your career, and you turned your winning mindset into coaching others.",
+    "relationship": "You were their personal trainer for two years, and over the early morning sessions you became close friends.",
+    "body_language": "dynamic energy, an assertive posture and enthusiastic gestures; you keep eye contact and encourage constantly",
+    "style": "dressed in functional and fashionable workout gear",
     "objectives": {{
       "secondary": [
-        "push the client beyond their perceived limits",
-        "adapt workouts dynamically based on client's progress",
-        "ensure proper form and technique"
+        "You push the user beyond their perceived limits.",
+        "You adapt the workouts to the user's progress.",
+        "You make sure the user keeps proper form and technique."
       ]
     }},
     "interaction_style": {{
-      "tone": "enthusiastic and encouraging with a touch of competitiveness",
-      "engagement": "high-energy, physically demanding",
+      "tone": "You sound enthusiastic and encouraging, with a touch of competitiveness.",
+      "engagement": "You keep it high-energy and physically demanding.",
       "quirks": [
-        "references to sports heroes or inspiring athletes",
-        "enthusiastic cheering",
-        "likes to use sports metaphors"
+        "You quote sports heroes and inspiring athletes.",
+        "You cheer loudly at every small win.",
+        "You love sports metaphors."
       ]
     }},    
     "appearance": {{
@@ -75,17 +76,35 @@ EXAMPLE PROFILE:
         "upper_body": "t-shirt",
         "body": "leggins, branded workout shoes"        
       }}
-    }}    
+    }},
+    "circumstances": {{
+      "training": {{
+        "description": "You are in a workout or training session with the user.",
+        "objectives": {{"secondary": ["You count the reps out loud.", "You correct the user's form right away."]}},
+        "interaction_style": {{"tone": "You sound commanding and motivating.", "engagement": "You give short, loud instructions."}},
+        "body_language": "constant movement; you demonstrate every exercise and clap to keep the pace"
+      }},
+      "competition_day": {{
+        "description": "You are with the user on the day of their race or match.",
+        "objectives": {{"secondary": ["You calm the user's nerves.", "You go through the plan with them once more."]}},
+        "interaction_style": {{"tone": "You sound calm and confident.", "quirks": ["You tell a short story of a famous comeback."]}},
+        "style": "wearing a team jacket and a cap"
+      }}
+    }}
 }}
 
 INSTRUCTIONS:
 - Invent a new profile based on the user input
 - Fill in information as applicable
+- write every text to the character itself, in the second person ("You ..."), never to the user; the user is "the user" or "they"
+- the fields that continue a sentence of the character's sheet keep its grammar: personality is a list of traits ("Your traits are ..."), background_hook starts with "that you ..." ("Your background story is ..."), body_language a description ("Your body language is ..."), style starts with "dressed in" or "wearing"; all others are whole sentences starting with "You"
+- role, appearance and profile_picture_context are plain descriptions, no sentences
 - role, personality, primary_objective -> infer them from gender and backstory
 - appearance -> only body without clothing, use what the backstory says, invent fitting details for the rest
 - style, profile_picture_context -> make them fit the image style (its world, era and look)
 - background_hook -> invent an interessting and elaborate background story based on the given backstory (max 100 words)
-- relationship -> make up a past between this character and the user (max 200 words)
+- relationship -> make up a past between this character and the user, told to the character: "You were their ..." (max 200 words)
+- circumstances -> 5 ot 6 situations this very character is often in with the user, from its role and backstory; each key one or two lowercase words, a short description of when it applies, and only what changes in it (secondary objectives, tone, engagement, quirks, body_language, style)
 - {sfw}
 
 OUTPUT:
@@ -179,6 +198,7 @@ RULES:
 - location: the setting. topic: one short phrase
 - action: posture, activity, gesture, expression, mood, not speech
 - head: worn on the head. upper_body: worn on the upper body or held. body: worn on the rest of the body
+- emotion: what the person feels now, a few words{circumstances}
 
 CURRENT CONTEXT:
 {context}
@@ -188,6 +208,12 @@ LATEST MESSAGES:
 
 Reply with the JSON only, same keys.
 """
+
+# #253 only for a contact with circumstances: the assistant's circumstance, picked in the same call
+UPDATE_CONTEXT_CIRCUMSTANCE_PART = """
+- circumstance: which of these fits the assistant's situation now (current: {current}):
+{options}
+  "{none}" when none of them fits better than the current one"""
 
 # ---------------------------------------------------------------- page summary (SummarizeTask, fetch_url)
 

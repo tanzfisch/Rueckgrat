@@ -6,13 +6,36 @@ companion switch of an exported character file (profile.companion_settings.compa
 PUT /contacts/{id}/companion sets the companion (profile.companion, kept by ChatDB.update_contact).
 a save sends the whole contact: the profile replaces the stored one, identity fields left out keep theirs
 """
-from typing import Annotated, Iterable, List, Literal, Optional
+import copy
+from typing import Annotated, Dict, Iterable, List, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError
 
 from app.common import IMAGE_STYLE_OPTIONS, CHATTINESS_OPTIONS, QUIET_HOUR_OPTIONS, PHOTO_OPTIONS, REACH_WINDOW_OPTIONS
 
 GENDERS = ("male", "female")     # the contacts table's CHECK
+NO_CIRCUMSTANCE = "none"         # #253 the circumstance answer "nothing new applies", never a key
+
+
+def circumstance_key(key) -> str:
+    """#253 a circumstance's key as stored and offered: lowercase words joined by _, "" when there is none"""
+    key = "_".join(str(key or "").lower().split())
+    return "" if key == NO_CIRCUMSTANCE else key
+
+
+def circumstance_map(value):
+    """#253 the circumstances as given (generated or edited): the keys normalised, entries without a key or that are no
+    Circumstance dropped (a generated one never fails the contact), None when none is left (then none is stored)"""
+    if not isinstance(value, dict):
+        return None
+    circumstances = {}
+    for key, entry in value.items():
+        try:
+            if circumstance_key(key):
+                circumstances[circumstance_key(key)] = Circumstance.model_validate(entry)
+        except ValidationError:
+            continue
+    return circumstances or None
 
 
 def option(options: Iterable[str]):
@@ -91,6 +114,16 @@ class CompanionSettings(Part):
     reach_window: option(REACH_WINDOW_OPTIONS) = None
 
 
+class Circumstance(Part):
+    """#253 how the contact is in one circumstance (a place, a kind of talk). what it sets takes the place of the global
+    sheet's, what it leaves out stays global. description: when it applies, the context update picks by it"""
+    description: Optional[str] = None
+    objectives: Optional[Objectives] = None     # only secondary counts, the primary objective is always the global one
+    interaction_style: Optional[InteractionStyle] = None
+    body_language: Optional[str] = None
+    style: Optional[str] = None
+
+
 class Profile(Part):
     background_hook: Optional[str] = None
     relationship: Optional[str] = None
@@ -105,6 +138,48 @@ class Profile(Part):
     image_parameters: Optional[ImageParameters] = None
     tts_parameters: Optional[TtsParameters] = None
     companion_settings: Optional[CompanionSettings] = None
+    circumstances: Annotated[Optional[Dict[str, Circumstance]], BeforeValidator(circumstance_map)] = None     # #253 key -> it
+
+    @classmethod
+    def stored(cls, profile) -> "Profile":
+        """#253 a profile as the db gives it (a dict), an empty one when it does not validate: the circumstances are an
+        extra, a turn never fails for them"""
+        try:
+            return cls.model_validate(profile or {})
+        except ValidationError:
+            return cls()
+
+    def circumstance_options(self) -> Dict[str, str]:
+        """#253 key -> description of the circumstances the context update may pick, {} without any"""
+        return {key: entry.description or key.replace("_", " ") for key, entry in (self.circumstances or {}).items()}
+
+    def next_circumstance(self, picked, current) -> Optional[str]:
+        """#253 sticky: the picked circumstance when it is one of the contact's, else the current one while it still is
+        one (an empty, "none" or unknown answer keeps it), None when neither is"""
+        for key in (circumstance_key(picked), circumstance_key(current)):
+            if key in (self.circumstances or {}):
+                return key
+        return None
+
+    @classmethod
+    def with_circumstance(cls, profile: dict, key) -> Optional[dict]:
+        """#253 a deep copy of the stored profile with the circumstance applied: its secondary objectives replace the
+        global ones, its interaction style is merged field by field, its body language and style replace the global ones
+        where it sets them, everything else stays global. None when the profile has no such circumstance"""
+        entry = (cls.stored(profile).circumstances or {}).get(circumstance_key(key))
+        if entry is None:
+            return None
+        merged = copy.deepcopy(profile)
+        secondary = entry.objectives.secondary if entry.objectives else None
+        if secondary:
+            merged["objectives"] = {**(merged.get("objectives") or {}), "secondary": list(secondary)}
+        style = {name: value for name, value in (entry.interaction_style.model_dump() if entry.interaction_style else {}).items() if value}
+        if style:
+            merged["interaction_style"] = {**(merged.get("interaction_style") or {}), **style}
+        for name in ("body_language", "style"):
+            if getattr(entry, name):
+                merged[name] = getattr(entry, name)
+        return merged
 
 
 class Contact(Part):

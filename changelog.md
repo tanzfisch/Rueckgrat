@@ -4,6 +4,13 @@ Changelog
 0.37.0
 ------
 
+- #253 dynamic characters
+  - a contact can have circumstances: situations it is in with the user (e.g. training, competition day), each with when it applies and what changes in it (secondary objectives, tone, engagement, quirks, body language, style); what a circumstance leaves empty stays as in the rest of the profile, the primary objective, identity, appearance, background, relationship and sfw always do
+  - after each reply the context update also picks the circumstance that fits the conversation now, in the same llm call; it stays until another one fits, and the next replies are written in it. only the hub log shows which one is active
+  - the context update also notes what the user and the contact feel (emotion, free text)
+  - a new contact is generated with 2 or 3 circumstances that fit it; the profile page edits, adds and deletes them
+  - contacts without circumstances work as before (hub rebuild needed)
+  - a new contact's texts are written to the contact itself ("You were their trainer ...", "You sound calm ..."), not to the user, so its character sheet reads as one "You are ..." text; existing contacts keep their texts
 - #244 issues with displaying agent progress
   - a background job's progress bar shows only in the conversation that started it, the bars of jobs in other conversations or of other contacts no longer pile up under the status of the open one, and switching conversations drops the old ones
   - opening a conversation again asks the hub for the current progress of its running jobs, the bar is back at once instead of with the job's next update
