@@ -62,6 +62,8 @@ class ConversationList(ft.ListView):
             Hub.unregister_incomming_message(self.on_incomming_message)
             return
         try:
+            if "conversation_title" in msg:     # #244 the hub named a conversation: its row at once
+                self.set_title(msg["conversation_title"].get("conversation_id"), msg["conversation_title"].get("title"))
             chat = msg.get("chat")
             if not chat or self._contact_id is None:
                 return
@@ -72,6 +74,14 @@ class ConversationList(ft.ListView):
                 self.mark(conversation_id)
         except Exception as e:
             logger.error(f"failed to handle incomming message: {e}")
+
+    def set_title(self, conversation_id, title) -> None:
+        """#244 a listed conversation's new title, one that is not listed waits for the next load"""
+        bubble = self._bubbles.get(conversation_id)
+        if bubble is None or not title:
+            return
+        bubble.set(title, bubble.data)
+        self._update()
 
     def mark(self, conversation_id: int) -> None:
         """one more reply in this conversation, the open one is not marked"""

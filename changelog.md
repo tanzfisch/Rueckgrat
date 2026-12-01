@@ -4,6 +4,13 @@ Changelog
 0.37.0
 ------
 
+- #244 issues with displaying agent progress
+  - a background job's progress bar shows only in the conversation that started it, the bars of jobs in other conversations or of other contacts no longer pile up under the status of the open one, and switching conversations drops the old ones
+  - opening a conversation again asks the hub for the current progress of its running jobs, the bar is back at once instead of with the job's next update
+  - a conversation opened again shows its last status message while the hub still works on it (e.g. "searching the web" with its spinner), and follows the new ones from there; another conversation's status never shows in it, and a status ends with the answer, also when the turn failed
+  - the end of a background job stops only the spinner of its own conversation (hub rebuild needed)
+  - a new conversation is named after the first sentence of its first message as soon as the reply starts, instead of "..." until the first reply is done; a sentence longer than 60 characters is cut at a whole word with "…", and the topic the contact gives it after the reply replaces it as before (hub rebuild needed)
+  - the conversation list and the chat's conversation menu show a new title at once, no reload
 - #251 trust on first use of the hub's certificate
   - a hub on the local network (caddy's own certificate) is trusted on first use: the chat shows the SHA-256 fingerprint of the certificate the hub presents, and once the user trusts it only that certificate is accepted for this host and port
   - a hub that presents a different certificate later is refused with an error that shows both fingerprints, nothing connects until the old certificate is forgotten under Settings, Network (Hub certificate, Forget certificate), then the chat asks again
