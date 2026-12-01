@@ -175,7 +175,7 @@ class SpawnAgentJobTool(Tool):
         # (it would end the reply's status). only to a user with an open /ws, a closed one would pile up in its queue
         turns = AgentJob.get_turns()
         if AgentJob.user_connected(self.get_user_id()) and not (turns and turns.busy(self.get_conversation_id())):
-            MessageQueue().set_status("done", user_id=self.get_user_id())
+            MessageQueue().set_status("done", user_id=self.get_user_id(), conversation_id=self.get_conversation_id())   # #244 its own conversation, not whichever is open
 
     @classmethod
     def _running_in(cls, user_id: int, conversation_id: int):

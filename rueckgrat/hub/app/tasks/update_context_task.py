@@ -5,7 +5,7 @@ import re
 import json
 import random
 
-from app.common import get_logger, ChatRequest, Utils
+from app.common import get_logger, ChatRequest, Utils, MessageQueue
 logger = get_logger()
 
 _PERSON_SCHEMA = {
@@ -50,8 +50,11 @@ class UpdateContextTask(Task):
             messages = self.db.get_messages_by_conversation(self.request.conversation_id, 2)
             self.updated_context = self._update_context(context, messages)
             if self.updated_context:
-                title = self.updated_context["topic"] or Utils.get_nested_value(conversation, ["title"], "...")
-                self.db.update_conversation(self.request.conversation_id, title, json.dumps(self.updated_context))
+                old_title = Utils.get_nested_value(conversation, ["title"], "...")
+                title = self.updated_context["topic"] or old_title
+                if self.db.update_conversation(self.request.conversation_id, title, json.dumps(self.updated_context)) and title != old_title:
+                    MessageQueue().send_data({"conversation_title": {"conversation_id": self.request.conversation_id, "title": title}},
+                                             user_id=conversation["user_id"], session=None)     # #244 the apps' lists show it at once
         except Exception as e:
             logger.error(f"failed to update context {repr(e)}")
 

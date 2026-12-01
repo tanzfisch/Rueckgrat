@@ -8,7 +8,7 @@ from app.ui import BasePage
 from app.ui.conversations_page import ConversationsPage
 from app.ui.widgets import ChatBubble, CopyButton, Header, EmojiPicker, StatusWidget, PollView, MapView, PriceView, FileCards, FilesDock, SideMenu, CenteredBody, MessageBox, show_protocol
 from app.audio import Text_To_Speech
-from app.utils import Hub, Contact, Paths, AudioStreamer, RueckgratConfig, Capabilities, ContactFiles, Backroom
+from app.utils import Hub, Contact, Paths, AudioStreamer, RueckgratConfig, Capabilities, ContactFiles, Backroom, ConversationStatus
 from app.common import get_logger, Utils
 
 logger = get_logger()
@@ -246,11 +246,16 @@ class ChatPage(BasePage):
         self.temperature = float(self.contact.get_llm_temperature())
         Hub.register_incomming_message(self.on_incomming_message)
         Capabilities.listen(self._on_capabilities)
-        self.status_widget.on_jobs(Backroom.jobs())     # #215 the running agent jobs' rows
+        last_status = ConversationStatus.last(self.conversation_id)     # #244 its status still going, e.g. "searching the web"
+        if last_status:
+            self.status_widget.on_status_message(last_status)
+        self.status_widget.set_conversation(self.conversation_id)   # #244 only this conversation's jobs get a row
+        self.status_widget.on_jobs(Backroom.jobs())     # #215 the running agent jobs' rows, as last known
         Backroom.add_listener(self._on_jobs)
         self._told_typing = False
         Hub.register_connection_state(self._on_connection_state)
         Hub.contact_opened(self.contact_id, self.conversation_id)
+        Hub.get_jobs()      # #244 the hub's current progress at once (its "jobs" snapshot), not only with the next job_update
         # the parent's list on the left: the contact's conversations, this one framed
         self.side_menu.set_build(lambda: ConversationsPage.menu(self.navigator, self.contact_id, self.conversation_id,
                                                                 on_deleted=self._on_conversation_deleted))
@@ -711,7 +716,7 @@ class ChatPage(BasePage):
             if "status" in message and message["status"].get("conversation_id", self.conversation_id) == self.conversation_id:
                 self.status_widget.on_status_message(message["status"])
 
-            if "job_update" in message:     # #152 #215 background jobs, shown whatever conversation is open
+            if "job_update" in message:     # #152 #215 background jobs, a row only in their own conversation (#244)
                 self.status_widget.on_job_update(message["job_update"])
             if "jobs" in message:           # the hub's snapshot (connect, get_jobs)
                 self.status_widget.on_jobs((message["jobs"] or {}).get("items") or [])

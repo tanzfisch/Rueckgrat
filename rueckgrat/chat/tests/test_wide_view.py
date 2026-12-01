@@ -160,6 +160,19 @@ def test_conversations_menu_loads_again_for_a_new_conversation(hub, monkeypatch)
     assert menu.has(13) and menu.new_count(13) == 1
 
 
+def test_conversations_menu_shows_a_new_title_at_once(hub, monkeypatch):
+    """#244 the hub's conversation_title (the first sentence, later the topic) renames the row without a reload"""
+    monkeypatch.setattr(ConversationList, "_page", lambda self: object())
+    monkeypatch.setattr(ConversationList, "update", lambda self: None)
+    menu = ConversationsPage.menu(Navigator(), 1, 11)
+    menu.on_incomming_message({"conversation_title": {"conversation_id": 11, "title": "Create an audiobook for me"}})
+    menu.on_incomming_message({"conversation_title": {"conversation_id": 21, "title": "another contact's"}})    # not listed
+    menu.on_incomming_message({"conversation_title": {"conversation_id": 12, "title": ""}})                    # no title: kept
+    titles = {row.controls[0].content.data: row.controls[0].content.label.value for row in menu.controls[1:]}
+    assert titles == {12: "second", 11: "Create an audiobook for me"}
+    assert not menu.has(21)
+
+
 def test_contacts_menu_frames_the_current_contact_without_the_new_and_import_row(hub, monkeypatch):
     monkeypatch.setattr(Hub, "get_conversation", classmethod(lambda cls, cid: {"id": cid, "contact_id": 2}))
     navigator = Navigator()

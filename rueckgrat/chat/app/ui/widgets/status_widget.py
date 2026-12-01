@@ -14,6 +14,7 @@ class StatusWidget(ft.Row):
         self.label = ft.Text("", visible=False)
         self.jobs = ft.Column(spacing=4, visible=False)     # #152 a row per running background job: name, progress bar
         self.job_rows: dict[str, ft.Row] = {}               # job_id -> its row
+        self._conversation_id = None                        # #244 only the jobs of this conversation get a row, None: none
         super().__init__(
             controls=[self.gif, self.label, self.jobs, ft.Container(expand=True)],
             spacing=10,
@@ -45,9 +46,24 @@ class StatusWidget(ft.Row):
             self.label.visible = False
         self._sync()
 
+    def set_conversation(self, conversation_id):
+        """#244 the open conversation: the rows of other conversations' jobs go, the next snapshot or job_update brings its own"""
+        self._conversation_id = conversation_id
+        for job_id in [job_id for job_id, row in self.job_rows.items() if row.data != conversation_id]:
+            self.jobs.controls.remove(self.job_rows.pop(job_id))
+        self._show_jobs()
+
+    def conversation_id(self):
+        return self._conversation_id
+
+    def _owns(self, job: dict) -> bool:
+        """#244 the job runs in the open conversation (a job of another conversation or contact gets no row here)"""
+        return self._conversation_id is not None and job.get("conversation_id") == self._conversation_id
+
     def on_jobs(self, jobs: list[dict]):
-        """#215 the hub's snapshot (on connect, get_jobs): the rows of the agent jobs that run, the others go"""
-        running = {job.get("job_id") for job in jobs if job.get("kind") == "job" and job.get("state") == "running"}
+        """#215 the hub's snapshot (on connect, get_jobs): the rows of the agent jobs that run in the open conversation (#244),
+        the others go"""
+        running = {job.get("job_id") for job in jobs if job.get("kind") == "job" and job.get("state") == "running" and self._owns(job)}
         for job_id in [job_id for job_id in self.job_rows if job_id not in running]:
             self.jobs.controls.remove(self.job_rows.pop(job_id))
         for job in jobs:
@@ -57,16 +73,17 @@ class StatusWidget(ft.Row):
 
     def on_job_update(self, job: dict, sync: bool = True):
         """#152 #215 the hub's job_update of an agent job (no task or companion pass): adds or updates its row while it
-        runs, removes it when it ended"""
+        runs in the open conversation (#244), removes it when it ended"""
         job_id = job.get("job_id")
         if not job_id or job.get("kind", "job") != "job":
             return
-        if job.get("state", "running") == "running":
+        if job.get("state", "running") == "running" and self._owns(job):
             row = self.job_rows.get(job_id)
             if row is None:
                 row = ft.Row([ft.Text("", size=12), ft.ProgressBar(value=0, width=120),
                               ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, tooltip="cancel the job",
-                                            on_click=lambda e, job_id=job_id: self._cancel_job(e, job_id))], spacing=8)
+                                            on_click=lambda e, job_id=job_id: self._cancel_job(e, job_id))], spacing=8,
+                             data=self._conversation_id)     # #244 the conversation the row belongs to
                 self.job_rows[job_id] = row
                 self.jobs.controls.append(row)
             row.controls[0].value = job.get("name") or "background job"

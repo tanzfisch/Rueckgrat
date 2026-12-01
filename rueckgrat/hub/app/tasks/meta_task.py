@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import threading
 from .task_queue import Task
@@ -15,6 +16,9 @@ logger = get_logger()
 
 class MetaTask(Task):
     SETUP_HISTORY = 2    # earlier turns the setup prompt sees (a chat turn; laya_tune can recommend a change)
+    TITLE_LENGTH = 60    # #244 the title the first message gives its conversation, cut at a word with … when longer
+    CODE = re.compile(r"```.*?(?:```|$)", re.DOTALL)    # fenced code is no title
+    SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")      # "example.com" or "3.5" do not end the sentence
 
     def __init__(self, user_id: int, request: ChatRequest, db, infrastructure, tool_registry, turns):
         super().__init__(user_id=user_id)
@@ -63,6 +67,29 @@ class MetaTask(Task):
             }
             self.done = True
     
+    def _title_first_message(self):
+        """#244 the conversation's very first message (stored by Turns.start) names it at once, not "..." until the
+        topic replaces it after the reply (UpdateContextTask). the context is still empty then"""
+        messages = self.db.get_messages_by_conversation(self.request.conversation_id, 2) or []
+        if len(messages) != 1 or messages[0]["role"] != "user":
+            return
+        title = self._first_sentence(self.request.content)
+        if title and self.db.update_conversation(self.request.conversation_id, title, ""):
+            MessageQueue().send_data({"conversation_title": {"conversation_id": self.request.conversation_id, "title": title}},
+                                     user_id=self.get_user_id(), session=None)    # the apps' lists show it at once
+
+    @classmethod
+    def _first_sentence(cls, text) -> str:
+        """up to . ! ? or a line break, cut at the last whole word with … when longer than TITLE_LENGTH, "" without text"""
+        text = cls.CODE.sub(" ", str(text or "")).strip()
+        end = cls.SENTENCE_END.search(text)
+        sentence = " ".join((text[:end.start()] if end else text).split())
+        if len(sentence) <= cls.TITLE_LENGTH:
+            return sentence
+        cut = sentence[:cls.TITLE_LENGTH]     # the … takes the place of the space before the next word
+        space = cut.rfind(" ")
+        return (cut[:space] if space > 0 else cut[:cls.TITLE_LENGTH - 1]).rstrip(" ,;:-") + "…"
+
     def _send_delta(self, visible: str):
         """stores and sends what of the visible reply was not sent yet"""
         delta = visible[len(self.streamed):]
@@ -215,6 +242,7 @@ class MetaTask(Task):
         self.response = {}
 
         MessageQueue().send_status_message("thinking")
+        self._title_first_message()
         tool_detection_task = self._detection_task(volume=SandboxVolume(self.get_user_id(), self.request.contact_id))
         self.add_sub_task(tool_detection_task)        
 
@@ -278,6 +306,7 @@ class MetaTask(Task):
 
         except Exception as e:
             logger.error(f"failed to execute MetaTask {repr(e)}")
+            MessageQueue().set_status("done")   # #244 the status ends, a failed turn leaves no spinner (the app keeps the last status)
         finally:
             self.turns.set_state(self, "done")
 

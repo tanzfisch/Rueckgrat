@@ -28,7 +28,7 @@ from app.ui import (
 from app.ui import theme
 from app.ui.widgets import ImageOverlay, TextPreview, AudioPlayer, MessageBox, ConnectionBanner, AlarmBox
 
-from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom
+from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom, ConversationStatus
 from app.utils.config import RueckgratConfig
 
 from app.common import get_logger, set_log_level
@@ -357,6 +357,7 @@ def main():
 
     Hub.register_incomming_message(on_incomming_message)
     Backroom.attach()   # #215 the jobs and passes of the Backroom, from the hub's snapshot and job_update
+    ConversationStatus.attach()     # #244 the last status of each conversation, shown again when it is opened
 
     def flet_main(page: ft.Page):
         theme.apply_theme(page, config.theme, config.font_scale)
@@ -372,6 +373,7 @@ def main():
     ft.run(flet_main)
     Hub.unregister_incomming_message(on_incomming_message)
     Backroom.detach()
+    ConversationStatus.detach()
 
 
 if __name__ == "__main__":
