@@ -25,7 +25,7 @@ class WriteFileTool(ShareFileTool):
     sequential = False
     offered_with = ()
     # laya, not a prompt tool: a file is only made when the message asks for one, not on every turn
-    thresholds = (0.45, 0.9)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.5, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
         "Does the user ask to save, export or download something as a text, CSV, markdown or Word file?",
     ]

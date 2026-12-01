@@ -4,6 +4,14 @@ Changelog
 0.37.0
 ------
 
+- #254 tool detection rewritten to the Laya question guidelines (hub rebuild needed)
+  - every tool's Laya questions were rewritten and measured against the tuning set (540 rows, 18 new ones from real false positives: roleplay actions like a slap, a hug, a cake, a scream or a song, and requests to list, move or cancel alarms, read text aloud or work out a sine); the thresholds were tuned again
+  - a tool question can now also be a yes/no question with criteria, or a two-option choice that is asked in every option order
+  - a described action or a roleplay scene no longer offers text to speech; the task tool has a "remind me" question again
+  - Laya alone decides: from a tool's recommended score the model is offered the tool, from its mandatory score it must call it. the LLM classifier for unclear scores and for follow-ups, the chat/scene/work gate, the guard questions and the task tool's word check are gone, so tool detection makes one Laya call and no LLM call
+  - share_file is always offered and no longer scored: the model decides whether to attach a file, the same way as take_photo or remember
+  - the follow-up question is gone: it is no longer asked, scored or shown in the trace
+  - a tool can add question_and groups and question_not questions: it scores as the better of its main questions and the weakest and-group, then is capped when a question_not holds
 - #253 dynamic characters
   - a contact can have circumstances: situations it is in with the user (e.g. training, competition day), each with when it applies and what changes in it (secondary objectives, tone, engagement, quirks, body language, style); what a circumstance leaves empty stays as in the rest of the profile, the primary objective, identity, appearance, background, relationship and sfw always do
   - after each reply the context update also picks the circumstance that fits the conversation now, in the same llm call; it stays until another one fits, and the next replies are written in it. only the hub log shows which one is active
@@ -11,6 +19,7 @@ Changelog
   - a new contact is generated with 2 or 3 circumstances that fit it; the profile page edits, adds and deletes them
   - contacts without circumstances work as before (hub rebuild needed)
   - a new contact's texts are written to the contact itself ("You were their trainer ...", "You sound calm ..."), not to the user, so its character sheet reads as one "You are ..." text; existing contacts keep their texts
+  - each of the built-in characters in the characters folder now has 5 circumstances that fit it; new users get them with the default contact, existing contacts keep the profile they already have until they are imported again
 - #244 issues with displaying agent progress
   - a background job's progress bar shows only in the conversation that started it, the bars of jobs in other conversations or of other contacts no longer pile up under the status of the open one, and switching conversations drops the old ones
   - opening a conversation again asks the hub for the current progress of its running jobs, the bar is back at once instead of with the job's next update

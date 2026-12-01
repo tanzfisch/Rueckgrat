@@ -179,7 +179,7 @@ class MetaTask(Task):
         the stack has no sandbox (laya_tune); execute() passes the contact's SandboxVolume"""
         return ToolDetectionTask(self.request.content, self.tool_registry, self.infrastructure,
                                  excluded_tools=self.tool_registry.CHAT_EXCLUDED_TOOLS,
-                                 volume=volume, db=self.db, conversation_id=self.request.conversation_id)
+                                 volume=volume)
 
     def _setup_task(self, detected: dict, message_id=None, detach=None) -> ToolExecutionTask:
         """the setup rounds for a detection, the same exclusions as a chat turn. message_id and detach are for
@@ -227,11 +227,7 @@ class MetaTask(Task):
             "scores": detection.tool_scores(),
             "laya_scores": detection.laya_scores(),
             "text_scores": detection.text_score_values(),
-            "followup_score": detection.followup_score(),
-            "gate": detection.gate_probabilities(),
             "project": detection.project_score(),
-            "verdicts": detection.verdict_labels(),
-            "verdict_reasons": {name: reason for name, (_, reason) in detection.verdicts().items()},
             "calls": calls,
             "called": list(dict.fromkeys(call.get("tool") for call in calls if call.get("tool"))),
             "executed": setup.get_executed(),

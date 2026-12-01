@@ -51,7 +51,7 @@ class ToolRegistry:
     ]
 
     TOOL_RANK = {name: rank for rank, entry in enumerate(TOOL_ORDER) for name in ((entry,) if isinstance(entry, str) else entry)}
-    PROMPT_TOOLS = ["remember", "search_memory", "take_photo", "find_tools"]   # find_tools shares search_memory's round, no extra setup call
+    PROMPT_TOOLS = ["remember", "search_memory", "take_photo", "find_tools", "share_file"]   # find_tools shares search_memory's round, no extra setup call
     PRIORITY_TOOLS = ("task", "spawn_job")   # highest first: one overrides all other tools and the ones after it here
     # only an agent job's worker loop offers these (Worker), no tool setup detects or offers them: they read and change
     # one file a step at a time, a setup writes all its calls at once
@@ -217,7 +217,7 @@ class ToolRegistry:
 
     def rounds(self, tool_names: List[str], recommended: List[str] = (), also: List[str] = ()) -> List[List[str]]:
         """the rounds of a tool setup (ranked_groups of all tools). also: optional companions offered with a tool in the
-        bands (share_file with bash when the detection did not pick it), in their TOOL_ORDER group. a recommended
+        bands (reset_sandbox with bash), in their TOOL_ORDER group. a recommended
         PRIORITY_TOOLS one is a round on its own, highest first: before the others when it outranks every sure tool (a
         mandatory one that is not optional: the PROMPT_TOOLS and the companion-only tools always are there, they are no
         detection's), else after them, so an uncertain one does not take over from a sure tool. ToolExecutionTask stops
@@ -246,12 +246,12 @@ class ToolRegistry:
 
     def optional(self, name: str) -> bool:
         """the model decides on its own whether to call it: the PROMPT_TOOLS, and companions that have no questions of
-        their own (reset_sandbox). a companion with questions (share_file) is a detection candidate; when it was not
-        detected it is still offered with its tools (companions) as optional in the setup (split_tools, also)"""
+        their own (reset_sandbox). a companion with questions is a detection candidate; when it was not detected it is
+        still offered with its tools (companions) as optional in the setup (split_tools, also)"""
         if name in self.PROMPT_TOOLS:
             return True
         cls = self.tools.get(name)
-        return bool(getattr(cls, "offered_with", ())) and not (getattr(cls, "question", None) or [])
+        return bool(getattr(cls, "offered_with", ())) and not cls.has_questions()
 
     def project_tools(self, excluded: tuple = ()) -> List[str]:
         """the PROJECT_TOOLS a fix or change of an existing project selects, without the excluded ones"""
@@ -501,7 +501,7 @@ class ToolRegistry:
     def split_tools(self, tool_names: List[str], recommended: List[str] = (),
                     also: List[str] = ()) -> tuple[List[str], List[str], List[str]]:
         """(mandatory, recommended, optional): PROMPT_TOOLS and companion-only tools are optional (optional()), so are
-        undetected companions in also (share_file with bash). a companion the detection picked stays recommended or
+        undetected companions in also (reset_sandbox with bash). a companion the detection picked stays recommended or
         mandatory, the recommended ones the detection was not sure about, every other tool was detected and must be called"""
         names = list(tool_names or [])
         rec = set(recommended or [])

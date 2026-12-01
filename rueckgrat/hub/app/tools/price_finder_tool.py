@@ -47,7 +47,7 @@ class PriceFinderTool(WebsearchTool):
     description = prompts.PRICE_FINDER_DESCRIPTION
     requires = ("internet",)    # shops on the web only, no offline way
     requires_any = ()
-    thresholds = (0.6, 0.9)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.68, 0.97)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     overrides = ("websearch",)  # it searches the web itself, a websearch next to it only finds the same shops again
     question = [
         "Does the user ask for the best price or the cheapest offer for a product?",

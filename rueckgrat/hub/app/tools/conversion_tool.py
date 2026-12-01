@@ -491,15 +491,12 @@ def convert(amount: Any, from_unit: str, to_unit: str, online: bool = True) -> D
 
 class ConversionTool(Tool):
     description = prompts.CONVERSION_DESCRIPTION
-    thresholds = (0.7, 0.85)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.45, 0.55)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
-        "Does the user ask to convert a temperature, a length, a weight or money into another unit or currency?",
-        "Does the user give a height, length or weight and want it in other units?",
+        "Does the user ask to convert an amount into another unit?",
         "Does the user ask how many centimeters, inches, grams or ounces are in an amount?",
-        "Is one amount given in a metric unit and another in an imperial unit?",
-        "Does the user ask to convert Fahrenheit to Celsius or Celsius to Fahrenheit?",
-        "Does the user ask how much an amount is in another currency?",
         "Does the user want an amount turned into a different unit of measure, like ml into cups or mph into km/h, or into another currency?",
+        "Does the user ask to convert a temperature, a length, a weight or money into another unit or currency?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

@@ -5,17 +5,7 @@ Nothing is applied: the table and levers.json are for review.
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from app.tasks.meta_task import MetaTask
-from app.tasks.tool_detection_task import (
-    GATE_THRESHOLD,
-    FOLLOWUP_RECOMMENDED_THRESHOLD,
-    FOLLOWUP_MANDATORY_THRESHOLD,
-    RECOMMENDED_THRESHOLD,
-    MANDATORY_THRESHOLD,
-    CLASSIFY_TOKENS_PER_TOOL,
-    CLASSIFY_TIMEOUT,
-    CLASSIFY_TEXT_CHARS,
-    ToolDetectionTask,
-)
+from app.tasks.tool_detection_task import RECOMMENDED_THRESHOLD, MANDATORY_THRESHOLD, ToolDetectionTask
 from app.tasks.tool_execution_task import ToolExecutionTask
 from app.tools.map_tool import WHERE_SCORE
 from app.tools.search_memory_tool import CONVERSATION_THRESHOLD
@@ -25,9 +15,6 @@ from .progress import Progress
 from .tune import MANUAL_THRESHOLDS, MIN_POSITIVES
 
 TOOL_GRID = [round(x * 0.05, 2) for x in range(2, 21)]     # 0.10 .. 1.00
-GATE_GRID = [round(x * 0.05, 2) for x in range(10, 20)]    # 0.50 .. 0.95
-FOLLOWUP_REC_GRID = [round(x * 0.05, 2) for x in range(4, 15)]
-FOLLOWUP_MAN_GRID = [round(x * 0.05, 2) for x in range(8, 19)]
 JOB_GRID = [round(x * 0.05, 2) for x in range(4, 13)]      # 0.20 .. 0.60
 WHERE_GRID = [0.45, 0.5, 0.55, 0.59, 0.6, 0.65, 0.7]
 ROW_CAP = 15
@@ -66,8 +53,8 @@ class LeverAdvisor:
         return [name for name in sorted(names) if name not in drop]
 
     def _has_tool_labels(self) -> bool:
-        """True when at least one row has a tool labelled M or r. followup.jsonl has none, so per-tool and gate
-        levers are not proposed for it"""
+        """True when at least one row has a tool labelled M or r. followup.jsonl has none, so per-tool levers are not
+        proposed for it"""
         return any(label in ("M", "r") for row in self.rows for label in (row.get("labels") or {}).values())
 
     def recommend(self) -> Dict[str, Any]:
@@ -79,13 +66,6 @@ class LeverAdvisor:
         labelled = self._has_tool_labels()
         if labelled:
             levers.extend(self._tool_threshold_levers(baseline))
-            levers.append(self._search_lever(
-                "GATE_THRESHOLD", GATE_THRESHOLD, GATE_GRID,
-                lambda value: {"gate": value},
-                baseline, held=True,
-                note="held at 0.8 unless Martin decides; recommendation only",
-            ))
-        levers.append(self._followup_lever(baseline))
         levers.append(self._project_lever())
         levers.append(self._search_lever(
             "JOB_COMPLEXITY", JOB_COMPLEXITY, JOB_GRID,
@@ -103,9 +83,7 @@ class LeverAdvisor:
         payload = {
             "apply": False,
             "note": ("Recommendations only, one lever at a time, not applied. Simulated from recorded "
-                     "gate, follow-up, laya, text scores and classifier verdicts. A tool laya is newly unsure of "
-                     "has no recorded verdict: the row is unsimulatable and the tool stays recommended. A newly "
-                     "offered recommended tool is not assumed called; a call is dropped when the tool would no "
+                     "laya and text scores. A newly offered recommended tool is not assumed called; a call is dropped when the tool would no "
                      "longer be offered; a tool that becomes newly mandatory is treated as called."),
             "metric": "correct tool-row verdicts from simulated calls vs labels (M and r should be called)",
             "baseline": baseline["summary"],
@@ -142,9 +120,6 @@ class LeverAdvisor:
             ("FIND_TOOLS_STEPS", ToolExecutionTask.FIND_TOOLS_STEPS, note),
             ("SETUP_HISTORY", MetaTask.SETUP_HISTORY, note),
             ("HISTORY_CHARS", ToolExecutionTask.HISTORY_CHARS, note),
-            ("CLASSIFY_TOKENS_PER_TOOL", CLASSIFY_TOKENS_PER_TOOL, note),
-            ("CLASSIFY_TIMEOUT", CLASSIFY_TIMEOUT, note),
-            ("CLASSIFY_TEXT_CHARS", CLASSIFY_TEXT_CHARS, note),
             ("CONVERSATION_THRESHOLD", CONVERSATION_THRESHOLD,
              "search_memory drops conversations below this; tools are not executed in stack mode"),
         ]
@@ -178,20 +153,6 @@ class LeverAdvisor:
             "evidence": {"expected_gain": None, "unit": None, "rows_changed": [],
                          "rows_changed_count": 0, "notes": text, "rows_with_project_score": asked},
             "note": text,
-        }
-
-    def _followup_lever(self, baseline: dict) -> dict:
-        current = (FOLLOWUP_RECOMMENDED_THRESHOLD, FOLLOWUP_MANDATORY_THRESHOLD)
-        pairs = [(r, m) for m in FOLLOWUP_MAN_GRID for r in FOLLOWUP_REC_GRID if r < m]
-        best, ev = self._best_pair(current, pairs, lambda pair: {"followup": pair}, baseline)
-        ev["notes"] = ev.get("notes") or _pair_note(current, best, ev)
-        return {
-            "id": "followup_thresholds",
-            "current": list(current),
-            "recommended": list(best),
-            "apply": False,
-            "confidence": ev.pop("confidence"),
-            "evidence": ev,
         }
 
     def _tool_threshold_levers(self, baseline: dict) -> List[dict]:
@@ -255,13 +216,13 @@ class LeverAdvisor:
 
     def _search_lever(self, name: str, current: float, grid: Sequence[float],
                       overrides, baseline: dict, held: bool = False, note: str = "") -> dict:
-        """the value of the grid with the most correct verdicts, then the fewest classifier rows, then nearest the current"""
+        """the value of the grid with the most correct verdicts, then nearest the current"""
         best_value, best_tally = current, baseline
-        best_key = (0, -baseline["summary"]["classified"], 0.0)
+        best_key = (0, 0.0)
         for value in grid:
             tally = self._tally(self._simulate(overrides(value)))
             gain = tally["summary"]["correct"] - baseline["summary"]["correct"]
-            key = (gain, -tally["summary"]["classified"], -abs(value - current))
+            key = (gain, -abs(value - current))
             if key > best_key:
                 best_key, best_value, best_tally = key, value, tally
         ev = self._evidence(baseline, best_tally, best_key[0])
@@ -295,13 +256,13 @@ class LeverAdvisor:
 
     def _best_pair(self, current: Tuple[float, float], pairs: Iterable[Tuple[float, float]],
                    overrides, baseline: dict) -> Tuple[Tuple[float, float], dict]:
-        """the pair of the grid with the most correct verdicts, then the fewest classifier rows, then nearest the current"""
+        """the pair of the grid with the most correct verdicts, then nearest the current"""
         best, best_tally = current, baseline
-        best_key = (0, -baseline["summary"]["classified"], 0.0)
+        best_key = (0, 0.0)
         for pair in pairs:
             tally = self._tally(self._simulate(overrides(pair)))
             gain = tally["summary"]["correct"] - baseline["summary"]["correct"]
-            key = (gain, -tally["summary"]["classified"], -(abs(pair[0] - current[0]) + abs(pair[1] - current[1])))
+            key = (gain, -(abs(pair[0] - current[0]) + abs(pair[1] - current[1])))
             if key > best_key:
                 best_key, best, best_tally = key, pair, tally
         return best, self._evidence(baseline, best_tally, best_key[0])
@@ -340,7 +301,6 @@ class LeverAdvisor:
             "rows_changed": changed[:ROW_CAP],
             "rows_changed_count": len(changed),
             "unsimulatable": unsim,
-            "classified_rows": [baseline["summary"]["classified"], tally["summary"]["classified"]],
             "confidence": confidence,
         }
 
@@ -349,10 +309,8 @@ class LeverAdvisor:
         total = 0
         tp = fp = fn = 0
         unsim = 0
-        classified = 0
         for row, state in zip(self.rows, states):
             unsim += int(bool(state.get("unsimulatable")))
-            classified += int(bool(state.get("classified")))
             called = state["called"]
             for tool in self.tools:
                 total += 1
@@ -374,19 +332,12 @@ class LeverAdvisor:
                 "precision": (tp / (tp + fp)) if (tp + fp) else None,
                 "tp": tp, "fp": fp, "fn": fn,
                 "unsimulatable": unsim,
-                "classified": classified,
                 "unit": "correct tool-row verdicts (simulated calls vs labels)",
             },
         }
 
     def _priority(self) -> set:
         return set(self.registry.PRIORITY_TOOLS) if self.registry is not None else set()
-
-    def _floors(self, verdicts: Dict[str, str], limits) -> Dict[str, float]:
-        """the recorded verdicts as scores (ToolDetectionTask.verdict_floor), limits: tool name -> (recommended, mandatory)"""
-        priority = self._priority()
-        return {name: ToolDetectionTask.verdict_floor(verdict, limits(name), name in priority)
-                for name, verdict in verdicts.items()}
 
     def _simulate(self, overrides: dict) -> List[dict]:
         return [self._simulate_row(row, overrides) for row in self.rows]
@@ -398,9 +349,6 @@ class LeverAdvisor:
         thresholds = dict(self.thresholds)
         thresholds.update(overrides.get("thresholds") or {})
         limits = lambda name: thresholds.get(name, (RECOMMENDED_THRESHOLD, MANDATORY_THRESHOLD))
-        gate_t = overrides.get("gate", GATE_THRESHOLD)
-        followup_rec, followup_man = overrides.get("followup", (
-            FOLLOWUP_RECOMMENDED_THRESHOLD, FOLLOWUP_MANDATORY_THRESHOLD))
         job_c = overrides.get("job_complexity", JOB_COMPLEXITY)
         where_s = overrides.get("where_score", WHERE_SCORE)
 
@@ -416,62 +364,8 @@ class LeverAdvisor:
         elif "where_hit" in row:
             text.pop("show_map", None)
 
-        laya = dict(row.get("laya_scores") or {})
-        # tool -> verdict: every candidate's when the run judged all (--judge-all), else the recorded route's, None: no call
-        verdicts = row.get("judged") or row.get("verdicts")
-        followup = row.get("followup_score")
-        if followup is None:
-            followup = 0.0
-        gate = row.get("gate") or {}
-        casual = float(gate.get("chat") or 0.0) + float(gate.get("scene") or 0.0)
-        gate_ran = bool(gate)
-        laya_asked = bool(laya)
-        text_blocks = any(score >= limits(name)[0] for name, score in text.items())
-        floors = self._floors(verdicts, limits) if verdicts is not None else {}
-
-        path = "laya"
-        skip = False
-        unsimulatable = False
-        if followup >= followup_man:
-            path = "followup_high"
-            if verdicts is None and not text:
-                unsimulatable = True
-        elif followup >= followup_rec:
-            path = "followup_mid"
-            if verdicts is None and not laya_asked:
-                unsimulatable = True
-        elif (not text_blocks) and gate_ran and casual >= gate_t:
-            path = "gate"
-            skip = True
-
-        classified = path.startswith("followup")     # the classifier is called: a follow-up, or a tool laya is unsure of
-        scores: Dict[str, float] = {}
-        if path == "gate":
-            scores = dict(text)
-        elif path == "followup_high":
-            scores = _merge(dict(text), {name: floor for name, floor in floors.items() if floor > 0.0})
-        else:
-            scores = _merge(dict(laya), text)
-            unclear = ToolDetectionTask.unclear_tools(laya, scores, text, limits)
-            classified = classified or bool(unclear)
-            if path == "followup_mid" and verdicts is not None:
-                decided = unclear
-            else:
-                decided = [name for name in unclear if name in floors]
-                # a tool laya is unsure of that the recorded classifier did not judge: its verdict is unknown
-                unsimulatable = unsimulatable or len(decided) < len(unclear)
-                floors = {name: floors[name] for name in decided}     # only the unsure tools are sent on this path
-            scores = ToolDetectionTask.with_floors(scores, floors, decided, limits, self._priority())
-            if path == "laya" and not laya_asked and not text:
-                # would have been skipped at the current gate, or the per-tool questions never ran
-                if gate_ran and not skip:
-                    unsimulatable = True
-
-        # a newly unskipped row has no laya scores
-        if (not skip) and path == "laya" and (not laya_asked) and gate_ran and casual < gate_t:
-            # current run skipped this row (or never asked tools); opening it cannot be scored
-            if casual >= GATE_THRESHOLD or row.get("source") == "gate":
-                unsimulatable = True
+        scores = _merge(dict(row.get("laya_scores") or {}), text)
+        path, skip, unsimulatable = "laya", False, False
 
         mandatory, recommended = _bands(scores, thresholds)
         if self.registry is not None:
@@ -498,7 +392,6 @@ class LeverAdvisor:
             "offered": offered,
             "mandatory": set(mandatory),
             "path": path,
-            "classified": classified,
             "skip": skip,
             "unsimulatable": unsimulatable,
         }
@@ -530,22 +423,15 @@ def _row_ref(row: dict, change: str) -> dict:
     return {"line": row.get("line"), "text": text, "change": change, "source": row.get("source")}
 
 
-def _classified_note(ev) -> str:
-    """"; classifier rows 324 -> 330" when a change sends more or fewer rows to the classifier"""
-    before, after = ev.get("classified_rows") or (0, 0)
-    return f"; classifier rows {before} -> {after}" if before != after else ""
-
-
 def _pair_note(current, best, ev) -> str:
     if tuple(best) == tuple(current):
         return "already the best of the grid" if ev.get("expected_gain") == 0 else "kept"
-    return f"{ev.get('rows_changed_count') or 0} row(s) change{_classified_note(ev)}"
-
+    return f"{ev.get('rows_changed_count') or 0} row(s) change"
 
 def _value_note(current, best, ev) -> str:
     if best == current:
         return "already the best of the grid" if ev.get("expected_gain") == 0 else "kept"
-    return f"{ev.get('rows_changed_count') or 0} row(s) change{_classified_note(ev)}"
+    return f"{ev.get('rows_changed_count') or 0} row(s) change"
 
 
 def _fmt(value: Any) -> str:

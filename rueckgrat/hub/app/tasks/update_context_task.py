@@ -74,9 +74,9 @@ class UpdateContextTask(Task):
     
     @classmethod
     def schema(cls, options: dict) -> dict:
-        """#253 the reply's shape, with the circumstance to pick (its keys or "none") only for a contact that has some"""
         if not options:
             return cls.CONTEXT_SCHEMA
+        
         schema = copy.deepcopy(cls.CONTEXT_SCHEMA)
         schema["properties"]["circumstance"] = {"type": "string", "enum": [*options, NO_CIRCUMSTANCE]}
         schema["required"].append("circumstance")
@@ -92,7 +92,7 @@ class UpdateContextTask(Task):
             none=NO_CIRCUMSTANCE, current=current or NO_CIRCUMSTANCE)
 
     def _update_context(self, context: str, messages: list, profile: Profile):
-        options = profile.circumstance_options()
+        options = profile.get_circumstance_options()
         current = context.get("circumstance") if isinstance(context, dict) else None
         try:
             messages_block = "\n".join([
@@ -108,6 +108,8 @@ class UpdateContextTask(Task):
             messages.append({"role": "user", "content": query})
         except Exception as e:
             logger.error(f"failed to build query {repr(e)}")            
+
+        logger.debug(f"update context:\n{Utils.pretty_print_full(query)}")
                 
         response_content = self.infrastructure.chat(
             messages=messages,
@@ -147,14 +149,14 @@ class UpdateContextTask(Task):
             }
         }
 
-        if options:     # #253 sticky: a new one only when the reply picks another of the contact's
+        if options:
             circumstance = profile.next_circumstance(reply.get("circumstance"), current)
             if circumstance:
                 new_context["circumstance"] = circumstance
             if circumstance != current:
                 logger.info(f"conversation {self.request.conversation_id}: circumstance {current or NO_CIRCUMSTANCE} -> {circumstance or NO_CIRCUMSTANCE}")
 
-        #logger.debug(f"new context:\n{Utils.pretty_print(new_context)}")
+        logger.debug(f"new context:\n{Utils.pretty_print(new_context)}")
 
         return new_context
 

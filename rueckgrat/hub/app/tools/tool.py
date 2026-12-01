@@ -7,8 +7,11 @@ logger = get_logger()
 
 class Tool(Task):
     description = ""    # one line for the tool index, every tool sets its own
-    question = []       # yes/no decision questions: does the request involve this tool's purpose. the tool counts with its most likely question
-    thresholds = None   # (recommended, mandatory): a laya score below recommended is no, at mandatory trusted, between them the llm classifier decides. None: ToolDetectionTask's RECOMMENDED_THRESHOLD and MANDATORY_THRESHOLD
+    question = []       # laya questions, does the request involve this tool's purpose: a str (noul),
+    # {"noul": text, "criteria": {"true": ..., "false": ...}} or {"choice": text, "criteria": {"A": yes, "B": no}} (ToolDetectionTask.question_items)
+    question_and = []   # groups (lists of the same forms): the tool also passes when every group has a strong score
+    question_not = []   # of the same forms, must not hold: the best one caps the score at 1 minus that
+    thresholds = None   # (recommended, mandatory): a score below recommended is no, from it offered, from mandatory called. None: ToolDetectionTask's RECOMMENDED_THRESHOLD and MANDATORY_THRESHOLD
     whole_message = False   # its questions are also judged on the whole message, not only part by part (a plan of several steps)
     text_only = False   # no laya questions: text_score alone detects it (fetch_url: a link in the message)
     sequential = False  # the calls of sequential tools in one round run one after another in their order (they share the sandbox files)
@@ -34,6 +37,80 @@ class Tool(Task):
         """a score of the message from code (a pattern, its shape), on the scale of the laya scores: ToolDetectionTask takes
         the higher one. 0.0: none"""
         return 0.0
+
+    @classmethod
+    def has_questions(cls) -> bool:
+        """this tool is a detection candidate by its laya questions (question, question_and or question_not)"""
+        return bool(cls.question or cls.question_and or cls.question_not)
+
+    @classmethod
+    def question_id(cls, kind: str, i: int, group: int = 0) -> str:
+        """the id of one question in the decide batch: kind "" is question (name__i), "and" is name__and{group}_{i},
+        "not" is name__not{i}"""
+        name = cls.name()
+        if kind == "and":
+            return f"{name}__and{group}_{i}"
+        if kind == "not":
+            return f"{name}__not{i}"
+        return f"{name}__{i}"
+
+    @classmethod
+    def question_kind(cls, key: str):
+        """("", i) for question, ("and", group, i) for question_and, ("not", i) for question_not, None if not this tool's"""
+        prefix = cls.name() + "__"
+        if not str(key).startswith(prefix):
+            return None
+        rest = str(key)[len(prefix):]
+        if rest.startswith("and"):
+            g, _, i = rest[3:].partition("_")
+            if g.isdigit() and i.isdigit():
+                return ("and", int(g), int(i))
+            return None
+        if rest.startswith("not") and rest[3:].isdigit():
+            return ("not", int(rest[3:]))
+        if rest.isdigit():
+            return ("", int(rest))
+        return None
+
+    @classmethod
+    def score_parts(cls, scores: Dict[str, float]) -> dict:
+        """q, and, not, score from the per-question scores: best of question, the weakest question_and group, best of
+        question_not, and the combined score min(max(q, and), 1 - not). a missing list is omitted (not in the dict)"""
+        q, groups, nots = [], {}, []
+        for key, value in scores.items():
+            kind = cls.question_kind(key)
+            if not kind:
+                continue
+            if kind[0] == "and":
+                groups.setdefault(kind[1], []).append(value)
+            elif kind[0] == "not":
+                nots.append(value)
+            else:
+                q.append(value)
+        parts = {}
+        if q:
+            parts["q"] = max(q)
+        if groups:
+            parts["and"] = min(max(values) for values in groups.values())
+        if nots:
+            parts["not"] = max(nots)
+        if "q" in parts and "and" in parts:
+            score = max(parts["q"], parts["and"])
+        elif "q" in parts:
+            score = parts["q"]
+        elif "and" in parts:
+            score = parts["and"]
+        else:
+            score = 0.0
+        if "not" in parts:
+            score = min(score, 1.0 - parts["not"])
+        parts["score"] = score
+        return parts
+
+    @classmethod
+    def combine_scores(cls, scores: Dict[str, float]) -> float:
+        """the tool's laya score from its per-question scores (score_parts)"""
+        return cls.score_parts(scores)["score"]
 
     @classmethod
     def takes_over(cls, prompt: str) -> bool:

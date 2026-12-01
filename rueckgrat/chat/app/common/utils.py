@@ -84,15 +84,17 @@ class Utils:
             value = v["value"]
             low = int(v["recommended_threshold"] * bar_width)
             high = int(v["mandatory_threshold"] * bar_width)
-            zones = ((0, low, 31), (low, high, 33), (high, bar_width, 32))
+            # backgrounds of the existing zone colours (31/33/32): below recommended, up to mandatory, above it
+            zones = ((0, low, 41), (low, high, 43), (high, bar_width, 42))
 
             filled = max(0, min(bar_width, int(value * bar_width)))
-            bar = "█" * filled
-            for start, end, colour in zones:
-                unfilled = "░" * max(0, end - max(start, filled))
-                if unfilled:
-                    bar += f"\033[{colour}m{unfilled}\033[0m"
-            lines.append(f"{k:<{max_key}}  {value:7.4f}  {bar}")
+            bar = []
+            for start, end, back in zones:
+                for i in range(start, end):
+                    # ▄ leaves the zone colour visible above the bar; unfilled is only the background
+                    cell = "━" if i < filled else " "
+                    bar.append(f"\033[97;{back}m{cell}\033[0m")
+            lines.append(f"{k:<{max_key}}  {value:7.4f}  {''.join(bar)}")
         return "\n".join(lines)
 
     @classmethod

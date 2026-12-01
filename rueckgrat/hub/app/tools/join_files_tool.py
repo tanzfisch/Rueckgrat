@@ -23,7 +23,7 @@ class JoinFilesTool(ShareFileTool):
     max_attach_bytes = MAX_AUDIO_BYTES  # one file, held in memory once while it is written and attached, a larger one stays in the files
     sequential = False
     offered_with = ()
-    thresholds = (0.7, 0.9)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.73, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
         "Does the user ask to join several existing files into one file?",
         "Does the user ask to join existing audio files (mp3, wav, ogg) into one audio file?",
