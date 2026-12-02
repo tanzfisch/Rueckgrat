@@ -15,10 +15,6 @@ placeholders, filled with str.format (literal json braces are doubled):
   TRANSCRIPT_SUMMARY_PROMPT, TRANSCRIPT_ENHANCE_PROMPT, TRANSCRIPT_ENHANCE_ONE_PROMPT   none (the text is the user message)
   UPDATE_CONTEXT_PROMPT     circumstances (UPDATE_CONTEXT_CIRCUMSTANCE_PART or ""), context (the current context as json), messages (one "- ..." line per latest message)
   UPDATE_CONTEXT_CIRCUMSTANCE_PART  options (one "  - key: description" line per circumstance of the contact), none (the "nothing new" answer), current (the circumstance now)
-  TOOL_CLASSIFY_PROMPT      history (TOOL_CLASSIFY_HISTORY_HINT when there is a conversation, else empty), project (TOOL_CLASSIFY_PROJECT_HINT or TOOL_CLASSIFY_NO_PROJECT_HINT when the files were checked, else empty), tools (per tool a "- name: description" line and a "criteria: ..." line of its laya questions), text (the message or task the tools are for)
-  TOOL_CLASSIFY_HISTORY_HINT    the sentence that tells the classifier the earlier messages are the conversation
-  TOOL_CLASSIFY_PROJECT_HINT    the files already hold a project this message may continue
-  TOOL_CLASSIFY_NO_PROJECT_HINT the files hold no project, so the message probably starts something new
 """
 
 # ---------------------------------------------------------------- contact generator (ContactGeneratorTask)
@@ -227,25 +223,3 @@ Leave out navigation, ads and cookie notices. Reply with the summary only.
 """
 
 SUMMARIZE_FOCUS_PART = "\nFocus on: {focus}"
-
-# ---------------------------------------------------------------- tool detection llm classifier (ToolDetectionTask._classify)
-
-TOOL_CLASSIFY_HISTORY_HINT = "The messages before this are the conversation so far, including the latest message (TEXT). Use them when TEXT refers back to earlier turns.\n\n"
-
-TOOL_CLASSIFY_PROJECT_HINT = "There is an existing project in the files that this message may continue.\n\n"
-
-TOOL_CLASSIFY_NO_PROJECT_HINT = "There is no existing project in the files, so the message probably starts something new.\n\n"
-
-TOOL_CLASSIFY_PROMPT = """{history}{project}TOOLS (what each does, and the criteria for when a message needs it):
-{tools}
-
-TEXT:
-{text}
-
-For each of the TOOLS, judge whether doing what the TEXT asks needs it:
-- mandatory: the TEXT clearly asks for what the tool does
-- recommended: the tool could help, the reply decides
-- none: the TEXT does not need it, for example small talk, a question you can answer yourself, or work the tool does not do
-A single file to make, change or read can use the tools that work with files. A larger multi-file program or project should lean to a tool that handles bigger background work.
-Give each tool its verdict and a one-line reason. Respond with json like this: {{"name": {{"verdict": "none", "reason": "..."}}}}
-"""

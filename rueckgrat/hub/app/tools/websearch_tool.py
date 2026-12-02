@@ -31,22 +31,7 @@ class WebsearchTool(Tool):
     LIBRARY_PAGE_CHARS = 8000   # of one library page's text, for the answer finding
     thresholds = (0.2, 1.0)    # offered often, never forced: mandatory 1.0 is recommended-only (laya_tune)
     question = [
-        "Does the user ask you to search the internet for something?",
-        "Does the user ask where to buy something or for the best deal on a product?",
-        "Does the user ask for the score or result of a sports game?",
-        "Does the user ask for reviews, ratings or comparisons of a product or service?",
-        "Does the user ask what is showing in cinemas or on TV, or what is on this week?",
-        "Does the user ask about the opening hours of a shop, museum, gallery or other named place?",
-        "Does the user want the latest news or updates on a topic?",
-        "Does the user ask for the current price of a stock, a crypto coin or a product?",
-        "Does the user ask who won an election, or who currently leads a country or company?",
-        "Does the user want to find a shop, restaurant or business in a town?",
-        "Does the user ask who a famous person from history was?",
-        "Does the user ask to have a science theory or natural process explained?",
-        "Does the user ask what a science term means, like photosynthesis or a black hole?",
-        "Does the user ask you to tell them about a famous landmark, monument, war, treaty or historic event?",
-        "Does the user ask about the history of a country, an empire or an era?",
-        "Does the user ask for the capital city or the population of a country?",
+        "Does it ask to search the internet for something?",
     ]
 
     @classmethod

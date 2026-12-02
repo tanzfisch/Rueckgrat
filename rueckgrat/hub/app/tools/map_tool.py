@@ -34,7 +34,7 @@ GEOCODE_CACHE_SIZE = 128
 SHORT_WHERE = re.compile(r"^\s*where(?:'s|\u2019s|\s+is|\s+are)\s+(?P<place>[^\s?!.]+(?:\s+[^\s?!.]+){0,2})\s*[?!.]*\s*$", re.IGNORECASE)
 NOT_PLACES = frozenset("i me my mine you your yours we us our ours he him his she her hers it its they them their theirs "
                        "this that these those there here everyone everybody someone somebody something a an".split())
-WHERE_SCORE = 0.8   # the mandatory threshold (MapTool.thresholds[1])
+WHERE_SCORE = 0.9   # the mandatory threshold (MapTool.thresholds[1])
 
 # zoom for a place without a bounding box, by its photon type
 PHOTON_ZOOM = {"house": MAX_ZOOM, "street": 16, "locality": 15, "district": 14, "city": 12, "county": 10, "state": 7, "country": 5}
@@ -281,11 +281,10 @@ class MapTiles:
 class MapTool(Tool):
     description = prompts.MAP_DESCRIPTION
     requires_any = ("internet", "offline_map")  # geocoding and tiles online, else NOMAD's map and its library's coordinates
-    thresholds = (0.5, 0.8)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.6, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
-        "Does the user ask how to get to a place?",
-        "Does the user want to see a map?",
-        "Is the user asking where a place is, not facts about it like its capital, size, height or population?",
+        "Does the user ask you to show a place on a map?",
+        "Does the user ask where a place is?",
     ]
 
     _geocoder = Geocoder()      # shared by all map tool calls: its rate limits and cache

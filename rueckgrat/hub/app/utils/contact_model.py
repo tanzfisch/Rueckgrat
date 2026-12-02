@@ -149,8 +149,7 @@ class Profile(Part):
         except ValidationError:
             return cls()
 
-    def circumstance_options(self) -> Dict[str, str]:
-        """#253 key -> description of the circumstances the context update may pick, {} without any"""
+    def get_circumstance_options(self) -> Dict[str, str]:
         return {key: entry.description or key.replace("_", " ") for key, entry in (self.circumstances or {}).items()}
 
     def next_circumstance(self, picked, current) -> Optional[str]:

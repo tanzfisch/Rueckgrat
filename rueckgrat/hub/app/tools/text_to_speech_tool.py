@@ -26,12 +26,11 @@ class TextToSpeechTool(ShareFileTool):
     max_attach_bytes = MAX_AUDIO_BYTES  # one file, held in memory once while it is written and attached, a larger one stays in the files
     sequential = False
     offered_with = ()
-    thresholds = (0.6, 0.95)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.8, 0.95)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
+        {"choice": "What does the user want?",
+         "criteria": {"A": "spoken audio made from a text, like an mp3, a voice message or an audiobook", "B": "something else"}},
         "Does the user want an audio file made from a text?",
-        "Does the user ask you to create an mp3 or audio version of a text?",
-        "Does the user ask you to produce an audio recording of written text?",
-        "Does the message ask to speak or narrate text files into an mp3 or audio file?",
     ]
 
     @classmethod
