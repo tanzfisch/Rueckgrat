@@ -25,17 +25,13 @@ class SpawnAgentJobTool(Tool):
     description = prompts.SPAWN_JOB_DESCRIPTION
     # scored on laya (/tmp/probe_spawn.py): jobs 0.44-0.90, chat messages (a how-to with a code block, explain, a follow-up
     # question, poem, weather) at most 0.38. "commanding you to put a task in the background" took a venv how-to for a job (0.66)
-    thresholds = (0.7, 0.95)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.52, 0.95)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     whole_message = True    # a job of several steps shows as a whole: part by part the polished audiobook request scored 0.42, whole 0.98
     question = [
         "Is the user asking you to build a complete multi-file software project?",
-        "Does the user ask you to program a whole game or app?",
-        "Does the user ask you to do a long task in the background while they wait?",
-        "Does the user ask you to research and compare several products using reviews from the web?",
         # running code (#230, there is no tool of its own for it): a job writes and runs the program
-        "Does the user want to see the output of running code?",
-        "Does this message ask to verify, test, benchmark, reproduce or prototype something by running code?",
-        "Does this message ask to debug or reproduce an error by running code?",
+        {"noul": "Does the user ask to see the output of running a piece of code?",
+         "criteria": {"true": "code to run for its output", "false": "not code to run for its output"}},
     ]
 
     # set at hub start (main.py). the report waits while a reply is being made (AgentJob.get_turns())
@@ -175,7 +171,7 @@ class SpawnAgentJobTool(Tool):
         # (it would end the reply's status). only to a user with an open /ws, a closed one would pile up in its queue
         turns = AgentJob.get_turns()
         if AgentJob.user_connected(self.get_user_id()) and not (turns and turns.busy(self.get_conversation_id())):
-            MessageQueue().set_status("done", user_id=self.get_user_id())
+            MessageQueue().set_status("done", user_id=self.get_user_id(), conversation_id=self.get_conversation_id())   # #244 its own conversation, not whichever is open
 
     @classmethod
     def _running_in(cls, user_id: int, conversation_id: int):

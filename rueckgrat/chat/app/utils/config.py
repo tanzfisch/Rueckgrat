@@ -33,6 +33,15 @@ class RueckgratConfig:
         self._ensure_file()
         self._load()
 
+    def data_dir(self) -> Path:
+        """the app's own folder: rueckgrat.conf and the pinned hub certificates (#251)"""
+        return self.config_path.parent
+
+    def reload(self):
+        """the file as it is now: other instances (the settings pages make their own) may have saved since (#251)"""
+        if self.config_path.exists():
+            self._load()
+
     def has_config(self):
         return self.found_config
 
@@ -85,14 +94,20 @@ class RueckgratConfig:
             self.config.read_file(f)
 
     def _save(self):
-        """Persist current config back to disk."""
+        """Persist current config back to disk. a setting the user saved (the network settings first) sets the chat up:
+        has_config() for the next session too, Android reuses the process when the app is reopened and does not
+        read the file again (#251)"""
         self._write()
+        self.found_config = True
         logger.debug("writing config file")
 
     def _get(self, section, key, fallback=None):
         return self.config.get(section, key, fallback=fallback)
 
     def _set(self, section, key, value):
+        """one setting into the file as it is now: other instances (the settings pages make their own) may have saved
+        since this one read it, writing the old copy would undo them, e.g. Hub's login token write undid the host"""
+        self.reload()
         if section not in self.config:
             self.config[section] = {}
         self.config[section][key] = str(value)

@@ -22,11 +22,8 @@ class ShareFileTool(Tool):
     (_write) and reading the text a file is made from (_text_or_files, _texts)"""
     description = prompts.SHARE_FILE_DESCRIPTION
     sequential = True           # runs after the round's bash calls that make the files
-    offered_with = ("bash",)    # also offered (optional) with bash when the detection did not pick it
-    thresholds = (0.55, 0.95)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
-    question = [
-        "Does the user ask to attach or send them a file that is already in the files?",
-    ]
+    offered_with = ("bash",)    # also offered (optional) with bash
+    question = []               # PROMPT_TOOLS: always offered, the model decides (take_photo, remember)
     # the largest file it attaches. every file of a shared folder is read into memory at once, so not more by default
     max_attach_bytes = MAX_ATTACH_BYTES
 

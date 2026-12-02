@@ -39,7 +39,7 @@ class BashTool(Tool):
     functions (RESTORE), running processes do not"""
     description = prompts.BASH_DESCRIPTION
     sequential = True
-    thresholds = (0.75, 0.95)   # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.75, 0.9)   # (recommended, mandatory), #254: from recommended offered, from mandatory called
     caps = ("generate_image",)  # a write-and-run text score: generate_image stays recommended at most
     question = [
         "Does the message ask to copy, move, rename, delete, list or unzip files or folders that already exist?",
@@ -49,8 +49,7 @@ class BashTool(Tool):
         "Does the user ask to find files or to search for a word in files?",
         "Does the message ask to change the permissions of a file?",
         "Does the message ask to search inside files or count the lines of a file?",
-        "Does the message ask to make a new directory with mkdir?",
-        "Does the user ask to run a command like ls, rm, cp, mv, mkdir, df, du, wc, find, chmod, unzip or git?",
+        "Does the message ask to make a new directory with mkdir?"
     ]
 
     @classmethod

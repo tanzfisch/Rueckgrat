@@ -128,10 +128,9 @@ def format_time(now: datetime) -> str:
 
 class CurrentTimeTool(Tool):
     description = prompts.CURRENT_TIME_DESCRIPTION
-    thresholds = (0.55, 0.85)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.67, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
         "Does the user want to know the current time or date somewhere?",
-        "Does the user ask what time it is at a place, a region or a coast?"
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

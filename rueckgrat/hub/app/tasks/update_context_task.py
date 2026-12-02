@@ -2,16 +2,18 @@ from .task_queue import Task
 from . import prompts
 from typing import Dict, Any
 import re
+import copy
 import json
 import random
 
-from app.common import get_logger, ChatRequest, Utils
+from app.common import get_logger, ChatRequest, Utils, MessageQueue
+from app.utils.contact_model import Profile, NO_CIRCUMSTANCE
 logger = get_logger()
 
 _PERSON_SCHEMA = {
     "type": "object",
-    "properties": {key: {"type": "string"} for key in ("action", "head", "upper_body", "body")},
-    "required": ["action", "head", "upper_body", "body"],
+    "properties": {key: {"type": "string"} for key in ("action", "emotion", "head", "upper_body", "body")},
+    "required": ["action", "emotion", "head", "upper_body", "body"],     # #253 emotion: what the person feels, free text
 }
 
 class UpdateContextTask(Task):
@@ -26,12 +28,12 @@ class UpdateContextTask(Task):
         },
         "required": ["location", "topic", "user", "assistant"],
     }
-    MAX_NEW_TOKENS = 300    # ten short fields
+    MAX_NEW_TOKENS = 360    # twelve short fields and the circumstance
     # where a conversation starts: nothing known yet, the first update fills in what the messages show
     EMPTY_CONTEXT = {
         "location": "", "topic": "",
-        "user": {"action": "", "head": "", "upper_body": "", "body": ""},
-        "assistant": {"action": "", "head": "", "upper_body": "", "body": ""},
+        "user": {"action": "", "emotion": "", "head": "", "upper_body": "", "body": ""},
+        "assistant": {"action": "", "emotion": "", "head": "", "upper_body": "", "body": ""},
     }
 
     def __init__(self, request: ChatRequest, db, infrastructure):
@@ -48,10 +50,15 @@ class UpdateContextTask(Task):
             conversation = self.db.get_conversation(self.request.conversation_id)
             context = Utils.get_nested_value(conversation, ["context"], "") or self.EMPTY_CONTEXT
             messages = self.db.get_messages_by_conversation(self.request.conversation_id, 2)
-            self.updated_context = self._update_context(context, messages)
+            contact = self.db.get_contact_by_id(self.request.contact_id) or {}
+            profile = Profile.stored(contact.get("profile"))
+            self.updated_context = self._update_context(context, messages, profile)
             if self.updated_context:
-                title = self.updated_context["topic"] or Utils.get_nested_value(conversation, ["title"], "...")
-                self.db.update_conversation(self.request.conversation_id, title, json.dumps(self.updated_context))
+                old_title = Utils.get_nested_value(conversation, ["title"], "...")
+                title = self.updated_context["topic"] or old_title
+                if self.db.update_conversation(self.request.conversation_id, title, json.dumps(self.updated_context)) and title != old_title:
+                    MessageQueue().send_data({"conversation_title": {"conversation_id": self.request.conversation_id, "title": title}},
+                                             user_id=conversation["user_id"], session=None)     # #244 the apps' lists show it at once
         except Exception as e:
             logger.error(f"failed to update context {repr(e)}")
 
@@ -65,7 +72,28 @@ class UpdateContextTask(Task):
         text = re.sub(r"`.*?`", "", text)
         return text.strip()
     
-    def _update_context(self, context: str, messages: list):
+    @classmethod
+    def schema(cls, options: dict) -> dict:
+        if not options:
+            return cls.CONTEXT_SCHEMA
+        
+        schema = copy.deepcopy(cls.CONTEXT_SCHEMA)
+        schema["properties"]["circumstance"] = {"type": "string", "enum": [*options, NO_CIRCUMSTANCE]}
+        schema["required"].append("circumstance")
+        return schema
+
+    @staticmethod
+    def circumstances_part(options: dict, current) -> str:
+        """#253 the rule for picking the circumstance, "" for a contact without circumstances (the prompt as before)"""
+        if not options:
+            return ""
+        return prompts.UPDATE_CONTEXT_CIRCUMSTANCE_PART.format(
+            options="\n".join(f"  - {key}: {description}" for key, description in options.items()),
+            none=NO_CIRCUMSTANCE, current=current or NO_CIRCUMSTANCE)
+
+    def _update_context(self, context: str, messages: list, profile: Profile):
+        options = profile.get_circumstance_options()
+        current = context.get("circumstance") if isinstance(context, dict) else None
         try:
             messages_block = "\n".join([
                 f'- "{self._remove_code(m["content"])}" (role: {m["role"]})'
@@ -75,17 +103,20 @@ class UpdateContextTask(Task):
             messages = []
 
             # stable rules first, the changing parts last, so llama.cpp can reuse the cached prefix
-            query = prompts.UPDATE_CONTEXT_PROMPT.format(context=json.dumps(context, ensure_ascii=False), messages=messages_block)            
+            query = prompts.UPDATE_CONTEXT_PROMPT.format(circumstances=self.circumstances_part(options, current),
+                                                         context=json.dumps(context, ensure_ascii=False), messages=messages_block)
             messages.append({"role": "user", "content": query})
         except Exception as e:
             logger.error(f"failed to build query {repr(e)}")            
+
+        logger.debug(f"update context:\n{Utils.pretty_print_full(query)}")
                 
         response_content = self.infrastructure.chat(
             messages=messages,
             temperature=0.4,
             seed=random.randint(0, 100000),
             max_new_tokens=self.MAX_NEW_TOKENS,
-            json_schema=self.CONTEXT_SCHEMA
+            json_schema=self.schema(options)
         )
         if not response_content:
             logger.warning("failed to update context")
@@ -103,6 +134,7 @@ class UpdateContextTask(Task):
 
             "user": {
                 "action": Utils.get_nested_value(reply, ["user", "action"], ""),
+                "emotion": Utils.get_nested_value(reply, ["user", "emotion"], ""),
                 "head": Utils.get_nested_value(reply, ["user", "head"], ""),
                 "upper_body": Utils.get_nested_value(reply, ["user", "upper_body"], "casual t-shirt"),
                 "body": Utils.get_nested_value(reply, ["user", "body"], "jeans and comfortable shoes"),
@@ -110,13 +142,21 @@ class UpdateContextTask(Task):
 
             "assistant": {
                 "action": Utils.get_nested_value(reply, ["assistant", "action"], ""),
+                "emotion": Utils.get_nested_value(reply, ["assistant", "emotion"], ""),
                 "head": Utils.get_nested_value(reply, ["assistant", "head"], ""),
                 "upper_body": Utils.get_nested_value(reply, ["assistant", "upper_body"], "casual t-shirt"),
                 "body": Utils.get_nested_value(reply, ["assistant", "body"], "jeans and comfortable shoes"),
             }
         }
 
-        #logger.debug(f"new context:\n{Utils.pretty_print(new_context)}")
+        if options:
+            circumstance = profile.next_circumstance(reply.get("circumstance"), current)
+            if circumstance:
+                new_context["circumstance"] = circumstance
+            if circumstance != current:
+                logger.info(f"conversation {self.request.conversation_id}: circumstance {current or NO_CIRCUMSTANCE} -> {circumstance or NO_CIRCUMSTANCE}")
+
+        logger.debug(f"new context:\n{Utils.pretty_print(new_context)}")
 
         return new_context
 

@@ -23,10 +23,9 @@ class MakePdfTool(ShareFileTool):
     description = prompts.MAKE_PDF_DESCRIPTION
     sequential = False
     offered_with = ()
-    thresholds = (0.6, 0.9)    # (recommended, mandatory): a laya score between them goes to the llm classifier
+    thresholds = (0.45, 0.7)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
-        "Does the user ask for a PDF file or to turn something into a PDF?",
-        "Does the user want a document, report, guide or chart as a PDF?",
+        "Does the user ask to convert a file into a PDF?",
     ]
 
     @classmethod

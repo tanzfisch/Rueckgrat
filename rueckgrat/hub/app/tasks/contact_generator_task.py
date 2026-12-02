@@ -109,7 +109,7 @@ class ContactGeneratorTask(Task):
         # take what the llm inferred, with a safe default if it left something out
         role = Utils.get_nested_value(reply, ["role"], "Assistant")
         personality = Utils.get_nested_value(reply, ["personality"], "")
-        objective = Utils.get_nested_value(reply, ["primary_objective"], "be helpful")        
+        objective = Utils.get_nested_value(reply, ["primary_objective"], "You are helpful.")        
 
         # making sure we can guarantee a valid json structure
         new_contact = {
@@ -175,6 +175,8 @@ class ContactGeneratorTask(Task):
                 "tts_parameters": {
                     "voice_id": user_input.get("voice_id", ""),
                 },
+
+                "circumstances": Utils.get_nested_value(reply, ["circumstances"], None),     # #253 Profile drops what is no circumstance
             }
         }     
 

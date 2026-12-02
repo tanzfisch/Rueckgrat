@@ -76,13 +76,14 @@ def calculate(expression: str) -> str:
 
 class CalculatorTool(Tool):
     description = prompts.CALCULATOR_DESCRIPTION
-    thresholds = (0.8, 0.97)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.75, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
-        "Does the message contain a math problem with numbers to solve?",
-        "Does the user ask what a percentage, a tip or a share of an amount is?",
-        "Does the user ask you to calculate an amount, like savings, a loan payment or a split bill?",
+        {"choice": "Does the user ask you to work out a calculation with numbers?",
+         "criteria": {"A": "yes, an arithmetic or math problem with numbers to solve", "B": "no, e.g. code to run, or numbers without a calculation"}},
         "Does the user ask you to split a bill or an amount between people?",
-        "Does the user ask what sin, cos or tan of some degrees is?",
+        "Does the user ask for the sine, cosine or tangent of an angle?",
+        {"noul": "Does the user ask you to calculate savings, a loan payment or a split bill?",
+         "criteria": {"true": "savings, a loan payment or a bill to split", "false": "not savings, a loan payment or a bill to split"}},
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

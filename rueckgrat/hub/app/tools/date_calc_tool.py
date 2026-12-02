@@ -59,12 +59,11 @@ def date_calc(start, end=None, days=None, zone: ZoneInfo = ZoneInfo("UTC")) -> s
 
 class DateCalcTool(Tool):
     description = prompts.DATE_CALC_DESCRIPTION
-    thresholds = (0.6, 0.85)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.4, 0.75)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
-        "Does the user ask how many days, weeks or months are left until something or have passed since something?",
-        "Does the user ask what day of the week a date is?",
         "Does the user ask how long it is until or since a date, a birthday or a holiday?",
-        "Does the user ask what date it is a number of days from today?",
+        {"noul": "Does the user ask how many days, weeks or months are left until a date or have passed since one?",
+         "criteria": {"true": "a count of days between dates", "false": "not a count of days between dates"}},
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

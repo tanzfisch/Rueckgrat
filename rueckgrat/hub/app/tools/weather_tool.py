@@ -66,12 +66,12 @@ def get_weather(location: str) -> str:
 class WeatherTool(Tool):
     description = prompts.WEATHER_DESCRIPTION
     requires = ("internet",)
-    thresholds = (0.5, 0.85)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
+    thresholds = (0.65, 0.75)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     question = [
-        "Does the user want a weather forecast or the current temperature for a place?",
+        {"noul": "Does the user ask for the weather forecast or the current weather at a place?",
+         "criteria": {"true": "a forecast or the current weather", "false": "not a forecast or the current weather, e.g. remarks about the weather, or a scheduled weather report"}},
         "Does the user ask if they need an umbrella, a jacket or sunscreen?",
-        "Does the user ask how hot, cold, rainy or windy a day will be?",
-        "Does the user ask about the temperature outside right now?",
+        "Does the user ask how hot, cold, rainy or windy it will be?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

@@ -1,6 +1,43 @@
 Changelog
 =========
 
+0.37.0
+------
+
+- #254 tool detection rewritten to the Laya question guidelines (hub rebuild needed)
+  - every tool's Laya questions were rewritten and measured against the tuning set (540 rows, 18 new ones from real false positives: roleplay actions like a slap, a hug, a cake, a scream or a song, and requests to list, move or cancel alarms, read text aloud or work out a sine); the thresholds were tuned again
+  - a tool question can now also be a yes/no question with criteria, or a two-option choice that is asked in every option order
+  - a described action or a roleplay scene no longer offers text to speech; the task tool has a "remind me" question again
+  - Laya alone decides: from a tool's recommended score the model is offered the tool, from its mandatory score it must call it. the LLM classifier for unclear scores and for follow-ups, the chat/scene/work gate, the guard questions and the task tool's word check are gone, so tool detection makes one Laya call and no LLM call
+  - share_file is always offered and no longer scored: the model decides whether to attach a file, the same way as take_photo or remember
+  - the follow-up question is gone: it is no longer asked, scored or shown in the trace
+  - a tool can add question_and groups and question_not questions: it scores as the better of its main questions and the weakest and-group, then is capped when a question_not holds
+- #253 dynamic characters
+  - a contact can have circumstances: situations it is in with the user (e.g. training, competition day), each with when it applies and what changes in it (secondary objectives, tone, engagement, quirks, body language, style); what a circumstance leaves empty stays as in the rest of the profile, the primary objective, identity, appearance, background, relationship and sfw always do
+  - after each reply the context update also picks the circumstance that fits the conversation now, in the same llm call; it stays until another one fits, and the next replies are written in it. only the hub log shows which one is active
+  - the context update also notes what the user and the contact feel (emotion, free text)
+  - a new contact is generated with 2 or 3 circumstances that fit it; the profile page edits, adds and deletes them
+  - contacts without circumstances work as before (hub rebuild needed)
+  - a new contact's texts are written to the contact itself ("You were their trainer ...", "You sound calm ..."), not to the user, so its character sheet reads as one "You are ..." text; existing contacts keep their texts
+  - each of the built-in characters in the characters folder now has 5 circumstances that fit it; new users get them with the default contact, existing contacts keep the profile they already have until they are imported again
+- #244 issues with displaying agent progress
+  - a background job's progress bar shows only in the conversation that started it, the bars of jobs in other conversations or of other contacts no longer pile up under the status of the open one, and switching conversations drops the old ones
+  - opening a conversation again asks the hub for the current progress of its running jobs, the bar is back at once instead of with the job's next update
+  - a conversation opened again shows its last status message while the hub still works on it (e.g. "searching the web" with its spinner), and follows the new ones from there; another conversation's status never shows in it, and a status ends with the answer, also when the turn failed
+  - the end of a background job stops only the spinner of its own conversation (hub rebuild needed)
+  - a new conversation is named after the first sentence of its first message as soon as the reply starts, instead of "..." until the first reply is done; a sentence longer than 60 characters is cut at a whole word with "…", and the topic the contact gives it after the reply replaces it as before (hub rebuild needed)
+  - the conversation list and the chat's conversation menu show a new title at once, no reload
+- #251 trust on first use of the hub's certificate
+  - a hub on the local network (caddy's own certificate) is trusted on first use: the chat shows the SHA-256 fingerprint of the certificate the hub presents, and once the user trusts it only that certificate is accepted for this host and port
+  - a hub that presents a different certificate later is refused with an error that shows both fingerprints, nothing connects until the old certificate is forgotten under Settings, Network (Hub certificate, Forget certificate), then the chat asks again
+  - each hub (host and port) keeps its own certificate, so another hub in the network settings and back again needs no new trust
+  - the certificate install.sh copies next to the chat is pinned without asking when the hub presents it, existing installs keep working
+  - a certificate that does not fit the name the chat connects with, or has expired, is reported instead of offered
+  - through the Cloudflare tunnel (a publicly trusted certificate) nothing changes, the public CAs verify it and nothing is pinned
+  - Android: reopening the app after the first setup no longer starts on the network settings again, while Android kept the app's process alive the chat did not notice the settings were saved
+  - the host and port saved in the network settings before logging in are kept after a restart, the login wrote the settings the chat had read at its start over them (same for theme, font size and enter sends changed before a token refresh)
+  - another host or port saved in the network settings is used right away, no restart: the session of the old hub is logged out, the login page of the new one opens and its certificate is checked (trusted on first use on the LAN), the certificates trusted for other hubs stay. the same host and port again changes nothing
+
 0.36.0
 ------
 

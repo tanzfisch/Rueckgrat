@@ -1,6 +1,7 @@
 from .task_queue import Task
 from ..utils.prompt_compiler import PromptCompiler
 from ..utils.clock import user_timezone
+from ..utils.contact_model import Profile
 from ..utils import prompts
 from .tool_execution_task import ToolExecutionTask
 from typing import Dict, Any, Optional
@@ -32,6 +33,7 @@ class ChatTask(Task):
         try:            
             contact = self.db.get_contact_by_id(self.request.contact_id)
             conversation = self.db.get_conversation(self.request.conversation_id)
+            contact = self._in_circumstance(contact, conversation)
 
             compiler = PromptCompiler(
                 contact=contact,
@@ -64,6 +66,16 @@ class ChatTask(Task):
             )
         except Exception as e:
             logger.error(f"failed to handle chat request {repr(e)}")
+
+    def _in_circumstance(self, contact: dict, conversation: dict) -> dict:
+        """#253 the contact as the prompt sees it: its profile in the conversation's circumstance (UpdateContextTask picks
+        it), the stored contact without one"""
+        key = Utils.get_nested_value(conversation, ["context", "circumstance"], "")
+        profile = Profile.with_circumstance((contact or {}).get("profile") or {}, key) if key else None
+        if profile is None:
+            return contact
+        logger.info(f"conversation {self.request.conversation_id}: circumstance {key} applied")
+        return {**contact, "profile": profile}
 
     @classmethod
     def history_size(cls, db, conversation_id: int) -> int:

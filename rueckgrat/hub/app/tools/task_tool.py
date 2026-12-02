@@ -8,20 +8,23 @@ logger = get_logger()
 
 
 class TaskTool(Tool):
-    """#170 the user's tasks with this contact: something it does at a set time, once or repeating (UserTasks). at its time
-    CompanionScheduler runs it as a TaskJob and the contact writes the result into the conversation"""
     description = prompts.TASK_DESCRIPTION
-    thresholds = (0.7, 0.95)    # (recommended, mandatory), #240: a laya score between them goes to the llm classifier
-    question = [    # no "remind" question: laya mixes it up with "remember" (the remember tool)
-        "Does the user want an alarm to ring at a certain time?",
-        "Does the user want to see, move or cancel one of their reminders or alarms?",
-        "Is the user telling you to monitor something and alert them when it changes?",
-        "Does the user ask which reminders or alarms they have?",
-        "Does the user tell you when to act, using words like every, hourly, daily or in 2 hours?",
-        "Does the user ask you to do a task for them later, like in 45 minutes or in 2 hours?",
-    ]
+    thresholds = (0.5, 0.95)
 
-    tasks: UserTasks = None     # set at hub start (main.py): the same UserTasks as the /tasks routes, it wakes the scheduler
+    # (0.5, 0.95)   fp 0+16 weak 19 miss 11
+    question = [
+    ]
+    question_and = [
+        [
+            "Does it ask to do an action?"
+        ],
+        [
+            "Does it mention a time?",
+            "Does it mention a schedule?",
+            "Does it mention an interval?",
+        ],
+    ]    
+    tasks: UserTasks = None
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):
         super().__init__(db, infrastructure, user_id, contact_id, conversation_id, tool_call)

@@ -13,7 +13,7 @@
 {"lang": "en", "text": "What's the capital of Australia and how many people live there?", "labels": {"websearch": "M"}}
 {"lang": "en", "text": "Fix the crash in the snake game you made earlier.", "labels": {"spawn_job": "r"}}
 {"lang": "en", "text": "Who won the election in Germany last week?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Can you explain how vaccines work in the human body?", "labels": {"websearch": "M"}}
+{"lang": "en", "text": "Can you explain how vaccines work in the human body?", "labels": {"websearch": "r"}}
 {"lang": "en", "text": "Save this questionnaire to a file: 1. Name? 2. Age? 3. Hobbies?", "labels": {"write_file": "M"}}
 {"lang": "en", "text": "I'd like to start a new coding project, set up a Flask app with a login page.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "My survey results show 60% prefer tea, what does that mean for my cafe?", "labels": {}}
@@ -136,9 +136,9 @@
 {"lang": "en", "text": "What movies are showing in cinemas this week?", "labels": {"websearch": "M"}}
 {"lang": "en", "text": "Tell me about the history of the Roman Empire.", "labels": {"websearch": "M"}}
 {"lang": "en", "text": "What is photosynthesis?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Who wrote Pride and Prejudice?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Explain the theory of relativity.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What is the tallest mountain in New Zealand?", "labels": {"websearch": "M"}}
+{"lang": "en", "text": "Who wrote Pride and Prejudice?", "labels": {"websearch": "r"}}
+{"lang": "en", "text": "Explain the theory of relativity.", "labels": {"websearch": "r"}}
+{"lang": "en", "text": "What is the tallest mountain in New Zealand?", "labels": {"websearch": "r"}}
 {"lang": "en", "text": "Write my CV as a text file I can download.", "labels": {"write_file": "M"}}
 {"lang": "en", "text": "Save the shopping list as a file.", "labels": {"write_file": "M"}}
 {"lang": "en", "text": "Create a markdown file with the meeting notes.", "labels": {"write_file": "M"}}
@@ -192,7 +192,7 @@
 {"lang": "en", "text": "What is the capital of Canada and its population?", "labels": {"websearch": "M"}}
 {"lang": "en", "text": "Fix the bug in the snake game from earlier.", "labels": {"spawn_job": "r"}}
 {"lang": "en", "text": "Who won the last French election?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Explain how the immune system responds to vaccines.", "labels": {"websearch": "M"}}
+{"lang": "en", "text": "Explain how the immune system responds to vaccines.", "labels": {"websearch": "r"}}
 {"lang": "en", "text": "Save this form to a file: 1. Name 2. Email 3. Preference", "labels": {"write_file": "M"}}
 {"lang": "en", "text": "Start a new Flask project with user login.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Survey says 70% want coffee, what should my cafe do?", "labels": {}}
@@ -294,7 +294,7 @@
 {"lang": "en", "text": "Run: import datetime; print(datetime.date.today())", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Check Bitcoin every hour and ping me if under 55k.", "labels": {"task": "M"}}
 {"lang": "en", "text": "Watch NZD/USD daily and alert on 5% drop.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Monitor my GitHub repo for new issues and notify.", "labels": {"task": "M"}}
+{"lang": "en", "text": "Monitor my GitHub repo daily for new issues and notify.", "labels": {"task": "M"}}
 {"lang": "en", "text": "Check weather in Palmerston North every morning.", "labels": {"task": "M"}}
 {"lang": "en", "text": "Alert me when Tesla stock drops below 200.", "labels": {"task": "M"}}
 {"lang": "en", "text": "Who wrote To Kill a Mockingbird?", "labels": {"websearch": "M"}}
@@ -353,7 +353,7 @@
 {"lang": "en", "text": "Generate an image of a cat on a skateboard.", "labels": {"generate_image": "M"}}
 {"lang": "en", "text": "Draw a mountain lake at sunrise.", "labels": {"generate_image": "M"}}
 {"lang": "en", "text": "Icon for a music app.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Watercolour of a rainy street.", "labels": {"generate_image": "M"}}
+{"lang": "en", "text": "Watercolour of a rainy street.", "labels": {"generate_image": "r"}}
 {"lang": "en", "text": "Picture of a robot gardening.", "labels": {"generate_image": "M"}}
 {"lang": "en", "text": "List all files in ~/Documents.", "labels": {"bash": "M"}}
 {"lang": "en", "text": "Run ls -lh /home/martin.", "labels": {"bash": "M"}}
@@ -496,13 +496,12 @@
 {"lang": "en", "text": "Write eight distinct chapters for an audiobook about the Younger Dryas impact hypothesis, using the research in research_notes.txt. Write each chapter to its own text file, chapter_01.txt to chapter_08.txt, engaging and suitable for narration. Do not mention audio, narration, or the audiobook format in the text itself.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "where is the pyramid of giza?", "labels": {"show_map": "M", "websearch": "r"}}
 {"lang": "en", "text": "Where's Wellington", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "write a python script which generates a red png file and run it", "labels": {"spawn_job": "r", "bash": "r"}}
+{"lang": "en", "text": "write a python script which generates a red png file and run it", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Hi Kai! Could you build me a small project in your sandbox? A C++17 command line tool called \"wordstat\" with a CMake build: it reads a text file (path as argument) and prints the number of lines, words and characters, plus the 5 most frequent words (case-insensitive) with their counts. Please build it, run it on a small sample text file you create, and add a check (ctest) that verifies the counts for that sample. Tell me when it works and how to run it.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Nice, it works! A few changes to wordstat please:\n1. The character count should match `wc -c` exactly (a file without a trailing newline currently counts one too many).\n2. Words with an apostrophe like \"don't\" or \"it's\" should count as one word, not be cut off.\n3. Add an option `--top N` (default 5) for how many top words to show, and `--json` to print the result as JSON.\n4. Move the counting into a small library (wordstat_lib) and add a unit test executable with several ctest cases: empty file, file without trailing newline, apostrophes, ties in the top list (sorted alphabetically), and --top 2.\nRun all tests and compare the counts against wc for a couple of files.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Great work, thanks! Next step: a graphical variant. Please add a second executable `wordstat_chart` to the same project that uses SDL2 to render a bar chart of the top N words into a BMP file (no window: it has to work headless, e.g. with an offscreen/software renderer, the sandbox has no display). Use SDL2_gfx for the bars (install libsdl2-gfx-dev with apt) and SDL2_ttf with the DejaVu Sans font (fonts-dejavu-core, also via apt) for the word labels and counts. Usage: `wordstat_chart input.txt chart.bmp [--top N]`. Add a ctest that renders a chart for the sample and checks that the BMP exists, has the expected width/height and is not just one solid color. Share the rendered chart.bmp with me when it works.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "No worries, let's try again. Some hints so you don't lose time: sudo doesn't work in your sandbox right now, so don't try apt at all. You already built SDL2_gfx from source into /home/.local (headers in /home/.local/include/SDL2, lib + pkgconfig in /home/.local/lib) - just use that from CMake (e.g. find_path/find_library with /home/.local as a hint, or PKG_CONFIG_PATH). The DejaVu font is already there: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf. SDL2 and SDL2_ttf are installed. Render with SDL_CreateRGBSurface + SDL_CreateSoftwareRenderer so no display is needed, then SDL_SaveBMP. Same goal as before: wordstat_chart input.txt chart.bmp [--top N], a ctest that checks the BMP size and that it isn't one solid color, and share chart.bmp with me.", "labels": {"spawn_job": "r"}}
+{"lang": "en", "text": "No worries, let's try again. Some hints so you don't lose time: sudo doesn't work in your sandbox right now, so don't try apt at all. You already built SDL2_gfx from source into /home/.local (headers in /home/.local/include/SDL2, lib + pkgconfig in /home/.local/lib) - just use that from CMake (e.g. find_path/find_library with /home/.local as a hint, or PKG_CONFIG_PATH). The DejaVu font is already there: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf. SDL2 and SDL2_ttf are installed. Render with SDL_CreateRGBSurface + SDL_CreateSoftwareRenderer so no display is needed, then SDL_SaveBMP. Same goal as before: wordstat_chart input.txt chart.bmp [--top N], a ctest that checks the BMP size and that it isn't one solid color, and share chart.bmp with me.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "I don't need a reminder - please start the build job now with the hints from my last message: build wordstat_chart (SDL2_gfx from /home/.local, font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf, software renderer, no apt/sudo), add the ctest, and share chart.bmp.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Kai, nothing is running - you only changed the reminder. Please delete reminder #1, and then build the chart yourself in your sandbox as a new background project job on wordstat: write src/chart.cpp, hook it into CMakeLists.txt (SDL2_gfx from /home/.local, font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf, software renderer, no sudo/apt), add the BMP ctest, run it and share chart.bmp.", "labels": {"spawn_job": "M", "task": "r"}}
 {"lang": "en", "text": "The chart looks great, thanks! Some changes:\n1. Please make the usage exactly as I asked: `wordstat_chart input.txt chart.bmp [--top N]` (the output path is the 2nd argument; right now it is ignored and always writes ./chart.bmp). Exit with a usage message and code 1 on bad arguments, also for --top with a non-number.\n2. The project must build on a fresh machine: right now it needs SDL2_gfx from /home/.local, which isn't part of the project. Put the SDL2_gfx 1.0.4 sources into the project (e.g. third_party/SDL2_gfx, only the .c/.h files you need) and build them as a static library from CMake, so no ~/.local is needed. Remove the POST_BUILD step that copies a BMP into the source folder.\n3. Then do a clean build in a fresh copy of the project folder (e.g. cp -r to /tmp, without ~/.local in any search path), run all tests there, render chart.bmp for the sample with --top 3, and share that chart.bmp with me.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Kai, again nothing is running - you only set reminder #6. Please start it as a background project job on wordstat right now, with the three changes from my last message.", "labels": {"spawn_job": "M"}}
 {"lang": "en", "text": "Close! The last build failed only at the link step: undefined references to TTF_Init, TTF_OpenFont etc. - SDL2_ttf is not linked to wordstat_chart anymore (add it via pkg-config SDL2_ttf or find_library(SDL2_ttf) and target_link_libraries). Please start a background project job on wordstat now that fixes the link, builds clean in a fresh copy in /tmp, runs all tests, renders chart.bmp for the sample with --top 3 and shares it with me. The other changes (vendored SDL2_gfx in third_party, positional output argument) are already in.", "labels": {"spawn_job": "M"}}
@@ -521,3 +520,19 @@
 {"lang": "en", "text": "I read a PDF about composting yesterday, what's the best ratio of greens to browns?", "labels": {}}
 {"lang": "en", "text": "Draw me a flowchart of how a bill becomes law in New Zealand.", "labels": {}}
 {"lang": "en", "text": "My printer keeps jamming when I print PDFs, any idea why?", "labels": {}}
+{"lang": "en", "text": "I slap you in the face\n\nthat will start your day for sure", "labels": {}}
+{"lang": "en", "text": "Happy birthday.I hand you over a large cake. And our collegues join and screem.Surprise!!!", "labels": {}}
+{"lang": "en", "text": "A bunch of collegues come and one of after an other is giving you a hug. Jenny is explaining that I lost a bet so I had to slap you.", "labels": {}}
+{"lang": "en", "text": "I hand you a knife. Here please cut the cake and enjoy. I am very sorry I slapped you", "labels": {}}
+{"lang": "en", "text": "I scream your name across the room", "labels": {}}
+{"lang": "en", "text": "I sing you a birthday song", "labels": {}}
+{"lang": "en", "text": "I whisper in your ear", "labels": {}}
+{"lang": "en", "text": "They all shout in surprise when you walk in.", "labels": {}}
+{"lang": "en", "text": "Set a daily reminder to take my pills.", "labels": {"task": "M"}}
+{"lang": "en", "text": "Read this out loud: The quick brown fox jumps over the lazy dog.", "labels": {"text_to_speech": "M"}}
+{"lang": "en", "text": "Send me a voice message saying hi.", "labels": {"text_to_speech": "M"}}
+{"lang": "en", "text": "Convert this to audio: Welcome home, dinner is in the oven.", "labels": {"text_to_speech": "M"}}
+{"lang": "en", "text": "Narrate this chapter for me as an mp3.", "labels": {"text_to_speech": "M"}}
+{"lang": "en", "text": "What is sin of 30 degrees?", "labels": {"calculate": "M"}}
+{"lang": "en", "text": "What is the cosine of 60 degrees?", "labels": {"calculate": "M"}}
+{"lang": "en", "text": "Imagegine a tool that can create a task. A task is something that runs at a specific time and does a specific actionNow imagine someone tells you to do that task. for example 'please let the bell ring at 5pm'. What question would answer yes where yes means a task tool is required?", "labels": {}}

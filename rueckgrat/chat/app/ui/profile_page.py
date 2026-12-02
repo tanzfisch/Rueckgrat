@@ -63,6 +63,17 @@ PROFILE_SECTIONS = [
     ]),    
 ]
 
+# #253 the fields of one circumstance (its key is its own field): what it leaves empty stays global
+CIRCUMSTANCE_FIELDS = [
+    ("When it applies", ["description"], "text"),
+    ("Secondary objectives (one per line)", ["objectives", "secondary"], "list"),
+    ("Tone", ["interaction_style", "tone"], "text"),
+    ("Engagement", ["interaction_style", "engagement"], "text"),
+    ("Quirks (one per line)", ["interaction_style", "quirks"], "list"),
+    ("Body language", ["body_language"], "text"),
+    ("Style", ["style"], "text"),
+]
+
 SELECT_OPTIONS = {
     ("appearance", "image_style"): IMAGE_STYLE_OPTIONS,
     ("companion_settings", "chattiness"): CHATTINESS_OPTIONS,
@@ -145,6 +156,61 @@ def _set_nested_value(data: dict, keys: list[str], value):
     data[keys[-1]] = value
 
 
+def _fill_field(field, path: list[str], kind: str, data: dict):
+    """a form field shows the value at path in data"""
+    value = Utils.get_nested_value(data, path, "")
+    if kind == "select":
+        # unknown or missing values show as "nothing selected" instead of an invalid option
+        field.value = value if value in SELECT_OPTIONS[tuple(path)] else None
+        return
+    if kind == "list":
+        value = "\n".join(str(v) for v in value) if isinstance(value, list) else str(value or "")
+    field.value = value if isinstance(value, str) else json.dumps(value)
+
+
+def _field_value(field, kind: str):
+    """what a form field holds, as stored"""
+    text = field.value or ""
+    if kind == "list":
+        return [line.strip() for line in text.splitlines() if line.strip()]
+    if kind == "long":
+        return int(text)
+    if kind == "float":
+        return float(text)
+    return text
+
+
+class CircumstanceCard(ft.Container):
+    """#253 one circumstance on the profile page: its key (name(), a flet control has a key of its own), the CIRCUMSTANCE_FIELDS, a delete button"""
+
+    def __init__(self, key: str, circumstance: dict, on_delete):
+        self._name = _text_field("Circumstance (a short word, e.g. beach)", "text")
+        self._name.value = key
+        self._fields = [(path, kind, _text_field(label, kind)) for label, path, kind in CIRCUMSTANCE_FIELDS]
+        for path, kind, field in self._fields:
+            _fill_field(field, path, kind, circumstance)
+        super().__init__(
+            border=ft.Border.all(1, theme.TEXT), border_radius=8, padding=8,
+            content=ft.Column(spacing=8, controls=[
+                ft.Row([ft.Container(content=self._name, expand=True),
+                        ft.IconButton(icon=ft.Icons.DELETE, tooltip="delete the circumstance", on_click=lambda e: on_delete(self))]),
+                *[field for _, _, field in self._fields],
+            ]),
+        )
+
+    def name(self) -> str:
+        return (self._name.value or "").strip()
+
+    def circumstance(self) -> dict:
+        """only the fields set, the empty ones stay global"""
+        circumstance = {}
+        for path, kind, field in self._fields:
+            value = _field_value(field, kind)
+            if value:
+                _set_nested_value(circumstance, path, value)
+        return circumstance
+
+
 class ProfilePage(BasePage):
     def __init__(self, navigator):
         super().__init__(navigator)
@@ -179,6 +245,13 @@ class ProfilePage(BasePage):
                 self.profile_fields.append((path, kind, field))
                 controls.append(field)
         self.companion_settings = ft.Column(controls=companion_controls, spacing=12, visible=False)
+        # #253 the circumstances: a card each, "add" makes an empty one
+        self.circumstances = ft.Column(spacing=12)
+        profile_controls += [
+            ft.Text("Circumstances (what they leave empty stays as above)", style=theme.STYLES["section_heading"]),
+            self.circumstances,
+            ft.Button("Add circumstance", on_click=lambda e: self.add_circumstance(), style=theme.STYLES["button"]["style"]),
+        ]
         self.file_picker = ft.FilePicker()
 
         # the contact's current profile image, a tap on it or on the pen changes it. hidden for a new contact
@@ -257,6 +330,7 @@ class ProfilePage(BasePage):
         self.profile_base = {}
         for _, kind, field in self.profile_fields:
             field.value = None if kind == "select" else ""
+        self.circumstances.controls.clear()
         self.set_gender("male")
         self.voice_selector.set_current_voice("")
         self.profile_image.visible = False
@@ -272,14 +346,11 @@ class ProfilePage(BasePage):
         profile = Utils.get_nested_value(contact, ["profile"], {}) or {}
         self.profile_base = copy.deepcopy(profile)
         for path, kind, field in self.profile_fields:
-            value = Utils.get_nested_value(profile, path, "")
-            if kind == "select":
-                # unknown or missing values show as "nothing selected" instead of an invalid option
-                field.value = value if value in SELECT_OPTIONS[tuple(path)] else None
-                continue
-            if kind == "list":
-                value = "\n".join(str(v) for v in value) if isinstance(value, list) else str(value or "")
-            field.value = value if isinstance(value, str) else json.dumps(value)
+            _fill_field(field, path, kind, profile)
+        circumstances = profile.get("circumstances")
+        self.circumstances.controls = [CircumstanceCard(key, circumstance, self.remove_circumstance)
+                                       for key, circumstance in (circumstances if isinstance(circumstances, dict) else {}).items()
+                                       if isinstance(circumstance, dict)]
         voice_id = Utils.get_nested_value(profile, ["tts_parameters", "voice_id"], "")
         # fetch again, the user may have stored more predefined voices since the selector was built
         self.voice_selector.set_current_voice(voice_id, Hub.get_predefined_voices() if voice_id else None)
@@ -377,6 +448,14 @@ class ProfilePage(BasePage):
     def on_leave(self):
         pass
 
+    def add_circumstance(self):
+        self.circumstances.controls.append(CircumstanceCard("", {}, self.remove_circumstance))
+        self.update()
+
+    def remove_circumstance(self, card: CircumstanceCard):
+        self.circumstances.controls.remove(card)
+        self.update()
+
     def set_gender(self, gender: str):
         if not gender:
             return
@@ -387,15 +466,12 @@ class ProfilePage(BasePage):
         profile = copy.deepcopy(self.profile_base)
         profile.pop("companion", None)
         for path, kind, field in self.profile_fields:
-            text = field.value or ""
-            if kind == "list":
-                _set_nested_value(profile, path, [line.strip() for line in text.splitlines() if line.strip()])
-            elif kind == "long":
-                _set_nested_value(profile, path, int(text))
-            elif kind == "float":
-                _set_nested_value(profile, path, float(text))
-            else:
-                _set_nested_value(profile, path, text)
+            _set_nested_value(profile, path, _field_value(field, kind))
+        # #253 the cards replace the loaded circumstances (a deleted one goes), none: no key, like before
+        profile.pop("circumstances", None)
+        circumstances = {card.name(): card.circumstance() for card in self.circumstances.controls if card.name()}
+        if circumstances:
+            profile["circumstances"] = circumstances
         return {
             "identity": {
                 "name": self.name.value or "",

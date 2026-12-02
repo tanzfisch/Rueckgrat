@@ -1,7 +1,6 @@
 import os
 import time
 import requests
-import certifi
 import asyncio
 import json
 from datetime import datetime
@@ -9,6 +8,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from app.common import get_logger, DownloadQueue, ChatRequest, GetMessagesRequest, WebSocketClient
+from .hub_trust import HubTrust
 logger = get_logger()
 
 def device_timezone() -> str:
@@ -44,47 +44,96 @@ class Hub:
     expected: Optional[list] = None        # the capabilities the system is set up for, same heartbeat
     _refresh_lock: Optional[asyncio.Lock] = None
     _session_handlers: list[Callable[[bool], None]] = []
+    _trust: Optional[HubTrust] = None
+    server_cert = ""
+    _switch_handlers: list[Callable[[], None]] = []
 
     @classmethod
     def init(cls, config):
         cls.config = config
-        
+        # retry often, so the app is connected (and the banner green) right when the hub is back. one client for every
+        # hub: the handlers registered on it stay when the network settings switch to another hub (#251)
+        cls.websocket_client = WebSocketClient("", None, max_retry_delay=2)
+        cls._use_address()
+
+    @classmethod
+    def _use_address(cls):
+        """the hub at the config's host and port: its urls, which certificate is trusted for it (#251 the pin of a LAN
+        hub, the public CAs for cloudflare, see HubTrust) and what requests and the websocket use"""
         cls.url = f"https://{cls.config.host}:{cls.config.port}"
-        cls.uri = f"wss://{cls.config.host}:{cls.config.port}/ws"            
-
-        name = "rueckgrat-caddy.cert"
-        assets = os.getenv("FLET_ASSETS_DIR")
-        paths = [
-            *( [Path(assets) / name] if assets else [] ),
-            Path.home() / ".ssh" / name,
-        ]
-
-        cert = next((p for p in paths if p.exists()), None)
-        if not cert:
-            # no caddy cert: fall back to the public CAs (works through cloudflare),
-            # instead of False, which turned verification off
-            cls.server_cert = certifi.where()
-            logger.error(f"failed to get certificate from hub, using public CAs only")
-        else:
-            cls.server_cert = cls._build_ca_bundle(cert)
+        cls.uri = f"wss://{cls.config.host}:{cls.config.port}/ws"
+        cls._trust = HubTrust.for_hub(cls.config.host, cls.config.port, cls.config.data_dir())
+        cls.websocket_client.uri = cls.uri
+        cls._use_ca_file()
 
         logger.info(f"hub: {cls.url}")
         logger.info(f"hub ws: {cls.uri}")
         logger.info(f"hub cert: {cls.server_cert}")
 
-        # retry often, so the app is connected (and the banner green) right when the hub is back
-        cls.websocket_client = WebSocketClient(cls.uri, cls.server_cert, max_retry_delay=2)
+    @classmethod
+    async def switch_hub(cls) -> bool:
+        """#251 the network settings were saved: another host or port is used right away, no restart. the session is the
+        old hub's, it is logged out there (best effort) and dropped. the old hub's pin stays, the new hub's certificate
+        is checked like at a start (see register_hub_switch). False: the same hub, nothing changes"""
+        cls.config.reload()     # the settings page saved with its own config
+        if f"https://{cls.config.host}:{cls.config.port}" == cls.url:
+            return False
+        logger.info(f"switching from the hub {cls.url}")
+        if cls.access_token or cls.has_stored_session():
+            await cls.logout()
+        else:
+            await cls.stop_websocket()
+            await cls.websocket_client.close()
+        cls._last_health = None
+        cls._use_address()
+        for cb in list(cls._switch_handlers):
+            try:
+                cb()
+            except Exception as e:
+                logger.error(f"hub switch handler {cb!r} failed: {e!r}")
+        return True
 
     @classmethod
-    def _build_ca_bundle(cls, caddy_cert: Path) -> str:
-        """public CAs + our caddy root in one PEM file, so both cloudflare and direct caddy connections verify"""
-        cache_dir = Path(os.getenv("FLET_APP_STORAGE_CACHE") or Path.home() / ".cache")
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        bundle = cache_dir / "rueckgrat-ca-bundle.pem"
-        public = Path(certifi.where()).read_text()
-        caddy = Path(caddy_cert).read_text()
-        bundle.write_text(public.rstrip() + "\n" + caddy)
-        return str(bundle)
+    def register_hub_switch(cls, callback: Callable[[], None]):
+        """callback() once switch_hub uses another hub: its certificate is not checked yet (hub_trust().pending())"""
+        cls._switch_handlers.append(callback)
+
+    @classmethod
+    def hub_trust(cls) -> HubTrust:
+        """the hub's certificate state (key, fingerprints, error), changed only through the methods below"""
+        return cls._trust
+
+    @classmethod
+    def check_trust(cls) -> str:
+        """#251 checks the hub's certificate (blocking, a TLS handshake), see HubTrust.check. UNKNOWN: ask the user,
+        then trust_certificate() or decline_certificate()"""
+        state = cls._trust.check()
+        cls._use_ca_file()
+        return state
+
+    @classmethod
+    def trust_certificate(cls) -> bool:
+        """the user trusts the certificate the hub showed (trust on first use): pinned for this hub"""
+        accepted = cls._trust.accept()
+        cls._use_ca_file()
+        return accepted
+
+    @classmethod
+    def decline_certificate(cls):
+        cls._trust.decline()
+
+    @classmethod
+    def forget_certificate(cls) -> bool:
+        """drops this hub's pin, the next check asks again. the other hubs' pins stay"""
+        forgotten = cls._trust.forget()
+        cls._use_ca_file()
+        return forgotten
+
+    @classmethod
+    def _use_ca_file(cls):
+        cls.server_cert = cls._trust.ca_file()
+        if cls.websocket_client:
+            cls.websocket_client.server_cert = cls.server_cert   # read on every (re)connect
 
     @classmethod
     def get_user_name(cls):
