@@ -9,20 +9,14 @@ logger = get_logger()
 
 class TaskTool(Tool):
     description = prompts.TASK_DESCRIPTION
-    thresholds = (0.5, 0.95)
+    thresholds = (0.3, 0.8)
+    detection = "llm"
 
-    # (0.5, 0.95)   fp 0+16 weak 19 miss 11
-    question = [
-    ]
-    question_and = [
-        [
-            "Does it ask to do an action?"
-        ],
-        [
-            "Does it mention a time?",
-            "Does it mention a schedule?",
-            "Does it mention an interval?",
-        ],
+    question_llm = [
+        "The user asks you to do something at a named later time or interval (at 6, tomorrow, in an hour, every night, daily). "
+        "Yes: 'remind me at 7 to put the bins out', 'empty the downloads folder every Friday'. "
+        "No when no time or interval is named, or the time only describes the user's life ('I do yoga every Sunday'). "
+        "No for anything to do right now, like looking up a price or turning notes into a document.",
     ]    
     tasks: UserTasks = None
 

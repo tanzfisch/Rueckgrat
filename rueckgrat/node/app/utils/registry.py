@@ -13,6 +13,7 @@ logger = get_logger()
 INFRASTRUCTURE_CONFIG_PATH = Path("/node/config/infrastructure.json")
 REEGISTRY_FILE_PATH = Path("/node/data/registry.json")
 MODEL_BASE_DIR = Path("/node/models")
+HF_HOST = "huggingface.co"      # the downloads from there (and its subdomains) send the HF_TOKEN, no other host does
 
 
 class ModelRegistry:
@@ -277,9 +278,18 @@ class ModelRegistry:
 
         self._download_file(url, target_file, filename)
 
+    @staticmethod
+    def _headers(url: str) -> dict:
+        """Authorization with the HF_TOKEN (gated models) for a huggingface.co url, nothing for any other host"""
+        token = os.getenv("HF_TOKEN", "").strip()
+        host = urlparse(url).hostname or ""
+        if token and (host == HF_HOST or host.endswith("." + HF_HOST)):
+            return {"Authorization": f"Bearer {token}"}
+        return {}
+
     def _url_exists(self, url):
         try:
-            r = requests.get(url, stream=True, timeout=5)
+            r = requests.get(url, stream=True, timeout=5, headers=self._headers(url))
             return r.status_code < 400
         except requests.RequestException:
             return False
@@ -288,7 +298,7 @@ class ModelRegistry:
         if os.path.exists(filepath):
             return
 
-        r = requests.get(url, stream=True)
+        r = requests.get(url, stream=True, headers=self._headers(url))
         r.raise_for_status()
 
         total_size = int(r.headers.get("content-length", 0))

@@ -9,11 +9,17 @@ class Tool(Task):
     description = ""    # one line for the tool index, every tool sets its own
     question = []       # laya questions, does the request involve this tool's purpose: a str (noul),
     # {"noul": text, "criteria": {"true": ..., "false": ...}} or {"choice": text, "criteria": {"A": yes, "B": no}} (ToolDetectionTask.question_items)
+    question_llm = []   # plain-text criteria for the llm classifier ("both" and "llm" tools), laya never asks them. empty: the
+    # classifier gets the texts of question instead
+    classify_judge = ""     # the classifier's question and its mandatory / recommended / none lines for this tool. empty:
+    # TOOL_CLASSIFY_JUDGE (does doing what the text asks need this tool)
     question_and = []   # groups (lists of the same forms): the tool also passes when every group has a strong score
     question_not = []   # of the same forms, must not hold: the best one caps the score at 1 minus that
     thresholds = None   # (recommended, mandatory): a score below recommended is no, from it offered, from mandatory called. None: ToolDetectionTask's RECOMMENDED_THRESHOLD and MANDATORY_THRESHOLD
     whole_message = False   # its questions are also judged on the whole message, not only part by part (a plan of several steps)
     text_only = False   # no laya questions: text_score alone detects it (fetch_url: a link in the message)
+    detection = "laya"  # who judges it (ToolDetectionTask): "laya" its questions alone, "both" laya and the llm classifier
+    # (the classifier leads, laya only confirms its mandatory: ToolDetectionTask.both_score), "llm" the classifier alone (no laya questions)
     sequential = False  # the calls of sequential tools in one round run one after another in their order (they share the sandbox files)
     offered_with = ()   # names of tools this one is also offered with as an optional companion (ToolRegistry.companions).
     # a companion with no questions of its own is not a detection candidate (reset_sandbox)

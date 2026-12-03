@@ -39,8 +39,22 @@ class BashTool(Tool):
     functions (RESTORE), running processes do not"""
     description = prompts.BASH_DESCRIPTION
     sequential = True
-    thresholds = (0.75, 0.9)   # (recommended, mandatory), #254: from recommended offered, from mandatory called
-    caps = ("generate_image",)  # a write-and-run text score: generate_image stays recommended at most
+    thresholds = (0.5, 0.7)
+    detection = "llm"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    caps = ("generate_image",)
+    # #256 tune tries (dataset of 460 rows): 0. baseline, criteria from the laya questions: fp 3+4 weak 4 miss 12 ok 29/45
+    # 1. question_llm: run a command or code, act on existing files, no for scripts to write, joining, PDFs: fp 7+0 weak 0 miss 11 ok 34/45 (more forced, replaced by 3)
+    # 2. 1 plus own classify_judge "run or do something, even when you could work out the result": fp 8+2 weak 8 miss 4 ok 33/45 (worse, reverted)
+    # 3. 1 with the no part naming the other tools (join_files, write_file, make_pdf): fp 1+2 weak 1 miss 10 ok 34/45 (kept)
+    # 4. 3 plus "python code to run is always run here, even when you could work out the result": fp 1+3 weak 1 miss 10 ok 34/45 (no gain, reverted)
+    # 5. 3 plus the default judge without "a question you can answer yourself": fp 2+4 (+10 overruled) weak 0 miss 9 ok 36/45 (more fp, reverted)
+    # the python snippet rows stay missed: the classifier works their output out itself
+    question_llm = [     # #256 the classifier missed code to run and counting in a file, offered it for scripts to write and files to join
+        "The user asks you to run something in a shell or a sandbox: a command, a snippet of code to execute or to see its output, "
+        "git, installing a package, or copying, moving, renaming, deleting, listing, searching or counting lines or words in existing files and folders. "
+        "Not this tool: joining or merging several files (text, audio or chapters) into one file is the join_files tool, "
+        "writing a script is the write_file tool, a PDF is the make_pdf tool, and explaining how something works needs no tool."
+    ]
     question = [
         "Does the message ask to copy, move, rename, delete, list or unzip files or folders that already exist?",
         "Does the message ask to run git, like clone, pull or status?",

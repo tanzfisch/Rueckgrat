@@ -1,4 +1,6 @@
 from .task_queue import Task
+from . import prompts
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Dict, Any, Tuple
 
 from app.common import get_logger, Utils
@@ -12,8 +14,17 @@ RECOMMENDED_THRESHOLD = 0.55
 PROJECT_KEY = "project"    # the ids of the ToolRegistry.PROJECT_QUESTIONS: "project__<i>"
 WHOLE_SUFFIX = " (whole)"  # a question's score on the whole message in the trace, the plain id is its best part
 TEXT_SUFFIX = "__text"     # a tool's Tool.text_score in the trace
-# how a detection decided (source): laya's questions, only the text scores (laya is down). None: nothing
-SOURCE_LAYA, SOURCE_TEXT = "laya", "text"
+# how a detection decided (source): laya's questions (the classifier judged its Tool.detection "both" and "llm" tools at the
+# same time), the llm classifier alone (laya is down), only the text scores (laya and the classifier are down). None: nothing
+SOURCE_LAYA, SOURCE_LLM, SOURCE_TEXT = "laya", "llm", "text"
+LLM_SUFFIX = "__llm"       # a tool's classifier verdict in the trace (_classify)
+VERDICTS = ("mandatory", "recommended", "none")     # the classifier's answer per tool
+CLASSIFY_TOKENS_PER_TOOL = 100  # the classifier's reply: one verdict and a one-line reason per tool
+CLASSIFY_REASON_CHARS = 200     # the schema caps each reason, so the json always closes within the token budget
+CLASSIFY_TIMEOUT = 120     # seconds for that llm call
+CLASSIFY_TEXT_CHARS = 4000     # the text it judges is cut after this
+CLASSIFY_LLM = "instruct_llm"  # the llm the classifier asks, the general one when it is not available (Infrastructure.pick_llm)
+JUDGED = ("both", "llm")       # the Tool.detection groups the classifier judges
 
 
 class ToolDetectionTask(Task):
@@ -38,6 +49,7 @@ class ToolDetectionTask(Task):
         self._project_score: float = 0.0    # best project noul, 0 when the project questions were not asked
         self._laya_scores: Dict[str, float] = {}    # tool -> Tool.combine_scores of its laya questions, without the project boost
         self._text: Dict[str, float] = {}    # Tool.text_score values above 0
+        self._verdicts: Optional[Dict[str, Tuple[str, str]]] = None    # tool -> (verdict, reason) of the classifier, None: it did not answer
 
     def project_score(self) -> float:
         """the best project question noul of the last detection, 0 when the project questions were not asked"""
@@ -51,6 +63,10 @@ class ToolDetectionTask(Task):
     def text_score_values(self) -> Dict[str, float]:
         """the Tool.text_score values of the last detection, only the ones above 0"""
         return dict(self._text)
+
+    def verdicts(self) -> Dict[str, Tuple[str, str]]:
+        """tool -> (verdict, reason) of the classifier in the last detection, {} when it did not run or answer"""
+        return dict(self._verdicts or {})
 
     def execute(self) -> None:
         try:
@@ -78,20 +94,16 @@ class ToolDetectionTask(Task):
         Tool.whole_message one, and its Tool.text_score"""
         return dict(self._tool_scores)
 
-    def score_tool_questions(self) -> Dict[str, float]:
-        """the tools' laya and text scores from the per-tool questions (laya_tune)"""
+    def score_tool_questions(self, classify: bool = False) -> Dict[str, float]:
+        """the tools' laya and text scores from the per-tool questions (laya_tune). classify: the classifier also judges
+        the "both" and "llm" tools, in parallel as in a detection, and the scores are the ones the detection bands"""
         text_scores = self._text_scores()
-        questions = self._questions()
-        if self.infrastructure is None or not questions:
+        probabilities = None if self.infrastructure is None else self._score(text_scores, self._judged() if classify else [])
+        if probabilities is None:
             self._tool_scores = dict(text_scores)
             return self.tool_scores()
-        decided = self.infrastructure.decide_whole(self.prompt, questions, self._whole_ids(questions))
-        if decided is None:
-            self._tool_scores = dict(text_scores)
-            return self.tool_scores()
-        answers, whole_answers = decided
         self._source = SOURCE_LAYA
-        self._tool_scores = self._laya_probabilities(questions, answers, whole_answers, text_scores)
+        self._tool_scores = probabilities
         return self.tool_scores()
 
     def _candidates(self) -> Dict[str, Any]:
@@ -106,10 +118,10 @@ class ToolDetectionTask(Task):
     def _questions(self) -> dict:
         """the laya questions of the candidates: "<tool>__<i>" per Tool.question, "<tool>__and{g}_{i}" per question_and,
         "<tool>__not{i}" per question_not (question_items). a tool without any of those gets one from its description,
-        a Tool.text_only one none"""
+        a Tool.text_only one and a Tool.detection "llm" one none"""
         questions = {}
         for name, cls in self._candidates().items():
-            if cls.text_only:
+            if cls.text_only or cls.detection == "llm":
                 continue
             if cls.has_questions():
                 for i, question in enumerate(cls.question or []):
@@ -211,22 +223,39 @@ class ToolDetectionTask(Task):
         return mandatory, recommended
 
     def _detect(self) -> Tuple[Optional[List[str]], List[str]]:
-        """laya's per-tool scores with the text scores decide by the bands (offered from recommended, called from mandatory)"""
+        """laya's per-tool scores, the classifier's verdicts on the "both" and "llm" tools (one llm call at the same time)
+        and the text scores decide by the bands (offered from recommended, called from mandatory). laya down: every tool
+        is an "llm" one (_without_laya)"""
         text_scores = self._text_scores()
-        questions = self._questions()
-        decided = None if self.infrastructure is None else self.infrastructure.decide_whole(
-            self.prompt, questions, self._whole_ids(questions))
-        if decided is None:
+        if self.infrastructure is None or not self.infrastructure.available("decision"):
             return self._without_laya()
-
-        answers, whole_answers = decided
+        probabilities = self._score(text_scores, self._judged())
+        if probabilities is None:
+            return self._without_laya()
         self._source = SOURCE_LAYA
-        return self._bands(self._laya_probabilities(questions, answers, whole_answers, text_scores))
+        return self._bands(probabilities)
+
+    def _judged(self) -> List[str]:
+        """the candidates the classifier judges next to laya: Tool.detection "both" or "llm", not a Tool.text_only one"""
+        return [name for name, cls in self._candidates().items() if cls.detection in JUDGED and not cls.text_only]
+
+    def _score(self, text_scores: Dict[str, float], judged: List[str]) -> Optional[Dict[str, float]]:
+        """laya's per-tool questions and, at the same time, one classifier call on judged (none when it is empty), merged
+        by _laya_probabilities. None when laya did not answer, the verdicts stay for _without_laya"""
+        questions = self._questions()
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="tool-classify") as pool:
+            classified = pool.submit(self._classify, judged) if judged else None
+            decided = self.infrastructure.decide_whole(self.prompt, questions, self._whole_ids(questions)) if questions else ({}, {})
+            verdicts = classified.result() if classified else None
+        if decided is None:
+            return None
+        answers, whole_answers = decided
+        return self._laya_probabilities(questions, answers, whole_answers, text_scores, verdicts)
 
     def _laya_probabilities(self, questions: dict, answers: dict, whole_answers: dict,
-                            text_scores: Dict[str, float]) -> Dict[str, float]:
-        """tool -> its combined laya question score (Tool.combine_scores) and text_score, project applied like a tool
-        score when the files hold one. PROJECT_KEY stays out of the result"""
+                            text_scores: Dict[str, float], verdicts: Optional[Dict[str, Tuple[str, str]]] = None) -> Dict[str, float]:
+        """tool -> its combined laya question score (Tool.combine_scores), project applied like a tool score when the files
+        hold one, the classifier's verdicts (_with_verdicts), then its text_score max'd in. PROJECT_KEY stays out of the result"""
         question_scores = {}
         for suffix, scored in (("", answers), (WHOLE_SUFFIX, whole_answers)):
             for key, score in self.question_scores(questions, scored).items():
@@ -236,7 +265,7 @@ class ToolDetectionTask(Task):
 
         probabilities = {}
         for name, cls in self._candidates().items():
-            if cls.text_only:
+            if cls.text_only or cls.detection == "llm":
                 continue
             scores = {key: value for key, value in question_scores.items() if key.rsplit("__", 1)[0] == name}
             probabilities[name] = cls.combine_scores(scores)
@@ -247,6 +276,7 @@ class ToolDetectionTask(Task):
         if project >= RECOMMENDED_THRESHOLD and self._has_project():
             for name in self.tool_registry.project_tools(self.excluded_tools):
                 probabilities[name] = max(probabilities.get(name, 0.0), project)
+        probabilities = self._with_verdicts(probabilities, verdicts or {})
 
         for name, score in text_scores.items():
             probabilities[name] = max(probabilities.get(name, 0.0), score)
@@ -256,15 +286,133 @@ class ToolDetectionTask(Task):
             for name, p in probabilities.items()}, 20))
         return probabilities
 
+    @staticmethod
+    def verdict_floor(verdict: str, thresholds: Tuple[float, float]) -> float:
+        """a verdict as a score: mandatory at the tool's mandatory threshold (at recommended when it is never forced,
+        mandatory 1.0), recommended at its recommended threshold, also for a PRIORITY_TOOLS one, none 0"""
+        low, high = thresholds
+        if verdict == "none":
+            return 0.0
+        return high if verdict == "mandatory" and high < 1.0 else low
+
+    @staticmethod
+    def both_score(laya: float, floor: float, thresholds: Tuple[float, float]) -> float:
+        """a "both" tool's score from laya's and the classifier's (verdict_floor). the classifier leads: its "no" is no,
+        its "recommended" is recommended, its "mandatory" stays mandatory only when laya at least recommends, else it is
+        recommended"""
+        low, high = thresholds
+        if floor < low:
+            return floor
+        if floor >= high and laya >= low:
+            return floor
+        return low
+
+    def _floors(self, verdicts: Dict[str, Tuple[str, str]]) -> Dict[str, float]:
+        """the classifier's verdicts as scores (verdict_floor), each with its reason in the trace"""
+        floors = {}
+        for name, (verdict, reason) in verdicts.items():
+            floors[name] = self.verdict_floor(verdict, self.thresholds(name))
+            self.scores[f"{name}{LLM_SUFFIX}"] = (floors[name], f"llm {verdict}: {reason}")
+        return floors
+
+    def _with_verdicts(self, probabilities: Dict[str, float], verdicts: Dict[str, Tuple[str, str]]) -> Dict[str, float]:
+        """laya's scores with the verdicts: a "both" tool gets both_score, an "llm" one its verdict_floor. a tool without a
+        verdict (the classifier failed) keeps laya's score"""
+        probabilities = dict(probabilities)
+        for name, floor in self._floors(verdicts).items():
+            cls = self.tool_registry.tools.get(name)
+            if cls is not None and cls.detection == "both":
+                probabilities[name] = self.both_score(probabilities.get(name, 0.0), floor, self.thresholds(name))
+            else:
+                probabilities[name] = floor
+        return probabilities
+
     def _without_laya(self) -> Tuple[Optional[List[str]], List[str]]:
-        """laya is down: the text scores alone (a link: fetch_url), without any (None, [])"""
+        """laya is down: every candidate is an "llm" tool, the classifier judges the ones it has not judged yet in this
+        detection (one call), the text scores max'd in. no verdicts: the text scores alone (a link: fetch_url), without
+        any (None, [])"""
+        missing = [name for name in self._candidates() if name not in self.verdicts()]
+        if missing:
+            self._classify(missing)
+        if self._verdicts:
+            probabilities = {name: floor for name, floor in self._floors(self.verdicts()).items() if floor > 0.0}
+            for name, score in self._text.items():
+                probabilities[name] = max(probabilities.get(name, 0.0), score)
+            self._source = SOURCE_LLM
+            logger.info(f"tool detection without laya, the classifier decided: {self._verdict_line(self.verdicts())}")
+            return self._bands(probabilities)
         self._source = SOURCE_TEXT if self._text else None
-        logger.info(f"tool detection without laya: {'the text scores' if self._text else 'nothing decided'}")
+        logger.info(f"tool detection without laya and classifier: {'the text scores' if self._text else 'nothing decided'}")
         return self._bands(dict(self._text)) if self._text else (None, [])
+
+    @staticmethod
+    def _verdict_line(verdicts: Dict[str, Tuple[str, str]]) -> str:
+        """the tools the classifier wants, "name verdict" each, for the log"""
+        return ", ".join(f"{name} {verdict}" for name, (verdict, _) in verdicts.items() if verdict != "none") or "nothing"
+
+    def _project_hint(self) -> str:
+        """a line about whether the contact's files already hold a project. empty when the files were not checked (no
+        volume)"""
+        if self.volume is None:
+            return ""
+        return prompts.TOOL_CLASSIFY_PROJECT_HINT if self._has_project() else prompts.TOOL_CLASSIFY_NO_PROJECT_HINT
+
+    @staticmethod
+    def _tool_entry(name: str, cls) -> str:
+        """one tool for the classifier: its full description and its criteria, Tool.question_llm or, when it has none, the
+        texts of its laya questions (Tool.question)"""
+        entry = f"- {name}: {' '.join(cls.get_description().split())}"
+        texts = [question if isinstance(question, str) else question.get("noul") or question.get("choice") or ""
+                 for question in (cls.question_llm or cls.question or [])]
+        criteria = [" ".join(text.split()) for text in texts if text]
+        return entry + (f"\n  criteria: {' / '.join(criteria)}" if criteria else "")
+
+    def _classify(self, names: List[str]) -> Optional[Dict[str, Tuple[str, str]]]:
+        """the classifier judges each of the named candidates in a call of its own (_classify_tool), up to
+        all at the same time (the llama-server queues what its slots can not take yet): a small model judges one tool far better than all of them in one prompt.
+        its verdicts join the ones of this detection (verdicts). tool -> (verdict, reason), None without an llm or a
+        usable json reply"""
+        candidates = {name: cls for name, cls in self._candidates().items() if name in names and not cls.text_only}
+        if self.infrastructure is None or not candidates:
+            return None
+        text = self.prompt.strip()
+        if len(text) > CLASSIFY_TEXT_CHARS:
+            text = text[:CLASSIFY_TEXT_CHARS] + " ..."
+        with ThreadPoolExecutor(max_workers=len(candidates), thread_name_prefix="tool-classify-one") as pool:
+            replies = list(pool.map(lambda item: (item[0], self._classify_tool(item[0], item[1], text)), candidates.items()))
+        verdicts = {name: verdict for name, verdict in replies if verdict}
+        if not verdicts:
+            return None
+        self._verdicts = {**(self._verdicts or {}), **verdicts}
+        return verdicts
+
+    def _classify_tool(self, name: str, cls, text: str) -> Optional[Tuple[str, str]]:
+        """one llm call (TOOL_CLASSIFY_PROMPT on CLASSIFY_LLM, temperature 0, a json schema) judges one candidate from its
+        full description and criteria (_tool_entry) and its question (Tool.classify_judge or TOOL_CLASSIFY_JUDGE), with the project hint: mandatory, recommended or none, with a
+        one-line reason. (verdict, reason), None when the call failed or the reply is not usable"""
+        verdict = {"type": "object", "properties": {"verdict": {"type": "string", "enum": list(VERDICTS)},
+                                                    "reason": {"type": "string", "maxLength": CLASSIFY_REASON_CHARS}}, "required": ["verdict", "reason"]}
+        schema = {"type": "object", "properties": {name: verdict}, "required": [name]}
+        prompt = prompts.TOOL_CLASSIFY_PROMPT.format(project=self._project_hint(), tool=self._tool_entry(name, cls),
+                                                    judge=cls.classify_judge or prompts.TOOL_CLASSIFY_JUDGE, name=name, text=text)
+        try:
+            reply = self.infrastructure.chat(messages=[{"role": "user", "content": prompt}], temperature=0, seed=0,
+                                             max_new_tokens=CLASSIFY_TOKENS_PER_TOOL + 50,
+                                             timeout=CLASSIFY_TIMEOUT, json_schema=schema, llm=CLASSIFY_LLM)
+        except Exception as e:     # laya's scores and the text scores still count
+            logger.error(f"tool detection classifier failed for {name} {repr(e)}")
+            return None
+        data = Utils.json_loads(reply) if reply else None
+        item = data.get(name) if isinstance(data, dict) else None
+        if not isinstance(item, dict) or item.get("verdict") not in VERDICTS:
+            logger.warning(f"tool detection classifier: no usable json reply for {name}: {str(reply)[:200]}")
+            return None
+        return item["verdict"], " ".join(str(item.get("reason") or "").split())
 
     def trace(self, conversation_id: int, who: str) -> None:
         """the detection into the decision trace: the text it judged, each question's score and what it chose"""
         lines = [f"{score:.4f}  {key}  {question}" for key, (score, question) in sorted(self.scores.items(), key=lambda item: -item[1][0])]
         Trace.write(conversation_id, f"tool detection, {who}", f"TEXT:\n{self.prompt}\nSCORES (per question, best first):\n" + "\n".join(lines),
                     mandatory=self.tool_names, recommended=self.recommended, thresholds=[RECOMMENDED_THRESHOLD, MANDATORY_THRESHOLD],
-                    excluded=list(self.excluded_tools), project_files=self.project, source=self._source)
+                    excluded=list(self.excluded_tools), project_files=self.project, source=self._source,
+                    verdicts={name: f"{verdict}: {reason}" for name, (verdict, reason) in self.verdicts().items()})

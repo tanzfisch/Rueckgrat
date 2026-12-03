@@ -4,6 +4,12 @@ Changelog
 0.37.0
 ------
 
+- #256 installer: the node can also install an optional instruct LLM (text_to_instruct, a small llama-server on its own port, Qwen3-4B-Instruct by default) to improve tool detection; the hub does not use it yet
+  - installer: the llama-server models (main and instruct) are downloaded through the node after it started and before the llama-servers start, and an optional Hugging Face token (HF_TOKEN, asked hidden, saved in the node's config and .env) lets the node download gated models
+  - hub and node can use the instruct LLM: the node serves it as text_to_instruct (when installed) through the same chat routes, the hub has the capability instruct_llm and chat(llm="instruct_llm"), which falls back to the general LLM when the instruct LLM is not available; nothing calls it yet (node and hub rebuild needed)
+  - tool detection groups: every tool has a detection group (Tool.detection): "laya" (default, Laya alone), "both" (Laya and the LLM classifier: the classifier leads: no is no, recommended is recommended, mandatory stays mandatory only when Laya at least recommends, else recommended) or "llm" (the classifier alone, no Laya questions); one classifier call per tool on the instruct LLM (the general one when it is not there), all at the same time, in parallel with Laya, only when a tool is in those groups; when Laya is down the classifier judges every tool again; every tool starts on "laya" (hub rebuild needed)
+  - Tool.question_llm: the LLM classifier's own criteria per tool, Laya never asks them; empty, it gets the tool's Laya questions (question)
+- #255 Laya tuning to improve tool detection
 - #254 tool detection rewritten to the Laya question guidelines (hub rebuild needed)
   - every tool's Laya questions were rewritten and measured against the tuning set (540 rows, 18 new ones from real false positives: roleplay actions like a slap, a hug, a cake, a scream or a song, and requests to list, move or cancel alarms, read text aloud or work out a sine); the thresholds were tuned again
   - a tool question can now also be a yes/no question with criteria, or a two-option choice that is asked in every option order

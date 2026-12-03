@@ -76,12 +76,22 @@ def calculate(expression: str) -> str:
 
 class CalculatorTool(Tool):
     description = prompts.CALCULATOR_DESCRIPTION
-    thresholds = (0.75, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows): 0. baseline (0.75, 0.9): fp 0+1 weak 11 miss 3 ok 10/24
+    # 1. thresholds (0.75, 0.8), the recommended pair: fp 1+0 weak 4 miss 3 ok 17/24 (kept)
+    # 2. 1 plus question_not "program code to run or to explain": fp 0+0 weak 4 miss 7 ok 13/24 (capped real sums, reverted)
+    # 3. 1 plus question "square root or a power of a number": fp 3+0 weak 4 miss 1 ok 19/24 (forced code rows, replaced by 5)
+    # 4. 3 as a choice, B "code to run, or no root or power": fp 2+1 weak 4 miss 1 ok 19/24 (replaced by 5)
+    # 5. 3 as a noul with criteria: fp 1+0 weak 4 miss 1 ok 19/24 (kept)
+    thresholds = (0.75, 0.8)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         {"choice": "Does the user ask you to work out a calculation with numbers?",
          "criteria": {"A": "yes, an arithmetic or math problem with numbers to solve", "B": "no, e.g. code to run, or numbers without a calculation"}},
         "Does the user ask you to split a bill or an amount between people?",
         "Does the user ask for the sine, cosine or tangent of an angle?",
+        {"noul": "Does the user ask for the square root or a power of a number?",
+         "criteria": {"true": "a square root or a power of a number to work out", "false": "no square root or power to work out"}},
         {"noul": "Does the user ask you to calculate savings, a loan payment or a split bill?",
          "criteria": {"true": "savings, a loan payment or a bill to split", "false": "not savings, a loan payment or a bill to split"}},
     ]

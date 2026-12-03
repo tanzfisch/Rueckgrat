@@ -23,7 +23,15 @@ class JoinFilesTool(ShareFileTool):
     max_attach_bytes = MAX_AUDIO_BYTES  # one file, held in memory once while it is written and attached, a larger one stays in the files
     sequential = False
     offered_with = ()
+    # #256 tune tries (dataset of 460 rows, the classifier's table): 0. baseline, criteria from the laya questions: fp 0+0 weak 0 miss 1 ok 9/10
+    # 1. question_llm: join existing files into one, also when it then becomes a PDF or an audiobook: fp 0+0 (+2 overruled) weak 0 miss 0 ok 10/10 (kept, no more tries)
     thresholds = (0.73, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "both"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = [     # #256 the classifier said no to chapters joined into one PDF
+        "The user asks to join or merge several existing files (text, markdown, chapters or audio) into one file, "
+        "also when the joined file is then turned into a PDF or an audiobook. "
+        "No for one new file written from text in the message, or merging lists of words in the message."
+    ]
     question = [
         "Does the user ask to join several existing files into one file?",
         "Does the user ask to join existing audio files (mp3, wav, ogg) into one audio file?",

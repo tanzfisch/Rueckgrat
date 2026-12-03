@@ -92,9 +92,13 @@ fi
 
 if $INSTALL_NODE; then
     deploy_node
+    install_models
     if $INSTALL_LLAMA; then
         [[ -n "$INSTALL_LLAMA_MODEL" ]] || { echo "❌ Error: llama-server has no model in config"; exit 1; }
         deploy_llama "$INSTALL_LLAMA_MODEL"
+    fi
+    if $INSTALL_INSTRUCT; then
+        deploy_instruct "$INSTALL_INSTRUCT_MODEL"
     fi
 fi
 

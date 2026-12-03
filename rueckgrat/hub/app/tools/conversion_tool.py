@@ -491,10 +491,18 @@ def convert(amount: Any, from_unit: str, to_unit: str, online: bool = True) -> D
 
 class ConversionTool(Tool):
     description = prompts.CONVERSION_DESCRIPTION
-    thresholds = (0.45, 0.55)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows): 0. baseline (0.45, 0.55): fp 2+1 weak 1 miss 1 ok 17/19
+    # 1. "how many centimeters, inches, grams or ounces" as a noul with criteria: fp 2+1 weak 1 miss 1 ok 17/19 (no gain, reverted)
+    # 2. that question dropped: fp 0+2 weak 1 miss 3 ok 15/19 (kept as base for 3)
+    # 3. 2 plus "how many centimeters a length in feet and inches is": fp 0+1 weak 2 miss 1 ok 16/19 (kept)
+    # 4. 3 with thresholds (0.46, 0.47): fp 0+0 weak 0 miss 1 ok 18/19 (kept, thin margins: 0.457 no, 0.472 forced)
+    # 5. 4 plus a choice "an amount with a unit into another unit": fp 21+3 weak 0 miss 0 ok 19/19 (reverted)
+    thresholds = (0.46, 0.47)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         "Does the user ask to convert an amount into another unit?",
-        "Does the user ask how many centimeters, inches, grams or ounces are in an amount?",
+        "Does the user ask how many centimeters a length in feet and inches is?",
         "Does the user want an amount turned into a different unit of measure, like ml into cups or mph into km/h, or into another currency?",
         "Does the user ask to convert a temperature, a length, a weight or money into another unit or currency?",
     ]

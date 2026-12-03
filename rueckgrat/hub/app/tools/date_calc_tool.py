@@ -59,11 +59,24 @@ def date_calc(start, end=None, days=None, zone: ZoneInfo = ZoneInfo("UTC")) -> s
 
 class DateCalcTool(Tool):
     description = prompts.DATE_CALC_DESCRIPTION
-    thresholds = (0.4, 0.75)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows): 0. baseline (0.4, 0.75): fp 0+6 weak 15 miss 0 ok 3/18
+    # 1. question_not "add up a list of amounts or prices": fp 0+3 weak 15 miss 0 ok 3/18 (kept)
+    # 2. 1 with thresholds (0.4, 0.5), the recommended pair: fp 1+2 weak 5 miss 0 ok 13/18 (kept)
+    # 3. 2 plus "which date it is a number of days from today or ago": fp 5+6 weak 3 miss 0 ok 15/18 (reverted)
+    # 4. 2 plus "how old someone born on a given date is": fp 1+2 weak 4 miss 0 ok 14/18 (kept)
+    # 5. 4 with "how long until or since a date" as a noul with criteria: fp 4+3 weak 3 miss 3 ok 12/18 (reverted)
+    thresholds = (0.4, 0.5)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         "Does the user ask how long it is until or since a date, a birthday or a holiday?",
         {"noul": "Does the user ask how many days, weeks or months are left until a date or have passed since one?",
          "criteria": {"true": "a count of days between dates", "false": "not a count of days between dates"}},
+        {"noul": "Does the user ask how old someone born on a given date is?",
+         "criteria": {"true": "an age from a birth date", "false": "no age from a birth date"}},
+    ]
+    question_not = [
+        "Does the user ask to add up a list of amounts or prices?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

@@ -28,10 +28,12 @@ DECIDE_BATCH = 64               # questions per /decide request, the node's MAX_
 DECIDE_MAX_CHARS = 4000         # the state of a /decide request, the node's MAX_DECIDE_CHARS
 DECIDE_GAP = "\n…\n"            # stands for the middle of a longer state, which is left out
 HUB_IMAGE_DIR = Path("/hub/images")
+LLMS = ("llm", "instruct_llm")  # the llms chat() can use: the general one, the small instruct one
 
 # capabilities: what the system can do right now, by the names the hub and the app use -> the node service type of each
 CAPABILITY_SERVICES = {
     "llm": "text_to_text",
+    "instruct_llm": "text_to_instruct",     # the optional small instruct llm (its own llama-server), chat(llm="instruct_llm")
     "tts": "text_to_speech",
     "stt": "speech_to_text",
     "image": "text_to_image",
@@ -171,10 +173,12 @@ class Infrastructure:
 
         if not "text_to_text" in self.node_by_type:
             logger.error("couldn't find text_to_text generator")
-        else:
-            node = self.node_by_type["text_to_text"]
+        for node in self._llm_nodes():
             node.register_incomming_message(self._on_incomming_message)
             node.register_disconnect(self._fail_pending_streams)
+
+        if not "text_to_instruct" in self.node_by_type:
+            logger.info("couldn't find text_to_instruct service, no instruct llm")
 
         if not "text_to_image" in self.node_by_type:
             logger.warning("couldn't find text_to_image generator")        
@@ -622,13 +626,30 @@ class Infrastructure:
         except Exception as e:
             logger.error(f"failed to handle incomming message from node {repr(e)}")
 
+    def _llm_nodes(self) -> set:
+        """the nodes that run an llm (the general one, the instruct one): a set, both can be on the same node"""
+        return {self.node_by_type[CAPABILITY_SERVICES[llm]] for llm in LLMS if CAPABILITY_SERVICES[llm] in self.node_by_type}
+
+    def pick_llm(self, llm: str) -> str:
+        """the llm a call to llm ("llm" or "instruct_llm") really goes to: the instruct llm when it is available
+        (configured, its node connected, its llama-server loaded), else the general llm"""
+        if llm == "llm":
+            return llm
+        if llm not in LLMS:
+            logger.warning(f"unknown llm {llm!r}, using the general llm")
+        elif self.available(llm):
+            return llm
+        else:
+            logger.debug(f"{llm} not available, using the general llm")
+        return "llm"
+
     def cancel(self, stream_id: str):
         """stops a stream: its late deltas are dropped here and the node stops generating"""
         if not stream_id or self.callback_handlers.pop(stream_id, None) is None:
             return
-        node = self.node_by_type.get("text_to_text")
-        if node and node.is_connected():
-            node.send_message(json.dumps({"cancel": stream_id}))
+        for node in self._llm_nodes():     # the node knows which of its llama-servers runs the stream
+            if node.is_connected():
+                node.send_message(json.dumps({"cancel": stream_id}))
 
     @staticmethod
     def _chat_failed(reason: str, info: Optional[dict]) -> None:
@@ -638,10 +659,12 @@ class Infrastructure:
         if info is not None:
             info["error"] = reason
 
-    def chat(self, messages: list, temperature: float, seed: int, conversation_id: int = -1, stream: bool = False, callback = None, max_new_tokens: int = 1024, context_size: int=8192, timeout: Optional[float] = None, json_schema: Optional[dict] = None, info: Optional[dict] = None) -> str:
+    def chat(self, messages: list, temperature: float, seed: int, conversation_id: int = -1, stream: bool = False, callback = None, max_new_tokens: int = 1024, context_size: int=8192, timeout: Optional[float] = None, json_schema: Optional[dict] = None, info: Optional[dict] = None, llm: str = "llm") -> str:
         """the llm's reply (text), None when the node did not answer: info then has "error", else the node's
-        finish_reason, prompt_tokens and completion_tokens. stream: the stream id, the reply goes to callback"""
+        finish_reason, prompt_tokens and completion_tokens. stream: the stream id, the reply goes to callback.
+        llm: "llm" (the general one) or "instruct_llm" (the small one, pick_llm: the general one when it is not available)"""
         try:
+            llm = self.pick_llm(llm)
             chat_request = ChatRequestLlama(
                 messages=messages,
                 temperature=temperature,
@@ -652,12 +675,13 @@ class Infrastructure:
                 conversation_id=conversation_id,
                 stream_id=uuid.uuid4().hex if stream else None,  # own routing key per stream
                 timeout=timeout,
-                json_schema=json_schema
+                json_schema=json_schema,
+                llm=llm
             )
 
             #logger.debug(f"sending query to llm:\n{Utils.pretty_print(chat_request.model_dump())}")
 
-            node = self.node_by_type["text_to_text"]
+            node = self.node_by_type[CAPABILITY_SERVICES[llm]]
 
             if stream:
                 if not callback:

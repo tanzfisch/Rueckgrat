@@ -901,6 +901,30 @@ setup() {
                     }]' <<< "$services_json")
             fi
 
+            if $INSTALL_INSTRUCT; then
+                services_json=$(jq \
+                    --arg port       "$INSTRUCT_SERVER_PORT" \
+                    --arg model      "$INSTALL_INSTRUCT_MODEL" \
+                    --arg ctx        "$INSTRUCT_SERVER_MAX_CONTEXT" \
+                    --arg gpu_layers "$INSTRUCT_SERVER_GPU_LAYERS" \
+                    --arg flash_attn "$INSTRUCT_SERVER_FLASH_ATTN" \
+                    --arg temp       "$INSTRUCT_SERVER_TEMP" \
+                    --arg n_parallel "$INSTRUCT_SERVER_N_PARALLEL" \
+                    --arg extra_args "$INSTRUCT_SERVER_EXTRA_ARGS" \
+                    '. + [{
+                        type: "text_to_instruct",
+                        name: "instruct_server",
+                        port:        ($port       | tonumber),
+                        model:       $model,
+                        max_context: ($ctx        | tonumber),
+                        gpu_layers:  ($gpu_layers | tonumber),
+                        flash_attn:  $flash_attn,
+                        temp:        ($temp       | tonumber),
+                        n_parallel:  ($n_parallel | tonumber),
+                        extra_args:  $extra_args
+                    }]' <<< "$services_json")
+            fi
+
             if $INSTALL_IMAGE_GEN; then
                 services_json=$(jq '. + [{type: "text_to_image", name: "image_gen"}]' <<< "$services_json")
             fi
@@ -924,9 +948,10 @@ setup() {
             fi
 
             host_json=$(jq \
-                --arg port "$NODE_PORT" \
+                --arg port "$NODE_PORT" --arg hf_token "${HF_TOKEN:-}" \
                 --argjson services "$services_json" \
-                '. + {node: {port: ($port | tonumber), services: $services}}' <<< "$host_json")
+                '. + {node: ({port: ($port | tonumber), services: $services}
+                             + (if $hf_token == "" then {} else {hf_token: $hf_token} end))}' <<< "$host_json")
         fi
 
         if $INSTALL_HUB; then
@@ -1198,6 +1223,10 @@ service_hint() {
         hub)        lines=("Exactly one is required: this is the server the apps log in to.") ;;
         node)       lines=("Runs the AI services. One or more machines can be nodes.") ;;
         llm)        lines=("At least one is required: the LLM writes every reply, plans background jobs and calls the tools. Nothing works without it.") ;;
+        instruct)   lines=("A small, fast instruct LLM that improves tool detection next to Laya, and takes over when Laya is not available."
+                           "Without: Laya alone, and the main LLM when there is no Laya.") ;;
+        hf_token)   lines=("Some models on Hugging Face (gated ones) can only be downloaded with your access token, from huggingface.co/settings/tokens."
+                           "Without: only the open models.") ;;
         image)      lines=("Image tools (pictures on request, contact photos), contact profile pictures and the gallery. Without: no image generation.") ;;
         tts)        lines=("Replies read aloud, text into audio files. Without: text only.") ;;
         stt)        lines=("Speak into the chat with the mic, record in the transcribe app. Without: typing only.") ;;
@@ -1238,6 +1267,42 @@ select_tts_model() {
     echo -e "\e[1A\e[K         Model: $TTS_MODEL"
 }
 
+# reset_instruct - the optional instruct LLM off, its settings the defaults (select_components, parse_host_config)
+reset_instruct() {
+    INSTALL_INSTRUCT=false
+    INSTALL_INSTRUCT_MODEL="$INSTRUCT_SERVER_MODEL_DEFAULT"
+    INSTRUCT_SERVER_PORT="$INSTRUCT_SERVER_PORT_DEFAULT"
+    INSTRUCT_SERVER_MODEL=""
+    INSTRUCT_SERVER_MAX_CONTEXT="$INSTRUCT_SERVER_MAX_CONTEXT_DEFAULT"
+    INSTRUCT_SERVER_GPU_LAYERS="$LLAMA_SERVER_GPU_LAYERS_DEFAULT"
+    INSTRUCT_SERVER_FLASH_ATTN="$LLAMA_SERVER_FLASH_ATTN_DEFAULT"
+    INSTRUCT_SERVER_TEMP="$INSTRUCT_SERVER_TEMP_DEFAULT"
+    INSTRUCT_SERVER_N_PARALLEL="$INSTRUCT_SERVER_N_PARALLEL_DEFAULT"
+    INSTRUCT_SERVER_EXTRA_ARGS="$INSTRUCT_SERVER_EXTRA_ARGS_DEFAULT"
+}
+
+# select_hf_token - Ask for a Hugging Face access token (optional), for the gated models the node downloads. The input is
+# hidden and never printed. Saved in the node's host config as "node.hf_token" (like hub.secret_key) -> HF_TOKEN in .env.
+# Empty: not saved, a token already in .env stays
+# Usage: select_hf_token
+# Sets: HF_TOKEN ("" = none)
+select_hf_token() {
+    HF_TOKEN=""
+    [[ "${YES:-false}" == true ]] && return 0
+    service_hint "     " hf_token
+    while true; do
+        read_tty_s "     Hugging Face token (empty = none, a saved one stays): "
+        [[ -z "$REPLY" || "$REPLY" =~ ^[A-Za-z0-9_-]+$ ]] && break     # .env and sed safe characters only
+        echo -e "\e[1A\e[K     ⚠️ a token has only A-Z a-z 0-9 _ -"
+    done
+    HF_TOKEN="$REPLY"
+    if [[ -z "$HF_TOKEN" ]]; then
+        echo -e "\e[1A\e[K     Hugging Face token: none"
+    else
+        echo -e "\e[1A\e[K     Hugging Face token: ******** (${#HF_TOKEN} characters)"
+    fi
+}
+
 # select_components - Prompt user for which components to install
 # Usage: select_components
 # Sets: INSTALL_CHAT, INSTALL_HUB, INSTALL_NODE, INSTALL_LLAMA
@@ -1253,6 +1318,8 @@ select_components() {
     INSTALL_STT=false
     INSTALL_EMBEDDING=false
     INSTALL_DECISION=false
+    reset_instruct
+    HF_TOKEN=""
     HUB_SECRET_KEY=""
     HUB_NOMAD_URL=""
     HUB_FILE_SHARE="$HUB_FILE_SHARE_DEFAULT"
@@ -1368,6 +1435,29 @@ select_components() {
         read_tty "Install decision model (using Laya) on Node? (Y/n): " "Y"
         [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_DECISION=true
         echo -e "\e[1A\e[K     [$( [[ $INSTALL_DECISION == true ]] && echo '✅' || echo '⚫' )] Decision"
+
+        service_hint "     " instruct
+        read_tty "Install an optional instruct LLM on Node? (y/N): " "N"
+        [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_INSTRUCT=true
+        echo -e "\e[1A\e[K     [$( [[ $INSTALL_INSTRUCT == true ]] && echo '✅' || echo '⚫' )] Instruct LLM"
+        if $INSTALL_INSTRUCT; then
+            read_tty "instruct llama-server port? [$INSTRUCT_SERVER_PORT_DEFAULT]: " "$INSTRUCT_SERVER_PORT_DEFAULT" $YES
+            INSTRUCT_SERVER_PORT=$REPLY
+            echo -e "\e[1A\e[K         Port: $INSTRUCT_SERVER_PORT"
+            mapfile -t models < <(jq -r 'to_entries[] | select(.value.type == "llm") | .key' "$REGISTRY_JSON")
+            DEFAULT_IDX=0
+            for i in "${!models[@]}"; do
+                [[ "${models[i]}" == "$INSTRUCT_SERVER_MODEL_DEFAULT" ]] && DEFAULT_IDX=$((i+1))
+                if [ "$i" -eq "$((DEFAULT_IDX - 1))" ]; then echo "         $((i+1))) ⭐ ${models[i]}"; else echo "         $((i+1))) ${models[i]}"; fi
+            done
+            read_tty "         📋 Select model by index [$DEFAULT_IDX]: " "$DEFAULT_IDX"
+            INSTALL_INSTRUCT_MODEL="${models[REPLY-1]}"
+            echo -e "         Selected model: $INSTALL_INSTRUCT_MODEL"
+        fi
+
+        if $INSTALL_LLAMA || $INSTALL_INSTRUCT; then
+            select_hf_token
+        fi
     fi
 
     read_tty "Models folder? [$HOST_MODELS_DIR_DEFAULT]: " "$HOST_MODELS_DIR_DEFAULT" $YES
@@ -1587,6 +1677,10 @@ deploy_node() {
     set_env_value NODE_PORT "${NODE_PORT:-$NODE_PORT_DEFAULT}"
     set_env_value TTS_MODEL "${TTS_MODEL:-chatterbox}"
     set_env_value STT_WORKERS "${STT_WORKERS:-$STT_WORKERS_DEFAULT}"
+    # only from the config: no token there -> leave .env alone (a token set by hand stays). never printed
+    if [[ -n "${HF_TOKEN:-}" ]]; then
+        set_env_value HF_TOKEN "$HF_TOKEN"
+    fi
 
     BUILD_ARGS=()
     COMPOSE_FILES=(-f compose.yml)
@@ -1621,6 +1715,10 @@ deploy_node() {
         BUILD_ARGS+=(--build-arg INSTALL_LLAMA=true)
     fi
 
+    if [ "$INSTALL_INSTRUCT" = true ]; then
+        BUILD_ARGS+=(--build-arg INSTALL_INSTRUCT_LLAMA=true)
+    fi
+
     case "${GPU_VENDOR:-cpu}" in
         amd)
             COMPOSE_FILES+=(-f compose.amd.yml)
@@ -1636,6 +1734,7 @@ deploy_node() {
     echo "   port        ${NODE_PORT:-$NODE_PORT_DEFAULT}"
     [ "$INSTALL_TTS" = true ] && echo "   tts_model   ${TTS_MODEL:-chatterbox}"
     [ "$INSTALL_STT" = true ] && echo "   stt_workers ${STT_WORKERS:-$STT_WORKERS_DEFAULT}"
+    echo "   hf token    $( [[ -n "${HF_TOKEN:-}" ]] && echo "from config (${#HF_TOKEN} characters)" || echo "not in config" )"
     echo "   vendor      ${GPU_VENDOR:-cpu}"
     echo "   backend     ${TORCH_BACKEND:-cpu}"
     echo "   cuda_index  ${TORCH_CUDA_INDEX:-n/a}"
@@ -1712,21 +1811,82 @@ set_env_value() {
     fi
 }
 
-# deploy_llama - Download/select LLM model and start llama-server
-# Usage: deploy_llama "model name"
-# Args:
-#   $1 - model name
-deploy_llama() {
-    local LLM_MODEL="$1"
+# node_get - the node's answer to a GET on this host, "" when it does not answer
+# Usage: node_get <path>
+node_get() {
+    curl -fsS -m 10 "http://127.0.0.1:${NODE_PORT:-$NODE_PORT_DEFAULT}$1" 2>/dev/null
+}
+
+# wait_for_node - wait until the node answers (it loads its modules first, which can take a while)
+# Usage: wait_for_node
+wait_for_node() {
+    local waited=0
+    until node_get /health >/dev/null; do
+        if (( waited >= NODE_START_WAIT_SECONDS )); then
+            echo "❌ Error: the node does not answer on port ${NODE_PORT:-$NODE_PORT_DEFAULT} (docker logs rueckgrat_node)"
+            exit 1
+        fi
+        (( waited % 30 == 0 )) && echo "   waiting for the node (${waited}s)..."
+        sleep 5
+        waited=$((waited + 5))
+    done
+}
+
+# install_model - let the node install a registry model (POST /models/install: the node's ModelRegistry downloads it into
+# the models folder the llama-servers mount, and answers when it is done), unless it is installed. A gated Hugging Face
+# model needs HF_TOKEN. The size so far is shown while it downloads
+# Usage: install_model <model name>
+install_model() {
+    local model="$1" url="http://127.0.0.1:${NODE_PORT:-$NODE_PORT_DEFAULT}" info out code pid dir mb
+    info=$(node_get "/models/$(jq -rn --arg m "$model" '$m | @uri')") \
+        || { echo "❌ Error: the node does not know the model $model (not in its registry?)"; exit 1; }
+    if [[ "$(jq -r '.installed' <<< "$info")" == true ]]; then
+        echo "   $model: already installed"
+        return 0
+    fi
+
+    echo "   $model: downloading, this can take a while (docker logs -f rueckgrat_node shows it)"
+    dir="$HOST_MODELS_DIR/$(jq -r '.install_path' <<< "$info")"
+    out=$(mktemp)
+    curl -sS -X POST "$url/models/install" -H "Content-Type: application/json" \
+        -d "$(jq -nc --arg n "$model" '{name: $n}')" -o "$out" -w '%{http_code}' > "$out.code" &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep 10
+        mb=$(find "$dir" -name '*.part' -printf '%s\n' 2>/dev/null | awk '{s += $1} END {if (NR) printf "%d", s / 1048576}') || mb=""    # no folder yet
+        [[ -n "$mb" ]] && echo "   $model: $mb MiB so far"
+    done
+    wait "$pid" || true
+    code=$(cat "$out.code" 2>/dev/null)
+    if [[ "$code" != 200 ]]; then
+        echo "❌ Error: the node could not install $model (${code:-no answer}): $(jq -r '.detail // empty' "$out" 2>/dev/null)"
+        echo "   a gated Hugging Face model needs a token (HF_TOKEN in rueckgrat/.env), and its licence accepted on huggingface.co"
+        rm -f "$out" "$out.code"
+        exit 1
+    fi
+    rm -f "$out" "$out.code"
+    echo "   $model: installed"
+}
+
+# install_models - the GGUFs of the llama-servers of this host through the running node, before they start
+# Usage: install_models
+install_models() {
+    local models=()
+    $INSTALL_LLAMA && models+=("$INSTALL_LLAMA_MODEL")
+    $INSTALL_INSTRUCT && models+=("$INSTALL_INSTRUCT_MODEL")
+    [[ ${#models[@]} -gt 0 ]] || return 0
 
     print_section
-    echo "🐋 llama-server..."
-    echo "running $LLM_MODEL on $LLAMA_SERVER_BACKEND"
+    echo "📥 models..."
+    wait_for_node
+    local model
+    for model in "${models[@]}"; do
+        install_model "$model"
+    done
+}
 
-    set_env_value HOST_MODELS_DIR "$HOST_MODELS_DIR"
-
-    check_llama_server_backend "$LLAMA_SERVER_BACKEND"
-
+# llama_compose_files - COMPOSE_FILES for this host's GPU (the AMD group ids exported and printed), for the llama-servers
+llama_compose_files() {
     COMPOSE_FILES=(-f compose.yml)
     case "${GPU_VENDOR:-cpu}" in
         amd)
@@ -1743,6 +1903,56 @@ deploy_llama() {
     echo "   vendor=${GPU_VENDOR:-cpu} backend=$LLAMA_SERVER_BACKEND"
     echo "   compose=${COMPOSE_FILES[*]}"
     [ "${GPU_VENDOR:-}" = "amd" ] && echo "   amd_gids=video:$HOST_AMD_VIDEO render:$HOST_AMD_RENDER"
+    return 0
+}
+
+# deploy_instruct - Start the optional instruct LLM (its own llama-server, the compose service instruct-server, on its own port)
+# Usage: deploy_instruct "model name"
+# Args:
+#   $1 - model name
+deploy_instruct() {
+    local LLM_MODEL="$1"
+
+    print_section
+    echo "🐋 instruct llama-server..."
+    echo "running $LLM_MODEL on $LLAMA_SERVER_BACKEND"
+
+    set_env_value HOST_MODELS_DIR "$HOST_MODELS_DIR"
+
+    check_llama_server_backend "$LLAMA_SERVER_BACKEND"
+    llama_compose_files
+
+    set_env_value INSTRUCT_SERVER_PORT "${INSTRUCT_SERVER_PORT}"
+    set_env_value INSTRUCT_SERVER_MODEL "$INSTRUCT_SERVER_MODEL"
+    set_env_value INSTRUCT_SERVER_MAX_CONTEXT "${INSTRUCT_SERVER_MAX_CONTEXT}"
+    set_env_value INSTRUCT_SERVER_GPU_LAYERS "${INSTRUCT_SERVER_GPU_LAYERS}"
+    set_env_value INSTRUCT_SERVER_FLASH_ATTN "${INSTRUCT_SERVER_FLASH_ATTN}"
+    set_env_value INSTRUCT_SERVER_TEMP "${INSTRUCT_SERVER_TEMP}"
+    set_env_value INSTRUCT_SERVER_N_PARALLEL "${INSTRUCT_SERVER_N_PARALLEL}"
+    set_env_value INSTRUCT_SERVER_EXTRA_ARGS "${INSTRUCT_SERVER_EXTRA_ARGS}"
+    set_env_value LLAMA_SERVER_BACKEND "$LLAMA_SERVER_BACKEND"
+
+    pushd rueckgrat > /dev/null
+    docker compose "${COMPOSE_FILES[@]}" stop instruct-server 2>/dev/null || true
+    docker compose "${COMPOSE_FILES[@]}" up -d instruct-server || { echo "❌ Error: Docker compose up of instruct-server failed."; popd; exit 1; }
+    popd > /dev/null
+}
+
+# deploy_llama - Download/select LLM model and start llama-server
+# Usage: deploy_llama "model name"
+# Args:
+#   $1 - model name
+deploy_llama() {
+    local LLM_MODEL="$1"
+
+    print_section
+    echo "🐋 llama-server..."
+    echo "running $LLM_MODEL on $LLAMA_SERVER_BACKEND"
+
+    set_env_value HOST_MODELS_DIR "$HOST_MODELS_DIR"
+
+    check_llama_server_backend "$LLAMA_SERVER_BACKEND"
+    llama_compose_files
 
     set_env_value LLAMA_SERVER_MAX_CONTEXT "${LLAMA_SERVER_MAX_CONTEXT}"
     set_env_value LLAMA_SERVER_GPU_LAYERS "${LLAMA_SERVER_GPU_LAYERS}"
@@ -1960,6 +2170,8 @@ parse_host_config() {
     INSTALL_STT=false
     INSTALL_EMBEDDING=false
     INSTALL_DECISION=false
+    reset_instruct
+    HF_TOKEN=""
     INSTALL_CLOUDFLARED=false
     CLOUDFLARE_TUNNEL_TOKEN=""
     CLOUDFLARE_HUB_ADDR=""
@@ -2029,13 +2241,14 @@ parse_host_config() {
     if echo "$host_config" | jq -e '.node' >/dev/null; then
         INSTALL_NODE=true
         NODE_PORT=$(echo "$host_config" | jq -r '.node.port // empty')
+        HF_TOKEN=$(echo "$host_config" | jq -r '.node.hf_token // empty')
 
         local item type name reg
         while IFS= read -r item; do
             [[ -z "$item" ]] && continue
             type=$(echo "$item" | jq -r '.type')
             name=$(echo "$item" | jq -r '.name')
-            if [[ "$type" == "text_to_text" || "$name" == "llama_server" || "$name" == "llama-server" ]]; then
+            if [[ "$type" != "text_to_instruct" && ( "$type" == "text_to_text" || "$name" == "llama_server" || "$name" == "llama-server" ) ]]; then
                 INSTALL_LLAMA=true
                 INSTALL_LLAMA_MODEL=$(echo "$item" | jq -r '.model // empty')
                 LLAMA_SERVER_PORT=$(echo "$item" | jq -r '.port // empty')
@@ -2061,6 +2274,23 @@ parse_host_config() {
 
                 LLAMA_SERVER_MODEL=$(resolve_model_file "$INSTALL_LLAMA_MODEL") \
                     || { echo "❌ Error: no GGUF found for $INSTALL_LLAMA_MODEL in $REGISTRY_JSON" >&2; exit 1; }
+            fi
+            if [[ "$type" == "text_to_instruct" ]]; then
+                INSTALL_INSTRUCT=true
+                # host config > install.sh default (reset_instruct)
+                INSTALL_INSTRUCT_MODEL=$(echo "$item" | jq -r --arg d "$INSTALL_INSTRUCT_MODEL" '.model // $d')
+                eval "$(echo "$item" | jq -r --arg p "$INSTRUCT_SERVER_PORT" --arg c "$INSTRUCT_SERVER_MAX_CONTEXT" \
+                    --arg g "$INSTRUCT_SERVER_GPU_LAYERS" --arg f "$INSTRUCT_SERVER_FLASH_ATTN" --arg t "$INSTRUCT_SERVER_TEMP" \
+                    --arg n "$INSTRUCT_SERVER_N_PARALLEL" --arg e "$INSTRUCT_SERVER_EXTRA_ARGS" '
+                    "INSTRUCT_SERVER_PORT=\(.port // $p | tostring | @sh)",
+                    "INSTRUCT_SERVER_MAX_CONTEXT=\(.max_context // $c | tostring | @sh)",
+                    "INSTRUCT_SERVER_GPU_LAYERS=\(.gpu_layers // $g | tostring | @sh)",
+                    "INSTRUCT_SERVER_FLASH_ATTN=\(.flash_attn // $f | tostring | @sh)",
+                    "INSTRUCT_SERVER_TEMP=\(.temp // $t | tostring | @sh)",
+                    "INSTRUCT_SERVER_N_PARALLEL=\(.n_parallel // $n | tostring | @sh)",
+                    "INSTRUCT_SERVER_EXTRA_ARGS=\(.extra_args // $e | tostring | @sh)"')"
+                INSTRUCT_SERVER_MODEL=$(resolve_model_file "$INSTALL_INSTRUCT_MODEL") \
+                    || { echo "❌ Error: no GGUF found for $INSTALL_INSTRUCT_MODEL in $REGISTRY_JSON" >&2; exit 1; }
             fi
             if [[ "$type" == "text_to_image" || "$name" == "image_gen" ]]; then
                 INSTALL_IMAGE_GEN=true
@@ -2136,7 +2366,8 @@ deploy_components() {
     echo "deploy components..."
     
     echo "reading config $(echo "$host_config" | jq -c 'if .cloudflared.token then .cloudflared.token = "******" else . end
-                                                     | if .hub.secret_key then .hub.secret_key = "******" else . end')"
+                                                     | if .hub.secret_key then .hub.secret_key = "******" else . end
+                                                     | if .node.hf_token then .node.hf_token = "******" else . end')"
     REGISTRY_JSON="$(pwd)/rueckgrat/node/data/registry.json"
     [[ -f "$REGISTRY_JSON" ]] || { echo "❌ Error: registry file missing at $REGISTRY_JSON"; exit 1; }
 
@@ -2178,14 +2409,19 @@ deploy_components() {
     fi
 
     if $INSTALL_NODE; then
-        if [[ "$INSTALL_IMAGE_GEN" == true || "$INSTALL_TTS" == true || "$INSTALL_STT" == true || "$INSTALL_DECISION" == true || "$INSTALL_LLAMA" == true ]]; then
+        if [[ "$INSTALL_IMAGE_GEN" == true || "$INSTALL_TTS" == true || "$INSTALL_STT" == true || "$INSTALL_DECISION" == true || "$INSTALL_LLAMA" == true || "$INSTALL_INSTRUCT" == true ]]; then
             install_nvidia_toolkit
         fi
 
         deploy_node
+        install_models
 
         if $INSTALL_LLAMA; then
             deploy_llama $INSTALL_LLAMA_MODEL
+        fi
+
+        if $INSTALL_INSTRUCT; then
+            deploy_instruct "$INSTALL_INSTRUCT_MODEL"
         fi
     fi
 
@@ -2630,6 +2866,7 @@ readonly REMOTE_DIR="Rueckgrat-install"        # where the installer copies itse
 readonly HUB_PORT_DEFAULT=14223
 readonly SIGNUP_MODE_DEFAULT="invite"                # open: anyone can sign up, invite: signup needs an invite token
 readonly NODE_PORT_DEFAULT=7346
+readonly NODE_START_WAIT_SECONDS=3600             # how long the installer waits for the node (it loads its modules before it answers)
 readonly HUB_MAINTENANCE_START_DEFAULT="02:00"   # nightly maintenance window, each user's local time
 readonly HUB_MAINTENANCE_END_DEFAULT="05:00"
 readonly HUB_MAINTENANCE_BATCH_DEFAULT=50        # items per task and user and night
@@ -2650,6 +2887,15 @@ readonly LLAMA_SERVER_FLASH_ATTN_DEFAULT="on"
 readonly LLAMA_SERVER_TEMP_DEFAULT=0.7
 readonly LLAMA_SERVER_N_PARALLEL_DEFAULT=2
 readonly LLAMA_SERVER_BACKEND_DEFAULT=rocm        # llama-server backend ie. rocm, cuda, intel
+
+# the optional instruct LLM (text_to_instruct): a second, small llama-server next to the main one (gpu layers, flash attention
+# and the backend are the main one's)
+readonly INSTRUCT_SERVER_PORT_DEFAULT=8081        # 8080 is the main llama-server's
+readonly INSTRUCT_SERVER_MODEL_DEFAULT="Qwen3-4B-Instruct-2507-Q4_K_M"
+readonly INSTRUCT_SERVER_MAX_CONTEXT_DEFAULT=16384
+readonly INSTRUCT_SERVER_TEMP_DEFAULT=0.0
+readonly INSTRUCT_SERVER_N_PARALLEL_DEFAULT=2
+readonly INSTRUCT_SERVER_EXTRA_ARGS_DEFAULT="--cache-type-k q8_0 --cache-type-v q8_0"
 
 main() {   
     export DOCKER_BUILDKIT=1

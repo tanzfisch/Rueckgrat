@@ -66,12 +66,25 @@ def get_weather(location: str) -> str:
 class WeatherTool(Tool):
     description = prompts.WEATHER_DESCRIPTION
     requires = ("internet",)
-    thresholds = (0.65, 0.75)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows): 0. baseline (0.65, 0.75): fp 0+1 weak 4 miss 7 ok 4/15
+    # 1. question "the weather or the temperature in a town today, this afternoon or this weekend": fp 2+2 weak 5 miss 6 ok 4/15 (remarks about weather, replaced by 2)
+    # 2. 1 as a noul, false "tells about weather they had": fp 0+1 weak 6 miss 5 ok 4/15 (kept)
+    # 3. 2 with thresholds (0.55, 0.75): fp 0+14 weak 9 miss 1 ok 5/15 (reverted)
+    # 4. 2 plus question_not "on a schedule or again and again" and thresholds (0.64, 0.65): fp 1+0 weak 1 miss 4 ok 10/15 (kept)
+    # 5. 4 with question_not "at a set later time or again and again": fp 0+0 weak 1 miss 4 ok 10/15 (kept, thin margins: no fp above 0.632)
+    thresholds = (0.64, 0.65)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         {"noul": "Does the user ask for the weather forecast or the current weather at a place?",
          "criteria": {"true": "a forecast or the current weather", "false": "not a forecast or the current weather, e.g. remarks about the weather, or a scheduled weather report"}},
         "Does the user ask if they need an umbrella, a jacket or sunscreen?",
         "Does the user ask how hot, cold, rainy or windy it will be?",
+        {"noul": "Does the user ask what the weather or the temperature is in a town today, this afternoon or this weekend?",
+         "criteria": {"true": "asks for the weather or temperature at a place", "false": "tells about weather they had, or no weather question"}},
+    ]
+    question_not = [
+        "Does the user ask you to do something at a set later time or again and again, like tomorrow at 9am or every day?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):
