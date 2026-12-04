@@ -8,7 +8,10 @@ logger = get_logger()
 
 class ImageGenTool(ImageTool):
     description = prompts.IMAGE_GEN_DESCRIPTION
+    # #256 tune tries (dataset of 460 rows): 0. baseline, criteria from the laya questions: fp 0+0 weak 0 miss 0 ok 22/22 (kept, nothing to improve, no tries)
     thresholds = (0.6, 0.75)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "llm"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         "Does the user ask you to paint, draw or generate a picture of something?",
         "Does the user ask for a logo, a poster or an app icon as a designed graphic?",

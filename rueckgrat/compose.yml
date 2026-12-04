@@ -120,6 +120,7 @@ services:
         INSTALL_EMBEDDING: ${INSTALL_EMBEDDING:-false}
         INSTALL_DECISION: ${INSTALL_DECISION:-false}
         INSTALL_LLAMA: ${INSTALL_LLAMA:-false}
+        INSTALL_INSTRUCT_LLAMA: ${INSTALL_INSTRUCT_LLAMA:-false}
         TORCH_BACKEND: ${TORCH_BACKEND:-cpu}
         TORCH_CUDA_INDEX: ${TORCH_CUDA_INDEX:-cu121}
     ports:
@@ -133,6 +134,8 @@ services:
     environment:
       NODE_PORT: ${NODE_PORT}
       LLAMA_SERVER_PORT: ${LLAMA_SERVER_PORT}
+      INSTRUCT_SERVER_PORT: ${INSTRUCT_SERVER_PORT:-8081}
+      HF_TOKEN: ${HF_TOKEN:-}
       TTS_MODEL: ${TTS_MODEL:-chatterbox}
       STT_WORKERS: ${STT_WORKERS:-4}
     stdin_open: true
@@ -163,6 +166,31 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - "exec /app/llama-server ${LLAMA_SERVER_EXTRA_ARGS:-}"
+
+  # the optional instruct LLM (text_to_instruct): a second, small llama-server. only the installer starts it
+  instruct-server:
+    container_name: rueckgrat_instruct_server
+    image: ghcr.io/ggml-org/llama.cpp:server-${LLAMA_SERVER_BACKEND:-cpu}
+    profiles: ["instruct"]
+    privileged: true
+    volumes:
+      - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/models
+    ports:
+      - "${INSTRUCT_SERVER_PORT:-8081}:${INSTRUCT_SERVER_PORT:-8081}"
+    restart: unless-stopped
+
+    environment:
+      LLAMA_ARG_MODEL: ${INSTRUCT_SERVER_MODEL:-}
+      LLAMA_ARG_HOST: 0.0.0.0
+      LLAMA_ARG_PORT: ${INSTRUCT_SERVER_PORT:-8081}
+      LLAMA_ARG_CTX_SIZE: ${INSTRUCT_SERVER_MAX_CONTEXT:-16384}
+      LLAMA_ARG_N_GPU_LAYERS: ${INSTRUCT_SERVER_GPU_LAYERS:--1}
+      LLAMA_ARG_FLASH_ATTN: ${INSTRUCT_SERVER_FLASH_ATTN:-on}
+      LLAMA_ARG_TEMP: ${INSTRUCT_SERVER_TEMP:-0.0}
+      LLAMA_ARG_N_PARALLEL: ${INSTRUCT_SERVER_N_PARALLEL:-2}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "exec /app/llama-server ${INSTRUCT_SERVER_EXTRA_ARGS:-}"
 
 volumes:
   caddy_data:

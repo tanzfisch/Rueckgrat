@@ -11,6 +11,9 @@ placeholders, filled with str.format (literal json braces are doubled):
   FIND_OFFER_PROMPT         information (the page's product data and text, cut to fit), question (what the user looks for), today
   SUMMARIZE_PROMPT          content (the cleaned page text), max_words, focus (SUMMARIZE_FOCUS_PART or "")
   SUMMARIZE_FOCUS_PART      focus: what the summary is to focus on
+  TOOL_CLASSIFY_PROMPT      project (TOOL_CLASSIFY_PROJECT_HINT or TOOL_CLASSIFY_NO_PROJECT_HINT when the files were checked, else empty), tool (one tool: a "- name: description" line and a "criteria: ..." line of its question_llm or laya questions), judge (the tool's Tool.classify_judge or TOOL_CLASSIFY_JUDGE), name (the tool's name), text (the message or task the tool is for)
+  TOOL_CLASSIFY_PROJECT_HINT    the files already hold a project this message may continue
+  TOOL_CLASSIFY_NO_PROJECT_HINT the files hold no project, so the message probably starts something new
   TRANSLATE_PROMPT          source, target: the language names
   TRANSCRIPT_SUMMARY_PROMPT, TRANSCRIPT_ENHANCE_PROMPT, TRANSCRIPT_ENHANCE_ONE_PROMPT   none (the text is the user message)
   UPDATE_CONTEXT_PROMPT     circumstances (UPDATE_CONTEXT_CIRCUMSTANCE_PART or ""), context (the current context as json), messages (one "- ..." line per latest message)
@@ -205,6 +208,13 @@ LATEST MESSAGES:
 Reply with the JSON only, same keys.
 """
 
+# #256 the classifier's question and verdict lines for a tool without a Tool.classify_judge of its own
+TOOL_CLASSIFY_JUDGE = """Judge whether doing what the TEXT asks needs this TOOL:
+- mandatory: the TEXT clearly asks for what the tool does
+- recommended: the tool could help, the reply decides
+- none: the TEXT does not need it, for example small talk, a question you can answer yourself, or work the tool does not do
+A larger multi-file program or project is bigger background work, not a tool that makes, changes or reads a single file."""
+
 # #253 only for a contact with circumstances: the assistant's circumstance, picked in the same call
 UPDATE_CONTEXT_CIRCUMSTANCE_PART = """
 - circumstance: which of these fits the assistant's situation now (current: {current}):
@@ -223,3 +233,19 @@ Leave out navigation, ads and cookie notices. Reply with the summary only.
 """
 
 SUMMARIZE_FOCUS_PART = "\nFocus on: {focus}"
+
+# ---------------------------------------------------------------- tool detection llm classifier (ToolDetectionTask._classify)
+
+TOOL_CLASSIFY_PROJECT_HINT = "There is an existing project in the files that this message may continue.\n\n"
+
+TOOL_CLASSIFY_NO_PROJECT_HINT = "There is no existing project in the files, so the message probably starts something new.\n\n"
+
+TOOL_CLASSIFY_PROMPT = """{project}TOOL (what it does, and the criteria for when a message needs it):
+{tool}
+
+TEXT:
+{text}
+
+{judge}
+Give the verdict and a one-line reason. Respond with json like this: {{"{name}": {{"verdict": "none", "reason": "..."}}}}
+"""

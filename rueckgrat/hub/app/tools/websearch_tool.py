@@ -29,10 +29,25 @@ class WebsearchTool(Tool):
     LIBRARY_PAGES = 6           # offline: the best library hits read per search
     LIBRARY_PAGES_ONLINE = 3    # next to the web: fewer, their answer finding shares the llm with the web pages'
     LIBRARY_PAGE_CHARS = 8000   # of one library page's text, for the answer finding
-    thresholds = (0.2, 1.0)    # offered often, never forced: mandatory 1.0 is recommended-only (laya_tune)
-    question = [
-        "Does it ask to search the internet for something?",
+    # #256 tune tries (dataset of 460 rows, the classifier's table): 0. baseline: fp 0+76 (+24 overruled) weak 29 miss 11 ok 9/49
+    # 1. judge mandatory "who, what, when, where, why or how, or to explain it, however well known or well established": fp 0+72 weak 28 miss 12 ok 9/49 (reverted)
+    # 2. judge "the reply must quote a source, so a well-known fact still needs this TOOL": fp 0+69 weak 26 miss 15 ok 8/49 (worse, reverted)
+    # 3. question_llm "also facts everyone knows and textbook science, why and explain": fp 0+76 (+26 overruled) weak 28 miss 10 ok 11/49 (kept)
+    # 4. 3 plus judge "even when you already know the answer or it is a well-known fact": fp 0+79 weak 28 miss 12 ok 9/49 (reverted)
+    # 5. 3 plus judge recommended "explanations, how-tos, recommendations, products, prices or deals": fp 0+84 (+25 overruled) weak 28 miss 10 ok 11/49 (no gain, more fp, reverted)
+    # the classifier keeps saying "well known, no search needed" for who-wrote and capital-of rows whatever the wording
+    thresholds = (0.2, 1.0)    # (recommended, mandatory)
+    detection = "llm"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = [
+        "The TEXT asks about facts or asks to explain something real, also facts everyone knows and textbook science: "
+        "who, what, when, where, why or how about people, places, events, history, science, products, prices, deals or news. "
+        "No for weather forecasts, the time, currency conversion, maths, opinions, small talk, and writing or rewriting text."
     ]
+    classify_judge = (     # #256 not "needs": the classifier said no to every fact it already knew
+        "Judge whether the TEXT asks a factual question this TOOL looks up online, even when you already know the answer:\n"
+        "- mandatory: it asks who, what, when, where or how about something real: people, places, events, history, science or news\n"
+        "- recommended: facts from the web could help the reply, for example about products, prices or deals\n"
+        "- none: weather forecasts, the time, currency conversion, maths, opinions, small talk, or writing or rewriting text")
 
     @classmethod
     def name(cls) -> str: 

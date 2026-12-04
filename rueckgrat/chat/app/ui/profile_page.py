@@ -191,7 +191,7 @@ class CircumstanceCard(ft.Container):
             _fill_field(field, path, kind, circumstance)
         super().__init__(
             border=ft.Border.all(1, theme.TEXT), border_radius=8, padding=8,
-            content=ft.Column(spacing=8, controls=[
+            content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[    # #253 full-width fields, narrow ones wrap every few words
                 ft.Row([ft.Container(content=self._name, expand=True),
                         ft.IconButton(icon=ft.Icons.DELETE, tooltip="delete the circumstance", on_click=lambda e: on_delete(self))]),
                 *[field for _, _, field in self._fields],

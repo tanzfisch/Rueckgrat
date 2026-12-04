@@ -27,17 +27,23 @@ def rate_and_eta(elapsed: float, done: int, total: int) -> str:
     return f"{per:.1f}s/row ETA {duration(per * max(0, total - done))}"
 
 
-def short_label(text: str, length: int = 40) -> str:
+LABEL_WIDTH = 40   # short_label's default length
+RATE_WIDTH = 22    # '999.9s/row ETA 12h 59m'
+
+
+def short_label(text: str, length: int = LABEL_WIDTH) -> str:
     """one line, cut after length"""
     text = " ".join((text or "").split())
     return text if len(text) <= length else text[: length - 3] + "..."
 
 
 def progress_line(done: int, total: int, elapsed: float, label: str = "", outcome: str = "") -> str:
-    """[12/539] 22.6s/row ETA 3h 2m  What's the capital of Australia  websearch=0.21"""
-    line = f"[{done}/{total}] {rate_and_eta(elapsed, done, total)}"
+    """[ 12/539] 22.6s/row ETA 3h 2m     What's the capital of Australia           websearch=0.21
+    columns padded so the label and outcome start at the same place on every line"""
+    counter = f"[{done:>{len(str(total))}}/{total}]"
+    line = f"{counter} {rate_and_eta(elapsed, done, total):<{RATE_WIDTH}}"
     if label:
-        line += f"  {label}"
+        line += f"  {label:<{LABEL_WIDTH}}"
     if outcome:
         line += f"  {outcome}"
     return line

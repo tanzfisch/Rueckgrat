@@ -24,10 +24,30 @@ class WriteFileTool(ShareFileTool):
     description = prompts.WRITE_FILE_DESCRIPTION
     sequential = False
     offered_with = ()
+    # #256 tune tries (dataset of 460 rows): 0. baseline, the active question_llm below: fp 0+0 (+3 overruled) weak 0 miss 0 ok 10/10 (kept, nothing to improve, no tries)
     # laya, not a prompt tool: a file is only made when the message asks for one, not on every turn
     thresholds = (0.5, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
-    question = [
-        "Does the user ask to save, export or download something as a text, CSV, markdown or Word file?",
+    detection = "llm"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+#    question_llm = [
+#        "The user asks for one small plain text file to download (txt, csv, markdown, json, a word list). "
+#        "Yes: 'give me the guest list as a csv I can open in Excel'. "
+#        "No for a PDF, an audio file, a picture or a whole program or project. "
+#        "No when the user only wants the text shown in the chat.",
+#    ]
+
+#    question_llm = [
+#        "The user asks you to write one small plain text file for them: a text, csv or spreadsheet, markdown, json "
+#        "or a short script. "
+#        "Yes: 'give me the guest list as a csv I can open in Excel'. "
+#        "No for a PDF, a Word document, an audio file, a picture or a whole program or project. "
+#        "No when the user only wants the text shown in the chat.",
+#    ]    
+
+    question_llm = [
+        "The user asks you to write one small plain text file for them right away: a text, csv, markdown or json file. "
+        "Yes: 'give me the guest list as a csv I can open in Excel'. "
+        "No for several files, a program or project, code or a script, an image or any non-text file, "
+        "joining existing files, or a file that comes at the end of research or a longer job.",
     ]
 
     @classmethod

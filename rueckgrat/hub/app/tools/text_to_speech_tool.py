@@ -26,10 +26,21 @@ class TextToSpeechTool(ShareFileTool):
     max_attach_bytes = MAX_AUDIO_BYTES  # one file, held in memory once while it is written and attached, a larger one stays in the files
     sequential = False
     offered_with = ()
-    thresholds = (0.8, 0.95)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows, the classifier's table): 0. baseline (0.8, 0.95), the default judge: fp 0+3 (+7 overruled) weak 10 miss 1 ok 0/11
+    # 1. thresholds (0.3, 0.95), the recommended pair, so laya confirms the classifier's mandatory: fp 1+2 weak 3 miss 1 ok 7/11 (kept)
+    # 2. 1 plus question_llm "spoken audio, no for a story, a song or a repeat told in the chat": fp 1+2 (+8 overruled) weak 3 miss 1 ok 7/11 (no gain, reverted)
+    # 3. 1 plus laya question "read a text out loud or narrate it": fp 2+1 weak 2 miss 1 ok 8/11, laya alone fp 0+28 (reverted)
+    # 4. 1 plus own classify_judge "asks for spoken audio", recommended when audio is not said: fp 0+4 (+8 overruled) weak 3 miss 1 ok 7/11 (kept, no forced fp)
+    # 5. 4 with none also "joining existing audio files into one": fp 0+4 weak 3 miss 1 ok 7/11 (no gain, reverted)
+    thresholds = (0.3, 0.95)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "both"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
+    classify_judge = (     # #256 the default judge forced it for a story or a song asked in the chat
+        "Judge whether the TEXT asks for spoken audio this TOOL makes:\n"
+        "- mandatory: it asks for text read out loud, narrated, or made into an mp3, an audio file or a voice message\n"
+        "- recommended: audio could be meant, but the TEXT does not say audio, voice, mp3 or out loud\n"
+        "- none: a story, a song or a repeat told in the chat without asking for audio, small talk, or work the tool does not do")
     question = [
-        {"choice": "What does the user want?",
-         "criteria": {"A": "spoken audio made from a text, like an mp3, a voice message or an audiobook", "B": "something else"}},
         "Does the user want an audio file made from a text?",
     ]
 

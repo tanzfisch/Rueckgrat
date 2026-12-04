@@ -47,13 +47,26 @@ class PriceFinderTool(WebsearchTool):
     description = prompts.PRICE_FINDER_DESCRIPTION
     requires = ("internet",)    # shops on the web only, no offline way
     requires_any = ()
-    thresholds = (0.68, 0.97)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows): 0. baseline (0.68, 0.97): fp 0+5 weak 18 miss 5 ok 0/23
+    # 1. question_not "on a schedule or again and again": fp 0+2 weak 18 miss 5 ok 0/23 (kept)
+    # 2. 1 with thresholds (0.65, 0.7), the recommended pair: fp 2+1 weak 3 miss 5 ok 15/23 (kept)
+    # 3. 2 with "which product they should buy" as a noul with criteria: fp 2+0 weak 4 miss 5 ok 14/23 (kept, one fp less)
+    # 4. 3 plus "compare the prices of a product": fp 4+1 weak 4 miss 5 ok 14/23 (reverted)
+    # 5. 3 with "price of a specific product model" as a noul with criteria: fp 2+0 weak 3 miss 6 ok 14/23 (reverted)
+    # the forced fp left: a markdown price table for a PDF (0.88) and a hedge trimmer already bought (0.75)
+    thresholds = (0.65, 0.7)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
     overrides = ("websearch",)  # it searches the web itself, a websearch next to it only finds the same shops again
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         "Does the user ask for the best price or the cheapest offer for a product?",
         "Does the user ask you to search the shops for a product?",
         "Does the user ask for the price of a specific product model?",
-        "Does the user ask which product they should buy, like the best value drill or a monitor with certain features?",
+        {"noul": "Does the user ask which product they should buy, like the best value drill or a monitor with certain features?",
+         "criteria": {"true": "wants a product to buy found", "false": "no product to buy, or one already bought"}},
+    ]
+    question_not = [
+        "Does the user ask for something to be done on a schedule or again and again, like every hour or every day?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

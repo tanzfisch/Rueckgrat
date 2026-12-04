@@ -539,7 +539,7 @@ def health():
 
 @app.get("/capabilities")
 def get_capabilities():
-    """what can be used now: {"llm", "tts", "stt", "image", "decision", "embedding", "internet", "library", "offline_map": bool,
+    """what can be used now: {"llm", "instruct_llm", "tts", "stt", "image", "decision", "embedding", "internet", "library", "offline_map": bool,
     "expected": [names], "internet_mode": "probed" or "simulated offline" (hub setting, the internet counts as not there)}.
     expected: what the system is set up for (configured, the internet always), not available there means missing. no login, like /signup-mode"""
     return {**app.state.infrastructure.capabilities(), "expected": app.state.infrastructure.expected(),

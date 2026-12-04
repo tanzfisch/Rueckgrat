@@ -11,7 +11,20 @@ MAX_OPTION_LENGTH = 80
 
 class PollTool(Tool):
     description = prompts.POLL_DESCRIPTION
-    thresholds = (0.61, 0.95)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows, the classifier's table): 0. baseline (0.61, 0.95), criteria from the laya questions: fp 0+3 weak 4 miss 18 ok 6/28
+    # 1. question_llm: quizzes, tests, questions to help decide, multiple choice, polls: fp 0+3 weak 9 miss 9 ok 10/28 (kept)
+    # 2. 1 with thresholds (0.5, 0.6), the recommended pair (laya alone 3/28 -> 20/28): fp 0+3 weak 7 miss 10 ok 11/28 (kept)
+    # 3. 2 plus own classify_judge "answer by tapping, even when you could write the questions": fp 0+12 weak 11 miss 1 ok 16/28 (too many fp, reverted)
+    # 4. 3 with recommended "help choosing between named things": fp 0+18 (+1 overruled) weak 15 miss 0 ok 13/28 (reverted)
+    # 5. 2 plus "every quiz is asked with this tool, one question at a time": fp 0+4 weak 4 miss 7 ok 17/28 (kept)
+    thresholds = (0.5, 0.6)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "both"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = [     # #256 the classifier took it for votes only and said no to every quiz
+        "The user wants to answer questions or pick from options by tapping: a quiz, a test of their knowledge, a personality test, "
+        "questions you ask to help them decide or to find what suits them, multiple choice options, or a poll or vote. "
+        "Every quiz is asked with this tool, one question at a time with options to tap, also when the user asks for questions with the answers. "
+        "No for a plain question you answer with facts or advice, without asking the user anything back."
+    ]
     question = [
         "Does the user ask you to create a quiz or a questionnaire for them?",
         "Does the user ask you to make a poll or a vote?",

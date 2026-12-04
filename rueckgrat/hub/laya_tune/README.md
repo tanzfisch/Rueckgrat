@@ -22,6 +22,19 @@ tool. `--tool` is for the default mode, not `--stack`.
 Needs the `rueckgrat-hub` image and the laya node (default `192.168.2.158:7346`, change with `LAYA_DECIDE=host:port`). Stack mode also uses `LLM_CHAT`, `IMAGE_NODE`, and `TTS_NODE` (default: the laya node, so `text_to_speech` is scored and can be offered).
 It uses the code in `hub/app`, so edited questions count without a rebuild.
 
+## detection groups
+Each tool has a group (`Tool.detection`, set by hand in its code): `laya` (default) is judged by its Laya questions alone,
+`both` by Laya and the LLM classifier (the classifier leads: no is no, recommended is recommended, mandatory stays mandatory only when Laya at least recommends, else recommended), `llm` by the
+classifier alone. An `llm` tool has no Laya questions, so it is not in the main table and never counts as a Laya miss; a
+`both` tool's row in the main table is its Laya side. With `LAYA_INSTRUCT=host:port` (the node with the instruct LLM, the
+general one when that node has none) the classifier also judges the `both` and `llm` tools, one call per tool and row in parallel
+with Laya as in the hub, and a second table, `with the classifier`, shows their tally at the current thresholds from the
+scores the hub would band. `--tool` also takes a `both` or `llm` tool; it then lists each example as the hub bands it,
+with the classifier's verdict and reason (misses, false positives and weak first), and scores the priority tools
+(`task`, `spawn_job`) too. A false positive the hub's bands drop because a priority tool overrules it is counted as
+`overruled` (`fp 0+2 (+5 overruled)`, listed as `ovr`) and costs nothing. Without `LAYA_INSTRUCT` the tuner says which tools
+it left to the classifier.
+
 Progress is written to stderr, one line per row, and shows live when you run `tune.sh` in a terminal
 (python `-u`, `PYTHONUNBUFFERED=1`, and docker `-t` when stdout is a tty). A phase start and end is
 logged for each language, a stack dataset, and the lever advisor, for example

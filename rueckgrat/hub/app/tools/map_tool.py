@@ -281,10 +281,17 @@ class MapTiles:
 class MapTool(Tool):
     description = prompts.MAP_DESCRIPTION
     requires_any = ("internet", "offline_map")  # geocoding and tiles online, else NOMAD's map and its library's coordinates
-    thresholds = (0.6, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows): 0. baseline (0.6, 0.9): fp 0+5 weak 14 miss 0 ok 3/17
+    # 1. "where a place is" as a noul with criteria: fp 0+0 weak 14 miss 0 ok 3/17 (kept)
+    # 2. 1 with thresholds (0.6, 0.65), the recommended pair: fp 0+0 weak 2 miss 0 ok 15/17 (kept)
+    # 3. 1 with thresholds (0.6, 0.62), off the tuner's grid: fp 0+0 weak 0 miss 0 ok 17/17 (kept, the lowest wanted row is 0.633)
+    thresholds = (0.6, 0.62)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         "Does the user ask you to show a place on a map?",
-        "Does the user ask where a place is?",
+        {"noul": "Does the user ask where a place is?",
+         "criteria": {"true": "asks where a place or landmark is located", "false": "no place to locate"}},
     ]
 
     _geocoder = Geocoder()      # shared by all map tool calls: its rate limits and cache
