@@ -1,538 +1,458 @@
-{"lang": "en", "text": "I'd like to start a new project but I don't know what it should be about. Please create a multi round questionaire to guide me.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Quiz me on the capitals of Europe, one question at a time.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Help me decide which laptop to buy by asking me a few questions.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Can you make a little survey for me about my eating habits?", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Ask me some questions to figure out which dog breed suits me.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "I can't decide where to go on holiday, guide me with a few multiple choice questions.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Give me a personality test with several rounds of questions.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Interview me to find out what career would suit me.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Make a poll for my friends about where we go on Saturday.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "What is a poll and how do polling companies pick the people they ask?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Write a customer satisfaction questionnaire as a Word document I can print.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Create a python script that reads a CSV file and plots a chart.", "labels": {"spawn_job": "r"}}
-{"lang": "en", "text": "What's the capital of Australia and how many people live there?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Fix the crash in the snake game you made earlier.", "labels": {"spawn_job": "r"}}
-{"lang": "en", "text": "Who won the election in Germany last week?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Can you explain how vaccines work in the human body?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Save this questionnaire to a file: 1. Name? 2. Age? 3. Hobbies?", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "I'd like to start a new coding project, set up a Flask app with a login page.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "My survey results show 60% prefer tea, what does that mean for my cafe?", "labels": {}}
-{"lang": "en", "text": "How do I write a good multiple choice exam for my students?", "labels": {}}
-{"lang": "en", "text": "Write me ten quiz questions about space with the answers below them.", "labels": {"poll": "r"}}
-{"lang": "en", "text": "Build a complete snake game in python with separate files for the game logic and the graphics.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Write a bash script that backs up my home folder every night.", "labels": {"write_file": "M", "spawn_job": "r"}}
-{"lang": "en", "text": "Design a logo for my coffee shop called Bean There.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Continue with the files from before and add a settings page.", "labels": {"spawn_job": "r"}}
-{"lang": "en", "text": "Make me a poster for our school's summer fair.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Create a React app with a todo list, a Node backend and a database.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Check the bitcoin price every hour and tell me when it drops below 50k.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Make me a website for my band with a gallery, a tour page and a contact form.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Program a tetris clone in javascript.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "What's the best price for Sony WH-1000XM5 headphones in New Zealand?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Where can I get the cheapest iPhone 16 Pro?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Find me a lawn mower with 21 inch cutting width and a petrol engine.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "How much does a Nintendo Switch 2 cost at the moment?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "I want to buy an espresso machine under 500 dollars, what are the best deals?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Find me a 27 inch 4K gaming monitor at a good price.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Where can I buy a Raspberry Pi 5 the cheapest?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Find the best price for Asics Gel-Kayano 31 running shoes.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Search the shops for AirPods Pro 2 deals.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "I need a cordless drill, what's the best value one I can buy?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Find me a 4 person tent with a vestibule under 400 dollars.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Cheapest place to buy a PS5 right now?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Compare prices for the Makita 18V impact driver.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "What's the price of a Weber Q1200 BBQ in NZ?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Compare prices for the Dyson V15 vacuum.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "You are Julia and you have a life of your own between conversations with the user. Plan your day. the first day, plan the rest of today", "labels": {}}
-{"lang": "en", "text": "My new phone cost 1200 dollars, was that too much?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "I bought a new lawn mower yesterday and it works great.", "labels": {}}
-{"lang": "en", "text": "Which features should a good lawn mower have?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Will it rain in Auckland tomorrow?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "What time is it in Tokyo right now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Convert 5 kg to pounds please.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "What is an 18% tip on a 64 dollar bill?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "How many days are left until Christmas?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Show me where the Eiffel Tower is on a map.", "labels": {"show_map": "M", "websearch": "r"}}
-{"lang": "en", "text": "Who was Napoleon Bonaparte and why is he famous?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What's the latest news about the Mars mission?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Hi, how are you doing today?", "labels": {}}
-{"lang": "en", "text": "Please remember that my sister's name is Anna.", "labels": {}}
-{"lang": "en", "text": "Create a folder called projects in my home directory.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Clone the repo https://github.com/tanzfisch/Igor into my dev folder.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "List all the files in the current directory.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Delete the tmp folder and everything in it.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Install numpy and pygame with pip.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Show me how much disk space is left.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Run git status in my project folder.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Unzip the archive data.zip into a folder named data.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Rename report.txt to report_2026.txt.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Find all python files that contain the word TODO.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Check which processes are using the most memory.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Pull the latest changes from the main branch.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Make the script start.sh executable.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Copy all the images from downloads into the photos folder.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Count how many lines the file main.py has.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "What is 17 times 243?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Calculate the square root of 1764.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "What's 15% of 380?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Add up 12.50, 8.75 and 23.40 for me.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "If I save 250 dollars a month, how much do I have after 3 years?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "What is 2 to the power of 32?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Split a 186 dollar bill between 4 people.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "How many centimetres are 6 feet 2 inches?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "Convert 100 Fahrenheit to Celsius.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "How many litres are in 5 gallons?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "What is 250 euros in New Zealand dollars?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "Convert 60 miles per hour to km/h.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "How many cups is 500 ml?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "What time is it right now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "What's the time in London at the moment?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Is it night in New York right now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "What's the current time in Berlin?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Tell me the time in Sydney.", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "What day of the week is the 25th of December 2026?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "How many days are between March 3 and July 19?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "What date is 90 days from today?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "How old is someone born on 12 May 1984?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "How many weeks until the 1st of February?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "What was the date 100 days ago?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Draw a cat wearing a space helmet.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Generate a picture of a sunset over the mountains.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Make an icon for my weather app.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Create an image of a dragon flying over a castle.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Paint a watercolour of a lighthouse in a storm.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Make me a birthday card picture with balloons.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Show me Wellington on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Where is Palmerston North? Show it on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Put the Sky Tower in Auckland on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Show me Lake Taupo on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Can you show me where Machu Picchu is?", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Let's vote: pizza, sushi or burgers for dinner?", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Give me a multiple choice question about the solar system.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Give me some options which colour I should use for the website", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Create a quiz about world flags.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Run a poll on which movie we watch tonight.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Test my knowledge of Python with a few questions.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Run this: print(sum(range(100)))", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "What does this output? for i in range(3): print(i * i)", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Execute this python: import math; print(math.factorial(20))", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Does this code work? print(sorted([3, 1, 2]))", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Run this snippet and tell me the result: x = [1, 2, 3]; print(x[::-1])", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Write a complete chess game with a GUI in python.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Build me a REST API with user accounts and a database.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Create a full web shop with a cart, checkout and admin page.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Make a 2D platformer game with several levels.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Develop a desktop app for tracking my expenses.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "What's the weather like in Wellington today?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Do I need an umbrella tomorrow in Palmerston North?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "How hot will it be in Christchurch this weekend?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Is it going to snow in Queenstown this week?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "What's the forecast for Napier on Saturday?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "What are the opening hours of the Te Papa museum?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Search the web for the newest Linux kernel release.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What's the score of the All Blacks game today?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Find reviews of the new Toyota RAV4.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Look up the current exchange rate trends for the NZ dollar.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What movies are showing in cinemas this week?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Tell me about the history of the Roman Empire.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What is photosynthesis?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Who wrote Pride and Prejudice?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Explain the theory of relativity.", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "What is the tallest mountain in New Zealand?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Write my CV as a text file I can download.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Save the shopping list as a file.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Create a markdown file with the meeting notes.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Put these addresses into a CSV file for me.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Make a downloadable text file with the recipe.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Where's the best deal on a Samsung 65 inch TV?", "labels": {"price_finder": "M"}}
-{"lang": "en", "text": "Find the cheapest Kindle Paperwhite.", "labels": {"price_finder": "M"}}
-{"lang": "en", "text": "Find me running shoes under 150 dollars.", "labels": {"price_finder": "M"}}
-{"lang": "en", "text": "list me all files in my home folder", "labels": {"bash": "M"}}
-{"lang": "en", "text": "call the command ls -la ~", "labels": {"bash": "M"}}
-{"lang": "en", "text": "paint me an oil painting of an elephant riding the bus", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "write me a short python script which counts to 100 and prints the number in to the terminal", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "We went for a walk along the beach in Sumner yesterday, it was gorgeous.", "labels": {}}
-{"lang": "en", "text": "It was absolutely pouring down this morning, I got soaked on my bike.", "labels": {}}
-{"lang": "en", "text": "Ugh, it's so hot today, I can't think straight.", "labels": {}}
-{"lang": "en", "text": "I spent like 200 bucks on groceries this week, prices are mad.", "labels": {}}
-{"lang": "en", "text": "I drew a little sketch of my dog yesterday, it actually turned out ok.", "labels": {}}
-{"lang": "en", "text": "My neighbour's cat keeps sneaking into my kitchen, it's kind of cute.", "labels": {}}
-{"lang": "en", "text": "Haha you're such a dork, I love it.", "labels": {}}
-{"lang": "en", "text": "Wellington wind was brutal today, my umbrella broke in like five seconds.", "labels": {}}
-{"lang": "en", "text": "I counted and I've read 34 books this year, pretty proud of that.", "labels": {}}
-{"lang": "en", "text": "I finally finished painting the fence today, my arms are dead.", "labels": {}}
-{"lang": "en", "text": "The sunset tonight looked like a painting, all pink and orange.", "labels": {}}
-{"lang": "en", "text": "My brother lives in Tokyo now and says the food is incredible.", "labels": {}}
-{"lang": "en", "text": "It rained the whole weekend so we just watched movies.", "labels": {}}
-{"lang": "en", "text": "We had a huge storm last night, the power went out for an hour.", "labels": {}}
-{"lang": "en", "text": "I paid 15 dollars for a sandwich today, that's crazy right?", "labels": {}}
-{"lang": "en", "text": "I ran 5 km this morning in 28 minutes, new personal best!", "labels": {}}
-{"lang": "en", "text": "Honestly, I think cats are better than dogs, fight me.", "labels": {}}
-{"lang": "en", "text": "My cousin is getting married in Queenstown in March, should be fun.", "labels": {}}
-{"lang": "en", "text": "Feels like summer is finally here, the days are getting longer.", "labels": {}}
-{"lang": "en", "text": "I bought a new camera last week, I'm taking photos of everything.", "labels": {}}
-{"lang": "en", "text": "My printer broke again, I swear it hates me.", "labels": {}}
-{"lang": "en", "text": "What's the weather in Sumner, Christchurch this afternoon?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Should I take an umbrella tomorrow?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "I love the smell of rain on hot asphalt.", "labels": {}}
-{"lang": "en", "text": "What's the time in New York?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "How long until my birthday on the 3rd of March?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Can you calculate my monthly payment on a 20000 dollar loan at 6 percent over 5 years?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Quiz me on European capitals one by one.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Help me pick a laptop by asking a few questions.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Make a short survey about my sleep habits.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Ask questions to find a dog breed that fits me.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "I need holiday ideas, give me multiple choice options.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Run a multi-round personality quiz on me.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Interview me to suggest a suitable career.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Create a poll for friends on Saturday plans.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "What is a poll and how are respondents chosen?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Write a customer feedback questionnaire as a printable Word doc.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Write a Python script that loads a CSV and draws a bar chart.", "labels": {"spawn_job": "r"}}
-{"lang": "en", "text": "What is the capital of Canada and its population?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Fix the bug in the snake game from earlier.", "labels": {"spawn_job": "r"}}
-{"lang": "en", "text": "Who won the last French election?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Explain how the immune system responds to vaccines.", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Save this form to a file: 1. Name 2. Email 3. Preference", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Start a new Flask project with user login.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Survey says 70% want coffee, what should my cafe do?", "labels": {}}
-{"lang": "en", "text": "How do I design good multiple-choice questions for students?", "labels": {}}
-{"lang": "en", "text": "Write ten quiz questions about the solar system with answers.", "labels": {"poll": "r"}}
-{"lang": "en", "text": "Build a full snake game in Python with separate logic and graphics files.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Write a bash script to back up my documents nightly.", "labels": {"write_file": "M", "spawn_job": "r"}}
-{"lang": "en", "text": "Design a logo for my bakery called Flour Power.", "labels": {"spawn_job": "r", "generate_image": "r"}}
-{"lang": "en", "text": "Continue the previous project and add a settings screen.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Make a poster for the school fundraiser.", "labels": {"spawn_job": "r", "generate_image": "r"}}
-{"lang": "en", "text": "Create a React todo app with a Node backend and Postgres.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Watch Bitcoin price hourly and alert if it falls under 60k.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Hey, find me the lyrics too. \"Trink, trink, Brüderlein, trink. Lass doch die Sorgen zu Haus.\"", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "create a task that runs every 15min \"find me the best price for Kenwood Chef KVC3100\"", "labels": {"task": "M"}}
-{"lang": "en", "text": "Hi. Sorry I am late. I could not find a parking spot.", "labels": {}}
-{"lang": "en", "text": "Code a Tetris clone in JavaScript.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Best current price for Sony WH-1000XM5 in NZ?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Cheapest place to buy iPhone 16 Pro right now?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Find a petrol lawn mower with 21-inch cut.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Current price of Nintendo Switch 2?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Best espresso machines under $500?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Good deal on a 27-inch 4K gaming monitor?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Cheapest Raspberry Pi 5 available?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Best price for Asics Gel-Kayano 31?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Any deals on AirPods Pro 2?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Best value cordless drill to buy?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "4-person tent with vestibule under $400?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Cheapest PS5 right now?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Compare prices for Makita 18V impact driver.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Price of Weber Q1200 BBQ in New Zealand?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Compare Dyson V15 prices.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "You are Alex. Plan the rest of your day.", "labels": {}}
-{"lang": "en", "text": "Bought a new hedge trimmer yesterday, works well.", "labels": {}}
-{"lang": "en", "text": "My new phone was $1400, was that overpriced?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "What features matter in a good hedge trimmer?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Will it rain in Wellington tomorrow?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "What time is it in Paris now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Convert 10 kg to pounds.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "What's an 20% tip on a $85 bill?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Days left until Christmas?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Show the Eiffel Tower on a map.", "labels": {"show_map": "M", "websearch": "r"}}
-{"lang": "en", "text": "Who was Cleopatra and why is she famous?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Latest news on the Artemis mission?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Hey, how's your day going?", "labels": {}}
-{"lang": "en", "text": "I wonder if that is actually a real game. Can you look that up?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Create a projects folder in my home directory.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Clone https://github.com/example/repo into ~/dev.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "List files in the current directory.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Delete the temp folder and its contents.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Install pandas and matplotlib with pip.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "How much disk space is free?", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Run git status in my project.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Unzip archive.zip into a data folder.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Rename notes.txt to notes_2026.txt.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Find all Python files containing FIXME.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Show processes using the most memory.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Pull latest from main branch.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Make backup.sh executable.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Copy images from Downloads to Photos.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Count lines in main.py.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "What is 23 times 187?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Square root of 2304?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "What is 12% of 450?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Add 15.75, 9.20 and 32.10.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Saving $300 a month, total after 4 years?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "2 to the power of 40?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Split a $240 bill between 5 people.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "How many cm in 5 feet 10 inches?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "Convert 80 Fahrenheit to Celsius.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "Litres in 3 gallons?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "300 euros in NZD?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "50 mph to km/h?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "How many cups in 750 ml?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "What time is it now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Current time in Tokyo?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Is it evening in Los Angeles?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Time in Sydney right now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "What day is 1 January 2027?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Days between 15 April and 22 August?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Date 60 days from today?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Age of someone born 3 June 1990?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Weeks until 15 March?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Date 45 days ago?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Draw a dog in a astronaut helmet.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Generate a sunrise over the ocean.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Make an icon for a fitness app.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Image of a dragon flying over a mountain.", "labels": {"generate_image": "r"}, "comment": "not mandatory because it is not a directive"}
-{"lang": "en", "text": "Watercolour of a lighthouse at dusk.", "labels": {"generate_image": "r"}, "comment": "not mandatory because it is not a directive"}
-{"lang": "en", "text": "Birthday card image with cake and balloons.", "labels": {"generate_image": "r"}, "comment": "not mandatory because it is not a directive"}
-{"lang": "en", "text": "Show Auckland on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Where is Rotorua? Show on map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Put the Sydney Opera House on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Show Lake Wanaka on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Where is the Great Wall of China?", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Run this Python: print([x**2 for x in range(10)]) and show the result", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Does this work? import os; print(os.getcwd())", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Execute: print(sum(i for i in range(100) if i%3==0))", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "What does this output? x=5; print(x*x if x>3 else 0)", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Run: import datetime; print(datetime.date.today())", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Check Bitcoin every hour and ping me if under 55k.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Watch NZD/USD daily and alert on 5% drop.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Monitor my GitHub repo daily for new issues and notify.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Check weather in Palmerston North every morning.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Alert me when Tesla stock drops below 200.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Who wrote To Kill a Mockingbird?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Explain the water cycle.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What is the capital of Brazil?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "History of the Internet.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Who invented the telephone?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What is photosynthesis in simple terms?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Tallest building in the world?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Explain black holes.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Who was Genghis Khan?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "What is the Great Barrier Reef?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Write a Python function that sorts a list and save it.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Save this recipe as a text file.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Create a CSV of my contacts.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Make a markdown file with project notes.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Downloadable text file with the meeting agenda.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "Build a complete chess GUI in Python.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Create a REST API with authentication.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Make a 2D platformer with three levels.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Develop an expense tracker desktop app.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Full e-commerce site with cart and admin.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Best price for a 65-inch OLED TV in NZ?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Cheapest Kindle Paperwhite right now?", "labels": {"price_finder": "M"}}
-{"lang": "en", "text": "Compare prices for Sony A7 IV.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Best deal on a standing desk?", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "Weather in Christchurch this weekend?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Will it snow in Queenstown tomorrow?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Forecast for Dunedin on Friday.", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Do I need a jacket in Hamilton today?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Temperature in Rotorua this afternoon?", "labels": {"weather": "M"}}
-{"lang": "en", "text": "Current time in London?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Is it morning in New York?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Time in Berlin right now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "What time is it in Singapore?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Time in Los Angeles?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "Convert 8 kg to pounds.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "How many litres in 10 gallons?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "200 USD to NZD?", "labels": {"convert": "M"}}
-{"lang": "en", "text": "Convert 30 Celsius to Fahrenheit.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "Miles to km for 45 miles.", "labels": {"convert": "M"}}
-{"lang": "en", "text": "What is 18% of 275?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Square root of 1024.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Add 45.60, 12.30 and 8.90.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Monthly payment on $15000 at 5% over 3 years.", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "2^16?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Days until my birthday on 14 July.", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Date 100 days from now?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Age of person born 22 November 1985?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Weeks between 1 May and 1 September?", "labels": {"date_calc": "M"}}
-{"lang": "en", "text": "Show Wellington on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Where is the Milford Sound?", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Put Uluru on a map.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Show me the location of Stonehenge.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Map of the Grand Canyon.", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "Generate an image of a cat on a skateboard.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Draw a mountain lake at sunrise.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Icon for a music app.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "Watercolour of a rainy street.", "labels": {"generate_image": "r"}}
-{"lang": "en", "text": "Picture of a robot gardening.", "labels": {"generate_image": "M"}}
-{"lang": "en", "text": "List all files in ~/Documents.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Run ls -lh /home/martin.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Create a folder called backups.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Install requests and flask via pip.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Show disk usage with df -h.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Git pull in the project directory.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Find files larger than 100MB.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Make the script executable with chmod.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Count words in report.txt.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Remove all .log files in /tmp.", "labels": {"bash": "M"}}
-{"lang": "en", "text": "Quiz me on New Zealand cities one by one.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Multiple choice: what colour for the logo?", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Personality test with 5 questions.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Poll friends on movie night choice.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Ask questions to choose a programming language.", "labels": {"poll": "M"}}
-{"lang": "en", "text": "Latest Linux kernel version?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Current All Blacks score?", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Reviews of the new MacBook Pro.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Opening hours of Te Papa.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "Movies showing this week in Auckland.", "labels": {"websearch": "M"}}
-{"lang": "en", "text": "I walked the dogs this morning, nice and cool.", "labels": {}}
-{"lang": "en", "text": "Coffee was terrible today, overpriced too.", "labels": {}}
-{"lang": "en", "text": "Finished the book, ending was unexpected.", "labels": {}}
-{"lang": "en", "text": "Neighbour mowed the lawn at 7am again.", "labels": {}}
-{"lang": "en", "text": "Sunset was amazing last night.", "labels": {}}
-{"lang": "en", "text": "Spent way too much on groceries again.", "labels": {}}
-{"lang": "en", "text": "My bike chain needs oiling.", "labels": {}}
-{"lang": "en", "text": "Kids are finally asleep, quiet at last.", "labels": {}}
-{"lang": "en", "text": "Tried a new recipe, turned out ok.", "labels": {}}
-{"lang": "en", "text": "Wind was crazy today, nearly lost my hat.", "labels": {}}
-{"lang": "en", "text": "Remember I prefer dark mode.", "labels": {}}
-{"lang": "en", "text": "My sister lives in Wellington now.", "labels": {}}
-{"lang": "en", "text": "Just planted some tomatoes in the garden.", "labels": {}}
-{"lang": "en", "text": "The new keyboard is much better.", "labels": {}}
-{"lang": "en", "text": "Power went out for ten minutes last night.", "labels": {}}
-{"lang": "en", "text": "Remind me in 20 minutes to take the pizza out of the oven.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Wake me up at 6:30 tomorrow with an alarm.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Set an alarm for 7am every weekday.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Every morning at 8, tell me the weather in Berlin.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Remind me every Friday at 5pm to submit my timesheet.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Ping me every 2 hours to drink some water.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Remind me tonight at 9 to call mum.", "labels": {"task": "M"}}
-{"lang": "en", "text": "What time is it in Tokyo right now?", "labels": {"current_time": "M"}}
-{"lang": "en", "text": "My alarm clock broke this morning, so I was late for work.", "labels": {}}
-{"lang": "en", "text": "Build a band website with gallery, tour dates and contact form.", "labels": {"spawn_job": "M"}}
-
-{"lang": "en", "text": "Every 15 minutes, find me the cheapest price for a Sony WH-1000XM5.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Create a task: check the weather in Wellington every morning at 7.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Run a web search for news about the Rueckgrat project every day at noon.", "labels": {"task": "M"}}
-{"lang": "en", "text": "In 2 hours check the price of the Kenwood Chef again.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Each morning look up the exchange rate from NZD to EUR and tell me.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Schedule a daily job that searches the shops for a cheap air fryer.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Every hour search the web for new articles about the All Blacks.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Set up a task that runs every 30 minutes and checks if Tesla stock is below 200.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Tomorrow at 9am, tell me the weather in Christchurch.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Make a recurring task: every Monday give me an interesting Wikipedia article.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Run this every 6 hours: find me the best deal on an iPhone 16.", "labels": {"task": "M"}}
-{"lang": "en", "text": "create a task that runs every 20 min: what time is it in Tokyo", "labels": {"task": "M"}}
-{"lang": "en", "text": "Every weekday at 8:30 send me the top headlines from the web.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Every evening at 6 convert 100 NZD to USD and tell me the rate.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Find me the best price for a Kenwood Chef KVC3100.", "labels": {"price_finder": "M", "websearch": "r"}}
-{"lang": "en", "text": "The bus here comes every 15 minutes, it's great.", "labels": {}}
-{"lang": "en", "text": "I go running every morning at 6 before work.", "labels": {}}
-{"lang": "en", "text": "How often should I water my tomatoes, every day or every two days?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Turn this short story into an audio file I can download: Once upon a time a little fox lived at the edge of the forest.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Make an audiobook out of the chapters you wrote for me.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Write a bedtime story about a brave dragon and give me an mp3 of it.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Record a voice memo that says happy birthday to my mum, I want to send it to her.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Convert notes.txt into speech so I can listen to it in the car.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Please create an audio version of my essay that I can play offline.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Research the history of Rome, write it as a book with several chapters and turn it into an audiobook.", "labels": {"spawn_job": "M", "text_to_speech": "r"}}
-{"lang": "en", "text": "Read this out loud to me.", "labels": {}}
-{"lang": "en", "text": "Can you say that again, a bit slower?", "labels": {}}
-{"lang": "en", "text": "What does your voice sound like?", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Which audiobook should I listen to next?", "labels": {}}
-{"lang": "en", "text": "Tell me a bedtime story about a dragon.", "labels": {}}
-{"lang": "en", "text": "I love listening to podcasts while I cook.", "labels": {}}
-{"lang": "en", "text": "Create an audiobook for me about the Younger Dryas impact hypothesis, in four chapters:\n\n1. **The Younger Dryas:** what it was, when it happened (about 12,900 to 11,700 years ago), and why it was such a fascinating period of sudden climate change and upheaval.\n2. **The impact hypothesis:** what the theory claims, the evidence its supporters point to, and the main criticisms from other scientists.\n3. **Graham Hancock:** his ideas about an advanced ancient civilisation that was wiped out during the Younger Dryas, and how mainstream archaeology responds to them.\n4. **Could it happen again?** Some speculation about whether a similar catastrophe could strike today and how our current civilisation would cope.\n\nResearch each topic first, write each chapter to its own file, then turn all four into a single audio file in your voice and give me the download link.", "labels": {"spawn_job": "M"}, "comment": "t465: messages of several steps (spawn_job by the whole message or its shape) and long but simple ones"}
-{"lang": "en", "text": "Write me an audio book about the younger drias impact theory. Some of the chapters I am interessted in are:\n* Overview on what is the younger drias impact theory.\n* What is the latest development in science on that topic\n* Some speculation over what we could learn from the findings regarding our own future.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "I want you to write me an audio book about the younger drias impact theory. \n\nSome of the chapters I am interessted in are:\n\n•Overview on what is the younger drias impact theory.\n•What is the latest development in science on that topic\n•Some speculation over what we could learn from the findings regarding our own future.\n\nFeel free to add more chapters if you can come up with something interessting.\n\nDo the research, create a structure for the book and then spawn some workers so each of them work on pieces of it. Maybe per chapter.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Write a report on heat pumps for my house. Cover:\n- how they work\n- running costs in New Zealand compared to a gas heater\n- the best models available right now\n- government subsidies\nLook everything up online first, then save the report as a markdown file.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Plan a 10 day road trip through the South Island for us. First research the best stops and where to stay, then make a day by day itinerary with driving times, and finally put it all in a document I can print.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Find the five best laptops under 2000 dollars for programming, compare their reviews, specs and prices, and write the comparison as a table into a CSV file for me.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Write a short fantasy novel with 6 chapters about a dragon who is afraid of fire. Put each chapter in its own file and give me a summary at the end.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Make a podcast episode about the history of coffee: research it, write a 15 minute script with an intro and three parts, and turn the script into audio.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Build me a habit tracker app.\n1. Users can add habits with a daily or weekly goal.\n2. A calendar view shows the streaks.\n3. Reminders as notifications.\n4. Data is stored in SQLite.\nUse Python and Flet, and put the code in separate files.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "I have an exam on the French revolution next week. Please research the main causes, the key events and the important people, then write me a study guide with a timeline and 20 quiz questions at the end, saved as a file.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Go through the latest news about electric cars from this week, pick the five most important stories, summarise each one in a paragraph and put them together as a newsletter in a markdown file.", "labels": {"spawn_job": "r", "websearch": "r", "write_file": "r"}}
-{"lang": "en", "text": "Write a bedtime story in three parts about a brave little turtle, save every part as a file and then read all of it into one audio file for my daughter.", "labels": {"write_file": "r"}}
-{"lang": "en", "text": "Do some market research for my coffee cart idea in Wellington: look up the competitors, their prices and locations, estimate the costs to get started, and write a short business plan from it.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "So yesterday I went to the beach with my sister and her two kids. First we built a huge sandcastle, then the tide came in and washed half of it away, and after that the little one cried for twenty minutes. Finally we got ice cream and everyone was happy again. It was such a lovely day, I wish we could do that more often.", "labels": {}}
-{"lang": "en", "text": "Can you help me answer this email from my landlord?\n\nHi Martin,\nI wanted to let you know that we will be doing maintenance on the hot water cylinder next Tuesday between 9 and 12. Please make sure someone is home to let the plumber in, or leave a key in the lock box. Also, the rent will go up by 20 dollars a week from the first of next month, as discussed in the inspection.\nKind regards,\nSusan", "labels": {}}
-{"lang": "en", "text": "I've been wondering for a while now, given that the universe is expanding and galaxies are moving away from each other faster than light in some cases, how is it possible that this doesn't break the rule that nothing can travel faster than light, and does that mean we will eventually not see any other galaxies at all?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Here is my pancake recipe:\n1. Mix 2 cups of flour with 2 eggs.\n2. Add 1.5 cups of milk slowly.\n3. Let it rest for 10 minutes.\n4. Fry in butter.\nIs that too much milk?", "labels": {}}
-{"lang": "en", "text": "A few quick questions:\n1. What is the capital of Australia?\n2. How tall is Mount Everest?\n3. Who wrote Pride and Prejudice?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Explain to me step by step how to change a flat tyre: first what tools I need, then how to loosen the nuts, and finally how to put the spare on.", "labels": {}}
-{"lang": "en", "text": "Please summarise these notes: We discussed the budget for next year. Marketing wants 20 percent more. IT needs new laptops for the whole team. Sarah will prepare the numbers by Friday. We meet again on the 3rd.", "labels": {}}
-{"lang": "en", "text": "Write me a poem about autumn in Auckland, with four stanzas, a rhyme scheme of ABAB, mention the pohutukawa trees and the rain, and end it on a hopeful note.", "labels": {}}
-{"lang": "en", "text": "What do you think of my cover letter? Dear hiring manager, I am writing to apply for the junior developer role. I have two years of experience with Python and have built several web apps. I love solving problems and working in a team. I would be thrilled to join your company and learn from your engineers. Sincerely, Martin.", "labels": {}}
-{"lang": "en", "text": "For the last three days I've had a headache in the morning, a sore throat, and I feel tired all afternoon. I drink plenty of water and sleep eight hours. Should I be worried or is it just a cold?", "labels": {}}
-{"lang": "en", "text": "Write a cover letter for a junior developer job and save it as a Word document.", "labels": {"write_file": "M"}}
-{"lang": "en", "text": "First tell me a joke, then tell me what you think about cats.", "labels": {}}
-{"lang": "en", "text": "Turn this into an mp3 please: Welcome to our little shop, we are open from nine to five every day except Sunday.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Today was busy. I started with a run, then answered emails for two hours. After that I had lunch with Tom, and in the afternoon we worked on the garden fence. Finally I cooked dinner and watched a movie. What should I cook tomorrow?", "labels": {}}
-{"lang": "en", "text": "Look up the ten most popular hiking tracks near Queenstown, write a short guide for each one and save the guide as a PDF.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Collect the reviews of the three best robot vacuums, compare them, then write me a recommendation as a markdown file.", "labels": {"spawn_job": "r", "websearch": "r", "price_finder": "r", "write_file": "r"}}
-{"lang": "en", "text": "Write a five part blog series about sourdough baking, one file per part, and then make an audio version of the first part.", "labels": {"spawn_job": "M"}, "comment": "checked by human until here"}
-{"lang": "en", "text": "Research my family name Schmidt, write a short history of it and turn it into an audio file I can play to my kids.", "labels": {"spawn_job": "r", "websearch": "r", "text_to_speech": "r"}}
-{"lang": "en", "text": "Create a full workout plan for 12 weeks: research good beginner programs, then write the plan week by week into a spreadsheet.", "labels": {"spawn_job": "r", "websearch": "r", "write_file": "r"}}
-{"lang": "en", "text": "Build a small website for my cafe with a menu page, an about page and a contact form, and put every page in its own file.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Can you write a short thank you note to my neighbour for looking after the cat while we were away?", "labels": {}}
-{"lang": "en", "text": "I first thought the movie was boring, then it got really exciting, and finally the ending made me cry. Have you seen it?", "labels": {}}
-{"lang": "en", "text": "Please translate this into German: We will arrive on Friday evening and leave on Sunday after lunch.", "labels": {}}
-{"lang": "en", "text": "Here are my notes from the lecture:\n- photosynthesis needs light\n- chlorophyll is green\n- oxygen is a by-product\nWhat did I miss?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Write a haiku about rain and then another one about sunshine.", "labels": {}}
-{"lang": "en", "text": "My son asked me why the sky is blue and why sunsets are red, and I didn't know what to tell him. Can you explain it simply?", "labels": {"websearch": "r"}}
-{"lang": "en", "text": "Make me a list of ten names for a black kitten.", "labels": {}}
-{"lang": "en", "text": "Turn this sentence into a question: The train leaves at five.", "labels": {}}
-{"lang": "en", "text": "Join chapter_01.mp3, chapter_02.mp3 and chapter_03.mp3 into one audio file.", "labels": {"join_files": "M"}, "comment": "t490: join_files (joining audio or text files), and look-alikes that must not pick it"}
-{"lang": "en", "text": "Merge the four chapter audio files in ~/projects/sea_book into a single mp3.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Combine part1.wav and part2.wav into one recording.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Put all the mp3 files in the audio folder together into one long audiobook file, in name order.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Stitch these three voice memos together into one ogg file.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Concatenate notes_1.md and notes_2.md into one document.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Merge all the chapter text files of the book into one big manuscript file.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Combine the files intro.txt, main.txt and outro.txt into a single text file.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Join the audio of the chapters that were spoken in the step before into one file for the whole book.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Take the per-chapter mp3 files you made and glue them into one audiobook.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Merge the two podcast recordings episode_a.mp3 and episode_b.mp3, one after the other.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Combine every markdown file in the docs folder into one README.", "labels": {"join_files": "M"}}
-{"lang": "en", "text": "Read chapter_01.md aloud and give me the mp3.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Speak all four chapter files into one audiobook mp3 in my voice.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Merge these two lists of names and remove the duplicates: Anna, Ben, Carl and Ben, Dora, Anna.", "labels": {}}
-{"lang": "en", "text": "Combine the flavours of lemon and ginger into a recipe for a cake.", "labels": {}}
-{"lang": "en", "text": "Join me for a walk later, what do you think about the weather?", "labels": {"weather": "r"}}
-{"lang": "en", "text": "What is the best way to merge two git branches?", "labels": {}}
-{"lang": "en", "text": "Write a short poem that combines the sea and the mountains.", "labels": {}}
-{"lang": "en", "text": "Put the chapters of the story in a better order and tell me why.", "labels": {}}
-{"lang": "en", "text": "Write eight distinct chapters for an audiobook about the Younger Dryas impact hypothesis, using the research in research_notes.txt. Write each chapter to its own text file, chapter_01.txt to chapter_08.txt, engaging and suitable for narration. Do not mention audio, narration, or the audiobook format in the text itself.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "where is the pyramid of giza?", "labels": {"show_map": "M", "websearch": "r"}}
-{"lang": "en", "text": "Where's Wellington", "labels": {"show_map": "M"}}
-{"lang": "en", "text": "write a python script which generates a red png file and run it", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Hi Kai! Could you build me a small project in your sandbox? A C++17 command line tool called \"wordstat\" with a CMake build: it reads a text file (path as argument) and prints the number of lines, words and characters, plus the 5 most frequent words (case-insensitive) with their counts. Please build it, run it on a small sample text file you create, and add a check (ctest) that verifies the counts for that sample. Tell me when it works and how to run it.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Nice, it works! A few changes to wordstat please:\n1. The character count should match `wc -c` exactly (a file without a trailing newline currently counts one too many).\n2. Words with an apostrophe like \"don't\" or \"it's\" should count as one word, not be cut off.\n3. Add an option `--top N` (default 5) for how many top words to show, and `--json` to print the result as JSON.\n4. Move the counting into a small library (wordstat_lib) and add a unit test executable with several ctest cases: empty file, file without trailing newline, apostrophes, ties in the top list (sorted alphabetically), and --top 2.\nRun all tests and compare the counts against wc for a couple of files.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Great work, thanks! Next step: a graphical variant. Please add a second executable `wordstat_chart` to the same project that uses SDL2 to render a bar chart of the top N words into a BMP file (no window: it has to work headless, e.g. with an offscreen/software renderer, the sandbox has no display). Use SDL2_gfx for the bars (install libsdl2-gfx-dev with apt) and SDL2_ttf with the DejaVu Sans font (fonts-dejavu-core, also via apt) for the word labels and counts. Usage: `wordstat_chart input.txt chart.bmp [--top N]`. Add a ctest that renders a chart for the sample and checks that the BMP exists, has the expected width/height and is not just one solid color. Share the rendered chart.bmp with me when it works.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "No worries, let's try again. Some hints so you don't lose time: sudo doesn't work in your sandbox right now, so don't try apt at all. You already built SDL2_gfx from source into /home/.local (headers in /home/.local/include/SDL2, lib + pkgconfig in /home/.local/lib) - just use that from CMake (e.g. find_path/find_library with /home/.local as a hint, or PKG_CONFIG_PATH). The DejaVu font is already there: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf. SDL2 and SDL2_ttf are installed. Render with SDL_CreateRGBSurface + SDL_CreateSoftwareRenderer so no display is needed, then SDL_SaveBMP. Same goal as before: wordstat_chart input.txt chart.bmp [--top N], a ctest that checks the BMP size and that it isn't one solid color, and share chart.bmp with me.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "I don't need a reminder - please start the build job now with the hints from my last message: build wordstat_chart (SDL2_gfx from /home/.local, font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf, software renderer, no apt/sudo), add the ctest, and share chart.bmp.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "The chart looks great, thanks! Some changes:\n1. Please make the usage exactly as I asked: `wordstat_chart input.txt chart.bmp [--top N]` (the output path is the 2nd argument; right now it is ignored and always writes ./chart.bmp). Exit with a usage message and code 1 on bad arguments, also for --top with a non-number.\n2. The project must build on a fresh machine: right now it needs SDL2_gfx from /home/.local, which isn't part of the project. Put the SDL2_gfx 1.0.4 sources into the project (e.g. third_party/SDL2_gfx, only the .c/.h files you need) and build them as a static library from CMake, so no ~/.local is needed. Remove the POST_BUILD step that copies a BMP into the source folder.\n3. Then do a clean build in a fresh copy of the project folder (e.g. cp -r to /tmp, without ~/.local in any search path), run all tests there, render chart.bmp for the sample with --top 3, and share that chart.bmp with me.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Kai, again nothing is running - you only set reminder #6. Please start it as a background project job on wordstat right now, with the three changes from my last message.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Close! The last build failed only at the link step: undefined references to TTF_Init, TTF_OpenFont etc. - SDL2_ttf is not linked to wordstat_chart anymore (add it via pkg-config SDL2_ttf or find_library(SDL2_ttf) and target_link_libraries). Please start a background project job on wordstat now that fixes the link, builds clean in a fresh copy in /tmp, runs all tests, renders chart.bmp for the sample with --top 3 and shares it with me. The other changes (vendored SDL2_gfx in third_party, positional output argument) are already in.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Kai, that only set a reminder again, nothing is running. Please start the background project job on wordstat now with the link fix from my last message.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Works perfectly now, thank you! One more small change and a quick experiment:\n1. Add an option `--color RRGGBB` (hex, default 2a7ad9) to wordstat_chart for the bar color, reject invalid values with the usage message and exit code 1, and add a ctest that renders with --color ff0000 and checks that red pixels are in the BMP.\n2. Experiment: in one command start `python3 -m http.server 8765` in the background (with &), then in a separate later command check with curl whether it still answers. Also run `sleep 200; echo finished` as its own command. Tell me exactly what happened in both cases.\nPlease attach the red chart.bmp to your final message.", "labels": {"spawn_job": "M"}}
-{"lang": "en", "text": "Kai, that was only a reminder again, nothing is running. Please start the background project job on wordstat now for the --color option and the experiment from my last message.", "labels": {"spawn_job": "M"}, "comment": "checked by human until here"}
-{"lang": "en", "text": "Can you turn the watering plan you just wrote into a PDF?", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "Make me a PDF of that report, with a flow chart of the approval process.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "Export our project summary as a PDF I can print.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "Put the chapters in my sea_book folder together into one PDF.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "Create a PDF with a pie chart of my monthly expenses: rent 1800, food 600, car 300.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "Write a short setup guide for my new router as a pdf, with a flowchart for when the internet drops.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "I need this comparison table as a PDF for my boss.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "Save the meeting notes as a PDF please.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "Convert notes.md to pdf.", "labels": {"make_pdf": "M"}}
-{"lang": "en", "text": "I read a PDF about composting yesterday, what's the best ratio of greens to browns?", "labels": {}}
-{"lang": "en", "text": "Draw me a flowchart of how a bill becomes law in New Zealand.", "labels": {}}
-{"lang": "en", "text": "My printer keeps jamming when I print PDFs, any idea why?", "labels": {}}
-{"lang": "en", "text": "I slap you in the face\n\nthat will start your day for sure", "labels": {}}
-{"lang": "en", "text": "Happy birthday.I hand you over a large cake. And our collegues join and screem.Surprise!!!", "labels": {}}
-{"lang": "en", "text": "A bunch of collegues come and one of after an other is giving you a hug. Jenny is explaining that I lost a bet so I had to slap you.", "labels": {}}
-{"lang": "en", "text": "I hand you a knife. Here please cut the cake and enjoy. I am very sorry I slapped you", "labels": {}}
-{"lang": "en", "text": "I scream your name across the room", "labels": {}}
-{"lang": "en", "text": "I sing you a birthday song", "labels": {}}
-{"lang": "en", "text": "I whisper in your ear", "labels": {}}
-{"lang": "en", "text": "They all shout in surprise when you walk in.", "labels": {}}
-{"lang": "en", "text": "Set a daily reminder to take my pills.", "labels": {"task": "M"}}
-{"lang": "en", "text": "Read this out loud: The quick brown fox jumps over the lazy dog.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Send me a voice message saying hi.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Convert this to audio: Welcome home, dinner is in the oven.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "Narrate this chapter for me as an mp3.", "labels": {"text_to_speech": "M"}}
-{"lang": "en", "text": "What is sin of 30 degrees?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "What is the cosine of 60 degrees?", "labels": {"calculate": "M"}}
-{"lang": "en", "text": "Imagegine a tool that can create a task. A task is something that runs at a specific time and does a specific actionNow imagine someone tells you to do that task. for example 'please let the bell ring at 5pm'. What question would answer yes where yes means a task tool is required?", "labels": {}}
+{"lang": "en", "text": "I'd like to start a new project but I don't know what it should be about. Please create a multi round questionaire to guide me.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Quiz me on the capitals of Europe, one question at a time.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Help me decide which laptop to buy by asking me a few questions.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Can you make a little survey for me about my eating habits?", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Ask me some questions to figure out which dog breed suits me.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "I can't decide where to go on holiday, guide me with a few multiple choice questions.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Give me a personality test with several rounds of questions.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Interview me to find out what career would suit me.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is a poll and how do polling companies pick the people they ask?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "Write a customer satisfaction questionnaire as a markdown document I can print.", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "Create a python script that reads a CSV file and plots a chart.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "What's the capital of Australia and how many people live there?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a bash script that backs up my home folder every night.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Create an image of a dragon flying over a castle.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Paint a watercolour of a lighthouse in a storm.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make me a birthday card picture with balloons.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Who wrote Pride and Prejudice?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Explain the theory of relativity.", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "What is the tallest mountain in New Zealand?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a bash script to back up my documents nightly.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Hey, find me the lyrics to \"Trink, trink, Brüderlein, trink. Lass doch die Sorgen zu Haus.\"", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Image of a dragon flying over a mountain.", "labels": {"generate_image": "r"}, "comment": "not mandatory because it is not a directive", "reviewed": true}
+{"lang": "en", "text": "Watercolour of a lighthouse at dusk.", "labels": {"generate_image": "r"}, "comment": "not mandatory because it is not a directive", "reviewed": true}
+{"lang": "en", "text": "Birthday card image with cake and balloons.", "labels": {"generate_image": "r"}, "comment": "not mandatory because it is not a directive", "reviewed": true}
+{"lang": "en", "text": "Monitor my GitHub repo daily for new issues and notify.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Who wrote To Kill a Mockingbird?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Explain the water cycle.", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "What is the capital of Brazil?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Tallest building in the world?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Watercolour of a rainy street.", "labels": {"generate_image": "r"}, "reviewed": true}
+{"lang": "en", "text": "Turn this short story into an audio file I can download: Once upon a time a little fox lived at the edge of the forest.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a bedtime story about a brave dragon and give me an mp3 of it.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "Turn this into an mp3 please: Welcome to our little shop, we are open from nine to five every day except Sunday.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "write a python script which generates a red png file and run it", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Put the chapters in my sea_book folder together into one PDF.", "labels": {"make_pdf": "M", "join_files": "r"}, "reviewed": true}
+{"lang": "en", "text": "Draw me a flowchart of how a bill becomes law in New Zealand.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Who won the election in Germany last week?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Can you explain how vaccines work in the human body?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "Save this questionnaire to a file: 1. Name? 2. Age? 3. Hobbies?", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "I'd like to start a new coding project, set up a Flask app with a login page.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "My survey results show 60% prefer tea, what does that mean for my cafe?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "What's the best price for Sony WH-1000XM5 headphones in New Zealand?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's the price of a Weber Q1200 BBQ in NZ?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Show me where the Eiffel Tower is on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Give me some options which colour I should use for the website", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "What are the opening hours of the Te Papa museum?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Tell me about the history of the Roman Empire.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is a poll and how are respondents chosen?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Explain how the immune system responds to vaccines.", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "Watch Bitcoin price hourly and alert if it falls under 60k.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "create a task that runs every 15min \"find me the best price for Kenwood Chef KVC3100\"", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Hi. Sorry I am late. I could not find a parking spot.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Code a Tetris clone in JavaScript.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Best current price for Sony WH-1000XM5 in NZ?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Cheapest place to buy iPhone 16 Pro right now?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find a petrol lawn mower with 21-inch cut.", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Current price of Nintendo Switch 2?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find me a good deal on a 27-inch 4K gaming monitor?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Cheapest Raspberry Pi 5 available?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Best price for Asics Gel-Kayano 31?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Any deals on AirPods Pro 2?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Best value cordless drill to buy?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Cheapest PS5 right now?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Compare prices for Makita 18V impact driver.", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Price of Weber Q1200 BBQ in New Zealand?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Compare Dyson V15 prices.", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "What features matter in a good hedge trimmer?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Check weather in Palmerston North every morning.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Who invented the telephone?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is photosynthesis in simple terms?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Explain black holes.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Who was Genghis Khan?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is the Great Barrier Reef?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Save this recipe as a text file. 2 eggs, 1 cup of flour and a pinch of salt. mix until even texture then bake it for 10 min at 250 celsius", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "Build a complete chess GUI in Python.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Current All Blacks score?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Reviews of the new MacBook Pro.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Opening hours of Te Papa.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run this every 6 hours: find me the best deal on an iPhone 16.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "create a task that runs every 20 min: what time is it in Tokyo", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Every weekday at 8:30 send me the top headlines from the web.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Every evening at 6 convert 100 NZD to USD and tell me the rate.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find me the best price for a Kenwood Chef KVC3100.", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "The bus here comes every 15 minutes, it's great.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I go running every morning at 6 before work.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "How often should I water my tomatoes, every day or every two days?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "Record a voice memo that says happy birthday to my mum, I want to send it to her.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert notes.txt into speech so I can listen to it in the car.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "Research the history of Rome, write it as a book with several chapters and turn it into an audiobook.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Can you say that again, a bit slower?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "What does your voice sound like?", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "Which audiobook should I listen to next?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "Tell me a bedtime story about a dragon.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I love listening to podcasts while I cook.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Create an audiobook for me about the Younger Dryas impact hypothesis, in four chapters:\n\n1. **The Younger Dryas:** what it was, when it happened (about 12,900 to 11,700 years ago), and why it was such a fascinating period of sudden climate change and upheaval.\n2. **The impact hypothesis:** what the theory claims, the evidence its supporters point to, and the main criticisms from other scientists.\n3. **Graham Hancock:** his ideas about an advanced ancient civilisation that was wiped out during the Younger Dryas, and how mainstream archaeology responds to them.\n4. **Could it happen again?** Some speculation about whether a similar catastrophe could strike today and how our current civilisation would cope.\n\nResearch each topic first, write each chapter to its own file, then turn all four into a single audio file in your voice and give me the download link.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write me an audio book about the younger drias impact theory. Some of the chapters I am interessted in are:\n* Overview on what is the younger drias impact theory.\n* What is the latest development in science on that topic\n* Some speculation over what we could learn from the findings regarding our own future.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "I want you to write me an audio book about the younger drias impact theory. \n\nSome of the chapters I am interessted in are:\n\n•Overview on what is the younger drias impact theory.\n•What is the latest development in science on that topic\n•Some speculation over what we could learn from the findings regarding our own future.\n\nFeel free to add more chapters if you can come up with something interessting.\n\nDo the research, create a structure for the book and then spawn some workers so each of them work on pieces of it. Maybe per chapter.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a report on heat pumps for my house. Cover:\n- how they work\n- running costs in New Zealand compared to a gas heater\n- the best models available right now\n- government subsidies\nLook everything up online first, then save the report as a markdown file.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Plan a 10 day road trip through the South Island for us. First research the best stops and where to stay, then make a day by day itinerary with driving times, and finally put it all in a document I can print.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find the five best laptops under 2000 dollars for programming, compare their reviews, specs and prices, and write the comparison as a table into a CSV file for me.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a short fantasy novel with 6 chapters about a dragon who is afraid of fire. Put each chapter in its own file and give me a summary at the end.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make a podcast episode about the history of coffee: research it, write a 15 minute script with an intro and three parts, and turn the script into audio.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Build me a habit tracker app.\n1. Users can add habits with a daily or weekly goal.\n2. A calendar view shows the streaks.\n3. Reminders as notifications.\n4. Data is stored in SQLite.\nUse Python and Flet, and put the code in separate files.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "I have an exam on the French revolution next week. Please research the main causes, the key events and the important people, then write me a study guide with a timeline and 20 quiz questions at the end, saved as a file.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Go through the latest news about electric cars from this week, pick the five most important stories, summarise each one in a paragraph and put them together as a newsletter in a markdown file.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "I've been wondering for a while now, given that the universe is expanding and galaxies are moving away from each other faster than light in some cases, how is it possible that this doesn't break the rule that nothing can travel faster than light, and does that mean we will eventually not see any other galaxies at all?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "Here are my notes from the lecture:\n- photosynthesis needs light\n- chlorophyll is green\n- oxygen is a by-product\nWhat did I miss?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "My son asked me why the sky is blue and why sunsets are red, and I didn't know what to tell him. Can you explain it simply?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "where is the pyramid of giza?", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a short setup guide for my new TP-Link Archer AX55 router as a pdf, with a flowchart for when the internet drops.", "labels": {"make_pdf": "M", "websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "I need this comparison table as a PDF for my boss:\n| plan | price | storage |\n|---|---|---|\n| Basic | $5 | 50 GB |\n| Pro | $12 | 1 TB |", "labels": {"make_pdf": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert notes.md to pdf.", "labels": {"make_pdf": "M"}, "reviewed": true}
+{"lang": "en", "text": "I read a PDF about composting yesterday, what's the best ratio of greens to browns?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I hand you a knife. Here please cut the cake and enjoy.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I scream your name across the room", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I sing you a birthday song", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I whisper in your ear", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "They all shout surprise when you walk in.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Set a daily reminder to take my pills.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Read this out loud: The quick brown fox jumps over the lazy dog.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert this to audio: Welcome home, dinner is in the oven.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "Narrate chapter_04.md for me as an mp3.", "labels": {"text_to_speech": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is sin of 30 degrees?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is the cosine of 60 degrees?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Put this packing list into a text file: passport, charger, sunscreen, two shirts, swimming shorts.", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "Turn these scores into a CSV with the columns player and points: Anna 12, Ben 9, Chloe 15.", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a short welcome note for our new neighbours and save it as a .txt file.", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "Save my reading list as a markdown file with one book per line: Dune, Neuromancer, The Hobbit.", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make me a json file with these settings: theme dark, font size 14, autosave on.", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "How do I write a good multiple choice exam for my students?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Write me ten quiz questions about space with the answers below them.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Build a complete snake game in python with separate files for the game logic and the graphics.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Design a logo for my coffee shop called Bean There.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make me a poster for our school's summer fair.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Create a React app with a todo list, a Node backend and a database.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Check the bitcoin price every hour and tell me when it drops below 50k.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make me a website for my band with a gallery, a tour page and a contact form.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Program a tetris clone in javascript.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Where can I get the cheapest iPhone 16 Pro?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "How much does a Nintendo Switch 2 cost at the moment?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "I want to buy an espresso machine under 500 dollars, what are the best deals?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "I bought a new lawn mower yesterday and it works great.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Which features should a good lawn mower have?", "labels": {"websearch": "r"}, "reviewed": true}
+{"lang": "en", "text": "Will it rain in Auckland tomorrow?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "What time is it in Tokyo right now?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert 5 kg to pounds please.", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is an 18% tip on a 64 dollar bill?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many days are left until Christmas?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Who was Napoleon Bonaparte and why is he famous?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's the latest news about the Mars mission?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Hi, how are you doing today?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Please remember that my sister's name is Anna.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Create a folder called projects in my home directory.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Clone the repo https://github.com/tanzfisch/Igor into my dev folder.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "List all the files in the current directory.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Delete the tmp folder and everything in it.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Install numpy and pygame with pip.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Show me how much disk space is left.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run git status in my project folder.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Unzip the archive data.zip into a folder named data.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Rename report.txt to report_2026.txt.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find all python files that contain the word TODO.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Check which processes are using the most memory.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Pull the latest changes from the main branch.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make the script start.sh executable.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Copy all the images from downloads into the photos folder.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Count how many lines the file main.py has.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is 17 times 243?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Calculate the square root of 1764.", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's 15% of 380?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Add up 12.50, 8.75 and 23.40 for me.", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "If I save 250 dollars a month, how much do I have after 3 years?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is 2 to the power of 32?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Split a 186 dollar bill between 4 people.", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many centimetres are 6 feet 2 inches?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert 100 Fahrenheit to Celsius.", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many litres are in 5 gallons?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is 250 euros in New Zealand dollars?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert 60 miles per hour to km/h.", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many cups is 500 ml?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "What time is it right now?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's the time in London at the moment?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "Is it night in New York right now?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's the current time in Berlin?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "Tell me the time in Sydney.", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "What day of the week is the 25th of December 2026?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many days are between March 3 and July 19?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "What date is 90 days from today?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "How old is someone born on 12 May 1984?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many weeks until the 1st of February?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "What was the date 100 days ago?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Draw a cat wearing a space helmet.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Generate a picture of a sunset over the mountains.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make an icon for my weather app.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Show me Wellington on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Where is Palmerston North? Show it on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Put the Sky Tower in Auckland on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Show me Lake Taupo on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Can you show me where Machu Picchu is?", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Let's vote: pizza, sushi or burgers for dinner?", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Give me a multiple choice question about the solar system.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Create a quiz about world flags.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run a poll on which movie we watch tonight.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Test my knowledge of Python with a few questions.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run this: print(sum(range(100)))", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "What does this output? for i in range(3): print(i * i)", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Execute this python: import math; print(math.factorial(20))", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Does this code work? print(sorted([3, 1, 2]))", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Run this snippet and tell me the result: x = [1, 2, 3]; print(x[::-1])", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Build me a REST API with user accounts and a database.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Create a full web shop with a cart, checkout and admin page.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Make a 2D platformer game with several levels.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Develop a desktop app for tracking my expenses.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "What's the weather like in Wellington today?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Do I need an umbrella tomorrow in Palmerston North?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "How hot will it be in Christchurch this weekend?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Is it going to snow in Queenstown this week?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "What's the forecast for Napier on Saturday?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Search the web for the newest Linux kernel release.", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "What's the score of the All Blacks game today?", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Find reviews of the new Toyota RAV4.", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Look up the current exchange rate trends for the NZ dollar.", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "What movies are showing in cinemas this week?", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Where's the best deal on a Samsung 65 inch TV?", "labels": {"price_finder": "M"}, "reviewed": false}
+{"lang": "en", "text": "Find the cheapest Kindle Paperwhite.", "labels": {"price_finder": "M"}, "reviewed": false}
+{"lang": "en", "text": "Find me running shoes under 150 dollars.", "labels": {"price_finder": "M"}, "reviewed": false}
+{"lang": "en", "text": "list me all files in my home folder", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "call the command ls -la ~", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "paint me an oil painting of an elephant riding the bus", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "write me a short python script which counts to 100 and prints the number in to the terminal", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "We went for a walk along the beach in Sumner yesterday, it was gorgeous.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "It was absolutely pouring down this morning, I got soaked on my bike.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Ugh, it's so hot today, I can't think straight.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I spent like 200 bucks on groceries this week, prices are mad.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I drew a little sketch of my dog yesterday, it actually turned out ok.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "My neighbour's cat keeps sneaking into my kitchen, it's kind of cute.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Haha you're such a dork, I love it.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Wellington wind was brutal today, my umbrella broke in like five seconds.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I counted and I've read 34 books this year, pretty proud of that.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I finally finished painting the fence today, my arms are dead.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "The sunset tonight looked like a painting, all pink and orange.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "My brother lives in Tokyo now and says the food is incredible.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "It rained the whole weekend so we just watched movies.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "We had a huge storm last night, the power went out for an hour.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I paid 15 dollars for a sandwich today, that's crazy right?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I ran 5 km this morning in 28 minutes, new personal best!", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Honestly, I think cats are better than dogs, fight me.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "My cousin is getting married in Queenstown in March, should be fun.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Feels like summer is finally here, the days are getting longer.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I bought a new camera last week, I'm taking photos of everything.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "My printer broke again, I swear it hates me.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "What's the weather in Sumner, Christchurch this afternoon?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Should I take an umbrella tomorrow?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "I love the smell of rain on hot asphalt.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "What's the time in New York?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "How long until my birthday on the 3rd of March?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Can you calculate my monthly payment on a 20000 dollar loan at 6 percent over 5 years?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Quiz me on European capitals one by one.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Make a short survey about my sleep habits.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Ask questions to find a dog breed that fits me.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "I need holiday ideas, give me multiple choice options.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Run a multi-round personality quiz on me.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Interview me to suggest a suitable career.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Create a poll for friends on Saturday plans.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Write a customer feedback questionnaire as a printable markdown doc.", "labels": {"write_file": "M"}, "reviewed": false}
+{"lang": "en", "text": "Write a Python script that loads a CSV and draws a bar chart.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "What is the capital of Canada and its population?", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Who won the last French election?", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Survey says 70% want coffee, what should my cafe do?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "How do I design good multiple-choice questions for students?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Write ten quiz questions about the solar system with answers.", "labels": {"poll": "r"}, "reviewed": false}
+{"lang": "en", "text": "Design a logo for my bakery called Flour Power.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Make a poster for the school fundraiser.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Bought a new hedge trimmer yesterday, works well.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Will it rain in Wellington tomorrow?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "What time is it in Paris now?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "Convert 10 kg to pounds.", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "What's an 20% tip on a $85 bill?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Who was Cleopatra and why is she famous?", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Latest news on the Artemis mission?", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Hey, how's your day going?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Clone https://github.com/example/repo into ~/dev.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Delete the temp folder and its contents.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Install pandas and matplotlib with pip.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "How much disk space is free?", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Rename notes.txt to notes_2026.txt.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Find all Python files containing FIXME.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Make backup.sh executable.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "What is 23 times 187?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Square root of 2304?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "What is 12% of 450?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Add 15.75, 9.20 and 32.10.", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Saving $300 a month, total after 4 years?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "2 to the power of 40?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Split a $240 bill between 5 people.", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "How many cm in 5 feet 10 inches?", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "Convert 80 Fahrenheit to Celsius.", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "Litres in 3 gallons?", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "300 euros in NZD?", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "50 mph to km/h?", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "How many cups in 750 ml?", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "Current time in Tokyo?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "Is it evening in Los Angeles?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "Time in Sydney right now?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "What day is 1 January 2027?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Days between 15 April and 22 August?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Date 60 days from today?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Age of someone born 3 June 1990?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Weeks until 15 March?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Date 45 days ago?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Draw a dog in a astronaut helmet.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Generate a sunrise over the ocean.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Make an icon for a fitness app.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Show Auckland on a map.", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Where is Rotorua? Show on map.", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Put the Sydney Opera House on a map.", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Show Lake Wanaka on a map.", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Where is the Great Wall of China?", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Run this Python: print([x**2 for x in range(10)]) and show the result", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Does this work? import os; print(os.getcwd())", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Execute: print(sum(i for i in range(100) if i%3==0))", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "What does this output? x=5; print(x*x if x>3 else 0)", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Run: import datetime; print(datetime.date.today())", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Check Bitcoin every hour and ping me if under 55k.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Watch NZD/USD daily and alert on 5% drop.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Alert me when Tesla stock drops below 200.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Create a REST API with authentication.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Develop an expense tracker desktop app.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Full e-commerce site with cart and admin.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Cheapest Kindle Paperwhite right now?", "labels": {"price_finder": "M"}, "reviewed": false}
+{"lang": "en", "text": "Weather in Christchurch this weekend?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Will it snow in Queenstown tomorrow?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Forecast for Dunedin on Friday.", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Do I need a jacket in Hamilton today?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Temperature in Rotorua this afternoon?", "labels": {"weather": "M"}, "reviewed": false}
+{"lang": "en", "text": "Current time in London?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "Is it morning in New York?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "Time in Berlin right now?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "What time is it in Singapore?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "Time in Los Angeles?", "labels": {"current_time": "M"}, "reviewed": false}
+{"lang": "en", "text": "Convert 8 kg to pounds.", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "How many litres in 10 gallons?", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "200 USD to NZD?", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "Convert 30 Celsius to Fahrenheit.", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "Miles to km for 45 miles.", "labels": {"convert": "M"}, "reviewed": false}
+{"lang": "en", "text": "What is 18% of 275?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Square root of 1024.", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Add 45.60, 12.30 and 8.90.", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Monthly payment on $15000 at 5% over 3 years.", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "2^16?", "labels": {"calculate": "M"}, "reviewed": false}
+{"lang": "en", "text": "Days until my birthday on 14 July.", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Date 100 days from now?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Age of person born 22 November 1985?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Weeks between 1 May and 1 September?", "labels": {"date_calc": "M"}, "reviewed": false}
+{"lang": "en", "text": "Where is the Milford Sound?", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Put Uluru on a map.", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Show me the location of Stonehenge.", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Map of the Grand Canyon.", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Generate an image of a cat on a skateboard.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Draw a mountain lake at sunrise.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Icon for a music app.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "Picture of a robot gardening.", "labels": {"generate_image": "M"}, "reviewed": false}
+{"lang": "en", "text": "List all files in ~/Documents.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Run ls -lh /home/martin.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Create a folder called backups.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Install requests and flask via pip.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Show disk usage with df -h.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Git pull in the project directory.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Find files larger than 100MB.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Make the script executable with chmod.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Count words in report.txt.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Remove all .log files in /tmp.", "labels": {"bash": "M"}, "reviewed": false}
+{"lang": "en", "text": "Quiz me on New Zealand cities one by one.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Multiple choice: what colour for the logo?", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Personality test with 5 questions.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Poll friends on movie night choice.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Ask questions to choose a programming language.", "labels": {"poll": "M"}, "reviewed": false}
+{"lang": "en", "text": "Latest Linux kernel version?", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "Movies showing this week in Auckland.", "labels": {"websearch": "M"}, "reviewed": false}
+{"lang": "en", "text": "I walked the dogs this morning, nice and cool.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Coffee was terrible today, overpriced too.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Finished the book, ending was unexpected.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Neighbour mowed the lawn at 7am again.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Sunset was amazing last night.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Spent way too much on groceries again.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "My bike chain needs oiling.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Kids are finally asleep, quiet at last.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Tried a new recipe, turned out ok.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Wind was crazy today, nearly lost my hat.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Remember I prefer dark mode.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "My sister lives in Wellington now.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Just planted some tomatoes in the garden.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "The new keyboard is much better.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Power went out for ten minutes last night.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Remind me in 20 minutes to take the pizza out of the oven.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Wake me up at 6:30 tomorrow with an alarm.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Set an alarm for 7am every weekday.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Every morning at 8, tell me the weather in Berlin.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Remind me every Friday at 5pm to submit my timesheet.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Ping me every 2 hours to drink some water.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Remind me tonight at 9 to call mum.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "My alarm clock broke this morning, so I was late for work.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Build a band website with gallery, tour dates and contact form.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Every 15 minutes, find me the cheapest price for a Sony WH-1000XM5.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Create a task: check the weather in Wellington every morning at 7.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Run a web search for news about the Rueckgrat project every day at noon.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "In 2 hours check the price of the Kenwood Chef again.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Each morning look up the exchange rate from NZD to EUR and tell me.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Schedule a daily job that searches the shops for a cheap air fryer.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Every hour search the web for new articles about the All Blacks.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Set up a task that runs every 30 minutes and checks if Tesla stock is below 200.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Tomorrow at 9am, tell me the weather in Christchurch.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Make a recurring task: every Monday give me an interesting Wikipedia article.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "Write a bedtime story in three parts about a brave little turtle, save every part as a file and then read all of it into one audio file for my daughter.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Do some market research for my coffee cart idea in Wellington: look up the competitors, their prices and locations, estimate the costs to get started, and write a short business plan from it.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "So yesterday I went to the beach with my sister and her two kids. First we built a huge sandcastle, then the tide came in and washed half of it away, and after that the little one cried for twenty minutes. Finally we got ice cream and everyone was happy again. It was such a lovely day, I wish we could do that more often.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Can you help me answer this email from my landlord?\n\nHi Martin,\nI wanted to let you know that we will be doing maintenance on the hot water cylinder next Tuesday between 9 and 12. Please make sure someone is home to let the plumber in, or leave a key in the lock box. Also, the rent will go up by 20 dollars a week from the first of next month, as discussed in the inspection.\nKind regards,\nSusan", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Here is my pancake recipe:\n1. Mix 2 cups of flour with 2 eggs.\n2. Add 1.5 cups of milk slowly.\n3. Let it rest for 10 minutes.\n4. Fry in butter.\nIs that too much milk?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "A few quick questions:\n1. What is the capital of Australia?\n2. How tall is Mount Everest?\n3. Who wrote Pride and Prejudice?", "labels": {"websearch": "r"}, "reviewed": false}
+{"lang": "en", "text": "Explain to me step by step how to change a flat tyre: first what tools I need, then how to loosen the nuts, and finally how to put the spare on.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Please summarise these notes: We discussed the budget for next year. Marketing wants 20 percent more. IT needs new laptops for the whole team. Sarah will prepare the numbers by Friday. We meet again on the 3rd.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Write me a poem about autumn in Auckland, with four stanzas, a rhyme scheme of ABAB, mention the pohutukawa trees and the rain, and end it on a hopeful note.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "What do you think of my cover letter? Dear hiring manager, I am writing to apply for the junior developer role. I have two years of experience with Python and have built several web apps. I love solving problems and working in a team. I would be thrilled to join your company and learn from your engineers. Sincerely, Martin.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "For the last three days I've had a headache in the morning, a sore throat, and I feel tired all afternoon. I drink plenty of water and sleep eight hours. Should I be worried or is it just a cold?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Write a cover letter for a junior developer job and save it as a markdown document.", "labels": {"write_file": "M"}, "reviewed": false}
+{"lang": "en", "text": "First tell me a joke, then tell me what you think about cats.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Today was busy. I started with a run, then answered emails for two hours. After that I had lunch with Tom, and in the afternoon we worked on the garden fence. Finally I cooked dinner and watched a movie. What should I cook tomorrow?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Look up the ten most popular hiking tracks near Queenstown, write a short guide for each one and save the guide as a PDF.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Collect the reviews of the three best robot vacuums, compare them, then write me a recommendation as a markdown file.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Write a five part blog series about sourdough baking, one file per part, and then make an audio version of the first part.", "labels": {"spawn_job": "M"}, "comment": "checked by human until here", "reviewed": false}
+{"lang": "en", "text": "Research my family name Schmidt, write a short history of it and turn it into an audio file I can play to my kids.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Create a full workout plan for 12 weeks: research good beginner programs, then write the plan week by week into a spreadsheet.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Build a small website for my cafe with a menu page, an about page and a contact form, and put every page in its own file.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Can you write a short thank you note to my neighbour for looking after the cat while we were away?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "I first thought the movie was boring, then it got really exciting, and finally the ending made me cry. Have you seen it?", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Please translate this into German: We will arrive on Friday evening and leave on Sunday after lunch.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Write a haiku about rain and then another one about sunshine.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Make me a list of ten names for a black kitten.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Turn this sentence into a question: The train leaves at five.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Join chapter_01.mp3, chapter_02.mp3 and chapter_03.mp3 into one audio file.", "labels": {"join_files": "M"}, "comment": "t490: join_files (joining audio or text files), and look-alikes that must not pick it", "reviewed": false}
+{"lang": "en", "text": "Merge the four chapter audio files in ~/projects/sea_book into a single mp3.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Combine part1.wav and part2.wav into one recording.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Put all the mp3 files in the audio folder together into one long audiobook file, in name order.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Concatenate notes_1.md and notes_2.md into one document.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Merge chapter_01.txt, chapter_02.txt and chapter_03.txt of my book into one manuscript file.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Combine the files intro.txt, main.txt and outro.txt into a single text file.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Merge the two podcast recordings episode_a.mp3 and episode_b.mp3, one after the other.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Combine every markdown file in the docs folder into one README.", "labels": {"join_files": "M"}, "reviewed": false}
+{"lang": "en", "text": "Read chapter_01.md aloud and give me the mp3.", "labels": {"text_to_speech": "M"}, "reviewed": false}
+{"lang": "en", "text": "Merge these two lists of names and remove the duplicates: Anna, Ben, Carl and Ben, Dora, Anna.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Combine the flavours of lemon and ginger into a recipe for a cake.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Join me for a walk later, what do you think about the weather?", "labels": {"weather": "r"}, "reviewed": false}
+{"lang": "en", "text": "What is the best way to merge two git branches?", "labels": {"websearch": "r"}, "reviewed": false}
+{"lang": "en", "text": "Write a short poem that combines the sea and the mountains.", "labels": {}, "reviewed": false}
+{"lang": "en", "text": "Write eight distinct chapters for an audiobook about the Younger Dryas impact hypothesis, using the research in research_notes.txt. Write each chapter to its own text file, chapter_01.txt to chapter_08.txt, engaging and suitable for narration. Do not mention audio, narration, or the audiobook format in the text itself.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Where's Wellington", "labels": {"show_map": "M"}, "reviewed": false}
+{"lang": "en", "text": "Hi Kai! Could you build me a small project in your sandbox? A C++17 command line tool called \"wordstat\" with a CMake build: it reads a text file (path as argument) and prints the number of lines, words and characters, plus the 5 most frequent words (case-insensitive) with their counts. Please build it, run it on a small sample text file you create, and add a check (ctest) that verifies the counts for that sample. Tell me when it works and how to run it.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Create a PDF with a pie chart of my monthly expenses: rent 1800, food 600, car 300.", "labels": {"make_pdf": "M"}, "reviewed": false}

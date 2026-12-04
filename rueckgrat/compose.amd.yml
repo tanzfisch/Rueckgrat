@@ -23,3 +23,15 @@ services:
     security_opt:
       - seccomp:unconfined
     privileged: true
+
+  instruct-server:
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - "${HOST_AMD_VIDEO}"
+      - "${HOST_AMD_RENDER}"
+    ipc: host
+    security_opt:
+      - seccomp:unconfined
+    privileged: true

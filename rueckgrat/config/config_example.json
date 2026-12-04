@@ -13,6 +13,12 @@
             "model": "cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L"
           },
           {
+            "type": "text_to_instruct",
+            "name": "instruct_server",
+            "port": 8081,
+            "model": "Qwen3-4B-Instruct-2507-Q4_K_M"
+          },
+          {
             "type": "speech_to_text",
             "name": "stt",
             "workers": 4

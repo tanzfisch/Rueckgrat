@@ -28,6 +28,9 @@ logger = get_logger()
 def _llama():
     return LLamaCppInterface("host.docker.internal", os.getenv("LLAMA_SERVER_PORT"))
 
+def _instruct():
+    return LLamaCppInterface("host.docker.internal", os.getenv("INSTRUCT_SERVER_PORT"))
+
 def _image_gen():
     from app.utils.image_gen import ImageGen
     return ImageGen()
@@ -51,6 +54,7 @@ def _decision():
 # the modules of a node: (service type the hub knows it by, the env flag that installs it, how it is made)
 MODULES = [
     ("text_to_text", "USE_LLAMA", _llama),
+    ("text_to_instruct", "USE_INSTRUCT_LLAMA", _instruct),
     ("text_to_image", "USE_IMAGE_GEN", _image_gen),
     ("text_to_speech", "USE_TTS", _tts),
     ("speech_to_text", "USE_STT", _stt),
@@ -66,6 +70,7 @@ async def lifespan(app: FastAPI):
     for service, flag, factory in MODULES:
         modules.add(service, factory if os.getenv(flag) == "true" else None)
     app.state.llamacpp = modules.get("text_to_text")
+    app.state.instruct = modules.get("text_to_instruct")
     app.state.image_gen = modules.get("text_to_image")
     app.state.tts = modules.get("text_to_speech")
     app.state.stt = modules.get("speech_to_text")
@@ -111,9 +116,13 @@ def _set_log_level(level: str):
         raise HTTPException(status_code=400, detail=f"invalid log level: {level}")
     return {"log_level": name}
 
+def _llm(request: ChatRequestLlama):
+    """the llama-server a chat request asks for (request.llm). "instruct_llm" on a node without the instruct llm: the general one"""
+    return app.state.instruct if request.llm == "instruct_llm" and app.state.instruct else app.state.llamacpp
+
 @app.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequestLlama):
-    return app.state.llamacpp.chat(request)
+    return _llm(request).chat(request)
 
 @app.post("/image", response_model=ImageResponse)
 def image(request: ImageRequest):
@@ -414,6 +423,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
     closed = asyncio.Event()
     chats = set()  # running chat threads, referenced so they aren't garbage collected
+    llms = {}      # stream id -> the llama-server it runs on, a cancel goes there
 
     async def safe_close(code: int = 1000):
         if not closed.is_set():
@@ -435,12 +445,15 @@ async def websocket_endpoint(websocket: WebSocket):
                     # in a thread, so this keeps reading (cancels, a second chat for llama-server's other slot).
                     # MessageQueue is locked, safe to fill from the thread
                     chat_request = ChatRequestLlama(**data["chat"])
-                    chat = asyncio.create_task(asyncio.to_thread(app.state.llamacpp.chat, chat_request, lambda message: MessageQueue().send_data(message)))
+                    llm = llms[chat_request.stream_id] = _llm(chat_request)
+                    chat = asyncio.create_task(asyncio.to_thread(llm.chat, chat_request, lambda message: MessageQueue().send_data(message)))
                     chats.add(chat)
                     chat.add_done_callback(chats.discard)
+                    chat.add_done_callback(lambda _, stream_id=chat_request.stream_id: llms.pop(stream_id, None))
 
                 elif "cancel" in data:
-                    app.state.llamacpp.cancel(data["cancel"])
+                    if data["cancel"] in llms:
+                        llms[data["cancel"]].cancel(data["cancel"])
                 
                 else:                    
                     logger.error(f"unknown request")

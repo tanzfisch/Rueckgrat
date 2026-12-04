@@ -23,7 +23,15 @@ class MakePdfTool(ShareFileTool):
     description = prompts.MAKE_PDF_DESCRIPTION
     sequential = False
     offered_with = ()
+    # #256 tune tries (dataset of 460 rows): 0. baseline, criteria from the laya question: fp 0+1 (+1 overruled) weak 0 miss 0 ok 5/5
+    # 1. question_llm: asks for a PDF, no for a picture, a drawing or a chart on its own: fp 0+1 (+2 overruled) weak 0 miss 0 ok 5/5 (no gain, replaced by 2)
+    # 2. 1 with the no part "does not say PDF or printable: a flowchart, a diagram or a chart is drawn in the reply": fp 0+0 (+3 overruled) weak 0 miss 0 ok 5/5 (kept)
     thresholds = (0.45, 0.7)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "llm"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = [     # #256 the classifier offered it for a flowchart the user did not ask for as a PDF
+        "The user asks for a PDF: to turn a file, text, a table or notes into a PDF document, or to make a printable PDF. "
+        "No when the user does not say PDF or printable: a flowchart, a diagram or a chart on its own is drawn in the reply, not made into a PDF."
+    ]
     question = [
         "Does the user ask to convert a file into a PDF?",
     ]

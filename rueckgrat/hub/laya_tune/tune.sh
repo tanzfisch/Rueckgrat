@@ -6,6 +6,6 @@ HUB="$(cd "$(dirname "$0")/.." && pwd)"
 TTY=
 [ -t 1 ] && TTY=-t
 exec docker run --rm $TTY --network host \
-  -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONUNBUFFERED=1 -e LAYA_DECIDE -e LLM_CHAT -e IMAGE_NODE -e TTS_NODE \
+  -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONUNBUFFERED=1 -e LAYA_DECIDE -e LAYA_INSTRUCT -e LLM_CHAT -e IMAGE_NODE -e TTS_NODE \
   -v "$HUB/app:/hub/app" -v "$HUB/../chat/app/common:/hub/app/common:ro" -v "$HUB/../config:/hub/config:ro" -v "$HUB/laya_tune:/hub/laya_tune" \
   -w /hub --entrypoint python rueckgrat-hub -u -m laya_tune.tune "$@"

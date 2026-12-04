@@ -65,6 +65,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 ARG INSTALL_LLAMA=false
 ENV USE_LLAMA=$INSTALL_LLAMA
+ARG INSTALL_INSTRUCT_LLAMA=false
+ENV USE_INSTRUCT_LLAMA=$INSTALL_INSTRUCT_LLAMA
 
 COPY app app
 COPY data data

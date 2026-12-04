@@ -29,6 +29,7 @@ class ChatRequestLlama(BaseModel):
     stream_id: str | None = None
     timeout: float | None = None     # seconds the node waits for llama.cpp, None = its default (240)
     json_schema: dict | None = None  # the reply must be json matching this schema (llama.cpp grammar), None = free text
+    llm: str = "llm"                  # which llm answers: "llm" (the general one) or "instruct_llm" (the small instruct one, the node's text_to_instruct)
 
 class ImageRequest(BaseModel):
     positive_prompt: str

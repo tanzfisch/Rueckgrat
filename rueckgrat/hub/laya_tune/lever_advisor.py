@@ -12,7 +12,7 @@ from app.tools.search_memory_tool import CONVERSATION_THRESHOLD
 from app.tools.spawn_agent_job_tool import JOB_COMPLEXITY
 
 from .progress import Progress
-from .tune import MANUAL_THRESHOLDS, MIN_POSITIVES
+from .tune import MIN_POSITIVES
 
 TOOL_GRID = [round(x * 0.05, 2) for x in range(2, 21)]     # 0.10 .. 1.00
 JOB_GRID = [round(x * 0.05, 2) for x in range(4, 13)]      # 0.20 .. 0.60
@@ -164,21 +164,6 @@ class LeverAdvisor:
             labels = sum(1 for row in self.rows if (row.get("labels") or {}).get(tool) in ("M", "r"))
             fps = sum(1 for row in self.rows if (row.get("labels") or {}).get(tool) not in ("M", "r")
                       and tool in (row.get("called") or []))
-            if tool in MANUAL_THRESHOLDS:
-                text = "manual, report only, not proposed"
-                levers.append({
-                    "id": f"{tool}.thresholds",
-                    "current": list(current),
-                    "recommended": list(current),
-                    "apply": False,
-                    "manual": True,
-                    "fixed": True,
-                    "confidence": "none",
-                    "evidence": {"expected_gain": 0, "unit": baseline["summary"].get("unit"),
-                                 "labelled": labels, "rows_changed": [], "rows_changed_count": 0, "notes": text},
-                    "note": text,
-                })
-                continue
             if labels < MIN_POSITIVES and not fps:
                 text = f"fewer than {MIN_POSITIVES} labelled examples ({labels})"
                 levers.append({
@@ -186,7 +171,6 @@ class LeverAdvisor:
                     "current": list(current),
                     "recommended": list(current),
                     "apply": False,
-                    "manual": tool in MANUAL_THRESHOLDS,
                     "confidence": "none" if labels == 0 else "low",
                     "evidence": {"expected_gain": 0, "unit": baseline["summary"].get("unit"),
                                  "labelled": labels, "rows_changed": [], "rows_changed_count": 0, "notes": text},
@@ -208,7 +192,6 @@ class LeverAdvisor:
                 "current": list(current),
                 "recommended": list(best),
                 "apply": False,
-                "manual": tool in MANUAL_THRESHOLDS,
                 "confidence": ev.pop("confidence"),
                 "evidence": ev,
             })

@@ -15,7 +15,8 @@ COSTS = {"forced_fp": FORCED_FP_COST, "offer_fp": OFFER_FP_COST, "weak": WEAK_CO
 
 
 class BandTuning:
-    """rows: {"labels": {tool: M|r}, "laya": {tool: score}, "text": {tool: score}}"""
+    """rows: {"labels": {tool: M|r}, "laya": {tool: score}, "text": {tool: score}}, optional "dropped": the tools the
+    hub's bands drop (ToolRegistry.bands, a priority tool overrules them): their false positive is "overruled", no cost"""
 
     def __init__(self, rows: Sequence[dict]):
         self.rows = list(rows)
@@ -38,10 +39,14 @@ class BandTuning:
 
     def tally(self, tool: str, pair: Tuple[float, float]) -> Dict[str, int]:
         if (tool, pair) not in self._tallies:
-            counts = {kind: 0 for kind in (*COSTS, "ok")}
+            counts = {kind: 0 for kind in (*COSTS, "overruled", "ok", "wanted")}    # wanted: rows labelled M or r for the tool
             for row in self.rows:
-                counts[self.outcome((row["labels"] or {}).get(tool, ""), (row["laya"] or {}).get(tool, 0.0),
-                                    (row["text"] or {}).get(tool, 0.0), pair)] += 1
+                label = (row["labels"] or {}).get(tool, "")
+                kind = self.outcome(label, (row["laya"] or {}).get(tool, 0.0), (row["text"] or {}).get(tool, 0.0), pair)
+                if kind in ("forced_fp", "offer_fp") and tool in (row.get("dropped") or ()):
+                    kind = "overruled"
+                counts[kind] += 1
+                counts["wanted"] += label in ("M", "r")
             self._tallies[(tool, pair)] = counts
         return dict(self._tallies[(tool, pair)])
 

@@ -721,6 +721,28 @@
     "install_path": "llm/meta-llama-3.1-8b-instruct-abliterated.Q6_K"
   },
 
+  "Qwen3-4B-Instruct-2507-Q4_K_M": {
+    "description": "",
+    "type": "llm",
+    "compatibility": ["llama.cpp"],
+    "comment": "small and fast, non-thinking, for tool detection next to Laya (fast LLM)",
+    "files": [
+      {
+        "source": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        "path": ""
+      }
+    ],
+    "llama": {
+      "max_context": 8192,
+      "gpu_layers": -1,
+      "flash_attn": "on",
+      "temp": 0.7,
+      "n_parallel": 1,
+      "extra_args": ""
+    },
+    "install_path": "llm/Qwen3-4B-Instruct-2507-Q4_K_M"
+  },
+
   "L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q3_k_m": {
     "description": "",
     "type": "llm",

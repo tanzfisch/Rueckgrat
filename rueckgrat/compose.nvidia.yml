@@ -13,4 +13,7 @@ services:
               capabilities: [gpu]      
 
   llama-server:
-    gpus: all           
+    gpus: all
+
+  instruct-server:
+    gpus: all

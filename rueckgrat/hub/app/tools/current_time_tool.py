@@ -128,9 +128,20 @@ def format_time(now: datetime) -> str:
 
 class CurrentTimeTool(Tool):
     description = prompts.CURRENT_TIME_DESCRIPTION
-    thresholds = (0.67, 0.9)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    # #256 tune tries (dataset of 460 rows): 0. baseline (0.67, 0.9): fp 0+1 weak 10 miss 6 ok 0/16
+    # 1. thresholds (0.45, 0.65), the recommended pair: fp 1+2 weak 3 miss 3 ok 10/16 (kept)
+    # 2. 1 plus "what time it is in a city" and "morning, evening or night in a city right now": fp 11+5 weak 3 miss 2 ok 11/16 (reverted)
+    # 3. 1 plus only "what time it is in a city": fp 2+2 weak 3 miss 3 ok 10/16 (reverted)
+    # 4. 1 with the question as a noul with criteria: fp 1+1 weak 7 miss 8 ok 1/16 (reverted)
+    # 5. 1 plus question_not "program code or a shell command": fp 0+1 weak 3 miss 3 ok 10/16 (kept)
+    thresholds = (0.45, 0.65)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     question = [
         "Does the user want to know the current time or date somewhere?",
+    ]
+    question_not = [
+        "Does the message contain program code or a shell command?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

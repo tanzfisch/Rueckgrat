@@ -18,6 +18,7 @@ flowchart LR
   cf["cloudflared<br/>optional"]
 
   chat -->|"HTTPS and WSS"| caddy
+  chat -->|"HTTPS and WSS"| cf
   caddy -->|"HTTP"| hub
   cf -->|"HTTP to rueckgrat.hub:hub port"| hub
   hub -->|"HTTP and WS on the LAN"| nodes
@@ -59,6 +60,7 @@ Service types the hub knows, and the node modules behind them:
 | Capability name (hub and chat) | Node service type | What it does |
 | --- | --- | --- |
 | `llm` | `text_to_text` | Proxies chat completions to llama-server |
+| `instruct_llm` | `text_to_instruct` | Optional small instruct LLM: a second llama-server, reached through the same chat routes |
 | `tts` | `text_to_speech` | Chatterbox TTS, returns wav bytes |
 | `stt` | `speech_to_text` | faster-whisper, `final` or `partial` |
 | `image` | `text_to_image` | Image generation |
@@ -72,6 +74,8 @@ The node does not know about the hub. The hub looks the nodes up in `infrastruct
 ## llama-server
 
 The LLM itself is the `llama-server` container on the same machine as the node that has `text_to_text`. That node calls `http://host.docker.internal:${LLAMA_SERVER_PORT}/v1/chat/completions` (and `/health` while the model loads). The default port is `8080`. Sampling settings come from the model's entry in the registry, not from the chat client.
+
+The optional instruct LLM is a second `llama-server` container (`instruct-server`, default port `8081`, `INSTRUCT_SERVER_PORT`) that the installer starts when you choose it. The same node serves it as `text_to_instruct` (only when it was built with `USE_INSTRUCT_LLAMA`), calling `http://host.docker.internal:${INSTRUCT_SERVER_PORT}`. It has no routes of its own: a chat request (`POST /chat` or the websocket message) names the LLM in its `llm` field, `"llm"` (the default, so older callers are unchanged) or `"instruct_llm"`. `infrastructure.chat(..., llm="instruct_llm")` sends it only when the instruct LLM is available (configured, its node connected, its llama-server loaded) and otherwise uses the general LLM. A node without the instruct LLM answers an `instruct_llm` request with its general LLM too.
 
 ## cloudflared (optional)
 
@@ -159,7 +163,7 @@ The LLM websocket stays up for streaming replies. If it drops, in-flight streams
 | Hub method | Node route | Notes |
 | --- | --- | --- |
 | `chat(..., stream=True)` | `WS /ws` message `{"chat": …}` | Streamed tokens; `{"cancel": stream_id}` stops one |
-| `chat(..., stream=False)` | `POST /chat` | Jobs and other non-streamed calls |
+| `chat(..., stream=False)` | `POST /chat` | Jobs and other non-streamed calls. Both take `llm`: `"llm"` or `"instruct_llm"` |
 | `decide` / `decide_whole` | `POST /decide` | Laya; up to 64 questions and 4000 characters per call |
 | `tts` | `POST /tts` | Optional hour-long wav cache on the hub |
 | `stt` | `POST /stt` | Raw 16 kHz mono `pcm_s16le` body, `kind=final` or `partial` |
@@ -176,7 +180,7 @@ The node websocket has no auth either. Node HTTP is bound on the host's `NODE_PO
 
 ## Capabilities
 
-The hub probes whether each service's node is connected and whether that module is loaded, and every 60 seconds it probes the internet (`https://1.1.1.1` and `https://www.google.com/generate_204`). `GET /health` (the chat heartbeat, every 10 s) and `GET /capabilities` return a flag for `llm`, `tts`, `stt`, `image`, `decision`, `embedding` and `internet`, plus `expected`: the names this install is configured for (and always `internet`).
+The hub probes whether each service's node is connected and whether that module is loaded, and every 60 seconds it probes the internet (`https://1.1.1.1` and `https://www.google.com/generate_204`). `GET /health` (the chat heartbeat, every 10 s) and `GET /capabilities` return a flag for `llm`, `instruct_llm`, `tts`, `stt`, `image`, `decision`, `embedding` and `internet`, plus `expected`: the names this install is configured for (and always `internet`).
 
 The chat app keeps those flags and only shows a feature while what it needs is there. A capability that was never installed is not treated as missing. The connection banner lists expected capabilities that are currently down. `/health` is `degraded` when a configured node is not reachable, `ok` when they all are.
 

@@ -25,14 +25,28 @@ class SpawnAgentJobTool(Tool):
     description = prompts.SPAWN_JOB_DESCRIPTION
     # scored on laya (/tmp/probe_spawn.py): jobs 0.44-0.90, chat messages (a how-to with a code block, explain, a follow-up
     # question, poem, weather) at most 0.38. "commanding you to put a task in the background" took a venv how-to for a job (0.66)
+    # #256 tune tries (dataset of 460 rows): 0. baseline, the default judge: fp 0+14 (+2 overruled) weak 2 miss 0 ok 35/37
+    # 1. own classify_judge, mandatory "several kinds of work chained", recommended "only when unclear": fp 5+6 weak 0 miss 0 ok 37/37 (forced joins and PDFs, replaced by 2)
+    # 2. 1 with mandatory "research first, then write something longer, or a multi-file program", none naming joins and one text spoken or made a PDF: fp 0+7 weak 0 miss 0 ok 37/37 (kept)
+    # 3. 2 with none "asking the user questions to help them decide (an interview, a quiz)": fp 0+7 weak 0 miss 0 ok 37/37 (no gain, reverted)
+    # 4. 2 with recommended "names research and writing, or a program, but leaves open how big": fp 0+9 weak 2 miss 0 ok 35/37 (reverted)
     thresholds = (0.52, 0.95)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "llm"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
     whole_message = True    # a job of several steps shows as a whole: part by part the polished audiobook request scored 0.42, whole 0.98
-    question = [
-        "Is the user asking you to build a complete multi-file software project?",
-        # running code (#230, there is no tool of its own for it): a job writes and runs the program
-        {"noul": "Does the user ask to see the output of running a piece of code?",
-         "criteria": {"true": "code to run for its output", "false": "not code to run for its output"}},
+    question_llm = [
+        "The user asks for a bigger job you do in the background and report on later: "
+        "build a program or project with several files, or research a topic and then write a longer piece from it, or several different kinds of work chained together. "
+        "Yes: 'look up the best e-bikes, compare them and give me the result as a markdown table'. "
+        "No for a question, a lookup, news, reviews or deals you can answer right away, for one step that one tool does on its own "
+        "(speaking text, joining files, making one PDF or image, asking the user questions), and for anything at a later time or on a schedule."
     ]
+    classify_judge = (     # #256 the default's recommended line offered it for any request of two steps
+        "Judge whether the TEXT asks for a bigger job this TOOL runs in the background:\n"
+        "- mandatory: it asks to research a topic first and then write something longer from it, or to build a program or project with several files\n"
+        "- recommended: research or several kinds of work could be meant, but the TEXT does not say so clearly\n"
+        "- none: a question, a lookup, asking the user questions, joining existing files, one text written and then spoken or made into a PDF, "
+        "anything at a later time or on a schedule, or small talk\n"
+        "A larger multi-file program or project is bigger background work, not a tool that makes, changes or reads a single file.")
 
     # set at hub start (main.py). the report waits while a reply is being made (AgentJob.get_turns())
     # and is pushed only to a user with an open /ws (AgentJob.connections), it is in the db anyway
