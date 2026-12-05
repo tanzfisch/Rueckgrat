@@ -1,5 +1,6 @@
-# Build the chat Linux packages and the Android APK and attach them to a GitHub release.
-# Triggered when a release is published, or by hand (Actions → Release) with an existing tag.
+# Build the chat Linux packages, the Windows installer and the Android APK and attach them to a GitHub release.
+# Triggered when a release is published, or by hand (Actions → Release): with an existing release tag to build it
+# again, or with a branch to try it out: untick "upload" and the files are kept as artifacts of the run instead.
 name: Release
 
 "on":
@@ -7,16 +8,23 @@ name: Release
     types: [published]
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag to build and upload (for example 0.39.0). The release must already exist."
+      ref:
+        description: "Tag, branch or commit to build (for example 0.39.0, or a branch to try it out)"
         required: true
         type: string
+      upload:
+        description: "Attach the files to the release named like the ref (it must exist). Untick to only build: the files are kept as artifacts of the run"
+        required: true
+        default: false    # a branch has no release, so a hand-started run only builds unless ticked
+        type: boolean
 
 permissions:
   contents: write
 
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ github.event.release.tag_name || inputs.ref }}
+  # a published release always uploads, by hand it is the "upload" input
+  UPLOAD: ${{ github.event_name == 'release' || inputs.upload }}
   DEBIAN_FRONTEND: noninteractive
 
 jobs:
@@ -54,9 +62,18 @@ jobs:
         run: ./install.sh --linux-packages --yes
 
       - name: Attach the packages to the release
+        if: env.UPLOAD == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$TAG" dist/rueckgrat-chat-*-${{ matrix.arch }}.* --clobber
+
+      # a try-out run: the files to download from the run's page
+      - name: Keep the packages as artifacts
+        if: always()    # also when the upload failed, so a finished build is never lost
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: dist/rueckgrat-chat-*-${{ matrix.arch }}.*
 
   apk:
     name: Android APK
@@ -82,6 +99,55 @@ jobs:
         run: ./install.sh --apk --yes
 
       - name: Attach the APK to the release
+        if: env.UPLOAD == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$TAG" dist/rueckgrat-chat-*.apk --clobber
+
+      # a try-out run: the file to download from the run's page
+      - name: Keep the APK as an artifact
+        if: always()    # also when the upload failed, so a finished build is never lost
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/rueckgrat-chat-*.apk
+
+  windows-installer:
+    name: Windows installer
+    # the image has Visual Studio 2022 with the C++ workload (flet's Flutter build needs it), Inno Setup 6 and the GitHub CLI
+    runs-on: windows-2022
+    steps:
+      # Full history and tags so install.ps1 can name the files after this release tag
+      - name: Check out the release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      # makes the venv, copies the assets like install.sh does, runs flet build windows (--yes lets flet install
+      # Flutter 3.44.8) and packs build\windows with Inno Setup and as a zip into dist\
+      - name: Build the Windows installer
+        working-directory: rueckgrat/chat
+        run: ./install.ps1 -Installer
+
+      - name: Attach the installer and the zip to the release
+        if: env.UPLOAD == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = (Get-ChildItem dist/rueckgrat-chat-*-x64*).FullName
+          gh release upload $env:TAG $files --clobber
+
+      # a try-out run: the files to download from the run's page
+      - name: Keep the installer and the zip as artifacts
+        if: always()    # also when the upload failed, so a finished build is never lost
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/rueckgrat-chat-*-x64*

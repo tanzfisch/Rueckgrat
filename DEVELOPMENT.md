@@ -65,6 +65,12 @@ adb uninstall com.flet.chat && adb install build/apk/*.apk && adb logcat -s flet
 
 A published GitHub release runs the same commands (`.github/workflows/release.yml`) for x86_64 and aarch64, plus `./install.sh --apk`, and uploads the files to that release.
 
+## Chat installer for Windows
+
+`.\install.ps1 -Installer` in `rueckgrat/chat` does what `./install.sh --linux-packages` does for Linux: it copies the caddy certificate, `CREDITS.md`, `THIRD_PARTY_LICENSES.md` and `changelog.md` into `assets\` (like `prepare_chat_build` in install.sh), runs `flet build windows` (the dependencies are listed in `[tool.flet.windows]` of its pyproject.toml, without the Android extensions; the exe is named by `artifact`, the product name `Rückgrat` is passed on the command line, the company and copyright of the file properties are set in `[tool.flet]`) and packs `build\windows` with [Inno Setup](rueckgrat/chat/windows/rueckgrat-chat.iss) and as a zip into `dist\`. The version in the file names is the release tag, or the short commit hash when HEAD has no tag. The icon is `assets/icon_windows.png`, flet makes the exe's `.ico` of it. The `.iss` file is UTF-8 with a BOM (Inno Setup reads it as ANSI otherwise) and its `AppId` must never change, it is what makes a new setup update the old install. Per-user data (config, pinned hub certificate, session token) lives in the app's data folder flet gives it (`FLET_APP_STORAGE_DATA`), the uninstaller leaves it.
+
+The Release workflow builds it on `windows-2022` (Visual Studio 2022 and Inno Setup 6 are on the image) and attaches `dist/rueckgrat-chat-*-x64*` to the release. To try the workflow from a branch: push the branch, Actions → Release → Run workflow, pick the branch under "Use workflow from", type the branch name as `ref` and untick "upload". The files are kept as artifacts of the run (Linux packages, APK and Windows installer).
+
 ## Laya tuning
 
 Add tune data to rueckgrat/hub/laya_tune/dataset.jsonl then run:

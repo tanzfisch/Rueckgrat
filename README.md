@@ -244,6 +244,17 @@ The app lands in `/opt/rueckgrat-chat`, started with `rueckgrat-chat` or from th
 
 Publishing a GitHub release also builds these packages for x86_64 and aarch64, and the Android APK, and attaches them to the release. To build them again for an existing tag, run the Release workflow from the Actions tab.
 
+## Chat installer for Windows
+
+The chat client can be packed as a Windows installer: `rueckgrat-chat-[version]-x64-setup.exe` installs it for the current user only (no admin rights) in `%LOCALAPPDATA%\Programs\Rueckgrat`, with a Start menu entry "Rückgrat", an optional desktop icon and an uninstaller; installing a newer one updates it in place. A `.zip` with the same app runs from any folder. You need Windows 10 or 11 (64 bit), Python 3.13, git, Visual Studio or the Build Tools with the "Desktop development with C++" workload, [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and Windows' Developer Mode (Flutter needs it for symlinks). Run the installer at least once before so it can generate the caddy certificate the client needs, and copy `rueckgrat/caddy/rueckgrat-caddy.cert` to the Windows machine, without it the app asks to trust the hub when it first connects.
+
+```powershell
+cd Rueckgrat\rueckgrat\chat
+.\install.ps1 -Installer
+```
+
+The files land in `dist\`. Publishing a GitHub release builds them as well and attaches them to the release.
+
 ## Windows
 
 (currently not actively tested)

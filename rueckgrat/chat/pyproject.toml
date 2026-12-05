@@ -1,3 +1,8 @@
+# shown in the Windows exe's properties (and the macOS bundle), the template's default is "Your Company"
+[tool.flet]
+company = "Martin A. Loga"
+copyright = "Copyright (c) 2026 Martin A. Loga"
+
 [tool.flet.app]
 path = "."
 module = "main"
@@ -44,6 +49,30 @@ dependencies = [
 [tool.flet.linux]
 # so the generated hicolor icons are named com.flet.chat.png, matching the desktop entry
 bundle_id = "com.flet.chat"
+dependencies = [
+    "flet==1.0.4",
+    "pathvalidate",
+    "websockets",
+    "markdown",
+    "pygments",
+    "bleach",
+    "requests==2.32.3",
+    "urllib3==2.2.3",
+    "charset-normalizer==3.3.2",
+    "json-repair",
+    "click",
+    "tqdm",
+    "pydantic",
+    "flet-audio-recorder",
+    "sounddevice",
+    "soundfile",
+]
+
+# The Windows installer (install.ps1 -Installer) lists the same as Linux: no Android extensions, no flet-audio.
+# Speech and the alarm play with winsound, the player and the recording with sounddevice and soundfile (their
+# wheels bring PortAudio and libsndfile). artifact: the exe is rueckgrat-chat.exe, not chat.exe
+[tool.flet.windows]
+artifact = "rueckgrat-chat"
 dependencies = [
     "flet==1.0.4",
     "pathvalidate",

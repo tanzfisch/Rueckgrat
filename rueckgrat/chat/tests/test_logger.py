@@ -89,3 +89,16 @@ def test_android_keeps_stderr_even_when_it_has_no_fileno(monkeypatch):
     wrapper = NoFileno()
     monkeypatch.setattr(sys, "stderr", wrapper)
     assert console_stream() is wrapper
+
+
+def test_without_a_terminal_device_it_falls_back_to_the_wrapper(monkeypatch):
+    """Windows has no /dev/tty (and a GUI exe no console): the open fails and the wrapper stays"""
+    monkeypatch.setattr(sys, "platform", "win32")
+    wrapper = NoFileno()
+    monkeypatch.setattr(sys, "stderr", wrapper)
+
+    def no_tty(path, *args, **kwargs):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr("builtins.open", no_tty)
+    assert console_stream() is wrapper
