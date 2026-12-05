@@ -1,6 +1,7 @@
 import json
 import re
 import hashlib
+from pathlib import Path
 from .common_types import ImageRequest
 from typing import Dict, Any, Union
 from json_repair import repair_json
@@ -8,7 +9,25 @@ from json_repair import repair_json
 from .logger import get_logger
 logger = get_logger()
 
+# the version of what the hub and its chat clients speak to each other (routes, request and websocket shapes). the hub
+# reports it in /health. bump it when a route is removed or renamed, or a request or websocket shape changes in a way
+# an old client can't speak. adding a route or an optional field does not need it
+API_VERSION = 1
+# the oldest hub api this chat still speaks. raise it together with a bump of API_VERSION that drops the old way
+API_MIN = 1
+
 class Utils:
+
+    @classmethod
+    def release_version(cls, *folders) -> str:
+        """the newest release: the first "x.y.z" heading of the changelog.md in the first of the folders that has one,
+        else "unknown" """
+        for folder in folders:
+            if folder and (Path(folder) / "changelog.md").is_file():
+                match = re.search(r"^(\d+\.\d+\.\d+)\s*$", (Path(folder) / "changelog.md").read_text(encoding="utf-8"), re.M)
+                if match:
+                    return match.group(1)
+        return "unknown"
 
     @classmethod
     def hash_image_request(cls, obj: ImageRequest) -> str:

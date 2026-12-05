@@ -1,6 +1,17 @@
 Changelog
 =========
 
+0.39.0
+------
+
+- #228 linux installer for chat app
+  - ./install.sh --linux-packages builds the chat for Linux and packs it as .deb (Debian, Ubuntu), .rpm (Fedora, RHEL, openSUSE), .pkg.tar.zst (Arch), .tar.gz and .AppImage in dist/, the way --apk builds the APK; the app is installed in /opt/rueckgrat-chat with the launcher rueckgrat-chat and a menu entry
+  - the Linux packages use the Rückgrat logo as the app icon (menu, window and AppImage), not the default Flet icon
+  - a GitHub release builds the Linux packages (x86_64 and aarch64) and the Android APK and attaches them to the release
+- the chat checks that it fits the hub: the hub reports its API number (API_VERSION in rueckgrat/chat/app/common/utils.py, bumped when a route is removed or renamed or a request or websocket shape changes in a way an old chat can't speak) and its release in /health (hub rebuild needed, compose.yml mounts changelog.md into the hub)
+  - a hub whose API is outside what the chat speaks (API_MIN to API_VERSION) shows an "Incompatible hub" error once with both API numbers and releases, and login and the websocket stay blocked until the chat or the hub is updated to the same release
+  - an older hub that reports no API only gets a one-time hint and a log line, nothing is blocked
+
 0.38.0
 ------
 

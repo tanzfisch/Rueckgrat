@@ -6,7 +6,7 @@ from .common_types import (
     GetModelURLResponse, GetModelURLResponse, GetModelResponse, RegisteredModel, GetRegisteredModelsResponse,
     NodeTTSRequest, HubTTSRequest
 )
-from .utils import Utils
+from .utils import Utils, API_VERSION, API_MIN
 from .message_queue import MessageQueue
 from .websocket_client import WebSocketClient
 from .image_styles import IMAGE_STYLES, IMAGE_STYLE_OPTIONS, DEFAULT_IMAGE_STYLE, IMAGE_STYLE_ICONS
@@ -27,6 +27,8 @@ __all__ = [
     "ImageResponse", 
     "ChatRequestLlama", 
     "Utils", 
+    "API_VERSION",
+    "API_MIN",
     "GetMessagesRequest", 
     "ModelInfo", 
     "GetModelsResponse", 

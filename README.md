@@ -231,6 +231,19 @@ Either select build apk in the installer or alternatively you can manually build
 adb install -r dist/rueckgrat-chat[version].apk
 ```
 
+## Chat packages for Linux
+
+The installer can also pack the chat client for Linux: a `.deb` (Debian, Ubuntu), an `.rpm` (Fedora, RHEL, openSUSE), a `.pkg.tar.zst` (Arch), a `.tar.gz` and an `.AppImage` for every other distribution. They are built for the CPU of the machine you build on, and need its GTK 3 development files. Run the installer at least once before so it can generate the caddy certificate the client needs.
+
+```bash
+./install.sh --linux-packages
+sudo apt install ./dist/rueckgrat-chat[version]-x86_64.deb
+```
+
+The app lands in `/opt/rueckgrat-chat`, started with `rueckgrat-chat` or from the application menu.
+
+Publishing a GitHub release also builds these packages for x86_64 and aarch64, and the Android APK, and attaches them to the release. To build them again for an existing tag, run the Release workflow from the Actions tab.
+
 ## Windows
 
 (currently not actively tested)

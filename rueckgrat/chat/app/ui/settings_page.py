@@ -1,5 +1,4 @@
 import os
-import re
 from pathlib import Path
 import flet as ft
 from app.ui import theme
@@ -8,6 +7,7 @@ from app.ui import BasePage
 from app.ui.widgets import RowSelector, Header, MessageBox, ProfileImageView, VoiceSelector, CopyButton
 from app.utils import RueckgratConfig, Hub, Capabilities
 from app.audio import Text_To_Speech
+from app.common import Utils
 
 # common IANA zones, east to west. the hub accepts any IANA name, one not listed here is added when it is the stored one
 TIMEZONES = [
@@ -38,10 +38,8 @@ def _read_doc(name: str) -> str:
     return ""
 
 
-def _version() -> str:
-    # the newest release is the first "x.y.z" heading of changelog.md
-    match = re.search(r"^(\d+\.\d+\.\d+)\s*$", _read_doc("changelog.md"), re.M)
-    return match.group(1) if match else "unknown"
+def chat_version() -> str:
+    return Utils.release_version(REPO_ROOT, Path(ASSETS_DIR))
 
 
 def _section(title: str, *controls) -> ft.Column:
@@ -376,7 +374,7 @@ class DocSettingsPage(ft.Column):
             return
         self.controls = [
             ft.Markdown(
-                value=text.replace("{version}", _version()),
+                value=text.replace("{version}", chat_version()),
                 selectable=True,
                 extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,   # includes tables
                 on_tap_link=self._open_link,

@@ -26,12 +26,13 @@ from app.ui import (
     BackroomPage,
 )
 from app.ui import theme
+from app.ui.settings_page import chat_version
 from app.ui.widgets import ImageOverlay, TextPreview, AudioPlayer, MessageBox, ConnectionBanner, AlarmBox
 
 from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom, ConversationStatus
 from app.utils.config import RueckgratConfig
 
-from app.common import get_logger, set_log_level
+from app.common import get_logger, set_log_level, API_MIN, API_VERSION
 logger = get_logger()
 
 TOKEN_REFRESH_SECONDS = 45 * 60
@@ -94,6 +95,7 @@ class App:
         Hub.register_connection_state(self._on_connection_state)
         Hub.register_hub_switch(lambda: page.run_task(self._hub_switched))
         self._trust_check = asyncio.Lock()     # one certificate dialog at a time: start, heartbeat, hub switch
+        self._compatibility = None             # the Hub.compatibility() the user was told about, None: not yet (new hub)
 
         page.run_task(self._start, has_config)
 
@@ -231,6 +233,7 @@ class App:
         certificate first, then its capabilities"""
         if self._current_name != "initial_settings":
             self.navigate("login")
+        self._compatibility = None
         await self._check_trust()
         await self._check_health()
 
@@ -298,6 +301,31 @@ class App:
         features (Capabilities) on the ui loop"""
         await asyncio.to_thread(Hub.check_health)
         Capabilities.update(Hub.capabilities, Hub.expected)
+        await self._check_compatibility()
+
+    async def _check_compatibility(self):
+        """tells the user once per change of Hub.compatibility() (not every heartbeat, a new hub counts as a change).
+        a hub that reports no api: a hint, nothing is blocked. too old or too new: an error, the websocket is closed and
+        no login works (Hub.is_blocked), until the hub fits again"""
+        state = Hub.compatibility()
+        if state in (Hub.UNKNOWN, self._compatibility):
+            return
+        was_blocked = self._compatibility in (Hub.TOO_OLD, Hub.TOO_NEW)
+        self._compatibility = state
+        if state == Hub.LEGACY:
+            logger.warning("the hub reports no api version, it is probably older than this chat")
+            self.page.show_dialog(ft.SnackBar(ft.Text("This hub does not report its version, it is probably older than "
+                                                      "this chat. Update it if something does not work.")))
+        elif Hub.is_blocked():
+            logger.error(f"incompatible hub: api {Hub.hub_api()} (release {Hub.hub_version() or 'unknown'}), "
+                         f"this chat speaks {API_MIN} to {API_VERSION} (release {chat_version()})")
+            await Hub.close_connection()
+            fix = "Update the hub to this chat's release." if state == Hub.TOO_OLD else "Update the chat to the hub's release."
+            MessageBox.error(self.page, f"The hub speaks API {Hub.hub_api()} (release {Hub.hub_version() or 'unknown'}), "
+                                        f"this chat speaks API {API_MIN} to {API_VERSION} (release {chat_version()}). "
+                                        f"{fix} Login and the connection stay blocked until then.", title="Incompatible hub")
+        elif was_blocked and Hub.has_stored_session():
+            await Hub.refresh_session()     # fits again: the stored session connects the websocket
 
     async def _on_disconnect(self, e):
         await Hub.stop_websocket()
