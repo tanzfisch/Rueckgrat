@@ -224,7 +224,7 @@ get_info() {
     HOSTNAME=$(hostname)
     HOST_ADDR=$(hostname -I | awk '{print $1}')
 
-    CPU_INFO=$(lscpu | grep 'Model name' | awk -F: '{print $2}' | xargs)
+    CPU_INFO=$(lscpu | grep 'Model name' | awk -F: '{print $2}' | xargs || true)    # some ARM lscpu have no 'Model name'
     
 
     if [[ -f /etc/os-release ]]; then
@@ -2168,6 +2168,7 @@ build_chat_linux_packages() {
         *) echo "❌ Error: no Linux packages for the CPU $cpu"; return 1 ;;
     esac
     local dest="$WORKING_DIR/dist/rueckgrat-chat$(chat_dist_suffix)-$cpu"
+    mkdir -p "$(dirname "$dest")"    # a fresh checkout (CI) has no dist/ yet
     local version
     version="$(awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ {print; exit}' "$WORKING_DIR/changelog.md" 2>/dev/null)"
     version="${version:-0.0.0}"

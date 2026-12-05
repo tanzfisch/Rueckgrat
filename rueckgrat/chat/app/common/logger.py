@@ -134,6 +134,25 @@ class QuietPathFilter(logging.Filter):
             return True
         return str(record.args[2]).split("?", 1)[0] not in self.QUIET_PATHS
 
+def console_stream():
+    """stderr, or the terminal itself when a packaged flet app has replaced stderr.
+    dart_bridge._DartBridgeNativeWriter has no fileno; on Linux its fwrite still goes
+    to fd 2, but the Flutter runner prints that capture without the newlines, so a
+    `rueckgrat-chat` run in a terminal shows every record on one line. /dev/tty is the
+    real terminal and is not captured. Android keeps stderr so logcat still gets the lines."""
+    if sys.platform == "android":
+        return sys.stderr
+    try:
+        sys.stderr.fileno()
+        return sys.stderr
+    except Exception:
+        pass
+    try:
+        return open("/dev/tty", "w", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        return sys.stderr
+
+
 class Logger:
     def __init__(self, level=logging.DEBUG):
         if sys.platform != "android":
@@ -163,7 +182,7 @@ class Logger:
                 self._logger.addHandler(fh)
                 self._logger.debug(f"logging to file {logfile_path}")
 
-            ch = LockedStreamHandler(self._lock, sys.stderr)
+            ch = LockedStreamHandler(self._lock, console_stream())
             ch.setLevel(level)
             ch.setFormatter(ColorFormatter(
                 use_colors=True,
