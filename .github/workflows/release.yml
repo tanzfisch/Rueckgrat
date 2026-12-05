@@ -42,7 +42,7 @@ jobs:
 
       # install.sh looks for python3 and python3.13 -m venv; Ubuntu 24.04 only has 3.12
       - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
@@ -69,7 +69,7 @@ jobs:
           fetch-tags: true
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
