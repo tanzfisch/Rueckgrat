@@ -317,7 +317,7 @@ Writes one text file (`path`, `content`) into the contact's files and offers it 
 
 ## share_file
 
-Offers files that are already in the contact's files to the user as download cards, without writing anything. A `path` (or a list) is a file or a folder: all its files up to 50, without `.git`, caches and packages. Relative paths start at the conversation's bash folder. It has its own Laya question (thresholds (0.55, 0.95)): does the user ask to attach or send them a file that is already in the files? A follow-up that asks for such a file can pick it directly. It is still offered whenever `bash` is, and runs after their calls in the same round. For a job, a task pass or a companion pass the files are held and attached to the message the agent posts later.
+Offers files that are already in the contact's files to the user as download cards, without writing anything. A `path` (or a list) is a file or a folder: all its files up to 50, without `.git`, caches and packages. Relative paths start at the conversation's bash folder, or at the contact's sandbox files for a companion pass (it has no bash of its own). It has its own Laya question (thresholds (0.55, 0.95)): does the user ask to attach or send them a file that is already in the files? A follow-up that asks for such a file can pick it directly. It is still offered whenever `bash` is, and runs after their calls in the same round. For a job, a task pass or a companion pass the files are held and attached to the message the agent posts later.
 
 ## find_tools
 

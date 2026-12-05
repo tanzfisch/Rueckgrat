@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.41.0
+------
+
+- #252 a companion pass can offer files from the contact's sandbox with share_file; they are attached to the message it sends. Relative paths are resolved in that contact's files, not in a conversation workdir.
+
 0.40.0
 ------
 
