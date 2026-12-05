@@ -39,6 +39,30 @@ dependencies = [
     "flet-notifications",
 ]
 
+# The Linux packages (install.sh --linux-packages) list theirs here as well: no Android extensions,
+# no flet-audio (the desktop plays with aplay and sounddevice), sounddevice and soundfile for the audio.
+[tool.flet.linux]
+# so the generated hicolor icons are named com.flet.chat.png, matching the desktop entry
+bundle_id = "com.flet.chat"
+dependencies = [
+    "flet==1.0.4",
+    "pathvalidate",
+    "websockets",
+    "markdown",
+    "pygments",
+    "bleach",
+    "requests==2.32.3",
+    "urllib3==2.2.3",
+    "charset-normalizer==3.3.2",
+    "json-repair",
+    "click",
+    "tqdm",
+    "pydantic",
+    "flet-audio-recorder",
+    "sounddevice",
+    "soundfile",
+]
+
 [tool.flet.dev_packages]
 flet-foreground-service = "extensions/flet_foreground_service"
 flet-notifications = "extensions/flet_notifications"

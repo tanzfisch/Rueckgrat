@@ -59,6 +59,12 @@ Install on android phone, open the app on the phone and follow its logs
 adb uninstall com.flet.chat && adb install build/apk/*.apk && adb logcat -s flet.python
 ```
 
+## Chat packages for Linux
+
+`./install.sh --linux-packages` runs `flet build linux` in `rueckgrat/chat` (the dependencies are listed in `[tool.flet.linux]` of its pyproject.toml, without the Android extensions) and packs `build/linux` with [nfpm](https://nfpm.goreleaser.com) (pinned in install.sh, downloaded to `~/.cache/rueckgrat`) into `dist/`. The nfpm config is generated in `rueckgrat/chat/build/linux-pkg/nfpm.yaml`, it holds the dependency names per distribution. Check a package without installing it: `dpkg-deb -I -c dist/*.deb`, `rpm -qplR dist/*.rpm`, `tar -tf dist/*.pkg.tar.zst`.
+
+A published GitHub release runs the same commands (`.github/workflows/release.yml`) for x86_64 and aarch64, plus `./install.sh --apk`, and uploads the files to that release.
+
 ## Laya tuning
 
 Add tune data to rueckgrat/hub/laya_tune/dataset.jsonl then run:

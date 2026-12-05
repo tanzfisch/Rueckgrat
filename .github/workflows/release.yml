@@ -1,0 +1,85 @@
+# Build the chat Linux packages and the Android APK and attach them to a GitHub release.
+# Triggered when a release is published, or by hand (Actions → Release) with an existing tag.
+name: Release
+
+"on":
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload (for example 0.39.0). The release must already exist."
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  linux-packages:
+    name: Linux packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      # Full history and tags so chat_dist_suffix can name the files after this release tag
+      - name: Check out the release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      # install.sh looks for python3 and python3.13 -m venv; Ubuntu 24.04 only has 3.12
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # --yes lets the script apt-install GTK 3 and the build tools and lets flet install
+      # Flutter 3.44.8 (the version flet 1.0.4 needs; on aarch64 it clones that tag)
+      - name: Build the Linux packages
+        run: ./install.sh --linux-packages --yes
+
+      - name: Attach the packages to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" dist/rueckgrat-chat-*-${{ matrix.arch }}.* --clobber
+
+  apk:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    steps:
+      # Same checkout as the Linux jobs, so the APK name uses the same tag suffix
+      - name: Check out the release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # --yes lets flet install Flutter 3.44.8, a JDK 17 and the Android SDK without asking.
+      # The APK is signed the same way as a local ./install.sh --apk (Flutter's debug key);
+      # no upload keystore is configured.
+      - name: Build the APK
+        run: ./install.sh --apk --yes
+
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" dist/rueckgrat-chat-*.apk --clobber
