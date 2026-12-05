@@ -4,6 +4,16 @@ This document describes how agents work in the hub: what an agent is, how a back
 
 It follows what the code actually does (`rueckgrat/hub/app/agent_jobs/`, `rueckgrat/hub/app/companion/`, the `spawn_job` and `task` tools). How the tools are chosen and what each tool does is in `tools.md`. How the Backroom frames travel over the websocket is in `communication.md`.
 
+From the chat, a job is work a contact does in the background:
+
+- a controller plans the job in steps and gives each step to a sub agent with its own role (e.g. researcher, analyst, writer)
+- results of every step are reported back to the controller; a failed step is retried once with a revised task
+- messages from the user during the job can change the remaining plan
+- the controller reports the results in a final answer; progress is shown in the chat
+- agents work on projects in their own sandbox file system and can generate images
+
+The rest of this document describes how that is implemented.
+
 # What an agent is
 
 In the hub an agent is an `AgentJob` (`agent_jobs/agent_job.py`): something that runs on its own thread with its own time limit, does its work in LLM calls and with the hub's tools, and writes what it decides into a protocol. Nobody waits for it while it runs. When it has something for the user, it writes a normal assistant message into a conversation.
@@ -245,6 +255,8 @@ When a task is due, `CompanionScheduler` runs a `TaskJob` (`companion/task_job.p
 Tasks fire whatever the companion's chattiness or quiet hours. A one-off task that was due while the hub was down runs late and says so. A repeating task skips the runs it missed then and re-arms.
 
 # Companion passes
+
+A companion is opt-in per contact. The contact gets a life of its own between conversations and may write first. Every night it plans its day on a private calendar: events of its own life, news scans, an evening reflection and check-ins with the user, only what fits its character. Each planned entry runs as a companion pass with the usual tools (e.g. websearch for the news) and may send the user a message, sometimes with a photo. The evening reflection carries open threads into the next day's planning.
 
 A contact with `profile.companion = 1` has a calendar (`companion_calendar`). `CompanionScheduler` (`companion/scheduler.py`) is one thread that sleeps until the next due row (at most 60 s), then runs the passes one by one on that thread. No `TaskQueue` worker is held, so chats are never starved by companions.
 
