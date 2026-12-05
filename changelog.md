@@ -1,6 +1,12 @@
 Changelog
 =========
 
+0.39.1
+------
+
+- #259 the packaged Linux chat writes downloaded images and its other cache files to the app's cache folder (FLET_APP_STORAGE_CACHE, next to the config in ~/.local/share/com.flet.chat), not next to the app in /opt or the unpack directory, which is not writable
+  - log lines of the packaged Linux chat each end with a newline again when it is run from a terminal (flet's dart_bridge had replaced stderr and the Flutter runner printed that capture without the newlines)
+
 0.39.0
 ------
 

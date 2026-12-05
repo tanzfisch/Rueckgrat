@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -7,9 +8,18 @@ logger = get_logger()
 class Paths:
     @staticmethod
     def get_cache_base_path():
+        # android: the working directory of the unpack, as before. a packaged desktop
+        # app lives under /opt or /tmp/serious_python_*: FLET_APP_STORAGE_CACHE (the same
+        # folder flet already gives the config via FLET_APP_STORAGE_DATA). a source
+        # checkout keeps Rueckgrat/cache
         if sys.platform in ("android", "ios", "emscripten"):
             return Path("../../cache")
-        return Path(__file__).resolve().parents[4] / "cache"
+        if cache := os.getenv("FLET_APP_STORAGE_CACHE"):
+            return Path(cache)
+        here = Path(__file__).resolve()
+        if len(here.parents) > 4 and (here.parents[4] / "changelog.md").is_file():
+            return here.parents[4] / "cache"
+        return Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache")) / "rueckgrat"
 
     @staticmethod
     def get_image_path():
