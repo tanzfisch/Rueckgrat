@@ -224,7 +224,7 @@ get_info() {
     HOSTNAME=$(hostname)
     HOST_ADDR=$(hostname -I | awk '{print $1}')
 
-    CPU_INFO=$(lscpu | grep 'Model name' | awk -F: '{print $2}' | xargs)
+    CPU_INFO=$(lscpu | grep 'Model name' | awk -F: '{print $2}' | xargs || true)    # some ARM lscpu have no 'Model name'
     
 
     if [[ -f /etc/os-release ]]; then
