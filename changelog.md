@@ -6,6 +6,10 @@ Changelog
 
 - #259 the packaged Linux chat writes downloaded images and its other cache files to the app's cache folder (FLET_APP_STORAGE_CACHE, next to the config in ~/.local/share/com.flet.chat), not next to the app in /opt or the unpack directory, which is not writable
   - log lines of the packaged Linux chat each end with a newline again when it is run from a terminal (flet's dart_bridge had replaced stderr and the Flutter runner printed that capture without the newlines)
+- #258 windows installer for chat
+  - .\install.ps1 -Installer (in rueckgrat\chat) builds the chat for Windows and packs it as an Inno Setup installer (rueckgrat-chat-<version>-x64-setup.exe: per user, no admin rights, Start menu entry, optional desktop icon, uninstaller, an update replaces the installed version) and a zip (rueckgrat-chat-<version>-x64.zip) in dist\; without the switch it still only sets up the venv
+  - the Windows app is rueckgrat-chat.exe with the Rückgrat logo as its icon and Rückgrat as its name and window title, not the default Flet icon and "chat"; the dependencies are listed in [tool.flet.windows] of the pyproject.toml, without the Android extensions
+  - a GitHub release also builds the Windows installer and the zip and attaches them to the release; the Release workflow can be run by hand for any tag, branch or commit and with "upload" unticked it keeps the files as artifacts of the run instead of attaching them to a release
 
 0.39.0
 ------
