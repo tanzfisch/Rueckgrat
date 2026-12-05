@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from app.common import get_logger, DownloadQueue, ChatRequest, GetMessagesRequest, WebSocketClient
+from app.common import get_logger, API_VERSION, API_MIN, DownloadQueue, ChatRequest, GetMessagesRequest, WebSocketClient
 from .hub_trust import HubTrust
 logger = get_logger()
 
@@ -42,6 +42,10 @@ class Hub:
     _last_health: Optional[str] = None
     capabilities: Optional[dict] = None    # the hub's at the last heartbeat (check_health), see Capabilities
     expected: Optional[list] = None        # the capabilities the system is set up for, same heartbeat
+    _api: Optional[int] = None             # the hub's api number at the last heartbeat, 0: it reports none. None: no answer yet
+    _hub_version = ""                      # the hub's release at the last heartbeat, "" without
+    # compatibility(): the api number of the hub against this chat's API_MIN..API_VERSION
+    UNKNOWN, COMPATIBLE, LEGACY, TOO_OLD, TOO_NEW = "unknown", "ok", "legacy", "too old", "too new"
     _refresh_lock: Optional[asyncio.Lock] = None
     _session_handlers: list[Callable[[bool], None]] = []
     _trust: Optional[HubTrust] = None
@@ -82,9 +86,9 @@ class Hub:
         if cls.access_token or cls.has_stored_session():
             await cls.logout()
         else:
-            await cls.stop_websocket()
-            await cls.websocket_client.close()
+            await cls.close_connection()
         cls._last_health = None
+        cls._api, cls._hub_version = None, ""
         cls._use_address()
         for cb in list(cls._switch_handlers):
             try:
@@ -208,6 +212,8 @@ class Hub:
         (the stored one is dropped), None: hub not reachable, keep the session and try again later"""
         if not cls.has_stored_session():
             return False
+        if cls.is_blocked():
+            return None     # keep the session until the hub fits again
         # one refresh at a time: each refresh token works once (the hub rotates it), a second request with the
         # same token would be refused. whoever waited gets the result of the refresh before it
         if cls._refresh_lock is None:
@@ -248,6 +254,13 @@ class Hub:
                 pass
 
     @classmethod
+    async def close_connection(cls):
+        """stops the websocket and its supervisor (no reconnects)"""
+        await cls.stop_websocket()
+        if cls.websocket_client:
+            await cls.websocket_client.close()
+
+    @classmethod
     async def logout(cls):
         """
         Revokes the session on the hub (best effort: unreachable or an expired access token
@@ -262,9 +275,7 @@ class Hub:
                     logger.debug(f"logout on the hub - {response.status_code} {response.reason}")
             except Exception as e:
                 logger.debug(f"logout on the hub failed {repr(e)}")
-        await cls.stop_websocket()
-        if cls.websocket_client:
-            await cls.websocket_client.close()
+        await cls.close_connection()
 
         logger.info(f"logged out {cls.user_name} id:{cls.user_id}")
     
@@ -279,6 +290,8 @@ class Hub:
     @classmethod
     async def _start_websocket(cls, token: str):
         # supervised: reconnects after drops. a second login replaces the old token's supervisor
+        if cls.is_blocked():
+            return
         await cls.websocket_client.close()
         cls.websocket_client.start(token)
 
@@ -379,7 +392,7 @@ class Hub:
     @classmethod
     def check_health(cls):
         """returns True when everything is up. only logs when the state changes. keeps the hub's capabilities (what can be
-        used now) in capabilities. not reachable: the last ones stay"""
+        used now) in capabilities and its api and release for compatibility(). not reachable: the last ones stay"""
         url = f"{cls.url}/health"
         try:
             response = requests.get(url, timeout=30, verify=cls.server_cert)
@@ -389,6 +402,9 @@ class Hub:
                 message = data.get("message", "")
                 cls.capabilities = data.get("capabilities", cls.capabilities)
                 cls.expected = data.get("expected", cls.expected)
+                api = data.get("api", 0)      # an older hub reports none
+                cls._api = api if isinstance(api, int) else 0
+                cls._hub_version = str(data.get("version", ""))
             else:
                 status, message = "unreachable", f"http {response.status_code}"
         except Exception as e:
@@ -406,6 +422,33 @@ class Hub:
             cls._last_health = status
 
         return status == "ok"
+
+    @classmethod
+    def hub_api(cls) -> Optional[int]:
+        return cls._api
+
+    @classmethod
+    def hub_version(cls) -> str:
+        return cls._hub_version
+
+    @classmethod
+    def compatibility(cls) -> str:
+        """whether this chat speaks the hub's api (its last heartbeat): COMPATIBLE, LEGACY (an older hub reports no api,
+        only a warning), TOO_OLD / TOO_NEW (the hub's api is outside API_MIN..API_VERSION, see is_blocked), UNKNOWN (no answer yet)"""
+        if cls._api is None:
+            return cls.UNKNOWN
+        if cls._api == 0:
+            return cls.LEGACY
+        if cls._api < API_MIN:
+            return cls.TOO_OLD
+        if cls._api > API_VERSION:
+            return cls.TOO_NEW
+        return cls.COMPATIBLE
+
+    @classmethod
+    def is_blocked(cls) -> bool:
+        """a hub that is too old or too new: no login, no websocket (a stored session waits)"""
+        return cls.compatibility() in (cls.TOO_OLD, cls.TOO_NEW)
 
     @classmethod
     def set_log_level(cls, level):
@@ -1414,6 +1457,8 @@ class Hub:
     @classmethod
     def login_user(cls, user_name, user_passwd) -> str | None:
         """returns None on success, otherwise a message for the user"""
+        if cls.is_blocked():
+            return "this chat and the hub do not fit together, please update them to the same release"
         url = f"{cls.url}/login"
         cls.access_token = ""
         cls.user_name = ""

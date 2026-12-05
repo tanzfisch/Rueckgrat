@@ -48,9 +48,11 @@ from argon2.exceptions import VerifyMismatchError, InvalidHashError
 from jose import jwt
 from datetime import datetime, timedelta, timezone
 
-from app.common import get_logger, logger_context, set_log_level, Utils, ChatRequest, GetMessagesRequest, MessageQueue, GetModelURLResponse, HubTTSRequest
+from app.common import get_logger, logger_context, set_log_level, Utils, API_VERSION, ChatRequest, GetMessagesRequest, MessageQueue, GetModelURLResponse, HubTTSRequest
 from app.common.transcript_command import TranscriptCommand
 logger = get_logger()
+# the release of this hub: compose.yml mounts the project's changelog.md next to app/ (/hub/changelog.md)
+HUB_VERSION = Utils.release_version(Path(__file__).resolve().parents[1])
 
 DB_PATH = "/hub/db/chat.db"
 
@@ -526,16 +528,18 @@ def set_email(request: EmailRequest, username: str = Depends(get_current_user)):
 ########### system handling
 @app.get("/health")
 def health():
-    """the app's heartbeat (every 10 s): the status and the capabilities, so the app shows only what works now"""
+    """the app's heartbeat (every 10 s): the status and the capabilities, so the app shows only what works now. api and
+    version are what the chat checks it fits this hub (Hub.compatibility)"""
     status = app.state.infrastructure.get_status()
     capabilities = app.state.infrastructure.capabilities()
     missing = [f"{node.url} {node.error}" for node in status.nodes if not node.ok]
     if missing:
         logger.warning(f"health degraded: {', '.join(missing)}")
         return {"status": "degraded", "message": f"{len(missing)} node(s) not reachable, see the hub log", "capabilities": capabilities,
-                "expected": app.state.infrastructure.expected()}
+                "expected": app.state.infrastructure.expected(), "api": API_VERSION, "version": HUB_VERSION}
 
-    return {"status": "ok", "capabilities": capabilities, "expected": app.state.infrastructure.expected()}
+    return {"status": "ok", "capabilities": capabilities, "expected": app.state.infrastructure.expected(),
+            "api": API_VERSION, "version": HUB_VERSION}
 
 @app.get("/capabilities")
 def get_capabilities():

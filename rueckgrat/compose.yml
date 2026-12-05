@@ -30,6 +30,7 @@ services:
       - hub_files:/hub/files
       - hub_smb:/hub/smb
       - ../characters:/hub/characters:ro
+      - ../changelog.md:/hub/changelog.md:ro     # the release the hub reports in /health
       - ./config:/hub/config
       - ./chat/app/common:/hub/app/common
       - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models
