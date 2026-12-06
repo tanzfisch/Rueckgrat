@@ -1,7 +1,6 @@
-import json
 import posixpath
-import queue
 import re
+import threading
 from typing import Optional, Dict, Any, List, Type, Callable, Tuple
 from uuid import uuid4
 
@@ -10,32 +9,21 @@ from .worker import Worker, TIME_LIMIT as WORKER_TIME_LIMIT
 from .check import Check, NAMED_FILE
 from . import prompts
 from .protocol import Protocol
-from app.tools.bash_tool import BashTool     # the projects listed as its prompt lists them
-from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, PROJECTS
+from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, PROJECTS, AGENT_FOLDER
 
 from app.common import get_logger
 logger = get_logger()
 
-MAX_STEPS = 6               # a plan with more steps is not used (one worker does the whole job)
-MAX_CONTEXT_CHARS = 12000   # the results of the steps before, passed on to the next step and into the job's result
 MAX_DELIVERED = 20          # folder files one job gives the user (delivery)
-# build output a job never delivers (delivery)
-BUILT = re.compile(r"(?:^|/)(?:build|cmake-build-[^/]*|CMakeFiles|dist|target)/|\.(?:o|obj|a|so|pyc|class|exe)$")
+# build output and the agent's own notes (AGENT_FOLDER), a job never delivers them (delivery)
+BUILT = re.compile(rf"(?:^|/)(?:build|cmake-build-[^/]*|CMakeFiles|dist|target|{re.escape(AGENT_FOLDER)})/|\.(?:o|obj|a|so|pyc|class|exe)$")
 
 MAX_NAME_CHARS = 40         # the job's name in the StatusWidget
-MAX_TASK_RETRIES = 1        # a task whose check failed runs again this often, told what failed, before the job fails
-# a task that makes or uses files or runs something: it names a path in the contact's files or a file by its name
-# (main.py, css/style.css, `app.js`). a plain ".js" only with a folder or in backticks, "Node.js" is a name too
-FILE_TASK = re.compile(r"~/|/home/|`[^`\s]+\.js`|(?<![\w.])[\w-]+/[\w./-]*\.js\b|(?<![\w.])[\w-]+(?:/[\w.-]+)*\.(?:py|ipynb|ts|tsx|jsx|"
-                       r"html?|css|scss|md|txt|json|ya?ml|toml|ini|cfg|sh|csv|tsv|xml|svg|png|jpe?g|gif|webp|bmp|mp3|ogg|wav|"
-                       r"c|cc|cpp|h|hpp|rs|go|java|kt|rb|php|lua|sql|pdf|docx?|xlsx?)\b", re.IGNORECASE)
-LINK = re.compile(r"\b(?:https?|ftp)://\S+|\bwww\.\S+", re.IGNORECASE)    # a link names a page, not a file to make (file_task)
+MAX_TASK_RETRIES = 1        # a job whose check failed runs again this often, told what failed, before it fails
+EARLIER_JOBS = 3            # the earlier jobs in its folder a continuing job is told about (CONTINUE_PART)
+EARLIER_CHARS = 600         # of one earlier job's prompt and of its summary there
+NEW_NAME_WORDS = 3          # words of the job a new project's folder is named after, without a name from the chat
 NAMED_PROJECT = re.compile(rf"(?:~|{re.escape(MOUNT_PATH)})/{re.escape(PROJECTS)}/([\w.-]+)")    # a project folder a text names
-
-
-def file_task(text: str) -> bool:
-    """text (a task or a job) makes or uses files or runs commands: FILE_TASK outside its links"""
-    return bool(FILE_TASK.search(LINK.sub(" ", text or "")))
 
 
 def short_name(text: str) -> str:
@@ -44,35 +32,39 @@ def short_name(text: str) -> str:
     return name if len(name) <= MAX_NAME_CHARS else name[:MAX_NAME_CHARS - 1].rstrip() + "…"
 
 class Controller(AgentJob):
-    """#152 the first agent: the spawn_job tool makes it. #230 the job's folder and its steps, each a goal with its check,
-    are decided once at the start (make_plan, one llm call). each step is one worker (Worker: a loop until it says done
-    or its calls or time run out), then only the step's check decides (Check): passed -> the next step, after the last
-    the result with the files (delivery); failed -> one retry told what failed, then the job fails. the user's messages
-    while it runs go into the next worker's goal. only the Controller spawns, and spawn() refuses another Controller,
-    so the tree is one level deep"""
+    """#152 the first agent: the spawn_job tool makes it. a job is one worker loop in one folder: the folder is decided
+    first, in code (choose_folder: the job it continues, else the conversation's last one, never a guess of the llm), then
+    one Worker works there until it calls finish or its calls or time run out, with its plan and notes in the folder's
+    AGENT_FOLDER (todo.md, PROJECT.md). then the check is the final gate (Check: the files the job names and the command
+    the worker gave in finish): passed -> the result with the folder and the files (delivery); failed -> one retry told
+    what failed, in the same folder with the same notes, then the job fails. the user's messages while it runs go to the
+    running worker. only the Controller spawns, and spawn() refuses another Controller, so the tree is one level deep"""
 
     def __init__(self, prompt: str, job_id: Optional[str] = None, time_limit: float = DEFAULT_TIME_LIMIT,
                  infrastructure=None, progress: Optional[Callable[[str, int, int], None]] = None, tool_context: Optional[Dict[str, Any]] = None,
-                 protocol: Optional[Protocol] = None):
+                 protocol: Optional[Protocol] = None, continue_job: str = "", project: str = ""):
         super().__init__("controller", prompt, job_id, time_limit, infrastructure, tool_context)
-        self.progress = progress        # callback(name, step, total): 0, 0 while planning, then the step i of n that starts
-        self.name = short_name(prompt)  # the planner's name for the job replaces it
-        self.workers: List[Worker] = []     # every worker it started, the retried ones too
-        self.plan: Optional[List[Dict[str, str]]] = None    # the steps {role, prompt (the goal), check}
-        self.current: Optional[Worker] = None   # the running step's worker
-        self.done: List[Worker] = []            # the workers whose check passed, one per finished step
-        self._inbox: queue.Queue = queue.Queue()    # the user's messages while the job runs (add_message)
-        self._messages: List[str] = []              # the ones read so far, every worker after them gets them
-        self._folder = ""           # the job's folder below MOUNT_PATH (projects/<name> or the workdir, _choose_folder), "" without tools
-        self._renaming = None       # (the folder the plan named, the one the job got) when they differ (_choose_folder, _renamed)
+        self.progress = progress        # callback(name, step, total): 0, 0 before the worker, then 1, 1
+        self.name = short_name(prompt)
+        self.workers: List[Worker] = []     # every worker it started, the retried one too
+        self.current: Optional[Worker] = None   # the running worker
+        self.done: Optional[Worker] = None      # the worker whose check passed
+        self._lock = threading.Lock()           # the user's messages and the running worker (add_message)
+        self._messages: List[str] = []          # the user's messages while the job runs, a retry's goal gets them all
+        self._continue_job = str(continue_job or "").strip()    # an earlier job of the conversation it continues (spawn_job)
+        self._project = str(project or "").strip()      # the project the chat named for it (spawn_job), "" for none
+        self._folder: Optional[str] = None  # the job's folder below MOUNT_PATH (projects/<name>), None before choose_folder
+        self._continues = False             # its folder holds an earlier job's work (choose_folder)
+        self._earlier: List[Dict[str, Any]] = []    # the conversation's earlier jobs in its folder, newest first (choose_folder)
         self.protocol = protocol or Protocol()  # #174 the job's decision trace, its workers write into it too. #215 the spawn tool's is stored as it happens
-        self.trace("job_started", prompt=prompt)
+        self.trace("job_started", prompt=prompt, **({"continue_job": self._continue_job} if self._continue_job else {}),
+                   **({"project": self._project} if self._project else {}))
 
     def spawn(self, role: str, prompt: str, check: str = "", agent_class: Type[Worker] = Worker, time_limit: Optional[float] = None,
               step: Optional[int] = None, task: Optional[str] = None, attempt: int = 1) -> Worker:
-        """makes a worker with a fixed role, its goal (prompt) and its check (Check: the plan's command or the default of
-        its goal) and starts it on its own thread. without a time limit it gets a worker's (WORKER_TIME_LIMIT), at most
-        the controller's"""
+        """makes a worker with a fixed role, its goal (prompt) and the check it is told about (Check: the command, else
+        the files its goal names) and starts it on its own thread. without a time limit it gets a worker's
+        (WORKER_TIME_LIMIT), at most the controller's"""
         if issubclass(agent_class, Controller):
             raise ValueError("a worker can not be a Controller, only the first agent spawns")
         worker = agent_class(role, prompt, f"{self.job_id[:8]}-{uuid4().hex[:8]}",
@@ -80,12 +72,10 @@ class Controller(AgentJob):
                              infrastructure=self.infrastructure, tool_context=self.tool_context)
         self.workers.append(worker)
         worker.protocol, worker.plan_step, worker.plan_task, worker.attempt = self.protocol, step, task, attempt
-        worker.set_folder(self._folder)
-        goal = prompt.partition(prompts.RESULTS_MARKER_PART)[0]
-        planned = Check(check, goal, worker.folder())
-        worker.check = planned.command()
+        worker.set_folder(self.folder())
+        worker.check = Check(check, self.prompt, worker.folder()).command()
         self.trace("spawned", step=step, task=task, worker_id=worker.job_id, role=role, attempt=attempt if attempt > 1 else None,
-                   prompt=goal, check=worker.check or None, **({"check_replaced": check} if planned.replaced() else {}))
+                   prompt=prompt, check=worker.check or None)
         worker.start()
         return worker
 
@@ -96,17 +86,16 @@ class Controller(AgentJob):
         super().stop()
 
     def step(self) -> bool:
-        """plan, then per step one worker: start it, wait for it (briefly per pass, so the loop keeps checking the time
-        limit), then its check (_check): passed -> the next step, after the last the result (the last summary, every
-        step's result with its check) with the files (delivery);
-        failed -> one retry told what failed (MAX_TASK_RETRIES), then the job fails"""
-        if self.plan is None:
+        """the folder (choose_folder), then the one worker: start it, wait for it (briefly per pass, so the loop keeps
+        checking the time limit), then the final check (_check): passed -> the result; failed -> one retry told what
+        failed (MAX_TASK_RETRIES), then the job fails"""
+        if self.current is None and not self.workers:
             self._report_progress(0, 0)
-            self.plan = self.make_plan()
-        if self.current is None:
+            self.choose_folder()
+            self.protocol.set_plan(self.name, [[{"role": "worker", "prompt": self.prompt}]])
             self.current = self._start()
             return False
-        if not self.current.join(0.05):
+        if self.current is None or not self.current.join(0.05):
             return False
         worker, self.current = self.current, None
         if self._stop.is_set():
@@ -116,42 +105,52 @@ class Controller(AgentJob):
             failed = prompts.CHECK_FAILED_PART.format(check=worker.check, output=output) if worker.check else \
                 prompts.WORKER_ERROR_PART.format(error=output or "no result")
             if worker.attempt > MAX_TASK_RETRIES:
-                raise RuntimeError(prompts.JOB_FAILED_PART.format(step=len(self.done) + 1, total=len(self.plan), role=worker.role,
-                                                                  attempts=worker.attempt, failed=failed))
-            self.trace("retry", step=len(self.done) + 1, task=worker.plan_task, role=worker.role, attempt=worker.attempt + 1, reason=failed)
+                raise RuntimeError(prompts.JOB_FAILED_PART.format(attempts=worker.attempt, failed=failed))
+            self.trace("retry", step=1, task=worker.plan_task, role=worker.role, attempt=worker.attempt + 1, reason=failed)
             self.current = self._start(failed, worker.attempt + 1)
             return False
-        self.done.append(worker)
-        if len(self.done) < len(self.plan):
-            return False
+        self.done = worker
         attachments = self.delivery()
-        self.result = {"summary": str(worker.result.get("summary") or ""), "details": self._results_text(),
-                       **({"attachments": attachments} if attachments else {})}
-        self.trace("result", summary=self.result["summary"], files=len(attachments))
+        checked = prompts.CHECKED_PART.format(check=worker.check) if worker.check else prompts.NOT_CHECKED_PART
+        self.result = {"summary": str(worker.result.get("summary") or ""), "details": f"{Worker.result_text(worker.result)}\n{checked}".strip(),
+                       "folder": self.folder(), **({"attachments": attachments} if attachments else {})}
+        self.trace("result", summary=self.result["summary"], folder=self.folder(), files=len(attachments))
         return True
 
     def _start(self, failed: str = "", attempt: int = 1) -> Worker:
-        """the worker of the next step: its goal with the user's messages so far, what failed in the attempt before
-        (RETRY_PART) and the results of the steps before"""
-        index = len(self.done)
-        task = self.plan[index]
-        while not self._inbox.empty():
-            self._messages.append(self._inbox.get_nowait())
-        goal = task["prompt"]
-        goal += prompts.USER_MESSAGES_PART.format(messages="\n".join(f"- {message}" for message in self._messages)) if self._messages else ""
-        goal += prompts.RETRY_PART.format(failed=failed) if failed else ""
-        context = self._results_text()
-        logger.info(f"controller {self.job_id}: step {index + 1} of {len(self.plan)}: {task['role']}, attempt {attempt}")
-        self._report_progress(index + 1, len(self.plan))
-        if attempt == 1:
-            self.trace("step_started", step=index + 1, total=len(self.plan), roles=[task["role"]])
-        return self.spawn(task["role"], f"{goal}{prompts.RESULTS_MARKER_PART}{context}" if context else goal, task.get("check", ""),
-                          step=index + 1, task=self.protocol.task_id(index + 1, 0), attempt=attempt)
+        """the job's worker: the job with what it continues (CONTINUE_PART), the user's messages so far and what failed
+        in the attempt before (RETRY_PART)"""
+        with self._lock:
+            goal = self.prompt + self._continue_text()
+            goal += prompts.USER_MESSAGES_PART.format(messages="\n".join(f"- {message}" for message in self._messages)) if self._messages else ""
+            goal += prompts.RETRY_PART.format(failed=failed) if failed else ""
+            logger.info(f"controller {self.job_id}: worker in {self.folder() or 'no folder'}, attempt {attempt}")
+            self._report_progress(1, 1)
+            if attempt == 1:
+                self.trace("step_started", step=1, total=1, roles=["worker"])
+            self.current = self.spawn("worker", goal, step=1, task=self.protocol.task_id(1, 0), attempt=attempt)
+            return self.current
+
+    def _continue_text(self) -> str:
+        """CONTINUE_PART for a job whose folder holds earlier work, with the conversation's earlier jobs there, else "" """
+        if not self._continues:
+            return ""
+        lines = [prompts.EARLIER_JOB_LINE.format(prompt=" ".join(str(job.get("prompt") or "").split())[:EARLIER_CHARS],
+                                                 summary=" ".join(str(job["result"].get("summary") or job["result"].get("error") or job["status"]).split())[:EARLIER_CHARS])
+                 for job in self._earlier[:EARLIER_JOBS]]
+        return prompts.CONTINUE_PART.format(jobs="\n".join(lines) or prompts.NO_EARLIER_JOBS_PART)
 
     def _check(self, worker: Worker) -> Tuple[bool, str]:
-        """(passed, output) of the worker's check in its folder (Check), the only judge of its work. without a command:
-        passed unless the worker crashed (its error is the output)"""
+        """(passed, output) of the final check in the folder (Check): the files the job names and the command the worker
+        gave in finish (worker.check becomes it), the only judge of its work. without a command: passed unless the
+        worker crashed (its error is the output)"""
         result = worker.result or {"error": "no result"}
+        given = str(result.get("check") or "").strip()
+        if given and "error" not in result:
+            planned = Check(" && ".join(part for part in (worker.check, f"( {given} )") if part), "", worker.folder())
+            worker.check = planned.command() or worker.check
+            if planned.replaced():
+                self.trace("check_replaced", check=given)
         if worker.check:
             passed, output = Check(worker.check, "", worker.folder()).run(self.tool_context)
         else:
@@ -160,141 +159,12 @@ class Controller(AgentJob):
         return passed, output
 
     def add_message(self, text: str):
-        """a user message for the running job (thread-safe), the next worker's goal gets it"""
-        self._inbox.put(str(text))
-        self.trace("user_message", step=len(self.done) + 1 if self.plan else None, text=str(text))
-
-    @staticmethod
-    def _strict_json(text: Optional[str]):
-        """the json object of an llm reply (its text around it, e.g. a code fence, is ignored), None if it is not valid
-        json. unlike Utils.json_loads no repair: a repaired plan can lose the end of a task's prompt"""
-        match = re.search(r"\{.*\}", text or "", re.DOTALL)
-        try:
-            return json.loads(match.group(0)) if match else None
-        except ValueError:
-            return None
-
-    @staticmethod
-    def _cut_off(reply: str) -> bool:
-        """a guess that the reply ended early (token limit, context or timeout): an open ``` fence or more { than }.
-        the node knows llama.cpp's finish_reason "length", but infrastructure.chat only returns the text"""
-        return reply.count("```") % 2 == 1 or reply.count("{") > reply.count("}")
-
-    def make_plan(self) -> List[Dict[str, str]]:
-        """the steps from one llm call, and the job's folder (_choose_folder). no usable plan (also invalid json): one
-        step, one worker does the whole job"""
-        fallback = [{"role": "worker", "prompt": self.prompt, "check": ""}]
-        known = self._projects()
-        reply = self.chat([{"role": "user", "content": prompts.PLAN_PROMPT.format(
-            prompt=self.prompt, max_steps=MAX_STEPS, projects=BashTool.projects_text(known))}], 0.2)
-        data = self._strict_json(reply)
-        plan = self._valid_plan(data)
-        name = str(data.get("name") or "").strip() if isinstance(data, dict) else ""
-        if name:
-            self.name = short_name(name)
-        if plan is None:
-            reason = "no reply" if not reply else ("truncated" if self._cut_off(reply) else "invalid json") if data is None \
-                else "not a usable plan"
-            logger.warning(f"controller {self.job_id}: {reason}, one worker does the whole job. reply: {str(reply)[:300]}")
-            fallback = self._choose_folder({}, known, fallback)
-            self.protocol.set_plan(self.name, [[task] for task in fallback])
-            self.trace("plan", ok=False, revision=0, steps=1, tasks=1, fallback=True, reason=reason, reply=reply or None)
-            return fallback
-        plan = self._choose_folder(data.get("project"), known, plan)
-        logger.info(f"controller {self.job_id}: plan {[task['role'] for task in plan]}")
-        self.protocol.set_plan(self.name, [[task] for task in plan])
-        self.trace("plan", revision=0, steps=len(plan), tasks=len(plan), fallback=False)
-        return plan
-
-    def _projects(self) -> Optional[List[tuple]]:
-        """the contact's projects [(folder, first line of its PROJECT.md)] (SandboxVolume.projects), None without tools
-        or when they can't be read"""
-        if not self.tool_context:
-            return None
-        try:
-            return SandboxVolume(self.tool_context["user_id"], self.tool_context["contact_id"]).projects()
-        except Exception as e:
-            logger.warning(f"controller {self.job_id}: projects not listed {repr(e)}")
-            return None
-
-    def folder(self) -> str:
-        """the job's folder below MOUNT_PATH, "" before the plan or without tools"""
-        return self._folder
-
-    def _choose_folder(self, project, known: Optional[List[tuple]], plan: List[Dict[str, str]]) -> List[Dict[str, str]]:
-        """the job's one folder, decided before any worker starts. the plan's "project" {"mode": new|continue|none, "name"}
-        new: a free folder of that name (SandboxVolume.reserve_project); else a listed project (known) the job or its
-        plan names by its path (~/projects/<folder>), the one the plan continues, the only one whose name is a word of
-        the job, or for a job on files (file_task) the one the conversation works in (_current_project); else the
-        conversation's workdir. a continue with a folder that is not listed gets a new one. returns the plan, the
-        project folder it named replaced by the one the job got (_renamed)"""
-        project = project if isinstance(project, dict) else {}
-        mode, name = str(project.get("mode") or "none").strip().lower(), str(project.get("name") or "").strip()
-        folders = [folder for folder, _ in known or []]
-        texts = [self.prompt] + [task[key] for task in plan for key in ("prompt", "check")]
-        named = [folder for text in texts for folder in NAMED_PROJECT.findall(text) if folder in folders]
-        words = [folder for folder in folders if re.search(rf"(?<![\w.-]){re.escape(folder)}(?![\w-])", self.prompt)]
-        if named and not (mode == "new" and name):
-            mode, name = "continue", named[0]
-        elif mode not in ("new", "continue") or not name:
-            current = self._current_project() if any(file_task(text) for text in texts) else ""
-            mode, name = ("continue", words[0]) if len(words) == 1 else ("continue", current) if current in folders else ("none", "")
-        if not self.tool_context:
-            return plan
-        volume = SandboxVolume(self.tool_context["user_id"], self.tool_context["contact_id"])
-        if mode == "none":
-            self._folder = volume.workdir(self.tool_context["conversation_id"]).removeprefix(MOUNT_PATH + "/")
-            self.trace("project", mode="none", folder=self._folder)
-            return plan
-        wanted = volume.project_name(name)
-        folder = wanted if mode == "continue" and wanted in folders else None
-        if folder is None:
-            try:
-                folder = volume.reserve_project(wanted)
-            except Exception as e:
-                logger.error(f"controller {self.job_id}: no project folder for {wanted} {repr(e)}")
-                self.trace("project", ok=False, mode=mode, wanted=name, error=repr(e))
-                return self._choose_folder({}, [], plan)     # the workdir
-        self._folder = f"{PROJECTS}/{folder}"
-        self._renaming = (wanted, folder) if folder != wanted else None
-        logger.info(f"controller {self.job_id}: project {mode} {name!r} -> {folder}")
-        self.trace("project", mode=mode, wanted=name, folder=self._folder, new=mode == "new" or wanted not in folders)
-        return self._renamed(plan)
-
-    def _current_project(self) -> str:
-        """the project folder the conversation's bash is in (SandboxVolume.current_dir below PROJECTS), "" outside one,
-        without tools or when it can't be read"""
-        if not self.tool_context:
-            return ""
-        try:
-            path = SandboxVolume(self.tool_context["user_id"], self.tool_context["contact_id"]).current_dir(
-                self.tool_context["conversation_id"]).split("/")
-        except Exception as e:
-            logger.warning(f"controller {self.job_id}: current folder not read {repr(e)}")
-            return ""
-        return path[1] if len(path) > 1 and path[0] == PROJECTS else ""
-
-    def _renamed(self, plan: List[Dict[str, str]]) -> List[Dict[str, str]]:
-        """the plan with the project folder the planner named (~/projects/<name>, MOUNT_PATH/projects/<name>) replaced by
-        the one the job got (_choose_folder), as it is when they are the same"""
-        if not self._renaming:
-            return plan
-        wanted, folder = self._renaming
-        named = re.compile(rf"((?:~|{re.escape(MOUNT_PATH)})/{re.escape(PROJECTS)}/){re.escape(wanted)}(?![\w.-])")
-        return [{**task, **{key: named.sub(rf"\g<1>{folder}", task[key]) for key in ("prompt", "check")}} for task in plan]
-
-    @staticmethod
-    def _valid_plan(plan) -> Optional[List[Dict[str, str]]]:
-        """{"steps": [{role, goal, check}, ...]} as the steps {role, prompt (the goal), check}, None
-        if it is empty, too big or not in that form. a step written as a list of tasks gives one step per task"""
-        steps = plan.get("steps") if isinstance(plan, dict) else None
-        if not isinstance(steps, list):
-            return None
-        tasks = [task for step in steps for task in (step if isinstance(step, list) else [step])]
-        if not 0 < len(tasks) <= MAX_STEPS or not all(isinstance(task, dict) and str(task.get("goal") or "").strip() for task in tasks):
-            return None
-        return [{"role": str(task.get("role") or "worker").strip()[:40] or "worker", "prompt": str(task["goal"]).strip(),
-                 "check": str(task.get("check") or "").strip()} for task in tasks]
+        """a user message for the running job (thread-safe): the running worker's next turn gets it, a retry too"""
+        with self._lock:
+            self._messages.append(str(text))
+            if self.current is not None:
+                self.current.add_message(str(text))
+        self.trace("user_message", step=1, text=str(text))
 
     def _report_progress(self, step: int, total: int):
         if self.progress:
@@ -303,19 +173,112 @@ class Controller(AgentJob):
             except Exception as e:
                 logger.warning(f"controller {self.job_id}: progress failed {repr(e)}")
 
-    def _results_text(self) -> str:
-        """the results of the finished steps as text, each with its check (CHECKED_PART, NOT_CHECKED_PART), the newest
-        kept if it is too long"""
-        parts = [f"step {index}, {worker.role}:\n{Worker.result_text(worker.result)}\n"
-                 f"{prompts.CHECKED_PART.format(check=worker.check) if worker.check else prompts.NOT_CHECKED_PART}"
-                 for index, worker in enumerate(self.done, 1)]
-        return "\n\n".join(parts)[-MAX_CONTEXT_CHARS:]
+    def folder(self) -> str:
+        """the job's folder below MOUNT_PATH (projects/<name>), "" before choose_folder or without tools"""
+        return self._folder or ""
+
+    def continues(self) -> bool:
+        """its folder holds earlier work (choose_folder): it continues a project, it does not start one"""
+        return self._continues
+
+    def choose_folder(self) -> str:
+        """the job's one folder below MOUNT_PATH, decided once before its worker starts, in code. the first that fits:
+        the earlier job of the conversation it continues (continue_job); the project the chat named (a listed one
+        continues, another name gets a new folder); the project the job names by its path (~/projects/<folder>, likewise); the
+        conversation's last job's folder; the project the conversation's bash is in (_current_project); the only listed
+        project the job names as words ("colour app" for colour_app, _named); else a new folder named after the job. a
+        new folder is reserved (SandboxVolume.reserve_project, never one that is there), a continued one is used as it
+        is, made again when it is gone (Worker._enter). "" without tools"""
+        if self._folder is not None:
+            return self._folder
+        if not self.tool_context:
+            self._folder = ""
+            return ""
+        volume = SandboxVolume(self.tool_context["user_id"], self.tool_context["contact_id"])
+        folders = [folder for folder, _ in self._projects(volume) or []]
+        jobs = self._jobs()
+        folder_of = lambda job: str(job.get("folder") or "")
+        continued = next((job for job in jobs if job["id"] == self._continue_job and folder_of(job)), None) if self._continue_job else None
+        project = volume.project_name(self._project) if self._project else ""
+        named = NAMED_PROJECT.findall(self.prompt)
+        last = next((folder_of(job) for job in jobs if folder_of(job).startswith(f"{PROJECTS}/")), "")
+        current = self._current_project(volume)
+        if continued is not None:
+            how, name = "continue_job", folder_of(continued).removeprefix(f"{PROJECTS}/")
+        elif project:
+            how, name = ("project", project) if project in folders else ("new", project)
+        elif named:
+            how, name = ("named", named[0]) if named[0] in folders else ("new", volume.project_name(named[0]))
+        elif last:
+            how, name = "last_job", last.removeprefix(f"{PROJECTS}/")
+        elif current in folders:
+            how, name = "current", current
+        else:
+            words = self._named(folders)
+            how, name = ("words", words[0]) if len(words) == 1 else ("new", self._new_name())
+        if self._continue_job and continued is None:
+            self.trace("continue_job", ok=False, job=self._continue_job, error="not a job of this conversation with a folder")
+        if how == "new":
+            try:
+                name = volume.reserve_project(name)
+            except Exception as e:
+                logger.error(f"controller {self.job_id}: no project folder for {name} {repr(e)}")
+                self.trace("project", ok=False, how=how, wanted=name, error=repr(e))
+                name = ""
+        self._folder = f"{PROJECTS}/{name}" if name else volume.workdir(self.tool_context["conversation_id"]).removeprefix(MOUNT_PATH + "/")
+        self._continues = how != "new" and bool(name)
+        self._earlier = [job for job in jobs if folder_of(job) == self._folder]
+        logger.info(f"controller {self.job_id}: folder {self._folder} ({how})")
+        self.trace("project", how=how, folder=self._folder, new=not self._continues, earlier=len(self._earlier))
+        return self._folder
+
+    def _jobs(self) -> List[Dict[str, Any]]:
+        """the conversation's other jobs, newest first (ChatDB.conversation_jobs), [] when they can't be read"""
+        try:
+            jobs = self.tool_context["db"].conversation_jobs(self.tool_context["conversation_id"])
+        except Exception as e:
+            logger.warning(f"controller {self.job_id}: earlier jobs not read {repr(e)}")
+            return []
+        return [job for job in jobs if job["id"] != self.job_id]
+
+    def _projects(self, volume: SandboxVolume) -> Optional[List[tuple]]:
+        """the contact's projects [(folder, first line of its PROJECT.md)] (SandboxVolume.projects), None when they can't
+        be read"""
+        try:
+            return volume.projects()
+        except Exception as e:
+            logger.warning(f"controller {self.job_id}: projects not listed {repr(e)}")
+            return None
+
+    def _named(self, folders: List[str]) -> List[str]:
+        """the folders the job names as words, case and separators aside: colour_app in "the colour app" or "Colour-App" """
+        named = []
+        for folder in folders:
+            parts = [part for part in re.split(r"[_.-]+", folder) if part]
+            if parts and re.search(r"(?<![\w])" + r"[\s_.-]*".join(map(re.escape, parts)) + r"(?![\w])", self.prompt, re.IGNORECASE):
+                named.append(folder)
+        return named
+
+    def _new_name(self) -> str:
+        """a new project's name without one from the chat: the job's first NEW_NAME_WORDS words of more than three letters"""
+        words = [word for word in re.findall(r"[^\W\d_]+", self.prompt) if len(word) > 3]
+        return "_".join(words[:NEW_NAME_WORDS]) or "project"
+
+    def _current_project(self, volume: SandboxVolume) -> str:
+        """the project folder the conversation's bash is in (SandboxVolume.current_dir below PROJECTS), "" outside one
+        or when it can't be read"""
+        try:
+            path = volume.current_dir(self.tool_context["conversation_id"]).split("/")
+        except Exception as e:
+            logger.warning(f"controller {self.job_id}: current folder not read {repr(e)}")
+            return ""
+        return path[1] if len(path) > 1 and path[0] == PROJECTS else ""
 
     def delivery(self) -> List[Dict[str, Any]]:
         """the files the job gives the user, also a failed job (its partial files): what its workers' tools held (an
         image, a written text, audio; a later one of the same name replaces the earlier) and the files of its folder:
-        those the job names that are there (_named_files), else the ones its workers changed, no build output (BUILT),
-        at most MAX_DELIVERED"""
+        those the job names that are there (_named_files), else the ones its workers changed, no build output and no
+        notes (BUILT), at most MAX_DELIVERED. more than one sandbox file is one zip of them, named like the folder"""
         held = {}
         for worker in self.workers:
             for item in worker.attachments:
@@ -324,22 +287,34 @@ class Controller(AgentJob):
                 held[key] = item
         changed = [path.removeprefix(MOUNT_PATH + "/") for worker in self.workers for path in (worker.result or {}).get("changed") or []]
         changed = list(dict.fromkeys(path for path in changed if not BUILT.search(path)))
-        folder = self._folder
+        folder = self.folder()
         files = [{"tool": "share_file", "name": posixpath.relpath(path, folder) if folder else posixpath.basename(path), "path": path,
                   "sandbox": True} for path in (self._named_files() or changed)[:MAX_DELIVERED]]
         delivered = list(held.values()) + [item for item in files if ("share_file", item["name"]) not in held]
+        delivered = self._zipped(delivered)
         self.trace("delivery", files=[item.get("name") for item in delivered])
         return delivered
+
+    def _zipped(self, delivered: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """more than one sandbox file becomes one zip of those files, named like the job's folder; a single file stays
+        a file; held items of other tools stay as they are"""
+        files, other = [], []
+        for item in delivered:
+            (files if item.get("tool") == "share_file" and item.get("sandbox") else other).append(item)
+        if len(files) <= 1:
+            return delivered
+        name = f"{posixpath.basename(self.folder()) or 'files'}.zip"
+        return other + [{"tool": "share_file", "name": name, "files": files, "zip": True, "sandbox": True}]
 
     def _named_files(self) -> List[str]:
         """the files of the job's folder (below MOUNT_PATH) the job names (NAMED_FILE), in the order it names them, []
         without a folder or when it can't be read"""
         names = list(dict.fromkeys(NAMED_FILE.findall(self.prompt)))
-        if not names or not self._folder or not self.tool_context:
+        if not names or not self.folder() or not self.tool_context:
             return []
         try:
-            paths = SandboxVolume(self.tool_context["user_id"], self.tool_context["contact_id"]).stats(self._folder)
+            paths = SandboxVolume(self.tool_context["user_id"], self.tool_context["contact_id"]).stats(self.folder())
         except Exception as e:
             logger.warning(f"controller {self.job_id}: folder files not read {repr(e)}")
             return []
-        return [path for name in names for path in paths if path == f"{self._folder}/{name}" or path.endswith(f"/{name}")]
+        return [path for name in names for path in paths if path == f"{self.folder()}/{name}" or path.endswith(f"/{name}")]

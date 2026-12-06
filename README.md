@@ -35,8 +35,8 @@ Rückgrat is a self-hosted AI platform: a backend (hub and nodes) plus a chat cl
 
 ### Agent Jobs
 
-- a controller plans the job in steps, each run by a sub agent with its own role
-- failed steps are retried once; messages in the chat can change the remaining plan
+- one agent works on the job in a loop, keeping its plan and notes in the project folder
+- a follow-up in the same conversation continues the same project; messages in the chat reach the running job
 - progress is shown in the chat; results are reported as the final answer
 - details: [Agents](docs/agents.md)
 

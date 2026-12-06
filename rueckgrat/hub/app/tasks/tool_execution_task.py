@@ -8,6 +8,8 @@ from ..utils.prompt_compiler import build_context
 from ..utils.trace import Trace
 from ..utils.clock import user_timezone
 from ..tools import prompts as tool_prompts
+from app.utils.sandbox_volume import SandboxVolume
+from app.tools.spawn_agent_job_tool import SpawnAgentJobTool
 
 from app.common import get_logger, ChatRequest, Utils
 logger = get_logger()
@@ -136,9 +138,11 @@ class ToolExecutionTask(Task):
             task = "; ".join(dict.fromkeys(filter(None, (self.tool_registry.tools[self.FIND_TOOLS].task(call) for call in requests))))
             if not task:
                 break
-            # no db or conversation: the task string is what to detect, not a chat turn (the conversation would
-            # re-offer tools for the original message)
-            detection = ToolDetectionTask(task, self.tool_registry, self.infrastructure, excluded_tools=self.excluded_tools)
+            # the task string is what to detect, not a chat turn (the conversation would re-offer tools for the
+            # original message). the contact's files go with it, so a change to an earlier project can still lift
+            # spawn_job (PROJECT_QUESTIONS)
+            detection = ToolDetectionTask(task, self.tool_registry, self.infrastructure, excluded_tools=self.excluded_tools,
+                                          volume=SandboxVolume(self.get_user_id(), self.request.contact_id))
             self.tool_registry.task_queue.run(detection)
             detection.trace(self.request.conversation_id, f"find_tools {step}/{self.FIND_TOOLS_STEPS}")
             # a tool offered already is not offered again: the poll would be asked twice
@@ -173,7 +177,10 @@ class ToolExecutionTask(Task):
         context_prompt = build_context(self.request.name, self.context) if self.context else ""
         if context_prompt:
             messages.append({"role": "developer", "content": context_prompt})
-        messages.append({"role": "user", "content": compiler.build_prompt()})
+        content = compiler.build_prompt()
+        if line := SpawnAgentJobTool.working_line(self.db, self.request.conversation_id):
+            content = f"{line}\n\n{content}"
+        messages.append({"role": "user", "content": content})
         #logger.debug(f"tool setup prompt:\n{Utils.pretty_print_full(messages)}")
 
         conversation_id = self.request.conversation_id

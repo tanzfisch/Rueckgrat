@@ -19,9 +19,14 @@ JOB_COMPLEXITY = 0.35       # a message whose shape (MessageShape.complexity) re
                             # several steps 0.31-1.0, long but simple messages (a story, an email, a long question) at most 0.31
 
 
+JOBS_LISTED = 5             # the conversation's newest jobs its prompt names (prompt_for)
+
+
 class SpawnAgentJobTool(Tool):
-    """#152 starts a background job: a Controller agent plans it and runs its workers (app.agent_jobs).
-    the contact then tells the user about the result in a new message of the same conversation"""
+    """#152 starts a background job: a Controller agent runs one worker for it in its folder (app.agent_jobs). the folder
+    is chosen before the job starts (Controller.choose_folder: by default the conversation's last job's), stored with the
+    job (jobs.folder) and named in the tool's result. the contact then tells the user about the result in a new
+    message of the same conversation"""
     description = prompts.SPAWN_JOB_DESCRIPTION
     # scored on laya (/tmp/probe_spawn.py): jobs 0.44-0.90, chat messages (a how-to with a code block, explain, a follow-up
     # question, poem, weather) at most 0.38. "commanding you to put a task in the background" took a venv how-to for a job (0.66)
@@ -69,6 +74,7 @@ class SpawnAgentJobTool(Tool):
 
     def execute(self) -> None:
         prompt = str(self.tool_call.get("prompt") or "").strip()
+        continue_job, project = str(self.tool_call.get("continue_job") or "").strip(), str(self.tool_call.get("project") or "").strip()
         job_id = uuid4().hex     # the one id of this job: jobs.id, the tool result and the logs use this same value
         with self.running_lock:     # one job per conversation: the check and the start in one go
             current = self._running_in(self.get_user_id(), self.get_conversation_id())
@@ -88,7 +94,7 @@ class SpawnAgentJobTool(Tool):
                                                              conversation_id=self.get_conversation_id(), message_id=self.message_id,
                                                              time_limit=DEFAULT_TIME_LIMIT))
                     self.controller = Controller(prompt, job_id, infrastructure=self.infrastructure, progress=self._progress, tool_context=tool_context,
-                                                 protocol=protocol)
+                                                 protocol=protocol, continue_job=continue_job, project=project)
                     self.running[job_id] = self
         if current is not None:
             # the user's message is in its inbox already (main.py, add_message), the job's next review reads it
@@ -99,12 +105,26 @@ class SpawnAgentJobTool(Tool):
         if not saved:
             self.add_result({"tool": self.name(), "job_id": job_id, "error": "the job could not be started"})
             return
+        folder = self._choose_folder()
         JobMonitor().start(RunningJob(job_id, "job", self.controller.name, self.get_user_id(), self.controller.protocol, self.controller.time_limit,
                                       contact_id=self.contact_id, conversation_id=self.get_conversation_id(), cancel=self._cancel))
 
         threading.Thread(target=self._run, args=(job_id, prompt), daemon=True, name=f"job-{job_id[:8]}").start()
         logger.debug(f"spawn_agent_job id:{job_id} started, prompt:\n{prompt}")
-        self.add_result({"tool": self.name(), "job_id": job_id, "text": prompts.SPAWN_JOB_STARTED_PART})
+        self.add_result({"tool": self.name(), "job_id": job_id, "folder": folder, "text": prompts.SPAWN_JOB_STARTED_PART.format(
+            job_id=job_id, folder=f"~/{folder}" if folder else "the conversation's folder",
+            how=prompts.SPAWN_JOB_CONTINUES_PART if self.controller.continues() else prompts.SPAWN_JOB_NEW_PART)})
+
+    def _choose_folder(self) -> str:
+        """the job's folder (Controller.choose_folder), stored with it at once (jobs.folder), so a job of the
+        conversation started next continues there even before this one finished. "" when it could not be chosen"""
+        try:
+            folder = self.controller.choose_folder()
+        except Exception as e:
+            logger.error(f"spawn_job: job {self.job_id} has no folder yet {repr(e)}")
+            return ""
+        self.db.set_job(self.job_id, "initializing", folder=folder)
+        return folder
 
     def _run(self, job_id: str, prompt: str):
         failure, attachments = None, None
@@ -125,7 +145,7 @@ class SpawnAgentJobTool(Tool):
         except Exception as e:
             if not self.cancelled:     # a cancel can also end in an error, e.g. of a stopped worker
                 logger.error(f"job {job_id} failed {repr(e)}")
-                self.db.set_job(job_id, "failed")
+                self.db.set_job(job_id, "failed", {"error": " ".join(str(e).split())[:FAIL_REASON_CHARS]})
                 self._end("failed", repr(e))
                 failure = " ".join(str(e).split())
         if failure is not None:     # the contact tells the user, like a done or cancelled job
@@ -146,7 +166,9 @@ class SpawnAgentJobTool(Tool):
         else:
             attachments = result.get("attachments") or []
             names = "\n".join(f"- {held['name']}" for held in attachments)
+            folder = self.controller.folder()
             task = prompts.SPAWN_JOB_REPORT_PROMPT.format(prompt=prompt, summary=result["summary"], details=result["details"],
+                                        folder=f"~/{folder}" if folder else "none",
                                         attachments=prompts.SPAWN_JOB_ATTACHMENTS_PART.format(names=names) if attachments else "")
             fallback = f"The background job is done: {result['summary']}"
         try:
@@ -238,5 +260,31 @@ class SpawnAgentJobTool(Tool):
             self.tool_registry.attach_held(self.db, self.get_user_id(), self.get_conversation_id(), message_id, attachments, push=pushed)
 
     @classmethod
+    def working_line(cls, db, conversation_id: int | None) -> str:
+        """SPAWN_JOB_WORKING_PART when the conversation has a job folder, else "". the chat and the tool setup
+        show it, also next to this tool's own prompt (which already lists the jobs)"""
+        if db is None or conversation_id is None:
+            return ""
+        try:
+            folder = db.conversation_folder(conversation_id)
+        except Exception as e:
+            logger.warning(f"spawn_job: folder of conversation {conversation_id} not read {repr(e)}")
+            return ""
+        return prompts.SPAWN_JOB_WORKING_PART.format(folder=folder) if folder else ""
+
+    @classmethod
     def prompt(cls) -> str:
-        return prompts.SPAWN_JOB_PROMPT
+        return prompts.SPAWN_JOB_PROMPT.format(jobs="")
+
+    @classmethod
+    def prompt_for(cls, user_id: int, contact_id: int, conversation_id: int, loop: bool = False) -> str:
+        """the prompt with the conversation's newest jobs (ChatDB.conversation_jobs): their ids and folders are the chat's
+        handle to continue one (continue_job)"""
+        try:
+            jobs = cls.tool_registry.db.conversation_jobs(conversation_id, JOBS_LISTED) if cls.tool_registry else []
+        except Exception as e:
+            logger.warning(f"spawn_job: jobs of conversation {conversation_id} not listed {repr(e)}")
+            jobs = []
+        lines = [prompts.SPAWN_JOB_JOB_LINE.format(id=job["id"], folder=f"~/{job['folder']}", status=job["status"],
+                                                   prompt=short_name(job["prompt"])) for job in jobs if job.get("folder")]
+        return prompts.SPAWN_JOB_PROMPT.format(jobs=prompts.SPAWN_JOB_JOBS_PART.format(jobs="\n".join(lines)) if lines else "")
