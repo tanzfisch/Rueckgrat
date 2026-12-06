@@ -36,7 +36,17 @@ Write `private` to allow your whole home network. This does not include the hub 
 
 You can also set this in the installer config as `"fetch_allow"` in the hub section, so it is kept when you reinstall.
 
-Project NOMAD (see the README) does not need to be listed: the hub allows its address and its library on its own.
+Project NOMAD (see [Project NOMAD](#project-nomad)) does not need to be listed: the hub allows its address and its library on its own.
+
+## Project NOMAD
+
+If you run [Project NOMAD](https://www.projectnomad.us/) in your network, you can register it with the hub during installation. The hub then falls back on it for *websearch* and *show_map* when the internet is down.
+
+You can also set or clear the address later, without a reinstall, with the hub management tool (see [Hub management](README.md#hub-management)):
+
+```bash
+docker exec -it rueckgrat_hub python -m app.hub_management offline nomad [url | --clear | --reset]
+```
 
 ## Chat on Android
 
@@ -102,13 +112,25 @@ docker run -d --name dozzle \
 
 Then open with http://localhost:8088/ in browser
 
-## Using WebDAV
+## Network drive
 
-The hub can share the AI's sandbox files over WebDAV, one folder per contact, named `<name> (<id>)`. Turn it on with `HUB_FILE_SHARE=webdav` in `rueckgrat/.env` and log in with your hub user name and password. Always go through Caddy (`https://rueckgrat.hub/dav/`), never the plain hub port, or the password travels unencrypted.
+The files the AI works with (bash, written documents, one folder per contact) can be mounted on your computer as a network drive, over WebDAV or SMB. Log in with your hub user name and password (make sure the user has a password). The app's settings, tab Network, list each contact's folder address with a copy button.
+
+Use the hub machine's name or address in your network for `rueckgrat.hub`.
 
 The AI can write a contact's files while you have them open, over WebDAV or SMB. Nothing holds it back, so know when it's working on them.
 
-Virtual environments, caches and installed packages are not shared: `HUB_FILE_SHARE_EXCLUDE` in `rueckgrat/.env`, comma separated, for example `HUB_FILE_SHARE_EXCLUDE=.venv,venv,__pycache__,build`. It applies to SMB too. Names match whole file or folder names at any depth. The installer offers `HUB_FILE_SHARE_EXCLUDE_DEFAULT` (`.venv,venv,__pycache__,node_modules,.mypy_cache,.pytest_cache,.ruff_cache,.tox,.nox,.gradle,.cache`) and writes the answer; without the variable (or empty) the hub uses the same list.
+Virtual environments, caches and installed packages are not shared, they only work where they were made. They don't show up on the drive and can't be created there; copying a folder leaves them out. The AI keeps them in its sandbox. Configure the list with `HUB_FILE_SHARE_EXCLUDE` in `rueckgrat/.env`, comma separated, for example `HUB_FILE_SHARE_EXCLUDE=.venv,venv,__pycache__,build`. Names match whole file or folder names at any depth. The installer offers `HUB_FILE_SHARE_EXCLUDE_DEFAULT` (`.venv,venv,__pycache__,node_modules,.mypy_cache,.pytest_cache,.ruff_cache,.tox,.nox,.gradle,.cache`) and writes the answer; without the variable (or empty) the hub uses the same list.
+
+### Using WebDAV
+
+The hub can share the AI's sandbox files over WebDAV, one folder per contact, named `<name> (<id>)`. Turn it on with `HUB_FILE_SHARE=webdav` in `rueckgrat/.env` and log in with your hub user name and password. Always go through Caddy (`https://rueckgrat.hub/dav/`), never the plain hub port, or the password travels unencrypted.
+
+WebDAV is served by the hub through its https address, so it also works from outside your network (Cloudflare tunnel):
+
+- **Linux**: in the file manager (Nautilus, Dolphin, Thunar) open `davs://rueckgrat.hub/dav/`, or `gio mount davs://rueckgrat.hub/dav/`, or with davfs2: `sudo mount -t davfs https://rueckgrat.hub/dav/ /mnt/rueckgrat`
+- **macOS**: Finder, Go, Connect to Server, `https://rueckgrat.hub/dav/`
+- **Windows**: Explorer, This PC, Map network drive, `https://rueckgrat.hub/dav/` (the hub's certificate must be trusted by Windows)
 
 A good way to work in the share on Linux is davfs2 for the mount and direnv for a venv that lives outside it.
 
@@ -152,9 +174,13 @@ davfs2 caches files locally and uploads a file when it's closed, so a save can t
 
 The app's settings (tab Network, below the hub connection, only with a file share) list the folders' addresses: `GET /file_share` gives `FileShare.connect` (`SandboxDav` / `SandboxSmb`: title, notes, the user's contacts with a folder, each name and address; `null` without a file share). The addresses use the host the app reached the hub with (the request's `Host`), SMB's the hub's `HUB_SMB_PORT` (compose passes it to the hub too). SMB leaves out the contacts without a share yet and adds a note when the user has no SMB login yet. The mount commands stay here: davfs2 above, mount.cifs below.
 
-## Using SMB
+### Using SMB
 
-With `HUB_FILE_SHARE=smb` the `smb` service (`rueckgrat/smb`, Samba, compose profile `smb`) shares each contact's files as an SMB share named `<name> (<id>)`. Only the contact's user can open it and sees it in the list. Start it with the hub:
+With `HUB_FILE_SHARE=smb` the `smb` service (`rueckgrat/smb`, Samba, compose profile `smb`) shares each contact's files as an SMB share named `<name> (<id>)`. Only the contact's user can open it and sees it in the list.
+
+SMB is faster than WebDAV and stays in your local network only. Log in to the app once after SMB is turned on (or after your password changed elsewhere): SMB needs a form of the password the hub only gets when you type it. A contact's share shows up once the AI has used its files.
+
+Start it with the hub:
 
 ```
 cd rueckgrat
@@ -186,7 +212,7 @@ or in `/etc/fstab` (`\040` is a space):
 
 With `HUB_SMB_PORT` other than 445, add `port=<n>` to the mount options (both lines above), use `smb://rueckgrat.hub:<n>/...` for gio and macOS and `smbclient -p <n>`. Windows only connects to 445.
 
-Without root: `gio mount "smb://rueckgrat.hub/Lena (3)"`. It's mounted under `/run/user/$(id -u)/gvfs/`. `smbclient -L //rueckgrat.hub -U <user>` lists your shares. macOS: Finder, Go, Connect to Server, `smb://rueckgrat.hub`. Windows: `\\rueckgrat.hub` in Explorer, or `net use L: "\\rueckgrat.hub\Lena (3)" /user:<user>`.
+Without root: in the file manager open `smb://rueckgrat.hub/`, or `gio mount "smb://rueckgrat.hub/Lena (3)"`. It's mounted under `/run/user/$(id -u)/gvfs/`. `smbclient -L //rueckgrat.hub -U <user>` lists your shares. macOS: Finder, Go, Connect to Server, `smb://rueckgrat.hub`. Windows: Explorer, `\\rueckgrat.hub`, then right-click a contact, Map network drive, or `net use L: "\\rueckgrat.hub\Lena (3)" /user:<user>`.
 
 ### Keep the venv outside the share with direnv
 

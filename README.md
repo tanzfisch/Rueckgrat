@@ -2,15 +2,16 @@
 
 **AI tools running private and local.**
 
-**Status**: Early stage. Do not use in production.
+**Status**: Alpha. Experimental, under active development.
 
-- many features still missing and instability is expected
-- Author has no clue about security, auth, certs, or Caddy. Help welcome.
-- See the [changelog](https://github.com/tanzfisch/Rueckgrat/blob/master/changelog.md) for more details.
+- expect rough edges and changes between releases
+- ready-made chat installers for Linux, Windows and Android are on the [releases page](https://github.com/tanzfisch/Rueckgrat/releases)
+- the backend (hub, nodes and services) is installed with the [install script](#linux)
+- see the [changelog](https://github.com/tanzfisch/Rueckgrat/blob/master/changelog.md) for more details
 
 # Features
 
-Rückgrat is a backend (hub and nodes) plus a user-facing companion chat client. Quality of the experience depends on the models you run which is limited by the hardware you have available.
+Rückgrat is a self-hosted AI platform: a backend (hub and nodes) plus a chat client for everyday use, from quick questions and agent jobs to tools and companions. Quality of the experience depends on the models you run which is limited by the hardware you have available.
 
 ## Backend
 
@@ -21,55 +22,47 @@ Rückgrat is a backend (hub and nodes) plus a user-facing companion chat client.
     - Arch (not tested)
     - openSUSE (not tested)
 - multi-host: one **hub** (control + DB + STT) and one or more **nodes** (workers)
-- Caddy for HTTPS (subject to change)
-- nodes
-    - llama.cpp
+- Caddy for HTTPS
+- services running on the nodes, each one optional except the LLM
+    - LLM using llama.cpp (llama-server), required
+    - instruct LLM (second llama-server) for fast tool detection next to Laya
     - image generation via Diffusers / SDXL
     - STT using Silero VAD + faster-whisper
     - TTS using Chatterbox
-    - text embeddings using fastembed
-    - tool detection using Laya where possible
+    - text embeddings using fastembed for long-term memory
+    - tool detection and memory filtering using Laya
 - GPU: NVIDIA and AMD. Intel GPUs are not supported/tested.
 
 ### Agent Jobs
-- a controller plans the job in steps and delegates each step to up multiple sub agents working in parallel, each with its own role (e.g. researcher, analyst, writer)
-- results of every step get reported back to the controller, a failed sub agent is retried once with a revised task
-- messages from the user during the job can change the remaining plan
-- the controller merges all results into the final answer, progress is shown in the chat
-- agents work on projects in their own sandbox file system and can generate images
+
+- a controller plans the job in steps, each run by a sub agent with its own role
+- failed steps are retried once; messages in the chat can change the remaining plan
+- progress is shown in the chat; results are reported as the final answer
+- details: [Agents](docs/agents.md)
 
 ### Persistent Companion
-- opt-in per contact, the contact gets a life of its own between conversations and may write first
-- every night it plans its day on a private calendar: events of its own life, news scans, an evening reflection and check-ins with the user, only what fits its character
-- each planned entry runs as an agent job with the usual tools (e.g. websearch for the news) and may send the user a message, sometimes with a photo
-- the evening reflection carries open threads into the next day's planning
+
+- opt-in per contact; may write first between conversations
+- plans its day each night: events, news, a reflection and check-ins
+- may send a message, sometimes with a photo
+- details: [Companion passes](docs/agents.md#companion-passes)
 
 ### Offline with Project NOMAD
 
-If you run [Project NOMAD](https://www.projectnomad.us/) in your network you can register it with hub during installation. Then the will fall back on it for *websearch* and *show_map* in case the internet is down.
+- an optional offline library in your network
+- fallback for *websearch* and *show_map* when the internet is down
+- register it with the hub during installation
+- details: [Project NOMAD](DEVELOPMENT.md#project-nomad)
 
 ### Access AI's files as a network drive
 
-The files the AI works with (bash, written documents, one folder per contact) can be mounted on your computer as a network drive, over WebDAV or SMB. Log in with your hub user name and password (make sure the user has a password). The app's settings, tab Network, list each contact's folder address with a copy button.
-
-**WebDAV** is served by the hub through its https address, so it also works from outside your network (Cloudflare tunnel):
-
-- **Linux**: in the file manager (Nautilus, Dolphin, Thunar) open `davs://rueckgrat.hub/dav/`, or `gio mount davs://rueckgrat.hub/dav/`, or with davfs2: `sudo mount -t davfs https://rueckgrat.hub/dav/ /mnt/rueckgrat`
-- **macOS**: Finder, Go, Connect to Server, `https://rueckgrat.hub/dav/`
-- **Windows**: Explorer, This PC, Map network drive, `https://rueckgrat.hub/dav/` (the hub's certificate must be trusted by Windows)
-
-**SMB** is the usual network drive of Windows, macOS and Linux, faster than WebDAV, in your local network only (port 445 of the hub's machine, or `HUB_SMB_PORT` in `rueckgrat/.env` when 445 is taken; the installer asks). Each contact is a share of its own, named `<name> (<id>)`; you see only your own contacts. Log in to the app once after SMB is turned on (or after your password changed elsewhere): SMB needs a form of the password the hub only gets when you type it. A contact's share shows up once the AI has used its files.
-
-- **Linux**: in the file manager open `smb://rueckgrat.hub/`, or `gio mount "smb://rueckgrat.hub/Lena (3)"`, or with cifs-utils: `sudo mount -t cifs "//rueckgrat.hub/Lena (3)" /mnt/lena -o username=<user>,uid=$(id -u),gid=$(id -g)` (add `,port=<n>` when `HUB_SMB_PORT` isn't 445)
-- **macOS**: Finder, Go, Connect to Server, `smb://rueckgrat.hub`
-- **Windows**: Explorer, `\\rueckgrat.hub`, then right-click a contact, Map network drive
-
-Use the hub machine's name or address in your network for `rueckgrat.hub`. On another port than 445: `smb://rueckgrat.hub:<port>/` for the file managers and Finder; Windows only connects to 445.
-
-Virtual environments, caches and installed packages are not shared, they only work where they were made: `.venv`, `venv`, `__pycache__`, `node_modules`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.nox`, `.gradle` and `.cache`, at any depth. They don't show up on the drive and can't be created there; copying a folder leaves them out. The AI keeps them in its sandbox. The installer offers this comma separated list to configure it `HUB_FILE_SHARE_EXCLUDE` in `rueckgrat/.env`.
+- mount the AI's files over WebDAV or SMB, one folder per contact
+- log in with your hub user name and password
+- folder addresses are listed in the app's Network settings
+- details: [Network drive](DEVELOPMENT.md#network-drive)
 
 ### Tools available to the AI
-| Name | Discription |
+| Name | Description |
 |-|-|
 | bash | run bash commands in a sandbox |
 | calculate | calculate given expression |
@@ -80,6 +73,7 @@ Virtual environments, caches and installed packages are not shared, they only wo
 | find_tools | helps the AI to find tools it needs |
 | generate_image | generate an image on request or on its own |
 | join_files | join audio or text files from the sandbox into one file in the given order (e.g. audiobook chapters), used by agent jobs and tasks |
+| make_pdf | make a PDF document from markdown, with flow charts and other charts drawn from mermaid blocks, downloadable by the user in chat |
 | show_map | show a place on an OpenStreetMap map in the chat, tapping it opens the maps app |
 | poll | ask the user a question with options to pick from in the chat |
 | price_finder | looks for the best price of something and then shows you a ranked result in the chat |
@@ -89,7 +83,7 @@ Virtual environments, caches and installed packages are not shared, they only wo
 | task | do something at a set time, once or repeating (reminders, alarms, wake-up calls, daily news or a price check); also list, change and cancel these tasks |
 | take_photo | generate a photo of self, user, or both from current context |
 | text_to_speech | speak a short text or text files (e.g. the chapters of an audiobook) with the contact's voice, or the voice chosen in the preferences, into one audio file (WAV, MP3 or Ogg), downloadable by the user in chat |
-| weather | weather forcast for given location |
+| weather | weather forecast for given location |
 | websearch | search the web and the offline library when requested or needed; a Wikipedia article among the top hits includes its summary |
 | write_file | write text or code files, downloadable by the user in chat |
 | share_file | attach files or folders already in the sandbox to the answer, downloadable by the user in chat |
@@ -98,7 +92,7 @@ Virtual environments, caches and installed packages are not shared, they only wo
 ## Frontend Tools
 
 ### Chat
-- running on Linux and Android
+- running on Linux, Windows and Android
 - chat with a locally installed LLM
 - several conversations per contact
 - in-chat image generation based on use prompt
@@ -246,7 +240,9 @@ Publishing a GitHub release also builds these packages for x86_64 and aarch64, a
 
 ## Chat installer for Windows
 
-The chat client can be packed as a Windows installer: `rueckgrat-chat-[version]-x64-setup.exe` installs it for the current user only (no admin rights) in `%LOCALAPPDATA%\Programs\Rueckgrat`, with a Start menu entry "Rückgrat", an optional desktop icon and an uninstaller; installing a newer one updates it in place. A `.zip` with the same app runs from any folder. You need Windows 10 or 11 (64 bit), Python 3.13, git, Visual Studio or the Build Tools with the "Desktop development with C++" workload, [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and Windows' Developer Mode (Flutter needs it for symlinks). Run the installer at least once before so it can generate the caddy certificate the client needs, and copy `rueckgrat/caddy/rueckgrat-caddy.cert` to the Windows machine, without it the app asks to trust the hub when it first connects.
+Download `rueckgrat-chat-[version]-x64-setup.exe` from the [latest release](https://github.com/tanzfisch/Rueckgrat/releases/latest) and run it. It installs the chat client for the current user only (no admin rights) in `%LOCALAPPDATA%\Programs\Rueckgrat`, with a Start menu entry "Rückgrat", an optional desktop icon and an uninstaller; installing a newer one updates it in place. The `.zip` of the release holds the same app and runs from any folder.
+
+To build it yourself you need Windows 10 or 11 (64 bit), Python 3.13, git, Visual Studio or the Build Tools with the "Desktop development with C++" workload, [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and Windows' Developer Mode (Flutter needs it for symlinks). Run the installer at least once before so it can generate the caddy certificate the client needs, and copy `rueckgrat/caddy/rueckgrat-caddy.cert` to the Windows machine, without it the app asks to trust the hub when it first connects.
 
 ```powershell
 cd Rueckgrat\rueckgrat\chat
@@ -257,9 +253,7 @@ The files land in `dist\`. Publishing a GitHub release builds them as well and a
 
 ## Windows
 
-(currently not actively tested)
-
-Native client only:
+Native client only, to run it from the source (the installer above is the easier way):
 
 ```powershell
 git clone https://github.com/tanzfisch/Rueckgrat.git

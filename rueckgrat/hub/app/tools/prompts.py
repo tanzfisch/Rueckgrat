@@ -851,7 +851,7 @@ Examples:
 SHARE_FILE_PROMPT = """
 SHARE_FILE:
 Puts files that are in your sandbox files already (made now or earlier, also in another conversation) under your answer as download buttons, the user saves them from there. It writes nothing. Use it after the work, for the files the user asked for or will want to keep, also when the user asks you to send or give them a file. Do not write their content again.
-- path: a file, or a folder to share all of its files (.git, caches and installed packages are left out). Relative to your current folder (where your last command ended), or absolute under {files} (e.g. {files}/projects/fractal_explorer).
+- path: a file, or a folder to share all of its files (.git, caches and installed packages are left out). Relative to your current folder (where your last command ended), or to your sandbox files when you have no current folder, or absolute under {files} (e.g. {files}/projects/fractal_explorer).
 - Calls in the same answer as the calls that make the files run after them.
 
 Parameters:

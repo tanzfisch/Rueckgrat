@@ -188,14 +188,16 @@ class SandboxVolume:
             raise ValueError(f"{path} is not a valid path for a file (no hidden files or folders, at most 8 folders deep)")
         return full
 
-    def resolve(self, path: str, conversation_id: int) -> str:
+    def resolve(self, path: str, conversation_id: int | None = None) -> str:
         """a path as the AI gives it, absolute under MOUNT_PATH (full_path) or relative to the conversation's current
-        folder (current_dir), as a clean_path. ValueError when it is outside the files"""
+        folder (current_dir), or to the contact's files (the root) when there is no conversation_id, as a clean_path.
+        ValueError when it is outside the files"""
         full = self.full_path(path)
         if full is not None:
             return full
         path = (path or "").replace("\\", "/").strip()
-        return self._inside(path, posixpath.join(self.current_dir(conversation_id), path))
+        base = self.current_dir(conversation_id) if conversation_id is not None else ""
+        return self._inside(path, posixpath.join(base, path))
 
     def read_paths(self, paths: list[str], conversation_id: int, max_bytes: int) -> Iterator[tuple[str, bytes]]:
         """(path below MOUNT_PATH, bytes) of the files of paths as the AI gives them (resolve), one after another in
