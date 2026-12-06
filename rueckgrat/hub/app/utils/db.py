@@ -15,7 +15,7 @@ logger = get_logger()
 # a different model with another size needs this changed and SCHEMA_VERSION bumped
 MEMORY_EMBEDDING_DIM = 384
 # PRAGMA user_version of a db made by this hub. bump it on every schema change: until 1.0 an older db is wiped, never migrated
-SCHEMA_VERSION = 12     # 12: #227 done_with_warnings in jobs.status and job_protocols.status
+SCHEMA_VERSION = 13     # 13: jobs.folder, the project folder a later job of the conversation continues
 # #227 an agent job that is done with warnings (steps its sandbox could not check): its own status in jobs and job_protocols
 JOB_DONE_WITH_WARNINGS = "done_with_warnings"
 # #174 finished job protocols older than this are deleted (at the end of a job and at hub start), they are for looking into recent jobs
@@ -305,13 +305,16 @@ class ChatDB:
         # #152 background jobs started by the spawn_job tool. id is uuid4 hex, made by the tool. started_at / finished_at are UTC
         # "YYYY-MM-DD HH:MM:SS" like CURRENT_TIMESTAMP. result is the report of what the job did, NULL until it finished.
         # result is JSON text (sqlite has no JSON column type; stored with json.dumps like messages.sources):
-        # {"summary": str | null, "details": str | null}, more keys (e.g. file paths) can be added later without a migration
+        # {"summary": str | null, "details": str | null}, more keys (e.g. file paths) can be added later without a migration.
+        # folder: the job's folder below the sandbox files (projects/<name>), set when the job starts, also of a running,
+        # failed or cancelled job: a later job of the conversation continues there (conversation_jobs, Controller.choose_folder)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY,
             status TEXT NOT NULL DEFAULT 'initializing' CHECK (status IN ('initializing', 'running', 'done', 'done_with_warnings', 'failed', 'cancelled')),
             prompt TEXT NOT NULL,
             result TEXT DEFAULT NULL CHECK (result IS NULL OR json_valid(result)),
+            folder TEXT DEFAULT NULL,
             conversation_id INTEGER DEFAULT NULL,
             started_at TEXT DEFAULT CURRENT_TIMESTAMP,
             finished_at TEXT DEFAULT NULL,
@@ -727,13 +730,19 @@ class ChatDB:
                 logger.error(f"failed saving job {job_id}: {e}")
         return False
 
-    def set_job(self, job_id: str, status: str, result: dict | None = None) -> bool:
-        """running, or done / failed / cancelled (sets finished_at). result: the report {"summary", "details"}, stored as json"""
+    def set_job(self, job_id: str, status: str, result: dict | None = None, folder: str | None = None) -> bool:
+        """running, or done / failed / cancelled (sets finished_at). result: the report {"summary", "details"}, stored as json.
+        folder: the job's folder below the sandbox files, omitted leaves the column as it is"""
         finished_at = "CURRENT_TIMESTAMP" if status in ("done", JOB_DONE_WITH_WARNINGS, "failed", "cancelled") else "NULL"
+        stored = None if result is None else json.dumps({k: v for k, v in result.items() if k != "folder"})
         with self.get_connection() as conn:
             try:
-                conn.execute(f"UPDATE jobs SET status = ?, result = ?, finished_at = {finished_at} WHERE id = ?",
-                             (status, json.dumps(result) if result is not None else None, job_id))
+                if folder is not None:
+                    conn.execute(f"UPDATE jobs SET status = ?, result = ?, folder = ?, finished_at = {finished_at} WHERE id = ?",
+                                 (status, stored, folder, job_id))
+                else:
+                    conn.execute(f"UPDATE jobs SET status = ?, result = ?, finished_at = {finished_at} WHERE id = ?",
+                                 (status, stored, job_id))
                 conn.commit()
                 return True
             except Exception as e:
@@ -741,13 +750,28 @@ class ChatDB:
         return False
 
     def fail_stale_jobs(self) -> int:
-        """at hub start: jobs still initializing or running lost their thread with the old hub, they are failed. returns how many"""
+        """at hub start: jobs still initializing or running lost their thread with the old hub, they are failed (their
+        folder kept, a later job continues there). returns how many"""
         result = json.dumps({"error": "interrupted", "details": "hub restarted"})
         with self.get_connection() as conn:
             cursor = conn.execute("UPDATE jobs SET status = 'failed', result = ?, finished_at = CURRENT_TIMESTAMP WHERE status IN ('initializing', 'running')",
                                   (result,))
             conn.commit()
             return cursor.rowcount
+
+    def conversation_jobs(self, conversation_id: int, limit: int = 5) -> list[dict]:
+        """the conversation's newest jobs first, at most limit: id, status, prompt, result (the dict, {} while it has
+        none), folder ("" without one), started_at. what a later job continues (Controller.choose_folder) and the chat
+        names (spawn_job)"""
+        with self.get_connection() as conn:
+            rows = conn.execute("SELECT id, status, prompt, result, folder, started_at FROM jobs WHERE conversation_id = ? "
+                                "ORDER BY started_at DESC, rowid DESC LIMIT ?", (conversation_id, limit)).fetchall()
+        return [{**dict(row), "result": json.loads(row["result"]) if row["result"] else {},
+                 "folder": row["folder"] or ""} for row in rows]
+
+    def conversation_folder(self, conversation_id: int) -> str:
+        """the folder of the conversation's last job that has one (conversation_jobs), "" without one"""
+        return next((job["folder"] for job in self.conversation_jobs(conversation_id) if job["folder"]), "")
 
     def last_user_message_id(self, conversation_id: int) -> int | None:
         """the newest user message of the conversation, None if it has none"""

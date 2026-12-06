@@ -1,7 +1,8 @@
 """
 #230 a job step's done-check: one shell command, run in the step's folder after its worker ended. only it decides
 whether the step is done (Controller), never what the worker says. it runs in a clean shell: no saved shell state, no
-exported variables and an empty HOME, so a stand-in for sudo or a package installed outside the project does not pass.
+exported variables, the sandbox HOME (so ~/... works) and PYTHONNOUSERSITE=1, so a stand-in for sudo or a user-site
+Python package installed outside the project does not pass.
 """
 import re
 import shlex
@@ -9,6 +10,7 @@ from typing import Dict, Any, Tuple
 
 from .agent_job import JOB_LLM_TIMEOUT
 from .worker import EXIT_CODE, RESULT_CHARS, clip
+from app.utils.sandbox_volume import MOUNT_PATH
 
 from app.common import get_logger
 logger = get_logger()
@@ -52,10 +54,11 @@ class Check:
         return " && ".join(f"test -s {shlex.quote(name)}" for name in dict.fromkeys(NAMED_FILE.findall(goal or "")))
 
     def script(self) -> str:
-        """the command as bash runs it: its folder made and entered, a clean environment with an empty HOME, removed after"""
+        """the command as bash runs it: its folder made and entered in a subshell, a clean environment with the
+        sandbox HOME (MOUNT_PATH, the same as bash sessions) and PYTHONNOUSERSITE=1"""
         folder = shlex.quote(self._folder)
-        return (f"mkdir -p {folder} && (h=$(mktemp -d); cd {folder} && env -i HOME=\"$h\" PATH={CLEAN_PATH} LANG=C.UTF-8 "
-                f"bash -c {shlex.quote(self._command)}; c=$?; rm -rf \"$h\"; exit $c)")
+        return (f"mkdir -p {folder} && (cd {folder} && env -i HOME={shlex.quote(MOUNT_PATH)} PATH={CLEAN_PATH} "
+                f"LANG=C.UTF-8 PYTHONNOUSERSITE=1 bash -c {shlex.quote(self._command)})")
 
     def run(self, tool_context: Dict[str, Any]) -> Tuple[bool, str]:
         """(passed, its output): exit code 0, or 124 when a timeout stopped a program that was still running. (True, "")

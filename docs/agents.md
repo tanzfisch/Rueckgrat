@@ -4,6 +4,17 @@ This document describes how agents work in the hub: what an agent is, how a back
 
 It follows what the code actually does (`rueckgrat/hub/app/agent_jobs/`, `rueckgrat/hub/app/companion/`, the `spawn_job` and `task` tools). How the tools are chosen and what each tool does is in `tools.md`. How the Backroom frames travel over the websocket is in `communication.md`.
 
+From the chat, a job is work a contact does in the background:
+
+- one agent works on the job in a loop: it calls tools, looks at the results and decides the next step until it is done, with its plan as a todo list it keeps itself
+- every job has an id and a project folder, kept with the job, so a follow-up ("make it look blue instead of green") continues the same project instead of starting a new one
+- the agent keeps its notes in the project's hidden `.rueckgrat/` folder (`PROJECT.md`, `todo.md`): what the project is, how to run and test it, decisions and open items
+- it builds and tests its work while it works; a check in a clean shell is the final gate, a failed job is retried once
+- messages from the user during the job reach the running agent; the contact reports the result, the agent never talks to the user itself
+- agents work on projects in their own sandbox file system and can generate images
+
+The rest of this document describes how that is implemented.
+
 # What an agent is
 
 In the hub an agent is an `AgentJob` (`agent_jobs/agent_job.py`): something that runs on its own thread with its own time limit, does its work in LLM calls and with the hub's tools, and writes what it decides into a protocol. Nobody waits for it while it runs. When it has something for the user, it writes a normal assistant message into a conversation.
@@ -12,7 +23,7 @@ There are three kinds:
 
 | Kind (protocol and Backroom) | Class | Started by | What it does |
 | --- | --- | --- | --- |
-| `job` | `Controller` with `Worker` workers | the `spawn_job` tool in a chat turn (or in a task pass) | Plans a piece of work in steps and runs workers for it, then reports |
+| `job` | `Controller` with one `Worker` | the `spawn_job` tool in a chat turn (or in a task pass) | Runs one worker loop on a piece of work in its project folder, then reports |
 | `task` | `TaskJob` | `CompanionScheduler`, when a task of the user is due | Does a task the user asked for at a set time and writes the result |
 | `companion` | `CompanionJob` | `CompanionScheduler`, when a row of a companion's calendar is due | One pass of a proactive companion: plans its day, maybe writes first |
 
@@ -53,7 +64,7 @@ Every agent belongs to one contact and one conversation (its `tool_context`: too
 - `start()` runs `run()` on a daemon thread named `agent-<role>-<id>`. `run()` calls `step()` until it returns `True`, the agent is stopped, or the time limit has passed (`result = {"error": "timed_out", ...}`).
 - An exception in `run()` becomes `result = {"error": repr(e)}` and a `failed` protocol line.
 - `chat()` is one LLM call with `JOB_LLM_TIMEOUT` (1800 s, a worker passes what is left of its time) and `max_new_tokens` from `Infrastructure.long_reply_tokens()` (a share of the LLM slot's context), optionally with a JSON schema the node turns into a grammar. Every call is written to the conversation's trace with the name of its caller.
-- Tools: only a `Worker` (`agent_jobs/worker.py`) calls tools, in its loop (see Workers). A job's controller spawns workers for its plan; a task or companion pass runs one worker for its lookup (`lookup`, see the passes below). Every agent uses tools the same way.
+- Tools: only a `Worker` (`agent_jobs/worker.py`) calls tools, in its loop (see Workers). A job's controller runs one worker for the job; a task or companion pass runs one worker for its lookup (`lookup`, see the passes below). Every agent uses tools the same way.
 - `post_message()` stores a text as the contact's assistant message, then pushes it as a `{"chat": ...}` frame if the user has a `/ws` open. A task with its alarm on adds `"alarm": true`.
 - `trace()` writes one line into the agent's protocol.
 
@@ -61,13 +72,14 @@ The hub wires the class at startup (`main.py`): `AgentJob.set_turns(...)` so age
 
 # Starting a job: spawn_job
 
-A job starts when the tool setup of a chat turn calls `spawn_job` with a `prompt`. `SpawnAgentJobTool.execute` (`tools/spawn_agent_job_tool.py`):
+A job starts when the tool setup of a chat turn calls `spawn_job` with a `prompt`, optionally a `project` (a folder name: an existing project continues, a new name starts one) and a `continue_job` (the id of an earlier job of the conversation). The tool's prompt lists the conversation's newest jobs with their ids and folders (`SpawnAgentJobTool.prompt_for`, `ChatDB.conversation_jobs`), so the chat has the handle. When the conversation already has a job with a folder, a later turn always offers `spawn_job` and the chat is told that changes to that project go through it. `SpawnAgentJobTool.execute` (`tools/spawn_agent_job_tool.py`):
 
 1. Checks that no job runs in this conversation yet. There is at most one job per conversation. If one runs, the tool returns `SPAWN_JOB_RUNNING_PART` with the running job's id. The user's message has already gone into that job's inbox (see below).
 2. Saves a `jobs` row with a new uuid4 id (`status = 'initializing'`).
 3. Creates the protocol (`job_protocols`, kind `job`) with the conversation and the user message that started the job.
-4. Creates the `Controller` and registers the job in `SpawnAgentJobTool.running` and in the `JobMonitor`.
-5. Starts the job on a thread named `job-<id>` and returns `SPAWN_JOB_STARTED_PART` at once. The chat reply then tells the user that the job runs.
+4. Creates the `Controller` and registers the job in `SpawnAgentJobTool.running`.
+5. Chooses the job's folder (`Controller.choose_folder`, see below) and stores it with the job at once (`jobs.folder`, `projects/<name>`), registers the job in the `JobMonitor`.
+6. Starts the job on a thread named `job-<id>` and returns `SPAWN_JOB_STARTED_PART` at once, with the job id, the folder and whether it continues earlier work. The chat reply then tells the user that the job runs.
 
 ```mermaid
 sequenceDiagram
@@ -75,23 +87,22 @@ sequenceDiagram
   participant Hub as Hub (MetaTask)
   participant Spawn as spawn_job
   participant Ctrl as Controller
-  participant W as Workers
+  participant W as Worker
   participant LLM
 
   Chat->>Hub: {"chat": ...}
   Hub->>Hub: tool detection, tool setup rounds
-  Hub->>Spawn: spawn_job {prompt}
-  Spawn->>Ctrl: start (thread job-<id>)
-  Spawn-->>Hub: "a background job was started"
+  Hub->>Spawn: spawn_job {prompt, project?, continue_job?}
+  Spawn->>Ctrl: choose_folder, start (thread job-<id>)
+  Spawn-->>Hub: "background job <id> was started in ~/projects/<name>"
   Hub-->>Chat: the reply (the job runs)
-  Ctrl->>LLM: PLAN_PROMPT
-  loop each step
-    Ctrl->>W: spawn the step's worker
+  Ctrl->>W: spawn the worker in the folder
+  loop until finish, calls or time used up
     W->>LLM: WORKER_PROMPT, one turn of calls
-    W->>W: run the calls, until finish, calls or time used up
-    W-->>Ctrl: result
-    Ctrl->>Ctrl: the step's check (failed: one retry)
+    W->>W: run the calls, keep .rueckgrat/todo.md and PROJECT.md
   end
+  W-->>Ctrl: result with its check
+  Ctrl->>Ctrl: the final check (failed: one retry)
   Ctrl->>LLM: SPAWN_JOB_REPORT_PROMPT in the contact's persona
   Ctrl-->>Chat: {"chat": report}, files attached
 ```
@@ -110,44 +121,43 @@ A few of the tool rules matter most for agents:
 
 # The Controller
 
-`Controller` (`agent_jobs/controller.py`) is the first agent of a job. A job is a goal, a check and a folder, all decided at the start, then its steps one after the other, one worker each. Only the check decides whether a step is done, never what the worker says.
+`Controller` (`agent_jobs/controller.py`) is the first agent of a job, a thin frame around one worker: it decides the folder, runs the worker, runs the final check and builds the result. There is no plan of steps made up front: the worker plans in its own todo list as it goes. Only the check decides whether the job is done, never what the worker says.
 
 ```mermaid
 flowchart TD
-  plan["make_plan: PLAN_PROMPT<br/>steps (role, goal, check), the folder (_choose_folder)"]
-  start["_start: the step's worker<br/>goal + the user's messages + results before"]
+  folder["choose_folder: in code<br/>the job it continues, else the conversation's last job's"]
+  start["_start: the worker<br/>job + CONTINUE_PART + the user's messages"]
   work["the worker's turns<br/>until finish, calls or time used up"]
-  check{"_check: the step's check<br/>clean shell in the folder"}
-  retry["_start again<br/>the goal + what failed"]
+  check{"_check: the files the job names<br/>+ the worker's own check, clean shell"}
+  retry["_start again<br/>the job + what failed, same folder and notes"]
   fail["the job fails<br/>the files made so far are sent"]
-  more{"steps left?"}
-  result["result: last summary + every step with its check<br/>files (delivery)"]
+  result["result: summary, details with the check, folder<br/>files (delivery)"]
 
-  plan --> start --> work --> check
-  check -->|"passed"| more
+  folder --> start --> work --> check
+  check -->|"passed"| result
   check -->|"failed, first attempt"| retry --> work
   check -->|"failed again"| fail
-  more -->|"yes"| start
-  more -->|"no"| result
 ```
 
-- Plan: one LLM call (`PLAN_PROMPT`, temperature 0.2) returns `{"name", "project": {"mode", "name"}, "steps": [{role, goal, check}, ...]}`. It prefers one step: a worker loops until its goal is reached, so a whole software project is one step. A goal says what must exist or be true, no commands. A check is one shell command that proves the goal (it builds, tests, or `test -s` of the files), installs nothing, and is `""` for a step that makes no files. At most `MAX_STEPS` (6) steps. A step written as a list of tasks becomes one step per task (no parallel workers). The JSON is parsed strictly, without repair. A missing, cut off, invalid or too long plan becomes one step that does the whole job, without a check.
-- Folder (`_choose_folder`, once, before the first step): the plan prompt lists the contact's projects (folder and the first line of its `PROJECT.md`, `SandboxVolume.projects`). The plan's `new` reserves a new folder in code (`SandboxVolume.reserve_project`: on a clash `<name>_2`, ...), so a job never builds on top of another project (`"a rust version of ~/projects/wordstat"` is new). Otherwise a project the job names (`~/projects/<folder>`), the plan's `continue` with a listed folder, the one listed folder the job names as a word, or, for a job on files (`file_task`), the project the conversation's bash is in (`_current_project`). Else the conversation's workdir. Where the plan's goals and checks name another project folder, they get the chosen one (`_renamed`). `Controller.folder()` returns it.
-- Steps (`_start`): the step becomes one `Worker` (`spawn`) with its role, goal, check and the folder, and a worker's time limit (`HUB_JOB_WORKER_MINUTES`, at most the controller's). The goal gets the user's messages so far (`USER_MESSAGES_PART`) and the results of the finished steps after `RESULTS_MARKER_PART` (at most `MAX_CONTEXT_CHARS`, 12000 characters, the newest kept).
-- Check (`_check`, `agent_jobs/check.py`): when the worker has ended, its check runs in the folder in a clean shell: `env -i` with an empty temporary `HOME` and `PATH=/usr/local/bin:/usr/bin:/bin`, so no saved shell state, exported variables, stand-in for sudo or package installed outside the project passes. It passes with exit code 0, or 124 when its own `timeout` stopped a program that was still running. A check that uses `sudo`, `su`, `apt`, `apt-get`, `dpkg`, `pip install`, `npm install` or `/tmp` (`Check.FORBIDDEN`) is replaced by `test -s` of the files the goal names (`Check.default`), `""` if it names none. A step without a check passes unless its worker crashed.
-- Retry: a failed step runs once more (`MAX_TASK_RETRIES` = 1) with a new worker whose goal adds only what failed (`RETRY_PART`: the check and its output, or the worker's error). No LLM call. If it fails again, the job fails with `JOB_FAILED_PART`: which step, after how many attempts, and what failed.
-- Result: after the last step, `{summary, details, attachments?}`: the summary of the last step, as details every step's result (`Worker.result_text`) with its check (`CHECKED_PART`, `NOT_CHECKED_PART`). No LLM call.
-- Files (`delivery`): the files the workers' tools held for the user, and the files of the folder the job names that are there, else the files the steps changed without build output (`BUILT`: `build/`, `CMakeFiles/`, `target/`, `*.o`, ...), at most `MAX_DELIVERED` (20). A failed job sends them too.
+- Folder (`choose_folder`, once, before the worker starts, no LLM call): the first of these that fits. The job of the conversation `continue_job` names (`ChatDB.conversation_jobs`, only the conversation's own jobs). The `project` the chat named: a listed project (`SandboxVolume.projects`) continues, another name gets a new folder. A project the job names by its path (`~/projects/<folder>`), likewise. The folder of the conversation's last job. The project the conversation's bash is in (`_current_project`). The only listed project the job names in words, case and separators aside ("the colour page" for `colour_page`, `_named`). Else a new folder named after the job's first words. A new folder is reserved (`SandboxVolume.reserve_project`: on a clash `<name>_2`, ..., so a new job never builds on top of another project); a continued folder is used as it is and made again by the worker when it is gone. So a follow-up in the same conversation always lands in the folder of the job before it, unless the chat gives a new `project`. `Controller.folder()` returns it, `continues()` says whether it holds earlier work.
+- Continuing: the worker's goal gets `CONTINUE_PART`: change the work there, do not start it again, read the notes first, and the conversation's earlier jobs in that folder (prompt and summary, the newest `EARLIER_JOBS`, 3).
+- The worker (`_start`, `spawn`): one `Worker` with the folder and a worker's time limit (`HUB_JOB_WORKER_MINUTES`, at most the controller's). Its goal is the job, `CONTINUE_PART` and the user's messages so far (`USER_MESSAGES_PART`).
+- Check (`_check`, `agent_jobs/check.py`): the final gate when the worker has ended. It is `test -s` of the files the job names (`Check.default`) and the command the worker gave in `finish` (`check`), joined with `&&`, run in the folder in a clean shell: `env -i` with the sandbox `HOME` (`/home`, the same as bash), `PYTHONNOUSERSITE=1` and `PATH=/usr/local/bin:/usr/bin:/bin`, so no saved shell state, exported variables, stand-in for sudo or user-site Python package installed outside the project passes. It passes with exit code 0, or 124 when its own `timeout` stopped a program that was still running. A check that uses `sudo`, `su`, `apt`, `apt-get`, `dpkg`, `pip install`, `npm install` or `/tmp` (`Check.FORBIDDEN`) is dropped for the files check alone. A job without any check passes unless its worker crashed.
+- Retry: a failed check runs the job once more (`MAX_TASK_RETRIES` = 1) with a new worker in the same folder, so with the same notes, whose goal adds what failed (`RETRY_PART`: the check and its output, or the worker's error). No LLM call. If it fails again, the job fails with `JOB_FAILED_PART`.
+- Result: `{summary, details, folder, attachments?}`: the worker's summary, its result (`Worker.result_text`) with the check (`CHECKED_PART`, `NOT_CHECKED_PART`) and the folder. No LLM call.
+- Files (`delivery`): the files the worker's tools held for the user, and the files of the folder the job names that are there, else the files the worker changed, without build output and without the notes (`BUILT`: `build/`, `CMakeFiles/`, `target/`, `.rueckgrat/`, `*.o`, ...), at most `MAX_DELIVERED` (20). When that is more than one sandbox file, the report attaches one zip of them named like the folder (`demo.zip`), not each file; a single file stays a file. A failed job sends them too.
+
+Subagents are not used: one coherent piece of work stays with one worker. A side quest with its own small context (e.g. research that returns a short summary) is future work.
 
 ## User messages while a job runs
 
-Every chat message the user sends to a conversation is also handed to its running job (`SpawnAgentJobTool.add_message`, called in `main.py` before the chat turn starts). The controller puts it in its inbox, and the goal of every later step and retry gets it (`USER_MESSAGES_PART`); the running step goes on. The chat turn itself still runs normally. If that turn calls `spawn_job` again, it gets `SPAWN_JOB_RUNNING_PART` instead of a second job.
+Every chat message the user sends to a conversation is also handed to its running job (`SpawnAgentJobTool.add_message`, called in `main.py` before the chat turn starts). The controller passes it to the running worker (`Worker.add_message`), whose next turn shows it under its goal (`USER_MESSAGES_PART`), and keeps it for a retry's goal. The chat turn itself still runs normally. If that turn calls `spawn_job` again, it gets `SPAWN_JOB_RUNNING_PART` instead of a second job.
 
 # Workers
 
-A worker (`Worker`, `agent_jobs/worker.py`, #230) reaches one goal in a loop: a step of a job, or the lookup of a task or companion pass. Each `step()` is one turn:
+A worker (`Worker`, `agent_jobs/worker.py`, #230) reaches one goal in a loop: a whole job, or the lookup of a task or companion pass. Each `step()` is one turn:
 
-1. The model sees its role, its goal (with the results of the steps before), its folder (`FOLDER_PART`), its check (`WORKER_CHECK_PART`), its tools with their instructions (`BASH_LOOP_PART` instead of the one-turn rules of a tool setup) and `finish`, its turns so far and what is left of its budget.
+1. The model sees its role, its goal, its folder (`FOLDER_PART`), the files check (`WORKER_CHECK_PART`), a job's notes (`WORKER_NOTES_PART`, below), the user's messages so far, its tools with their instructions (`BASH_LOOP_PART` instead of the one-turn rules of a tool setup) and `finish`, its turns so far and what is left of its budget.
 2. It replies with one LLM call (temperature 0.3): `{"note": "...", "calls": [...]}` with 1 to `CALLS_PER_TURN` (3) calls. With `HUB_JOB_WORKER_JSON` on (the default) the reply is held to that JSON by a schema (`turn_schema`, the node's grammar). Without it, `parse_turn` reads JSON, fenced JSON, `{"name", "arguments"}` and the XML that Qwen models write (`<tool_call><function=NAME><parameter=KEY>VALUE`). Nothing is dropped silently: what can't be read, a call of a tool the worker does not have, a reply without a call, calls over the turn's limit and a reply that was cut off each come back to the model in its next turn.
 3. The calls run one after another (`ToolRegistry.execute`, in the background, with `JOB_LLM_TIMEOUT` for tools that call the LLM). The model sees each result in its next turn, cut to 4000 characters (start and end). A bash call counts as failed when its exit code is not 0 or 124.
 
@@ -160,27 +170,29 @@ Its tools are fixed when it starts, with no tool detection:
 - A worker with `bash` or `edit_file` backs the contact's files up before it starts (`SandboxVolume.snapshot`, see Files): what a files reset brings back. A failed backup does not stop it.
 - A job's worker with `bash` starts in its folder: one uncounted `mkdir -p <folder> && cd <folder>` before its first turn (`_enter`), so a new project folder exists and its commands start there.
 
-The context stays small: the last `KEEP_TURNS` (4) turns are shown whole, older turns become one short line per call at the end of the first message (`_earlier`), and long arguments of the turns shown again are cut. Turns that are the same several times in a row are one entry (`5-40 (the same 36 times):`). The lines get `EARLIER_SHARE` (10%) of the LLM slot's context in characters (`Infrastructure.slot_context()`, 8192 tokens when unknown); when a very long job has more, the oldest turns are left out and `WORKER_LEFT_OUT_PART` says how many.
+A job's worker keeps its state in files, in the folder's hidden `.rueckgrat/` (`AGENT_FOLDER`, `WORKER_NOTES_PART`): `todo.md` is its plan as a checklist, written first and ticked off as it goes; `PROJECT.md` (`PROJECT_FILE`) says in its first line what the project is (`SandboxVolume.projects` lists that line), then how to run and test it, the decisions and what is still open. It reads them first when it continues and updates them before it finishes, so a resumed job, a retry or another model picks the work up cold. A project made before this kept its `PROJECT.md` at the top of the folder: `projects` still reads that one when there is no `.rueckgrat/PROJECT.md`, and the worker is told to move it. It builds, runs and tests what it makes while it works and names the command that proves it in `finish`.
+
+The context stays small: the last `KEEP_TURNS` (4) turns are shown whole, older turns become one short line per call at the end of the first message (`_earlier`), and long arguments of the turns shown again are cut. Turns that are the same several times in a row are one entry (`5-40 (the same 36 times):`). The lines get `EARLIER_SHARE` (10%) of the LLM slot's context in characters (`Infrastructure.slot_context()`, 8192 tokens when unknown); when a very long job has more, the oldest turns are left out and `WORKER_LEFT_OUT_PART` says how many (a job's worker: `WORKER_LEFT_OUT_NOTES_PART`, its notes keep what matters of them).
 
 ## How a worker ends
 
 A worker ends in one of four ways, and the first three are just "done": the controller's check decides the rest.
 
-- `finish(summary)`, as the last call of a turn when the goal is reached or it can get no further. Calls after it in the same turn are not run. It is not counted.
+- `finish(summary)`, as the last call of a turn when the goal is reached or it can get no further. A job's worker also gives its `check` (`JOB_FINISH_TOOL_PART`). Calls after it in the same turn are not run. It is not counted.
 - Its calls are used up: `HUB_JOB_WORKER_CALLS` (100) calls per worker (`PASS_CALLS`, 8, for a lookup). Its last note is the summary.
 - Its time is up: `HUB_JOB_WORKER_MINUTES` (30) minutes (`compose.yml`, the hub's environment). Its last note is the summary.
 - It is stuck: `MAX_FAILED_TURNS` (3) turns in a row without a call (a down LLM, a model that writes nothing it can use) end it with an `error`, with the LLM's reason when the node did not answer. A turn without a call counts as one call, and after a chat the node did not answer it waits `FAILED_CHAT_WAIT` (2 s). A lookup that fails this way is a failed lookup (`PASS_FAILED_PART`).
 
 A crash (an exception) is an `error` too. The prompt says that facts come only from tool results and the goal, that one reply holds at most about `long_reply_tokens()` × 3 characters (`_reply_chars`), so a bigger file is written in parts, and that only the check decides whether the goal is reached.
 
-Its result is `{summary, details, tools, changed, saved?, attachments?}` or `{error, details}`. `Worker.result_text` is how a result is passed to the next step and into the job's result. It lists the tools that were really called and the files that were really changed or saved (with full paths) or held.
+Its result is `{summary, details, tools, changed, check?, saved?, attachments?}` or `{error, details}`. `Worker.result_text` is how a result goes into the job's result and a pass's prompt. It lists the tools that were really called and the files that were really changed or saved (with full paths) or held.
 
 # Results back to the user
 
 When the controller has finished, `SpawnAgentJobTool._run` saves the result and reports:
 
-- done: `jobs.status = 'done'` with the result JSON. The report task is `SPAWN_JOB_REPORT_PROMPT` with the summary, the details (every step with its check) and the names of the attached files (`SPAWN_JOB_ATTACHMENTS_PART`): one or two sentences on what the job did, using only what the result shows; files come with the message only when ATTACHED lists them.
-- failed: `jobs.status = 'failed'`. The report task is `SPAWN_JOB_FAILED_PROMPT` with the reason (cut to `FAIL_REASON_CHARS`, 1200 characters): which step failed after how many attempts and what failed (the check and its output, or the worker's error). The report uses only what the reason says and does not promise to try again. The files made so far are attached anyway (`Controller.delivery`), as unfinished (`SPAWN_JOB_PARTIAL_PART`).
+- done: `jobs.status = 'done'` with the result JSON. The report task is `SPAWN_JOB_REPORT_PROMPT` with the summary, the details (the worker's result with its check), the job's folder (the report names it) and the names of the attached files (`SPAWN_JOB_ATTACHMENTS_PART`): one or two sentences on what the job did, using only what the result shows; files come with the message only when ATTACHED lists them.
+- failed: `jobs.status = 'failed'`. The report task is `SPAWN_JOB_FAILED_PROMPT` with the reason (cut to `FAIL_REASON_CHARS`, 1200 characters): after how many attempts and what failed (the check and its output, or the worker's error). The report uses only what the reason says and does not promise to try again. The files made so far are attached anyway (`Controller.delivery`), as unfinished (`SPAWN_JOB_PARTIAL_PART`).
 - cancelled: `jobs.status = 'cancelled'`. The report task is `SPAWN_JOB_CANCELLED_PROMPT`.
 
 The report is one LLM call in the contact's persona (temperature 0.7). Without a reply, a fixed sentence is used instead. The report waits while a reply is being made in the conversation (`Turns.busy`). Then it is posted with `AgentJob.post_message` as the contact's assistant message, so later replies see it in the history. The files the workers held are attached to that message (`ToolRegistry.attach_held`), for a done or a failed job, not for a cancelled one. The `JobMonitor` links the message to the job ("open protocol" under it).
@@ -191,7 +203,7 @@ At the end of the job a `"done"` status goes to the user, if they are connected 
 
 ## The jobs table
 
-`jobs` holds one row per `spawn_job` job:
+`jobs` holds one row per `spawn_job` job. Its `folder` column is the job's folder from the moment it is chosen, for a running, failed or cancelled job too (`fail_stale_jobs` keeps it), so the next job of the conversation continues there (`ChatDB.conversation_jobs`).
 
 | Status | Set by |
 | --- | --- |
@@ -207,7 +219,7 @@ At the end of the job a `"done"` status goes to the user, if they are connected 
 Every job, task pass and companion pass has a protocol (`agent_jobs/protocol.py`), written to the database as it happens:
 
 - `job_protocols`: one row (kind `job`, `task` or `companion`, the contact, the conversation, the user message that started it, the report message, the calendar row of a pass, the current plan, the time limit, `status`). A protocol is `running` until it ends as `done`, `failed` or `cancelled` (`done_with_warnings` only for jobs of before 0.32.0). At hub start, protocols still `running` become `interrupted`, and protocols older than 24 hours (`PROTOCOL_RETENTION_HOURS`) are deleted.
-- `protocol_lines`: one line per action (`job_started`, `plan`, `project`, `step_started`, `spawned`, `tools`, `done`, `check`, `retry`, `user_message`, `delivery`, `result`, `cancelled`, `timed_out`, `job_finished`, `pass_started`, `pass_finished`, ...), with agent, step and task. Text values longer than 80 characters are moved to the protocol's outputs.
+- `protocol_lines`: one line per action (`job_started`, `project`, `step_started`, `spawned`, `tools`, `done`, `check`, `retry`, `user_message`, `delivery`, `result`, `cancelled`, `timed_out`, `job_finished`, `pass_started`, `pass_finished`, ...), with agent, step and task. Text values longer than 80 characters are moved to the protocol's outputs.
 - The tool calls of each worker, with arguments, success, error and duration.
 
 A write that fails is logged and never fails the job.
@@ -229,7 +241,7 @@ The Backroom's cancel sends `{"cancel_job": {"job_id"}}`. `JobMonitor.cancel` on
 
 ## The Backroom
 
-`JobMonitor` (`agent_jobs/job_monitor.py`) is the live view of all running jobs and passes, one per hub. The controller's progress counts the planning as one part of the job: step i of n is `i / (n + 1)` done. The frames (`jobs`, `job_update`, `protocol_lines`, `protocol_output`) are described in `communication.md`. In the chat client this is `backroom_page.py`. A job card shows `done_with_warnings` as "done with warnings", in the warning color (`backroom_job_card.py`).
+`JobMonitor` (`agent_jobs/job_monitor.py`) is the live view of all running jobs and passes, one per hub. The controller's progress is 0 until the folder is chosen and half way while its worker runs (step 1 of 1 is `1 / 2`). The frames (`jobs`, `job_update`, `protocol_lines`, `protocol_output`) are described in `communication.md`. In the chat client this is `backroom_page.py`. A job card shows `done_with_warnings` as "done with warnings", in the warning color (`backroom_job_card.py`).
 
 # The user's tasks
 
@@ -245,6 +257,8 @@ When a task is due, `CompanionScheduler` runs a `TaskJob` (`companion/task_job.p
 Tasks fire whatever the companion's chattiness or quiet hours. A one-off task that was due while the hub was down runs late and says so. A repeating task skips the runs it missed then and re-arms.
 
 # Companion passes
+
+A companion is opt-in per contact. The contact gets a life of its own between conversations and may write first. Every night it plans its day on a private calendar: events of its own life, news scans, an evening reflection and check-ins with the user, only what fits its character. Each planned entry runs as a companion pass with the usual tools (e.g. websearch for the news) and may send the user a message, sometimes with a photo. The evening reflection carries open threads into the next day's planning.
 
 A contact with `profile.companion = 1` has a calendar (`companion_calendar`). `CompanionScheduler` (`companion/scheduler.py`) is one thread that sleeps until the next due row (at most 60 s), then runs the passes one by one on that thread. No `TaskQueue` worker is held, so chats are never starved by companions.
 
@@ -265,7 +279,8 @@ What each pass decided is kept in `companion_log`.
 Each contact has persistent sandbox files: a Docker named volume (`SandboxVolume`, `utils/sandbox_volume.py`). It is mounted at `/home` into the contact's sandbox container, where the `bash` commands of all its conversations run, so projects outlive a conversation. The hub starts its containers through the host's Docker socket. Its layout:
 
 ```
-projects/<name>/        one folder per project, with its PROJECT.md
+projects/<name>/        one folder per project
+projects/<name>/.rueckgrat/  the agent's notes: PROJECT.md (its first line names the project), todo.md
 workdir/<conversation>/ where bash starts in a conversation
 data/documents/<hash>/  the files write_file writes (<hash> of the content)
 data/images/            generated images
@@ -279,7 +294,7 @@ The sandbox container (`SandboxContainer`, `utils/sandbox_container.py`): one pe
 
 The backup: a second volume per contact (`rueckgrat-backup-contact-<id>`, label `rueckgrat.contact_files=backup`) that only the hub's helper containers mount, the agent never reaches it. Before a worker with `bash` or `edit_file` starts, the files are copied into its `latest/` (`SandboxVolume.snapshot`); files larger than `HUB_SANDBOX_BACKUP_MAX_MB` (0, no limit) are not copied, the backup before stays and the worker's trace says so. `reset_sandbox` resets the sandbox: `system` (the default, a fresh start when the system is broken) removes the container and the record of its packages (`SandboxContainer.reset`: made again from the clean image on the next command, nothing installed again, the files stay); `files`, only when the user asks, copies the current files to `safety/` (a last resort for the admin, the agent cannot bring it back) and brings back `latest/` (`SandboxVolume.restore`), the record of the packages written again from the container; `all` both.
 
-The workers of a job write into this same volume. A worker's saved and changed paths are passed on to the next steps, so later workers use those files instead of making them again. The files a worker's tools hold for the user (`write_file`, `share_file`, `generate_image`, ...) end up attached to the job's report.
+The workers of a job write into this same volume, a job in its project folder. `.rueckgrat/` is never delivered with a job's report (`BUILT`); `share_file`, the zip download and the network drive treat it like any other folder (`share_file` skips hidden files, so it names them as not attached). The files a worker's tools hold for the user (`write_file`, `share_file`, `generate_image`, ...) end up attached to the job's report.
 
 The user can open these folders as a network drive (`FileShare`, `utils/file_share.py`). `HUB_FILE_SHARE` picks `webdav` (served by the hub) or `smb` (the hub manages the SMB service's users and shares), or none. There is one folder per contact, named `<name> (<id>)`, with the hub login. The app's network settings show each folder's address. Names in `HUB_FILE_SHARE_EXCLUDE` (virtual environments, caches, installed packages) are not shared. The user sees the files while the AI works on them.
 
@@ -289,6 +304,6 @@ The volume is removed with the contact, or by the maintenance task after 30 days
 
 - An agent's messages (job reports, task results, companion messages) are normal assistant messages of the contact. Later chat replies see them in the history.
 - `search_memory` and `find_tools` are prompt tools that every tool setup offers. Agents have no tool setup: a job's worker and the lookups of task and companion passes have `search_memory`. `remember` is not offered to workers or passes, and a chat reply calls it itself at its end (`REPLY_TOOLS`).
-- Inside a job, the steps share results through the controller (`RESULTS_MARKER_PART`), not through the conversation. The workers see neither the chat history nor the contact's persona.
+- A job's memory is its folder: the notes in `.rueckgrat/` and the earlier jobs of the conversation in that folder (`CONTINUE_PART`), not the conversation. The workers see neither the chat history nor the contact's persona.
 - A companion pass reads the conversation's last messages and summary. A task pass and a job report use the contact's persona with the conversation (`PromptCompiler`).
 - After a chat turn, `UpdateContextTask` updates the conversation's context. Agent messages do not start one.

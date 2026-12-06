@@ -2,8 +2,9 @@
 #230 the agents' one way to use tools: a loop of tool calls. each turn the model sees its goal, its tools and what it did
 so far, writes one to CALLS_PER_TURN calls, sees their results and decides the next turn, until it calls finish or its
 budget (MAX_CALLS calls, TIME_LIMIT seconds) is used up: all three end it the same way, nothing it claims is checked here.
-a job's Controller spawns workers for its plan and runs each step's check after it (Check); a task or companion pass runs
-one for its lookup (lookup).
+a job is one worker in its folder: it keeps its plan and notes in the folder's AGENT_FOLDER (WORKER_NOTES_PART), gets the
+user's messages while it runs (add_message) and names its own check in finish; its Controller runs that check after it
+(Check). a task or companion pass runs one for its lookup (lookup).
 
 the replies: with JSON_REPLIES the node holds them to turn_schema (a grammar). its "note" comes first, so a model writes
 its reasoning there before the calls. the node turns qwen's thinking off and keeps reasoning_content and <think> out of
@@ -16,6 +17,7 @@ parse_turn reads json, fences and <tool_call> xml, at the risk of replies it can
 import itertools
 import json
 import os
+import queue
 import re
 import shlex
 import time
@@ -23,7 +25,7 @@ from typing import Optional, Dict, Any, List, Tuple
 
 from . import prompts
 from .agent_job import AgentJob, JOB_LLM_TIMEOUT
-from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH
+from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, AGENT_FOLDER, PROJECT_FILE, TODO_FILE, OLD_PROJECT_FILE
 
 from app.common import get_logger
 logger = get_logger()
@@ -204,10 +206,16 @@ class Worker(AgentJob):
         self.saved: List[str] = []                  # full paths its tools wrote (edit_file, write_file, text_to_speech)
         self._before: Optional[Dict[str, tuple]] = None     # the project folder's files when it started (SandboxVolume.stats)
         self._first = ""            # its first message without the earlier turns (_prompt, made once)
+        self._inbox: queue.Queue = queue.Queue()    # the user's messages while it runs (add_message)
+        self._messages: List[str] = []              # the ones read so far, every turn after them shows them (_ask)
 
     def set_folder(self, folder: str) -> None:
-        """the job's folder below MOUNT_PATH (Controller._choose_folder), "" without one"""
+        """the job's folder below MOUNT_PATH (Controller.choose_folder), "" without one"""
         self._folder = folder
+
+    def add_message(self, text: str) -> None:
+        """a user message while it runs (thread-safe, Controller.add_message): its next turn shows it"""
+        self._inbox.put(str(text))
 
     # ------------------------------------------------------------ the loop
 
@@ -236,7 +244,7 @@ class Worker(AgentJob):
             if self._stop.is_set():
                 return True
             if call["tool"] == FINISH:
-                self._done(str(call.get("summary") or "").strip() or note)
+                self._done(str(call.get("summary") or "").strip() or note, str(call.get("check") or "").strip())
                 return True
             if index >= CALLS_PER_TURN or self.calls >= self.max_calls:
                 turn["calls"].append({"call": call, "text": prompts.WORKER_NOT_RUN_PART.format(count=CALLS_PER_TURN), "ok": False})
@@ -302,7 +310,10 @@ class Worker(AgentJob):
         its time: what is left of the limit, at least MIN_LLM_SECONDS"""
         left = max(0.0, self.deadline - time.monotonic()) if self.deadline else float(self.time_limit)
         earlier, turns = self._history()
-        messages = [{"role": "user", "content": self._first + earlier}] + turns
+        while not self._inbox.empty():
+            self._messages.append(self._inbox.get_nowait())
+        wrote = prompts.USER_MESSAGES_PART.format(messages="\n".join(f"- {message}" for message in self._messages)) if self._messages else ""
+        messages = [{"role": "user", "content": self._first + wrote + earlier}] + turns
         status = prompts.WORKER_BUDGET_LEFT_PART.format(calls=self.max_calls - self.calls, total=self.max_calls, minutes=int(left // 60))
         if messages[-1]["role"] == "user":
             messages[-1] = {"role": "user", "content": f"{messages[-1]['content']}\n\n{status}"}
@@ -319,9 +330,8 @@ class Worker(AgentJob):
         return self.chat(messages, 0.3, timeout=max(MIN_LLM_SECONDS, min(JOB_LLM_TIMEOUT, left)))
 
     def _prompt(self) -> str:
-        """the first message: role, goal with the project line and the earlier results, the check, the tools (with
-        the contact's projects as they were when it started)"""
-        task, marker, earlier = self.prompt.partition(prompts.RESULTS_MARKER_PART)
+        """the first message: role, goal with the folder line, the check, a job's notes (WORKER_NOTES_PART), the tools
+        (with the contact's projects as they were when it started) and finish (a job's names its check)"""
         scope = None
         if self.tool_context:
             scope = {key: self.tool_context[key] for key in ("user_id", "contact_id", "conversation_id")}
@@ -332,10 +342,13 @@ class Worker(AgentJob):
             tools = registry.get_tools_prompt(self.tools, scope) + \
                 registry.notes(self.tools, tuple(name for name in registry.tools if name not in self.tools))
         folder = prompts.FOLDER_PART.format(path=self.folder()) if self._folder else ""
+        notes = prompts.WORKER_NOTES_PART.format(notes=f"{self.folder()}/{AGENT_FOLDER}", project_file=PROJECT_FILE, todo_file=TODO_FILE,
+                                                 old_project_file=OLD_PROJECT_FILE) if self._folder else ""
         return prompts.WORKER_PROMPT.format(
-            role=self.role, task=f"{task}{folder}{marker}{earlier}",
-            check=prompts.WORKER_CHECK_PART.format(check=self.check, folder=self.folder()) if self.check else "",
-            tools=tools + prompts.WORKER_FINISH_TOOL_PART, per_turn=CALLS_PER_TURN, reply_chars=self._reply_chars())
+            role=self.role, task=f"{self.prompt}{folder}",
+            check=prompts.WORKER_CHECK_PART.format(check=self.check, folder=self.folder()) if self.check else "", notes=notes,
+            tools=tools + (prompts.JOB_FINISH_TOOL_PART if self._folder else prompts.WORKER_FINISH_TOOL_PART),
+            per_turn=CALLS_PER_TURN, reply_chars=self._reply_chars())
 
     def folder(self) -> str:
         """the folder it works in, absolute: the job's folder, else its conversation's workdir (where bash starts),
@@ -383,7 +396,8 @@ class Worker(AgentJob):
                 break
             kept.append(text)
         left_out = sum(count for count, _ in blocks[:len(blocks) - len(kept)])
-        lines = ([prompts.WORKER_LEFT_OUT_PART.format(count=left_out)] if left_out else []) + kept[::-1]
+        left_out_part = prompts.WORKER_LEFT_OUT_NOTES_PART if self._folder else prompts.WORKER_LEFT_OUT_PART
+        lines = ([left_out_part.format(count=left_out)] if left_out else []) + kept[::-1]
         return prompts.WORKER_EARLIER_PART.format(lines="\n".join(lines)) if lines else ""
 
     def _earlier_chars(self) -> int:
@@ -482,11 +496,13 @@ class Worker(AgentJob):
         paths = [path for path, stat in after.items() if self._before.get(path) != stat] + [path for path in self._before if path not in after]
         return [f"{MOUNT_PATH}/{path}" for path in sorted(paths)]
 
-    def _done(self, summary: str) -> None:
-        """its result: its summary, what the job saw of its work (_progress), the files it changed and its tools wrote"""
+    def _done(self, summary: str, check: str = "") -> None:
+        """its result: its summary, what the job saw of its work (_progress), the files it changed and its tools wrote,
+        the check it named in finish (a job's, Controller._check)"""
         changed = self._changed()
         saved = list(dict.fromkeys(self.saved + changed))
         self.result = {"summary": summary, "details": self._progress(changed), "tools": self.called(), "changed": changed,
+                       **({"check": check} if check else {}),
                        **({"attachments": self.attachments} if self.attachments else {}),
                        **({"saved": saved} if saved else {})}
         self.trace("done", ok=True, summary=summary, calls=self.calls, changed=len(changed))
@@ -507,7 +523,7 @@ class Worker(AgentJob):
 
     @staticmethod
     def result_text(result: Dict[str, Any]) -> str:
-        """a worker's result as text for the steps after it and the merge: its summary, details, the tools
+        """a worker's result as text for the job's result and a pass's prompt: its summary, details, the tools
         it called, the files its tools wrote with their full paths (so a later worker uses them instead of making them
         again) and the files it holds for the user"""
         saved = prompts.SAVED_FILES_PART.format(paths=", ".join(result["saved"])) if result.get("saved") else ""

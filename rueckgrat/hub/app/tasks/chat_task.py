@@ -1,5 +1,6 @@
 from .task_queue import Task
 from ..utils.prompt_compiler import PromptCompiler
+from app.tools.spawn_agent_job_tool import SpawnAgentJobTool
 from ..utils.clock import user_timezone
 from ..utils.contact_model import Profile
 from ..utils import prompts
@@ -43,6 +44,8 @@ class ChatTask(Task):
             )
 
             system_prompt, situation_prompt = compiler.build_prompt()
+            if line := SpawnAgentJobTool.working_line(self.db, self.request.conversation_id):
+                system_prompt += "\n\n" + line
             if self.tool_registry:
                 system_prompt += "\n\n" + self.tool_registry.reply_tools_prompt().strip()
 

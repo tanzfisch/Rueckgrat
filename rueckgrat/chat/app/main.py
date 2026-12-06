@@ -30,7 +30,7 @@ from app.ui.settings_page import chat_version
 from app.ui.widgets import ImageOverlay, TextPreview, AudioPlayer, MessageBox, ConnectionBanner, AlarmBox
 
 from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom, ConversationStatus
-from app.utils.config import RueckgratConfig
+from app.utils.config import RueckgratConfig, WindowPlacement
 
 from app.common import get_logger, set_log_level, API_MIN, API_VERSION
 logger = get_logger()
@@ -69,24 +69,23 @@ class Navigator:
 
 
 class App:
-    def __init__(self, page: ft.Page, has_config: bool):
+    def __init__(self, page: ft.Page, config: RueckgratConfig):
         self.page = page
+        self._config = config
         self.current_page = None
         self._current_name = None
         self._stack: list[tuple[str, dict]] = []
         self.navigator = Navigator(self.navigate, self.back)
 
         page.title = "Rueckgrat"
-        page.window.width = 600
-        page.window.height = 1200
-        page.run_task(page.window.center)
         page.padding = 0
-
-        page.on_route_change = self._on_route_change
-        if not page.web and sys.platform not in ("android", "ios"):
+        if self._is_desktop():
+            self._restore_window()
             # desktop: closing the window asks first, like back on the last page
             page.window.prevent_close = True
             page.window.on_event = self._on_window_event
+
+        page.on_route_change = self._on_route_change
         page.on_disconnect = self._on_disconnect
 
         # hub connection lost / back, shown above every page
@@ -97,7 +96,7 @@ class App:
         self._trust_check = asyncio.Lock()     # one certificate dialog at a time: start, heartbeat, hub switch
         self._compatibility = None             # the Hub.compatibility() the user was told about, None: not yet (new hub)
 
-        page.run_task(self._start, has_config)
+        page.run_task(self._start, config.has_config())
 
     def navigate(self, page_name: str, **kwargs):
         if page_name in ROOT_PAGES:
@@ -198,8 +197,40 @@ class App:
         # the last page of the stack: the pop stays pending until the user answers, ok exits the app
         self._confirm_exit(lambda ok: self.page.run_task(view.confirm_pop, ok))
 
+    def _is_desktop(self) -> bool:
+        return (not self.page.web) and sys.platform not in ("android", "ios")
+
+    def _restore_window(self):
+        placement = self._config.window_placement()
+        if placement is not None and placement.is_on_screen(WindowPlacement.screens()):
+            placement.apply(self.page.window)
+            return
+        self.page.window.width = WindowPlacement.DEFAULT_WIDTH
+        self.page.window.height = WindowPlacement.DEFAULT_HEIGHT
+        self.page.run_task(self.page.window.center)
+
+    def _save_window(self):
+        window = self.page.window
+        if window.minimized or window.full_screen:
+            return
+        placement = WindowPlacement.from_window(window, self._config.window_placement())
+        if placement is None:
+            return
+        try:
+            self._config.save_window_placement(placement)
+        except OSError as error:
+            logger.warning(f"could not save the window position: {error}")
+
     def _on_window_event(self, e: ft.WindowEvent):
+        if e.type in (
+            ft.WindowEventType.MOVED,
+            ft.WindowEventType.RESIZED,
+            ft.WindowEventType.MAXIMIZE,
+            ft.WindowEventType.UNMAXIMIZE,
+        ):
+            self._save_window()
         if e.type == ft.WindowEventType.CLOSE:
+            self._save_window()
             self._confirm_exit(lambda ok: ok and self.page.run_task(self._destroy_window))
 
     async def _destroy_window(self):
@@ -396,7 +427,7 @@ def main():
         page.padding = 0
         # once per process on the desktop, on Android again for every reopen while the process lives on (#251)
         logger.info(f"session start, pid {os.getpid()}, config set up: {config.has_config()}")
-        App(page, config.has_config())
+        App(page, config)
 
     ft.run(flet_main)
     Hub.unregister_incomming_message(on_incomming_message)

@@ -1,6 +1,26 @@
 Changelog
 =========
 
+0.41.0
+------
+
+- the desktop chat remembers its window position and size and restores them on the next start; a position that is off the current screens uses the default instead
+- #260 agent jobs are sessions: one agent loop per job in one project folder, and a follow-up continues it
+  - a job is one worker that calls tools, sees the results and decides the next step until it is done; the up-front plan of steps (the planner call, roles, one worker per step) is gone, the worker keeps its plan as a todo list itself
+  - every job keeps its folder with it (jobs.folder, also for a running, failed or cancelled job; the hub's schema is now 13, so an existing database is wiped on the next start), and a new job in the same conversation continues the last job's folder by default instead of guessing: no more colour_app_2 next to colour_app for "make it blue instead of green"
+  - spawn_job takes an optional project (an existing project continues, a new name starts one) and continue_job (the id of an earlier job of the conversation); its prompt lists the conversation's newest jobs with their ids and folders, its result and the report name the folder
+  - the folder is chosen in code, no llm guess: a project path the job names is no longer overridden by the planner's "new", the conversation's bash folder counts for every job (not only ones that name files), a project named in words ("the colour app") is found, and nothing falls back to the conversation's workdir
+  - the agent's own files live in the project's hidden .rueckgrat/ folder: PROJECT.md (first line: what the project is, then how to run and test it, decisions, open items) and todo.md; a continuing job reads them first and updates them before it finishes. a PROJECT.md at the top of an older project is still read and moved by the next job
+  - the agent builds and tests while it works and names its own check in finish; the check in a clean shell stays the final gate (with the files the job names), a failed job is retried once in the same folder
+  - the user's messages reach the running agent's next turn, not only a later step
+  - .rueckgrat/ is never delivered with a job's report
+  - a find_tools detection also sees the contact's files, so a follow-up that names an earlier project can still offer spawn_job
+  - a conversation that already has a job with a folder always offers spawn_job on later turns, scores aside, and the chat is told that changes to that project go through it
+  - a job report that would attach more than one file attaches one zip of them named like the folder instead, not each file plus a zip; a single file stays a file
+  - the job's final check uses the sandbox HOME (so ~/projects/... works) and PYTHONNOUSERSITE=1, not an empty temporary HOME
+- #261 restore chat window size at restart
+- #252 a companion pass can offer files from the contact's sandbox with share_file; they are attached to the message it sends. Relative paths are resolved in that contact's files, not in a conversation workdir.
+
 0.40.0
 ------
 

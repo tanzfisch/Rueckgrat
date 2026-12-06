@@ -1590,6 +1590,9 @@ deploy_hub() {
     echo "   port         ${HUB_PORT:-$HUB_PORT_DEFAULT}"
     echo "   secret key   $( [[ -n "${HUB_SECRET_KEY:-}" ]] && echo "from config (${#HUB_SECRET_KEY} characters)" || echo "not in config" )"
 
+    # the hub writes its traces into logs/ (compose mounts ../logs). made here as the installing user, otherwise docker
+    # makes the missing folder as root and the hub (uid 1000) cannot write into it
+    mkdir -p logs
     pushd rueckgrat > /dev/null
     docker compose --profile smb stop hub caddy smb 2>/dev/null || true
     # no smb any more: its container goes

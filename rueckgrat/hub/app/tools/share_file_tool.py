@@ -1,4 +1,6 @@
+import io
 import posixpath
+import zipfile
 from typing import Dict, Any, Iterator, List, Tuple
 from .tool import Tool
 from . import prompts
@@ -14,9 +16,10 @@ logger = get_logger()
 class ShareFileTool(Tool):
     """offers files of the contact's sandbox files (SandboxVolume) to the user: attached to the assistant message as
     download cards, writes nothing. a path is a file or a folder (all its files, .git, caches and packages left out),
-    relative to the conversation's current bash folder or absolute under MOUNT_PATH. without a message (an agent job's
-    worker, a companion pass) the files are held in the result's "attachments", attached to the message the job posts
-    (attach_held).
+    relative to the conversation's current bash folder in a chat turn, or to the contact's sandbox files when there is
+    no stored message (a companion pass has no bash of its own), or absolute under MOUNT_PATH. without a message (an
+    agent job's worker, a companion pass) the files are held in the result's "attachments", attached to the message
+    the job posts (attach_held).
     offering is shared with the tools that write a file (WriteFileTool, TextToSpeechTool, JoinFilesTool, MakePdfTool:
     _offered, _kept, attach_held, merge), and so is writing it without replacing a file unless the call says overwrite
     (_write) and reading the text a file is made from (_text_or_files, _texts)"""
@@ -37,6 +40,11 @@ class ShareFileTool(Tool):
 
     def volume(self) -> SandboxVolume:
         return SandboxVolume(self.get_user_id(), self.contact_id)
+
+    def _resolve(self, path: str, volume: SandboxVolume) -> str:
+        """path as the call gives it: relative to the conversation's current bash folder when this call is for a
+        stored message, else to the contact's sandbox files (a companion pass has no bash of its own)"""
+        return volume.resolve(path, self.get_conversation_id() if self.has_message() else None)
 
     def _overwrite(self) -> bool:
         """the call says an existing file at its full path may be replaced (overwrite: true)"""
@@ -98,7 +106,7 @@ class ShareFileTool(Tool):
         for path in paths:
             before = len(found)
             try:
-                real = volume.resolve(path, self.get_conversation_id())
+                real = self._resolve(path, volume)
                 parent = posixpath.dirname(real)
                 # the name the user sees: below the shared path's folder (a file alone, a folder with its own name)
                 found += [(posixpath.relpath(name, parent) if parent else name, name, data)
@@ -154,13 +162,39 @@ class ShareFileTool(Tool):
     @classmethod
     def attach_held(cls, db, user_id: int, conversation_id: int, message_id: int, held: Dict[str, Any], push: bool) -> None:
         """held: {"tool", "name" (the name the user sees), "path" (in the sandbox files, the name when missing),
-        "sandbox": True}, the file read now (as it is when the report is made). ValueError when it is gone or too large"""
+        "sandbox": True}, the file read now (as it is when the report is made); or "zip": True and "files": those held
+        items, attached as one zip named name. ValueError when it is gone or too large"""
+        if held.get("zip"):
+            content = cls._zip(db, user_id, conversation_id, held.get("files") or [])
+            cls._attach(db, user_id, conversation_id, message_id, held["name"], content, push)
+            return
         path = held.get("path") or held["name"]
         content = next((data for name, _, data in SandboxVolume.of_conversation(db, user_id, conversation_id).files(
             path, max_bytes=cls.max_attach_bytes) if name == path), None)
         if content is None:
             raise ValueError(f"{path} is not a file or larger than {cls.max_attach_bytes // (1024 * 1024)} MB")
         cls._attach(db, user_id, conversation_id, message_id, held["name"], content, push)
+
+    @classmethod
+    def _zip(cls, db, user_id: int, conversation_id: int, files: List[Dict[str, Any]]) -> bytes:
+        """a zip of the sandbox files, each under the name the user sees. ValueError when none can be read"""
+        volume = SandboxVolume.of_conversation(db, user_id, conversation_id)
+        buffer = io.BytesIO()
+        written = 0
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for item in files:
+                path = item.get("path") or item["name"]
+                data = next((data for name, _, data in volume.files(
+                    path, max_bytes=cls.max_attach_bytes) if name == path), None)
+                if data is None:
+                    logger.warning(f"{path} not added to the delivery zip (missing or larger than "
+                                   f"{cls.max_attach_bytes // (1024 * 1024)} MB)")
+                    continue
+                archive.writestr(item["name"], data)
+                written += 1
+        if not written:
+            raise ValueError("none of the files could be attached")
+        return buffer.getvalue()
 
     @classmethod
     def _attach(cls, db, user_id: int, conversation_id: int, message_id: int, name: str, content: str | bytes, push: bool) -> Dict[str, Any]:

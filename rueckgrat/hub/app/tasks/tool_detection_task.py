@@ -283,7 +283,7 @@ class ToolDetectionTask(Task):
 
         logger.debug("tool probabilities:\n" + Utils.pretty_scores({
             name: {"value": p, "recommended_threshold": self.thresholds(name)[0], "mandatory_threshold": self.thresholds(name)[1]}
-            for name, p in probabilities.items()}, 20))
+            for name, p in probabilities.items()}, 20) + f"\nproject {self.project_score():.4f}")
         return probabilities
 
     @staticmethod
