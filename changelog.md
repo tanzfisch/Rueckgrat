@@ -1,7 +1,7 @@
 Changelog
 =========
 
-0.42.0
+0.41.0
 ------
 
 - the desktop chat remembers its window position and size and restores them on the next start; a position that is off the current screens uses the default instead
@@ -19,10 +19,6 @@ Changelog
   - a job report that would attach more than one file attaches one zip of them named like the folder instead, not each file plus a zip; a single file stays a file
   - the job's final check uses the sandbox HOME (so ~/projects/... works) and PYTHONNOUSERSITE=1, not an empty temporary HOME
 - #261 restore chat window size at restart
-
-0.41.0
-------
-
 - #252 a companion pass can offer files from the contact's sandbox with share_file; they are attached to the message it sends. Relative paths are resolved in that contact's files, not in a conversation workdir.
 
 0.40.0
