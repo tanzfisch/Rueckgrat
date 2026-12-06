@@ -1,4 +1,6 @@
+import io
 import posixpath
+import zipfile
 from typing import Dict, Any, Iterator, List, Tuple
 from .tool import Tool
 from . import prompts
@@ -160,13 +162,39 @@ class ShareFileTool(Tool):
     @classmethod
     def attach_held(cls, db, user_id: int, conversation_id: int, message_id: int, held: Dict[str, Any], push: bool) -> None:
         """held: {"tool", "name" (the name the user sees), "path" (in the sandbox files, the name when missing),
-        "sandbox": True}, the file read now (as it is when the report is made). ValueError when it is gone or too large"""
+        "sandbox": True}, the file read now (as it is when the report is made); or "zip": True and "files": those held
+        items, attached as one zip named name. ValueError when it is gone or too large"""
+        if held.get("zip"):
+            content = cls._zip(db, user_id, conversation_id, held.get("files") or [])
+            cls._attach(db, user_id, conversation_id, message_id, held["name"], content, push)
+            return
         path = held.get("path") or held["name"]
         content = next((data for name, _, data in SandboxVolume.of_conversation(db, user_id, conversation_id).files(
             path, max_bytes=cls.max_attach_bytes) if name == path), None)
         if content is None:
             raise ValueError(f"{path} is not a file or larger than {cls.max_attach_bytes // (1024 * 1024)} MB")
         cls._attach(db, user_id, conversation_id, message_id, held["name"], content, push)
+
+    @classmethod
+    def _zip(cls, db, user_id: int, conversation_id: int, files: List[Dict[str, Any]]) -> bytes:
+        """a zip of the sandbox files, each under the name the user sees. ValueError when none can be read"""
+        volume = SandboxVolume.of_conversation(db, user_id, conversation_id)
+        buffer = io.BytesIO()
+        written = 0
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for item in files:
+                path = item.get("path") or item["name"]
+                data = next((data for name, _, data in volume.files(
+                    path, max_bytes=cls.max_attach_bytes) if name == path), None)
+                if data is None:
+                    logger.warning(f"{path} not added to the delivery zip (missing or larger than "
+                                   f"{cls.max_attach_bytes // (1024 * 1024)} MB)")
+                    continue
+                archive.writestr(item["name"], data)
+                written += 1
+        if not written:
+            raise ValueError("none of the files could be attached")
+        return buffer.getvalue()
 
     @classmethod
     def _attach(cls, db, user_id: int, conversation_id: int, message_id: int, name: str, content: str | bytes, push: bool) -> Dict[str, Any]:

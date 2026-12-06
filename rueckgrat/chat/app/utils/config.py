@@ -1,10 +1,290 @@
 import configparser
 import os
+import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 from app.common import get_logger, Utils
 logger = get_logger()
 
+class Screen:
+    """one display, in the same virtual-pixel space as the window's left and top"""
+
+    def __init__(self, left, top, width, height):
+        self._left = left
+        self._top = top
+        self._width = width
+        self._height = height
+
+    def left(self):
+        return self._left
+
+    def top(self):
+        return self._top
+
+    def width(self):
+        return self._width
+
+    def height(self):
+        return self._height
+
+    def shows(self, placement: "WindowPlacement") -> bool:
+        """True when at least MIN_VISIBLE pixels of the window stay on this display, in both directions"""
+        overlap_width = min(self._left + self._width, placement.left() + placement.width()) - max(self._left, placement.left())
+        overlap_height = min(self._top + self._height, placement.top() + placement.height()) - max(self._top, placement.top())
+        if overlap_width <= 0 or overlap_height <= 0:
+            return False
+        minimum = WindowPlacement.MIN_VISIBLE
+        return (overlap_width >= min(minimum, placement.width())
+                and overlap_height >= min(minimum, placement.height()))
+
+class WindowPlacement:
+    """the desktop window's last position and size, stored in rueckgrat.conf"""
+
+    DEFAULT_WIDTH = 1200  # wider than tall; from 1200 the menu shows on the left
+    DEFAULT_HEIGHT = 800
+    MIN_VISIBLE = 80  # at least this many pixels wide and tall must stay on a screen
+
+    def __init__(self, left, top, width, height, maximized=False):
+        self._left = left
+        self._top = top
+        self._width = width
+        self._height = height
+        self._maximized = bool(maximized)
+
+    def left(self):
+        return self._left
+
+    def top(self):
+        return self._top
+
+    def width(self):
+        return self._width
+
+    def height(self):
+        return self._height
+
+    def maximized(self):
+        return self._maximized
+
+    def is_on_screen(self, screens: list[Screen]) -> bool:
+        """True when enough of the window is on a current display. no screens: the position is kept (unknown)"""
+        if self._width <= 0 or self._height <= 0:
+            return False
+        if not screens:
+            return True
+        return any(screen.shows(self) for screen in screens)
+
+    def apply(self, window):
+        window.width = self._width
+        window.height = self._height
+        window.left = self._left
+        window.top = self._top
+        window.maximized = self._maximized
+
+    def write_to(self, section):
+        section["left"] = self._format(self._left)
+        section["top"] = self._format(self._top)
+        section["width"] = self._format(self._width)
+        section["height"] = self._format(self._height)
+        section["maximized"] = "true" if self._maximized else "false"
+
+    @staticmethod
+    def _format(value) -> str:
+        value = float(value)
+        return str(int(value)) if value.is_integer() else str(value)
+
+    @classmethod
+    def from_window(cls, window, previous: "WindowPlacement | None" = None) -> "WindowPlacement | None":
+        """None if the window has no size yet. a missing position (some wayland compositors) keeps the last one"""
+        left, top, width, height = window.left, window.top, window.width, window.height
+        if width is None or height is None:
+            return None
+        maximized = bool(getattr(window, "maximized", False))
+        if left is None or top is None:
+            if previous is None:
+                return None
+            left, top = previous.left(), previous.top()
+        if maximized and previous is not None:
+            return cls(previous.left(), previous.top(), previous.width(), previous.height(), True)
+        return cls.from_section({
+            "left": left,
+            "top": top,
+            "width": width,
+            "height": height,
+            "maximized": "true" if maximized else "false",
+        })
+
+    @classmethod
+    def from_section(cls, section) -> "WindowPlacement | None":
+        try:
+            left = float(section.get("left", ""))
+            top = float(section.get("top", ""))
+            width = float(section.get("width", ""))
+            height = float(section.get("height", ""))
+        except (TypeError, ValueError):
+            return None
+        if width <= 0 or height <= 0:
+            return None
+        maximized = str(section.get("maximized", "false")).lower() == "true"
+        return cls(left, top, width, height, maximized)
+
+    @classmethod
+    def screens(cls) -> list[Screen]:
+        """the displays now, empty when they cannot be read"""
+        if sys.platform == "win32":
+            return cls._windows_screens()
+        if sys.platform == "darwin":
+            return cls._macos_screens()
+        return cls._linux_screens()
+
+    @staticmethod
+    def parse_xrandr(text: str) -> list[Screen]:
+        screens = []
+        for line in text.splitlines():
+            match = re.search(r"\sconnected(?:\s+primary)?\s+(\d+)x(\d+)\+(\d+)\+(\d+)", line)
+            if match:
+                width, height, left, top = (int(value) for value in match.groups())
+                screens.append(Screen(left, top, width, height))
+        return screens
+
+    @classmethod
+    def _linux_screens(cls) -> list[Screen]:
+        # gnome's logical layout first: xrandr on wayland is often the xwayland framebuffer, a different pixel size
+        mutter = cls._mutter_screens()
+        if mutter:
+            return mutter
+        return cls._xrandr_screens()
+
+    @classmethod
+    def _mutter_screens(cls) -> list[Screen]:
+        gdbus = shutil.which("gdbus")
+        if not gdbus:
+            return []
+        try:
+            result = subprocess.run(
+                [gdbus, "call", "--session",
+                 "--dest", "org.gnome.Mutter.DisplayConfig",
+                 "--object-path", "/org/gnome/Mutter/DisplayConfig",
+                 "--method", "org.gnome.Mutter.DisplayConfig.GetCurrentState"],
+                capture_output=True, text=True, timeout=2,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if result.returncode != 0 or not result.stdout:
+            return []
+        return cls.parse_mutter(result.stdout)
+
+    @staticmethod
+    def parse_mutter(text: str) -> list[Screen]:
+        """logical monitors: position and scale, size from that connector's current mode divided by the scale"""
+        modes = {}
+        current_mode = re.compile(
+            r"\('[^']+', (\d+), (\d+), [^,]+, [^,]+, \[[^\]]*\], \{[^}]*is-current': <true>")
+        connector = re.compile(r"\(\('([^']+)', '[^']*', '[^']*', '[^']*'\), \[")
+        for match in current_mode.finditer(text):
+            headers = list(connector.finditer(text, 0, match.start()))
+            if headers:
+                modes[headers[-1].group(1)] = (int(match.group(1)), int(match.group(2)))
+        logical = re.compile(
+            r"\((\d+), (\d+), ([0-9.]+), (?:uint32 )?\d+, (?:true|false), \[\('([^']+)'")
+        screens = []
+        for match in logical.finditer(text):
+            left, top, scale, name = int(match.group(1)), int(match.group(2)), float(match.group(3)), match.group(4)
+            mode = modes.get(name)
+            if not mode or scale <= 0:
+                continue
+            width, height = round(mode[0] / scale), round(mode[1] / scale)
+            if width > 0 and height > 0:
+                screens.append(Screen(left, top, width, height))
+        return screens
+
+    @classmethod
+    def _xrandr_screens(cls) -> list[Screen]:
+        try:
+            result = subprocess.run(
+                ["xrandr", "--current"], capture_output=True, text=True, timeout=2
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if result.returncode != 0:
+            return []
+        return cls.parse_xrandr(result.stdout)
+
+    @staticmethod
+    def _windows_screens() -> list[Screen]:
+        try:
+            import ctypes
+            from ctypes import wintypes
+        except ImportError:
+            return []
+        screens = []
+
+        class RECT(ctypes.Structure):
+            _fields_ = (
+                ("left", wintypes.LONG),
+                ("top", wintypes.LONG),
+                ("right", wintypes.LONG),
+                ("bottom", wintypes.LONG),
+            )
+
+        MonitorEnumProc = ctypes.WINFUNCTYPE(
+            wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM
+        )
+
+        def callback(monitor, dc, rect, data):
+            area = rect.contents
+            screens.append(Screen(area.left, area.top, area.right - area.left, area.bottom - area.top))
+            return True
+
+        try:
+            ctypes.windll.user32.EnumDisplayMonitors(None, None, MonitorEnumProc(callback), 0)
+        except (AttributeError, OSError):
+            return []
+        return screens
+
+    @staticmethod
+    def _macos_screens() -> list[Screen]:
+        try:
+            import ctypes
+            import ctypes.util
+        except ImportError:
+            return []
+
+        class CGPoint(ctypes.Structure):
+            _fields_ = (("x", ctypes.c_double), ("y", ctypes.c_double))
+
+        class CGSize(ctypes.Structure):
+            _fields_ = (("width", ctypes.c_double), ("height", ctypes.c_double))
+
+        class CGRect(ctypes.Structure):
+            _fields_ = (("origin", CGPoint), ("size", CGSize))
+
+        path = ctypes.util.find_library("CoreGraphics") or (
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+        )
+        try:
+            core = ctypes.CDLL(path)
+        except OSError:
+            return []
+        max_displays = 16
+        displays = (ctypes.c_uint32 * max_displays)()
+        count = ctypes.c_uint32()
+        core.CGGetActiveDisplayList.argtypes = [
+            ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)
+        ]
+        core.CGGetActiveDisplayList.restype = ctypes.c_int32
+        if core.CGGetActiveDisplayList(max_displays, displays, ctypes.byref(count)) != 0:
+            return []
+        core.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+        core.CGDisplayBounds.restype = CGRect
+        screens = []
+        for index in range(count.value):
+            bounds = core.CGDisplayBounds(displays[index])
+            screens.append(Screen(bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height))
+        return screens
 
 class RueckgratConfig:
     DEFAULTS = {
@@ -175,6 +455,21 @@ class RueckgratConfig:
     @refresh_token.setter
     def refresh_token(self, value):
         self._set("session", "refresh_token", value or "")
+
+    def window_placement(self) -> WindowPlacement | None:
+        """the last desktop window position and size, None when none has been saved yet or it is invalid"""
+        if not self.config.has_section("window"):
+            return None
+        return WindowPlacement.from_section(self.config["window"])
+
+    def save_window_placement(self, placement: WindowPlacement):
+        """the window's last position and size, this device only. _write() not _save(): a move on the first
+        start must not count as the chat being set up"""
+        self.reload()
+        if "window" not in self.config:
+            self.config["window"] = {}
+        placement.write_to(self.config["window"])
+        self._write()
 
     _LEVELS = {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG", "NOTSET"}
 

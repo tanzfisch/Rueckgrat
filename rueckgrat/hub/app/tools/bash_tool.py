@@ -3,7 +3,7 @@ import time
 from typing import Dict, Any, List, Optional, Tuple
 from .tool import Tool
 from . import prompts
-from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, PROJECTS, DOCUMENTS, IMAGES
+from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, PROJECTS, PROJECT_FILE, DOCUMENTS, IMAGES
 from app.utils.sandbox_container import SandboxContainer, CPUS, MEMORY_GB
 
 from app.common import get_logger, MessageQueue
@@ -133,7 +133,7 @@ class BashTool(Tool):
         """loop: a worker's loop (Tool.prompt_for), else a setup that writes all its calls at once"""
         return prompts.BASH_PROMPT.format(files=MOUNT_PATH, timeout=COMMAND_TIMEOUT, workdir=workdir, projects=projects,
                                           cpus=CPUS, memory=MEMORY_GB,
-                                          project_dir=f"{MOUNT_PATH}/{PROJECTS}", documents=f"{MOUNT_PATH}/{DOCUMENTS}",
+                                          project_dir=f"{MOUNT_PATH}/{PROJECTS}", project_file=PROJECT_FILE, documents=f"{MOUNT_PATH}/{DOCUMENTS}",
                                           images=f"{MOUNT_PATH}/{IMAGES}",
                                           turns=prompts.BASH_LOOP_PART if loop else prompts.BASH_ONE_TURN_PART)
 

@@ -13,7 +13,10 @@ the backup (snapshot, restore): a second volume of the contact the hub alone mou
   safety/ the files a files reset replaced (restore)
 
 the layout (LAYOUT, made when the sandbox container is made):
-  projects/<name>/        one folder per project, its PROJECT.md says what it is, its status and how to run it
+  projects/<name>/        one folder per project
+  projects/<name>/.rueckgrat/  the agent's own files of the project: PROJECT.md (what it is, how to run and test it,
+                          decisions, open items; its first line names the project), todo.md (the running job's plan).
+                          a job never delivers them (Controller.delivery), shared and zipped they are like other files
   workdir/<conversation>/ where bash of a conversation starts, its scratch work
   data/documents/<hash>/  the files write_file writes, <hash> of the content: a write never overwrites another
   data/images/            generated images
@@ -42,7 +45,10 @@ SANDBOX_UID = 1000
 STALE_DAYS = 30
 LABEL = "rueckgrat.contact_files"
 PROJECTS = "projects"
-PROJECT_FILE = "PROJECT.md"
+AGENT_FOLDER = ".rueckgrat"    # the agent's own files in a project folder: its notes and todo, not the user's work
+PROJECT_FILE = f"{AGENT_FOLDER}/PROJECT.md"
+TODO_FILE = f"{AGENT_FOLDER}/todo.md"
+OLD_PROJECT_FILE = "PROJECT.md"     # where a project made before AGENT_FOLDER keeps it (projects reads it when there is no PROJECT_FILE)
 WORKDIR = "workdir"
 DOCUMENTS = "data/documents"
 IMAGES = "data/images"
@@ -329,9 +335,11 @@ class SandboxVolume:
         return bool((output or b"").strip())
 
     def projects(self) -> list[tuple[str, str]]:
-        """(folder name, first line of its PROJECT_FILE or "") of every project in PROJECTS, by name. [] without a volume"""
-        script = (f'for d in {MOUNT_PATH}/{PROJECTS}/*/; do [ -d "$d" ] || continue; '
-                  f'printf "%s\\t%s\\0" "$(basename "$d")" "$(head -n 1 "${{d}}{PROJECT_FILE}" 2>/dev/null | cut -c1-200)"; done')
+        """(folder name, first line of its PROJECT_FILE, else of its OLD_PROJECT_FILE, or "") of every project in PROJECTS,
+        by name. [] without a volume"""
+        script = (f'for d in {MOUNT_PATH}/{PROJECTS}/*/; do [ -d "$d" ] || continue; f="${{d}}{PROJECT_FILE}"; '
+                  f'[ -f "$f" ] || f="${{d}}{OLD_PROJECT_FILE}"; '
+                  f'printf "%s\\t%s\\0" "$(basename "$d")" "$(head -n 1 "$f" 2>/dev/null | cut -c1-200)"; done')
         output = self._output(["sh", "-c", script]) or b""
         projects = [tuple(line.split("\t", 1)) for line in output.decode("utf-8", errors="replace").split("\0") if "\t" in line]
         return sorted(((name, first.strip().lstrip("#").strip()) for name, first in projects), key=lambda p: p[0].lower())

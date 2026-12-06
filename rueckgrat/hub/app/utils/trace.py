@@ -8,7 +8,7 @@ from app.common import get_logger
 logger = get_logger()
 
 TRACE_ENV = "RUECKGRAT_TRACE"       # 1 / true / on: every decision of a turn or a job is written to the trace files
-TRACE_DIR = "/hub/logs/trace"       # compose mounts ./logs, one file per conversation
+TRACE_DIR = "/hub/logs/trace"       # compose mounts the repo logs folder, one file per conversation
 
 
 class Trace:

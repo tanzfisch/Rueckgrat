@@ -35,7 +35,7 @@ services:
       - ./chat/app/common:/hub/app/common
       - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./logs:/hub/logs
+      - ../logs:/hub/logs
     group_add: ["989"]
     environment:
       SIGNUP_MODE: ${SIGNUP_MODE:-open}

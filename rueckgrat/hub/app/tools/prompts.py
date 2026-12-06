@@ -44,7 +44,8 @@ templates, filled with str.format (literal braces doubled):
   MAKE_PDF_FAILED_PART                        name: the call's name, reason: what went wrong
   BASH_PROMPT                                 files: the sandbox files folder, timeout: seconds per command, workdir: the
                                               conversation's own folder, project_dir, documents, images: the folders of
-                                              the layout, projects: BASH_PROJECT_LINE lines, BASH_NO_PROJECTS_PART or
+                                              the layout, project_file: a project's PROJECT.md in its folder,
+                                              projects: BASH_PROJECT_LINE lines, BASH_NO_PROJECTS_PART or
                                               BASH_PROJECTS_UNKNOWN_PART, turns: BASH_ONE_TURN_PART (a tool setup) or
                                               BASH_LOOP_PART (an agent job's worker, Worker)
   READ_FILE_PROMPT, EDIT_FILE_PROMPT          files: the sandbox files folder
@@ -57,11 +58,16 @@ templates, filled with str.format (literal braces doubled):
   EDIT_FILE_NOT_FOUND_PART, EDIT_FILE_NO_FILE_PART    path
   EDIT_FILE_MANY_PART                         path, count: how often the old text is in the file
   BASH_PROJECT_LINE                           name: a project's folder, summary: the first line of its PROJECT.md
+  SPAWN_JOB_PROMPT                            jobs: SPAWN_JOB_JOBS_PART or "" (SpawnAgentJobTool.prompt_for)
+  SPAWN_JOB_JOBS_PART                         jobs: SPAWN_JOB_JOB_LINE lines, the conversation's newest jobs first
+  SPAWN_JOB_WORKING_PART                      folder: the conversation's last job's folder (SpawnAgentJobTool.working_line)
+  SPAWN_JOB_JOB_LINE                          id: the job's id, folder: its folder, status, prompt: its start
+  SPAWN_JOB_STARTED_PART                      job_id, folder: the folder the job works in, how: SPAWN_JOB_CONTINUES_PART
+                                              or SPAWN_JOB_NEW_PART
   SEARCH_MEMORY_CONVERSATION_QUESTION_PART    summary: the start of an earlier conversation's summary
-  SPAWN_JOB_REPORT_PROMPT                     prompt, summary, details, attachments: SPAWN_JOB_ATTACHMENTS_PART or "",
-                                              warnings: SPAWN_JOB_WARNINGS_PART or ""
+  SPAWN_JOB_REPORT_PROMPT                     prompt, summary, details, folder: the job's folder, attachments:
+                                              SPAWN_JOB_ATTACHMENTS_PART or ""
   SPAWN_JOB_ATTACHMENTS_PART                  names: one "- name" line per held file
-  SPAWN_JOB_WARNINGS_PART                     warnings: one "- role: what was not checked" line each (Controller._warnings)
   SPAWN_JOB_CANCELLED_PROMPT                  prompt, name: the job's name
   SPAWN_JOB_FAILED_PROMPT                     prompt, name, reason, attachments: SPAWN_JOB_PARTIAL_PART or ""
   SPAWN_JOB_PARTIAL_PART                      names: one "- name" line per file the failed job's workers held
@@ -178,11 +184,11 @@ BASH:
 Use to work with your files, shared by all your conversations with the user: create, read, edit, list, move and delete files and folders, run command line tools and scripts, clone and work on git repositories, download files. Each call runs one bash command (pipes, &&, heredocs are fine) in your own Linux container (Debian) as a normal user with sudo, with network.
 - $HOME is {files}, the files in it are kept (for a week after the last message to you). Like an open terminal, the next call of this conversation goes on in the folder its last one ended in, with its exported variables and an activated venv. A new conversation starts in {workdir}. What sudo apt-get installs stays while the container runs, until it is reset or the sandbox is updated. Running processes do not carry over: what a command starts in the background ends with it.
 - The folders, each for one purpose:
-  - {project_dir}/<project-name>/: one folder per project (short, lowercase, e.g. fractal_explorer), all its files and subfolders inside. Each has a PROJECT.md: its first line says in one sentence what the project is, then its status and how to run it. Write it when you create the project, update it when the project changes.
+  - {project_dir}/<project-name>/: one folder per project (short, lowercase, e.g. fractal_explorer), all its files and subfolders inside. Each has a {project_file}: its first line says in one sentence what the project is, then its status and how to run it. Write it when you create the project, update it when the project changes. The hidden .rueckgrat/ folder holds these notes, not the project's own files.
   - {workdir}: this conversation's own folder: scratch work, quick scripts and downloads that belong to no project.
   - {documents}/: the files written for the user, each in its own folder (<hash>/<name>). Read or copy them, do not change them.
   - {images}/: generated images.
-- The projects so far (folder: first line of its PROJECT.md):
+- The projects so far (folder: first line of its {project_file}):
 {projects}
 - Available: bash, coreutils, git, python3 with pip and venv (numpy, pandas, matplotlib, scipy, scikit-learn, scikit-image, seaborn, pillow and plotly are installed), curl, wget, unzip, and for C and C++ gcc, g++, make, cmake, ninja, pkg-config, the common -dev libraries and SDL2 (with image, ttf and mixer). A missing system package: sudo apt-get update && sudo apt-get install -y <package>. git commit works, an author is set. There is no display: GUI programs run without a window.
 - {cpus} CPU cores and {memory} GB of memory: builds run {cpus} jobs at once (make and cmake are set up for it, nproc shows more cores than you have).
@@ -200,7 +206,7 @@ Examples:
 {{"tool": "bash", "command": "ls -la"}}
 {{"tool": "bash", "command": "git clone --depth 1 https://github.com/psf/requests.git && ls requests"}}
 {{"tool": "bash", "command": "mkdir -p shopping_list && printf 'milk\\neggs\\n' > shopping_list/items.txt && cat shopping_list/items.txt"}}
-{{"tool": "bash", "command": "mkdir -p ~/projects/fractal_explorer && cd ~/projects/fractal_explorer && printf '%s\\n' 'Fractal explorer: a Mandelbrot viewer in python.' '' 'Status: started.' 'Run: python3 main.py' > PROJECT.md"}}
+{{"tool": "bash", "command": "mkdir -p ~/projects/fractal_explorer/.rueckgrat && cd ~/projects/fractal_explorer && printf '%s\\n' 'Fractal explorer: a Mandelbrot viewer in python.' '' 'Status: started.' 'Run: python3 main.py' > {project_file}"}}
 {{"tool": "bash", "command": "cat > ~/projects/fractal_explorer/main.py << 'EOF'\\nprint('hello')\\nEOF"}}
 """
 
@@ -551,8 +557,9 @@ JOB_PROMPT:
 JOB_RESULT:
 {summary}
 {details}
+the job's folder: {folder}
 {attachments}
-Tell the user in one or two short sentences what the job did, using only what JOB_RESULT shows. Files come with your message only when ATTACHED lists them.
+Tell the user in one or two short sentences what the job did, using only what JOB_RESULT shows, and name the job's folder. Files come with your message only when ATTACHED lists them.
 Reply with the message only.
 """
 
@@ -590,9 +597,20 @@ ATTACHED (with your message as download buttons; do not write their content into
 SPAWN_JOB_HANDED_OFF_PART = ("Do NOT do the task yourself in this reply: no code, no file contents, no research, no results, no lists, "
                         "no drafts and no plan. Only tell the user in one or two short sentences that you are on it and report back when it is done.")
 
-SPAWN_JOB_RUNNING_PART = "a background job is running in this conversation already, its next step gets the user's message. " + SPAWN_JOB_HANDED_OFF_PART
+SPAWN_JOB_RUNNING_PART = "a background job is running in this conversation already, it gets the user's message while it works. " + SPAWN_JOB_HANDED_OFF_PART
 
-SPAWN_JOB_STARTED_PART = "a background job was started and is doing the task now. " + SPAWN_JOB_HANDED_OFF_PART
+SPAWN_JOB_STARTED_PART = "background job {job_id} was started and is doing the task now in {folder}, {how}. " + SPAWN_JOB_HANDED_OFF_PART
+SPAWN_JOB_CONTINUES_PART = "where it continues the work made there before"
+SPAWN_JOB_NEW_PART = "a new project"
+
+SPAWN_JOB_WORKING_PART = ("This conversation is working on the project in {folder}. Changes to it are made with spawn_job, "
+                          "never by just saying you did it; answer thanks or questions normally.")
+
+SPAWN_JOB_JOBS_PART = """
+The jobs of this conversation so far, newest first (id: folder, status, what it was asked). A new job continues the newest one's folder unless you give continue_job or project:
+{jobs}
+"""
+SPAWN_JOB_JOB_LINE = "- {id}: {folder}, {status}, {prompt}"
 
 SPAWN_JOB_PROMPT = """
 SPAWN_JOB:
@@ -600,18 +618,22 @@ Use to hand a task to a background job, so the conversation can go on meanwhile.
 Use it for tasks that take long or have several steps, it starts right away and reports back when it is done.
 Use it also to run code: when the user asks to run or execute code, to check that code works, or to work something out with a program (exact results with big numbers, simulations, data processing). The job writes and runs the program in a sandbox and reports its output. Not for simple arithmetic, or when the user only wants to see or discuss code.
 Not for anything at a later time or repeating (reminders, alarms, every day, every hour, watching a price).
-A conversation has one job at a time: while it runs, the user's messages go to its next step.
-
+A conversation has one job at a time: while it runs, the user's messages go to it.
+A job works in one project folder and keeps notes there, so a follow-up continues the same work: by default a new job continues this conversation's last job, in the same folder.
+{jobs}
 Parameters:
 - prompt (string, required): the full instructions for the job, in the user's own words. Keep every detail the user gave: what to do and what to report back. Never add names, numbers, tickers or places the user did not say. If the user says "these" or "my" without naming them, keep it like that and add: ask the user which ones.
 The job does not see the conversation: code the user gave to run goes into the prompt word for word, with what to report (the output, whether it works).
 To fix or change a program or project made earlier, say that it is in your files already and is changed there, not made again, name it if you know it, and keep what the user says is wrong or wants changed.
+- project (string): the project folder name. An existing project's name continues that project, a new short lowercase name (e.g. snake_game) starts a new project: give one whenever the user asks for something new that is not a change of the last job's work.
+- continue_job (string): the id of an earlier job of this conversation to continue in its folder, when it is not the last one.
 
 Examples:
-{"tool": "spawn_job", "prompt": "find three reviews of the new Pixel phone and summarize them"}
-{"tool": "spawn_job", "prompt": "the snake game in your files crashes when space is pressed: fix it there, not made again, and test it"}
-{"tool": "spawn_job", "prompt": "write a python program that computes the 50th Fibonacci number, run it and report the output"}
-{"tool": "spawn_job", "prompt": "compare the prices of my two favourite games in three shops and tell me where they are cheapest (ask the user which games)"}
+{{"tool": "spawn_job", "prompt": "find three reviews of the new Pixel phone and summarize them", "project": "pixel_reviews"}}
+{{"tool": "spawn_job", "prompt": "the snake game in your files crashes when space is pressed: fix it there, not made again, and test it", "project": "snake_game"}}
+{{"tool": "spawn_job", "prompt": "make the page you built look blue instead of green"}}
+{{"tool": "spawn_job", "prompt": "write a python program that computes the 50th Fibonacci number, run it and report the output", "project": "fibonacci"}}
+{{"tool": "spawn_job", "prompt": "compare the prices of my two favourite games in three shops and tell me where they are cheapest (ask the user which games)", "project": "game_prices"}}
 """
 
 # ---------------------------------------------------------------- task (#170)

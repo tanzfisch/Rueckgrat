@@ -149,7 +149,7 @@ The text scores:
 When a tool's text_score reaches recommended, the tools in its `caps` list stay recommended at most (`ToolDetectionTask._cap`). `bash` caps `generate_image`, so a write-and-run script does not force image generation.
 - `show_map` scores 0.8 (`WHERE_SCORE`, its mandatory threshold) for a short question like "where is ..." (`SHORT_WHERE`), unless the place is a word like "the" without a name after it.
 
-In a chat turn the detection also gets the contact's `SandboxVolume`, and Laya is asked the `PROJECT_QUESTIONS` too: does the user report a bug in a program, or ask for a fix or change to something made earlier? If that score reaches 0.55 (`RECOMMENDED_THRESHOLD`) and the contact's files hold a project (`SandboxVolume.has_project`), the `PROJECT_TOOLS` (`spawn_job`, `bash`, `write_file`) get that score.
+In a chat turn the detection also gets the contact's `SandboxVolume`, and Laya is asked the `PROJECT_QUESTIONS` too: does the user report a bug in a program, or ask for a fix or change to something made earlier? If that score reaches 0.55 (`RECOMMENDED_THRESHOLD`) and the contact's files hold a project (`SandboxVolume.has_project`), the `PROJECT_TOOLS` (`spawn_job`, `bash`, `write_file`) get that score. If the conversation already has a job with a folder (`ChatDB.conversation_folder`), `spawn_job` is always recommended for that turn, scores aside; `bash` and `write_file` are not added this way. The chat prompt and the tool setup then get a short line naming that folder: changes go through `spawn_job`, thanks and questions are answered normally.
 
 ## Bands
 
@@ -281,7 +281,7 @@ Searches what the user told the contact before, for a `query`: the 5 nearest mem
 
 ## spawn_job
 
-Hands a `prompt` to a background job: a Controller plans it and runs worker agents, then the contact reports in a new message. It is also how code is run: a program to write and run, or code from the user's message to run (word for word), becomes a job whose worker writes and runs it in the sandbox with `bash`. There is at most one job per conversation. It is the second priority tool: when it is called, nothing runs after its round. See `agents.md`.
+Hands a `prompt` to a background job: one worker agent works on it in a loop in a project folder, then the contact reports in a new message. Optional `project` (a folder name: an existing project continues, a new name starts one) and `continue_job` (an earlier job's id). By default a job continues the folder of the conversation's last job; the tool's prompt lists the conversation's newest jobs with their ids and folders, and its result names the job id and folder. It is also how code is run: a program to write and run, or code from the user's message to run (word for word), becomes a job whose worker writes and runs it in the sandbox with `bash`. There is at most one job per conversation. It is the second priority tool: when it is called, nothing runs after its round. See `agents.md`.
 
 ## poll
 

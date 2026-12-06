@@ -98,7 +98,7 @@ class AgentJob:
                                          max_new_tokens=self.infrastructure.long_reply_tokens(), timeout=timeout,
                                          json_schema=json_schema, info=info) or ""
         self.llm_error = info.get("error", "")
-        # the trace names the caller (make_plan, _ask: a worker's turn, _report)
+        # the trace names the caller (_ask: a worker's turn, _report)
         Trace.write((self.tool_context or {}).get("conversation_id"), f"llm {self.role} {sys._getframe(1).f_code.co_name}",
                     f"{Trace.messages(messages)}\n----- reply -----\n{reply}", agent=self.job_id, temperature=temperature,
                     chars=len(reply), seconds=f"{time.monotonic() - started:.1f}", **info)

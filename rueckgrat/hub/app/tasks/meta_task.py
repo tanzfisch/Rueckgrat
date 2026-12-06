@@ -181,9 +181,32 @@ class MetaTask(Task):
                                  excluded_tools=self.tool_registry.CHAT_EXCLUDED_TOOLS,
                                  volume=volume)
 
+    def _conversation_folder(self) -> str:
+        """the folder of this conversation's last job (ChatDB.conversation_folder), "" without a db, a conversation
+        or a job"""
+        if self.db is None or self.request.conversation_id is None:
+            return ""
+        try:
+            return self.db.conversation_folder(self.request.conversation_id)
+        except Exception as e:
+            logger.warning(f"conversation {self.request.conversation_id}: last job folder not read {repr(e)}")
+            return ""
+
+    def _offer_spawn_job(self, detected: dict) -> dict:
+        """when this conversation already has a job folder, spawn_job is offered (recommended), scores aside.
+        bash and write_file are not added. a spawn_job already detected stays as it is"""
+        detected = dict(detected or {})
+        names = list(detected.get("tool_names") or [])
+        recommended = list(detected.get("recommended") or [])
+        if "spawn_job" not in names and "spawn_job" not in recommended and self._conversation_folder():
+            recommended.append("spawn_job")
+            detected["recommended"] = recommended
+        return detected
+
     def _setup_task(self, detected: dict, message_id=None, detach=None) -> ToolExecutionTask:
         """the setup rounds for a detection, the same exclusions as a chat turn. message_id and detach are for
         a stored reply (execute()); laya_tune's stack mode passes neither"""
+        detected = self._offer_spawn_job(detected)
         context = ""
         if self.db is not None:
             conversation = self.db.get_conversation(self.request.conversation_id)
