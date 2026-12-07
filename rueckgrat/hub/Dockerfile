@@ -11,6 +11,12 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --index-url https://download.pytorch.org/whl/cpu torch && \
     pip install -r requirements.txt
 
+# #263 the project index's tree-sitter grammars: tree-sitter-language-pack downloads a grammar on first use, the
+# common ones are fetched here into the image (the others on first use, when the hub has internet)
+ENV TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=/hub/grammars
+RUN python -c "import tree_sitter_language_pack as p; [p.get_language(n) for n in ('python', 'c', 'cpp', 'javascript', 'typescript', 'tsx', 'java', 'go', 'rust', 'csharp', 'kotlin', 'swift', 'ruby', 'php', 'lua', 'bash')]" && \
+    chown -R hubuser:hubuser /hub/grammars
+
 # headless chromium for javascript pages (fetch_url browser fallback), ~+800 MB
 COPY requirements_browser.txt .
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright

@@ -176,3 +176,73 @@ UPPER_BODY_NEGATIVE_FOCUS_PART = "full body, long shot, head to toe, feet visibl
 FULL_BODY_FOCUS_PART = "full body, head to toe, entire figure in frame, head not cropped, centered, camera pulled back"
 
 FULL_BODY_NEGATIVE_FOCUS_PART = "cropped head, partial body, upper body only, medium shot, close-up, legs or feet cut off, subject out of frame, off-center, camera too close"
+
+# ---------------------------------------------------------------- the project index (ProjectIndex, #263)
+# INDEX_FILES_PROMPT, INDEX_FOLDERS_PROMPT, INDEX_PROJECT_PROMPT: project (the folder's name), items ("### path" and what
+# the call sees of it, one block each); the reply is {"summaries": {path: summary}}
+# INDEX_CONVENTIONS_PROMPT: project, sources ("### path" and the start of its text). INDEX_CONVENTIONS_FILE: conventions
+# (the distilled text or INDEX_NO_CONVENTIONS_PART), sources (one "- `path`" line each)
+# INDEX_MD: name, overview, folders, entries, build (lines or INDEX_MD_NONE_PART), conventions (INDEX_MD_CONVENTIONS_PART
+# or ""), files, symbols (counts), languages
+
+INDEX_FILES_PROMPT = """You index the project {project} for a programmer who has never seen it. For each file below write one short sentence: what the file is for and what it holds. No "This file", start with the purpose. Only what you see, never guess names.
+
+{items}
+
+Reply with json only: {{"summaries": {{"<path as given after ###>": "<sentence>", ...}}}} with every path."""
+
+INDEX_FOLDERS_PROMPT = """You index the project {project} for a programmer who has never seen it. For each folder below (its folders and files with their summaries) write one short sentence: what the folder is for. Start with the purpose. Only what you see.
+
+{items}
+
+Reply with json only: {{"summaries": {{"<path as given after ###>": "<sentence>", ...}}}} with every path."""
+
+INDEX_PROJECT_PROMPT = """You index the project {project} for a programmer who has never seen it. Below are its top folders and files with their summaries. In two or three sentences say what the project is, what it is made of and how its main parts fit together. Only what you see.
+
+{items}
+
+Reply with json only: {{"summaries": {{".": "<two or three sentences>"}}}}"""
+
+INDEX_CONVENTIONS_PROMPT = """These are the docs and configs of the project {project}. Write the conventions a programmer changing it must follow, as short markdown bullets under these headings, leaving out a heading with nothing for it: ## Code style, ## Structure, ## Build and run, ## Tests, ## Commits and reviews, ## Other rules. Only what the files say, name the file a rule comes from in brackets. Markdown only, no introduction.
+
+{sources}"""
+
+INDEX_CONVENTIONS_FILE = """# Conventions
+
+Made from the project's docs and configs when it was cloned. Follow them; the sources say more.
+
+{conventions}
+
+## Sources
+
+{sources}
+"""
+INDEX_NO_CONVENTIONS_PART = "Not distilled yet: read the sources."
+
+INDEX_MD = """# {name}: the project's map
+
+Made by the hub at the start and end of every job, do not edit it. Go deeper with the project tool: folder, file, find, uses, read.
+
+## Overview
+
+{overview}
+
+## Main folders
+
+{folders}
+
+## Entry points
+
+{entries}
+
+## Build and test
+
+{build}
+{conventions}
+## Size
+
+{files} files, {symbols} symbols. Languages: {languages}.
+"""
+INDEX_MD_CONVENTIONS_PART = "\n## Conventions\n\nIn `{file}`: read it before you change the code.\n"
+INDEX_MD_NO_OVERVIEW_PART = "No summary yet: see `{file}` and the folders below."
+INDEX_MD_NONE_PART = "- none found"

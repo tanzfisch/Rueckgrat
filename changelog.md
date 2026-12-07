@@ -1,6 +1,21 @@
 Changelog
 =========
 
+0.42.0
+------
+
+- #263 large projects: every project folder gets an index, a map the agent job's worker reads instead of the whole project
+  - .rueckgrat/index.md is the top layer the worker reads first: what the project is, its main folders, entry points, how it builds and tests, where its conventions are
+  - .rueckgrat/index.db (sqlite) holds every file with a summary, the symbols (classes, functions, methods ... with their lines, signatures and doc lines) and the references (calls, class uses, imports and where they are)
+  - symbols and references come from tree-sitter (tree-sitter-language-pack) for every language with a tags query, Python too; the hub image comes with the common grammars
+  - the hub brings the index up to date at the start of every job and after its check passed, by content hash: only new and changed files are parsed again, files over HUB_INDEX_MAX_KB (256 KB) are skipped, no limit on how many files
+  - the model writes the summaries bottom up (files, folders, the project), with HUB_INDEX_SUMMARY_LLM (default instruct_llm, the general llm when there is none)
+  - an index that can't be made is logged and never fails the job
+  - the worker's new project tool: overview, folder, file, find (where a name is defined), uses (where it is called or imported), read
+  - spawn_job takes a public git repository (repo) on any host: the job clones it into a project folder named after it, adds .rueckgrat/ to .git/info/exclude, turns off git's fileMode (the contacts' files are also an SMB share, which cannot keep executable bits), indexes it, distills its conventions from its docs and configs into .rueckgrat/conventions.md and then works on it
+  - a message that names a git repository (a GitHub, GitLab or Codeberg owner/repo URL, git@host:path.git, or a path ending in .git) starts a job, not a page fetch: spawn_job outranks fetch_url
+  - agent jobs: a worker may now use the whole job, HUB_JOB_WORKER_MINUTES 480 (was 30, the controller has 8 h) and HUB_JOB_WORKER_CALLS 1000 (was 100), now that one worker does all the work
+
 0.41.0
 ------
 

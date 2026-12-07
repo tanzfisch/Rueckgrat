@@ -403,9 +403,10 @@ def _install_model(name: str, alternative_server: str=None, force_install: bool=
 def install_model(request: InstallModelRequest):
     try:
         _install_model(request.name, request.source, request.force)
+        size_bytes = ModelRegistry().get_size(request.name)
         return InstallModelResponse(
            name=request.name,
-           size_gb=0 # TODO
+           size_gb=round(size_bytes / (1024 ** 3), 2)
         )
          
     except HTTPException:
