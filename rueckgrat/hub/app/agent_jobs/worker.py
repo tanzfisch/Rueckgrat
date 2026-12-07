@@ -25,13 +25,14 @@ from typing import Optional, Dict, Any, List, Tuple
 
 from . import prompts
 from .agent_job import AgentJob, JOB_LLM_TIMEOUT
-from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, AGENT_FOLDER, PROJECT_FILE, TODO_FILE, OLD_PROJECT_FILE
+from app.utils.sandbox_volume import (SandboxVolume, MOUNT_PATH, AGENT_FOLDER, PROJECT_FILE, TODO_FILE, OLD_PROJECT_FILE, INDEX_FILE,
+                                      CONVENTIONS_FILE)
 
 from app.common import get_logger
 logger = get_logger()
 
-MAX_CALLS = int(os.environ.get("HUB_JOB_WORKER_CALLS") or 100)                 # tool calls of one worker
-TIME_LIMIT = 60 * float(os.environ.get("HUB_JOB_WORKER_MINUTES") or 30)       # seconds of one worker, a slow model needs them
+MAX_CALLS = int(os.environ.get("HUB_JOB_WORKER_CALLS") or 1000)                # tool calls of one worker
+TIME_LIMIT = 60 * float(os.environ.get("HUB_JOB_WORKER_MINUTES") or 480)      # seconds of one worker, a slow model needs them
 # its replies are json of TURN_SCHEMA (the node's grammar), else free text: the parser takes json, fences and <tool_call> xml
 JSON_REPLIES = (os.environ.get("HUB_JOB_WORKER_JSON") or "true").lower() in ("1", "true", "yes")
 CALLS_PER_TURN = 3
@@ -51,7 +52,7 @@ FINISH = "finish"
 PASS_CALLS = 8              # tool calls of a task's or companion pass's lookup (lookup)
 # a job's worker has these (Worker.always): what it may need for a step, not photos, share_file (the job delivers the
 # files itself, Controller) or the chat's tools (spawn_job, remember, poll, show_map, task, find_tools)
-JOB_TOOLS = ("bash", "read_file", "edit_file", "write_file", "reset_sandbox", "websearch", "fetch_url",
+JOB_TOOLS = ("bash", "project", "read_file", "edit_file", "write_file", "reset_sandbox", "websearch", "fetch_url",
              "calculate", "convert", "current_time", "date_calc", "weather", "price_finder", "generate_image",
              "join_files", "text_to_speech", "make_pdf", "search_memory")
 CHANGING_TOOLS = {"bash", "edit_file"}  # a worker with one of them backs the files up before it starts (_back_up)
@@ -343,7 +344,8 @@ class Worker(AgentJob):
                 registry.notes(self.tools, tuple(name for name in registry.tools if name not in self.tools))
         folder = prompts.FOLDER_PART.format(path=self.folder()) if self._folder else ""
         notes = prompts.WORKER_NOTES_PART.format(notes=f"{self.folder()}/{AGENT_FOLDER}", project_file=PROJECT_FILE, todo_file=TODO_FILE,
-                                                 old_project_file=OLD_PROJECT_FILE) if self._folder else ""
+                                                 old_project_file=OLD_PROJECT_FILE, index_file=INDEX_FILE,
+                                                 conventions_file=CONVENTIONS_FILE) if self._folder else ""
         return prompts.WORKER_PROMPT.format(
             role=self.role, task=f"{self.prompt}{folder}",
             check=prompts.WORKER_CHECK_PART.format(check=self.check, folder=self.folder()) if self.check else "", notes=notes,

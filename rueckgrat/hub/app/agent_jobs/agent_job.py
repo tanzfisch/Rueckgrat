@@ -88,15 +88,16 @@ class AgentJob:
                                     json.dumps({k: v for k, v in call.items() if k != "tool"}, ensure_ascii=False, default=str),
                                     error is None, error, ms, self.attempt if self.attempt > 1 else None)
 
-    def chat(self, messages: list, temperature: float, json_schema: Optional[dict] = None, timeout: float = JOB_LLM_TIMEOUT) -> str:
+    def chat(self, messages: list, temperature: float, json_schema: Optional[dict] = None, timeout: float = JOB_LLM_TIMEOUT,
+             llm: str = "llm") -> str:
         """one llm call, "" without a reply (then llm_error says why when the node did not answer). json_schema: the reply
-        is json of that schema (the node's grammar)"""
+        is json of that schema (the node's grammar). llm: "llm" or "instruct_llm" (Infrastructure.chat, #263 the index's summaries)"""
         if self.infrastructure is None:
             raise RuntimeError(f"{self.role} agent has no llm (infrastructure)")
         started, info = time.monotonic(), {}
         reply = self.infrastructure.chat(messages=messages, temperature=temperature, seed=random.randint(0, 100000),
                                          max_new_tokens=self.infrastructure.long_reply_tokens(), timeout=timeout,
-                                         json_schema=json_schema, info=info) or ""
+                                         json_schema=json_schema, info=info, llm=llm) or ""
         self.llm_error = info.get("error", "")
         # the trace names the caller (_ask: a worker's turn, _report)
         Trace.write((self.tool_context or {}).get("conversation_id"), f"llm {self.role} {sys._getframe(1).f_code.co_name}",
@@ -148,6 +149,10 @@ class AgentJob:
 
     def stop(self):
         self._stop.set()
+
+    def stopped(self) -> bool:
+        """stop() was called (#263: a long index pass ends early)"""
+        return self._stop.is_set()
 
     def start(self):
         """runs the loop on its own thread"""
