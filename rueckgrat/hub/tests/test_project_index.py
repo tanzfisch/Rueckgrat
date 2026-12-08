@@ -15,7 +15,7 @@ import pytest
 from app.utils import project_index
 from app.utils.sandbox_volume import SandboxVolume, AGENT_FOLDER, INDEX_FILE, INDEX_DB, CONVENTIONS_FILE, BUILT
 from app.utils.project_index import ProjectIndex, SourceFile, SUMMARY_LLM
-from app.tools.file_tools import ProjectTool
+from app.tools.project_tool import ProjectTool
 from app.agent_jobs.controller import Controller
 from app.agent_jobs.worker import Worker, JOB_TOOLS
 from app.agent_jobs.check import Check
@@ -251,6 +251,7 @@ def test_conventions_from_the_docs_and_their_sources(project):
 # ---------------------------------------------------------------- the project tool (ProjectTool)
 
 def run_tool(monkeypatch, **call):
+    monkeypatch.setattr("app.tools.project_tool.SandboxVolume", LocalVolume)
     monkeypatch.setattr("app.tools.file_tools.SandboxVolume", LocalVolume)
     tool = ProjectTool(None, None, 1, 2, 9, {"tool": "project", **call})
     tool.execute()

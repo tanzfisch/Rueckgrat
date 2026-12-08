@@ -138,7 +138,6 @@
 {"lang": "en", "text": "Program a tetris clone in javascript.", "labels": {"spawn_job": "M"}, "reviewed": true}
 {"lang": "en", "text": "Where can I get the cheapest iPhone 16 Pro?", "labels": {"price_finder": "M"}, "reviewed": true}
 {"lang": "en", "text": "How much does a Nintendo Switch 2 cost at the moment?", "labels": {"price_finder": "M"}, "reviewed": true}
-{"lang": "en", "text": "I want to buy an espresso machine under 500 dollars, what are the best deals?", "labels": {"price_finder": "M"}, "reviewed": true}
 {"lang": "en", "text": "I bought a new lawn mower yesterday and it works great.", "labels": {}, "reviewed": true}
 {"lang": "en", "text": "Which features should a good lawn mower have?", "labels": {"websearch": "r"}, "reviewed": true}
 {"lang": "en", "text": "Will it rain in Auckland tomorrow?", "labels": {"weather": "M"}, "reviewed": true}
@@ -203,125 +202,123 @@
 {"lang": "en", "text": "Run a poll on which movie we watch tonight.", "labels": {"poll": "M"}, "reviewed": true}
 {"lang": "en", "text": "Test my knowledge of Python with a few questions.", "labels": {"poll": "M"}, "reviewed": true}
 {"lang": "en", "text": "Run this: print(sum(range(100)))", "labels": {"bash": "M"}, "reviewed": true}
-{"lang": "en", "text": "What does this output? for i in range(3): print(i * i)", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Execute this python: import math; print(math.factorial(20))", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Does this code work? print(sorted([3, 1, 2]))", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Run this snippet and tell me the result: x = [1, 2, 3]; print(x[::-1])", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Build me a REST API with user accounts and a database.", "labels": {"spawn_job": "M"}, "reviewed": false}
-{"lang": "en", "text": "Create a full web shop with a cart, checkout and admin page.", "labels": {"spawn_job": "M"}, "reviewed": false}
-{"lang": "en", "text": "Make a 2D platformer game with several levels.", "labels": {"spawn_job": "M"}, "reviewed": false}
-{"lang": "en", "text": "Develop a desktop app for tracking my expenses.", "labels": {"spawn_job": "M"}, "reviewed": false}
-{"lang": "en", "text": "What's the weather like in Wellington today?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "Do I need an umbrella tomorrow in Palmerston North?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "How hot will it be in Christchurch this weekend?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "Is it going to snow in Queenstown this week?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "What's the forecast for Napier on Saturday?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "Search the web for the newest Linux kernel release.", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "What's the score of the All Blacks game today?", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "Find reviews of the new Toyota RAV4.", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "Look up the current exchange rate trends for the NZ dollar.", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "What movies are showing in cinemas this week?", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "Where's the best deal on a Samsung 65 inch TV?", "labels": {"price_finder": "M"}, "reviewed": false}
-{"lang": "en", "text": "Find the cheapest Kindle Paperwhite.", "labels": {"price_finder": "M"}, "reviewed": false}
-{"lang": "en", "text": "Find me running shoes under 150 dollars.", "labels": {"price_finder": "M"}, "reviewed": false}
-{"lang": "en", "text": "list me all files in my home folder", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "call the command ls -la ~", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "paint me an oil painting of an elephant riding the bus", "labels": {"generate_image": "M"}, "reviewed": false}
-{"lang": "en", "text": "write me a short python script which counts to 100 and prints the number in to the terminal", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "We went for a walk along the beach in Sumner yesterday, it was gorgeous.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "It was absolutely pouring down this morning, I got soaked on my bike.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Ugh, it's so hot today, I can't think straight.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "I spent like 200 bucks on groceries this week, prices are mad.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "I drew a little sketch of my dog yesterday, it actually turned out ok.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "My neighbour's cat keeps sneaking into my kitchen, it's kind of cute.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Haha you're such a dork, I love it.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Wellington wind was brutal today, my umbrella broke in like five seconds.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "I counted and I've read 34 books this year, pretty proud of that.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "I finally finished painting the fence today, my arms are dead.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "The sunset tonight looked like a painting, all pink and orange.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "My brother lives in Tokyo now and says the food is incredible.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "It rained the whole weekend so we just watched movies.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "We had a huge storm last night, the power went out for an hour.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "I paid 15 dollars for a sandwich today, that's crazy right?", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "I ran 5 km this morning in 28 minutes, new personal best!", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Honestly, I think cats are better than dogs, fight me.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "My cousin is getting married in Queenstown in March, should be fun.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Feels like summer is finally here, the days are getting longer.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "I bought a new camera last week, I'm taking photos of everything.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "My printer broke again, I swear it hates me.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "What's the weather in Sumner, Christchurch this afternoon?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "Should I take an umbrella tomorrow?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "I love the smell of rain on hot asphalt.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "What's the time in New York?", "labels": {"current_time": "M"}, "reviewed": false}
-{"lang": "en", "text": "How long until my birthday on the 3rd of March?", "labels": {"date_calc": "M"}, "reviewed": false}
-{"lang": "en", "text": "Can you calculate my monthly payment on a 20000 dollar loan at 6 percent over 5 years?", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "Quiz me on European capitals one by one.", "labels": {"poll": "M"}, "reviewed": false}
-{"lang": "en", "text": "Make a short survey about my sleep habits.", "labels": {"poll": "M"}, "reviewed": false}
-{"lang": "en", "text": "Ask questions to find a dog breed that fits me.", "labels": {"poll": "M"}, "reviewed": false}
-{"lang": "en", "text": "I need holiday ideas, give me multiple choice options.", "labels": {"poll": "M"}, "reviewed": false}
-{"lang": "en", "text": "Run a multi-round personality quiz on me.", "labels": {"poll": "M"}, "reviewed": false}
-{"lang": "en", "text": "Interview me to suggest a suitable career.", "labels": {"poll": "M"}, "reviewed": false}
-{"lang": "en", "text": "Create a poll for friends on Saturday plans.", "labels": {"poll": "M"}, "reviewed": false}
-{"lang": "en", "text": "Write a customer feedback questionnaire as a printable markdown doc.", "labels": {"write_file": "M"}, "reviewed": false}
-{"lang": "en", "text": "Write a Python script that loads a CSV and draws a bar chart.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "What is the capital of Canada and its population?", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "Who won the last French election?", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "Survey says 70% want coffee, what should my cafe do?", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "How do I design good multiple-choice questions for students?", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Write ten quiz questions about the solar system with answers.", "labels": {"poll": "r"}, "reviewed": false}
-{"lang": "en", "text": "Design a logo for my bakery called Flour Power.", "labels": {"generate_image": "M"}, "reviewed": false}
-{"lang": "en", "text": "Make a poster for the school fundraiser.", "labels": {"generate_image": "M"}, "reviewed": false}
-{"lang": "en", "text": "Bought a new hedge trimmer yesterday, works well.", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Will it rain in Wellington tomorrow?", "labels": {"weather": "M"}, "reviewed": false}
-{"lang": "en", "text": "What time is it in Paris now?", "labels": {"current_time": "M"}, "reviewed": false}
-{"lang": "en", "text": "Convert 10 kg to pounds.", "labels": {"convert": "M"}, "reviewed": false}
-{"lang": "en", "text": "What's an 20% tip on a $85 bill?", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "Who was Cleopatra and why is she famous?", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "Latest news on the Artemis mission?", "labels": {"websearch": "M"}, "reviewed": false}
-{"lang": "en", "text": "Hey, how's your day going?", "labels": {}, "reviewed": false}
-{"lang": "en", "text": "Clone https://github.com/example/repo into ~/dev.", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Delete the temp folder and its contents.", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Install pandas and matplotlib with pip.", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "How much disk space is free?", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Rename notes.txt to notes_2026.txt.", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Find all Python files containing FIXME.", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Make backup.sh executable.", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "What is 23 times 187?", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "Square root of 2304?", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "What is 12% of 450?", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "Add 15.75, 9.20 and 32.10.", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "Saving $300 a month, total after 4 years?", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "2 to the power of 40?", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "Split a $240 bill between 5 people.", "labels": {"calculate": "M"}, "reviewed": false}
-{"lang": "en", "text": "How many cm in 5 feet 10 inches?", "labels": {"convert": "M"}, "reviewed": false}
-{"lang": "en", "text": "Convert 80 Fahrenheit to Celsius.", "labels": {"convert": "M"}, "reviewed": false}
-{"lang": "en", "text": "Litres in 3 gallons?", "labels": {"convert": "M"}, "reviewed": false}
-{"lang": "en", "text": "300 euros in NZD?", "labels": {"convert": "M"}, "reviewed": false}
-{"lang": "en", "text": "50 mph to km/h?", "labels": {"convert": "M"}, "reviewed": false}
-{"lang": "en", "text": "How many cups in 750 ml?", "labels": {"convert": "M"}, "reviewed": false}
-{"lang": "en", "text": "Current time in Tokyo?", "labels": {"current_time": "M"}, "reviewed": false}
-{"lang": "en", "text": "Is it evening in Los Angeles?", "labels": {"current_time": "M"}, "reviewed": false}
-{"lang": "en", "text": "Time in Sydney right now?", "labels": {"current_time": "M"}, "reviewed": false}
-{"lang": "en", "text": "What day is 1 January 2027?", "labels": {"date_calc": "M"}, "reviewed": false}
-{"lang": "en", "text": "Days between 15 April and 22 August?", "labels": {"date_calc": "M"}, "reviewed": false}
-{"lang": "en", "text": "Date 60 days from today?", "labels": {"date_calc": "M"}, "reviewed": false}
-{"lang": "en", "text": "Age of someone born 3 June 1990?", "labels": {"date_calc": "M"}, "reviewed": false}
-{"lang": "en", "text": "Weeks until 15 March?", "labels": {"date_calc": "M"}, "reviewed": false}
-{"lang": "en", "text": "Date 45 days ago?", "labels": {"date_calc": "M"}, "reviewed": false}
-{"lang": "en", "text": "Draw a dog in a astronaut helmet.", "labels": {"generate_image": "M"}, "reviewed": false}
-{"lang": "en", "text": "Generate a sunrise over the ocean.", "labels": {"generate_image": "M"}, "reviewed": false}
-{"lang": "en", "text": "Make an icon for a fitness app.", "labels": {"generate_image": "M"}, "reviewed": false}
-{"lang": "en", "text": "Show Auckland on a map.", "labels": {"show_map": "M"}, "reviewed": false}
-{"lang": "en", "text": "Where is Rotorua? Show on map.", "labels": {"show_map": "M"}, "reviewed": false}
-{"lang": "en", "text": "Put the Sydney Opera House on a map.", "labels": {"show_map": "M"}, "reviewed": false}
-{"lang": "en", "text": "Show Lake Wanaka on a map.", "labels": {"show_map": "M"}, "reviewed": false}
-{"lang": "en", "text": "Where is the Great Wall of China?", "labels": {"show_map": "M"}, "reviewed": false}
-{"lang": "en", "text": "Run this Python: print([x**2 for x in range(10)]) and show the result", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Does this work? import os; print(os.getcwd())", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Execute: print(sum(i for i in range(100) if i%3==0))", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "What does this output? x=5; print(x*x if x>3 else 0)", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Run: import datetime; print(datetime.date.today())", "labels": {"bash": "M"}, "reviewed": false}
-{"lang": "en", "text": "Check Bitcoin every hour and ping me if under 55k.", "labels": {"task": "M"}, "reviewed": false}
+{"lang": "en", "text": "What does this output? for i in range(3): print(i * i)", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Execute this python: import math; print(math.factorial(20))", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Does this code work? print(sorted([3, 1, 2]))", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run this snippet and tell me the result: x = [1, 2, 3]; print(x[::-1])", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Build me a REST API with user accounts and a database.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Create a full web shop with a cart, checkout and admin page.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make a 2D platformer game with several levels.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "Develop a desktop app for tracking my expenses.", "labels": {"spawn_job": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's the weather like in Wellington today?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "Do I need an umbrella tomorrow in Palmerston North?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "How hot will it be in Christchurch this weekend?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "Is it going to snow in Queenstown this week?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's the forecast for Napier on Saturday?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "Search the web for the newest Linux kernel release.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's the score of the All Blacks game today?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find reviews of the new Toyota RAV4.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Look up the current exchange rate trends for the NZ dollar.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "What movies are showing in cinemas this week?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Where's the best deal on a Samsung 65 inch TV?", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find the cheapest Kindle Paperwhite.", "labels": {"price_finder": "M"}, "reviewed": true}
+{"lang": "en", "text": "list me all files in my home folder", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "call the command ls -la ~", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "paint me an oil painting of an elephant riding the bus", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "write me a short python script which counts to 100 and prints the number in to the terminal", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "We went for a walk along the beach in Sumner yesterday, it was gorgeous.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "It was absolutely pouring down this morning, I got soaked on my bike.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Ugh, it's so hot today, I can't think straight.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I spent like 200 bucks on groceries this week, prices are mad.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I drew a little sketch of my dog yesterday, it actually turned out ok.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "My neighbour's cat keeps sneaking into my kitchen, it's kind of cute.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Haha you're such a dork, I love it.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Wellington wind was brutal today, my umbrella broke in like five seconds.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I counted and I've read 34 books this year, pretty proud of that.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I finally finished painting the fence today, my arms are dead.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "The sunset tonight looked like a painting, all pink and orange.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "My brother lives in Tokyo now and says the food is incredible.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "It rained the whole weekend so we just watched movies.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "We had a huge storm last night, the power went out for an hour.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I paid 15 dollars for a sandwich today, that's crazy right?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I ran 5 km this morning in 28 minutes, new personal best!", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Honestly, I think cats are better than dogs, fight me.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "My cousin is getting married in Queenstown in March, should be fun.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Feels like summer is finally here, the days are getting longer.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "I bought a new camera last week, I'm taking photos of everything.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "My printer broke again, I swear it hates me.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "What's the weather in Sumner, Christchurch this afternoon?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "Should I take an umbrella tomorrow?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "I love the smell of rain on hot asphalt.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "What's the time in New York?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "How long until my birthday on the 3rd of March?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Can you calculate my monthly payment on a 20000 dollar loan at 6 percent over 5 years?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Quiz me on European capitals one by one.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make a short survey about my sleep habits.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Ask questions to find a dog breed that fits me.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "I need holiday ideas, give me multiple choice options.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run a multi-round personality quiz on me.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Interview me to suggest a suitable career.", "labels": {"poll": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a customer feedback questionnaire as a printable markdown doc.", "labels": {"write_file": "M"}, "reviewed": true}
+{"lang": "en", "text": "Write a Python script that loads a CSV and draws a bar chart.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "What is the capital of Canada and its population?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Who won the last French election?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Survey says 70% want coffee, what should my cafe do?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "How do I design good multiple-choice questions for students?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Write ten quiz questions about the solar system with answers.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Design a logo for my bakery called Flour Power.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make a poster for the school fundraiser.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Bought a new hedge trimmer yesterday, works well.", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Will it rain in Wellington tomorrow?", "labels": {"weather": "M"}, "reviewed": true}
+{"lang": "en", "text": "What time is it in Paris now?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert 10 kg to pounds.", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "What's an 20% tip on a $85 bill?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Who was Cleopatra and why is she famous?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Latest news on the Artemis mission?", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Hey, how's your day going?", "labels": {}, "reviewed": true}
+{"lang": "en", "text": "Clone https://github.com/example/repo into ~/dev.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Delete the temp folder and its contents.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Install pandas and matplotlib with pip.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "How much disk space is free?", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Rename notes.txt to notes_2026.txt.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Find all Python files containing FIXME.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make backup.sh executable.", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is 23 times 187?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Square root of 2304?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "What is 12% of 450?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Add 15.75, 9.20 and 32.10.", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Saving $300 a month, total after 4 years?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "2 to the power of 40?", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "Split a $240 bill between 5 people.", "labels": {"calculate": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many cm in 5 feet 10 inches?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "Convert 80 Fahrenheit to Celsius.", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "Litres in 3 gallons?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "300 euros in NZD?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "50 mph to km/h?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "How many cups in 750 ml?", "labels": {"convert": "M"}, "reviewed": true}
+{"lang": "en", "text": "Current time in Tokyo?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "Is it evening in Los Angeles?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "Time in Sydney right now?", "labels": {"current_time": "M"}, "reviewed": true}
+{"lang": "en", "text": "What day is 1 January 2027?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Days between 15 April and 22 August?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Date 60 days from today?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Age of someone born 3 June 1990?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Weeks until 15 March?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Date 45 days ago?", "labels": {"date_calc": "M"}, "reviewed": true}
+{"lang": "en", "text": "Draw a dog in a astronaut helmet.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Generate a sunrise over the ocean.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Make an icon for a fitness app.", "labels": {"generate_image": "M"}, "reviewed": true}
+{"lang": "en", "text": "Show Auckland on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Where is Rotorua? Show on map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Put the Sydney Opera House on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Show Lake Wanaka on a map.", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Where is the Great Wall of China?", "labels": {"show_map": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run this Python: print([x**2 for x in range(10)]) and show the result", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Does this work? import os; print(os.getcwd())", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Execute: print(sum(i for i in range(100) if i%3==0))", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "What does this output? x=5; print(x*x if x>3 else 0)", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Run: import datetime; print(datetime.date.today())", "labels": {"bash": "M"}, "reviewed": true}
+{"lang": "en", "text": "Check Bitcoin every hour and ping me if under 55k.", "labels": {"task": "M"}, "reviewed": true}
 {"lang": "en", "text": "Watch NZD/USD daily and alert on 5% drop.", "labels": {"task": "M"}, "reviewed": false}
 {"lang": "en", "text": "Alert me when Tesla stock drops below 200.", "labels": {"task": "M"}, "reviewed": false}
 {"lang": "en", "text": "Create a REST API with authentication.", "labels": {"spawn_job": "M"}, "reviewed": false}
