@@ -10,7 +10,7 @@ logger = get_logger()
 
 class ProjectTool(ReadFileTool):
     """#263 the project's index (ProjectIndex) for a job's worker: overview (index.md), folder (its files and folders
-    with their summaries), file (its symbols), find (where a name is defined), uses (who calls, uses or imports it) and
+    with their summaries), file (its symbols), find (where a name is defined), uses (who calls, uses or imports it, and what a function calls itself) and
     read (ReadFileTool). the project is the one of the path, else the one the conversation's bash is in"""
     description = prompts.PROJECT_DESCRIPTION
     ACTIONS = ("overview", "folder", "file", "find", "uses", "read")
@@ -97,4 +97,6 @@ class ProjectTool(ReadFileTool):
         lines = [prompts.PROJECT_USE_LINE.format(path=f"{MOUNT_PATH}/{index.folder()}/{path}", line=line, kind=kind, scope=f" in {scope}" if scope else "")
                  for kind, path, line, scope in rows]
         more = prompts.PROJECT_MORE_PART.format(count=total - len(rows)) if total > len(rows) else ""
-        return prompts.PROJECT_USES_PART.format(name=name, total=total, uses="\n".join(lines) or prompts.PROJECT_NOT_FOUND_PART, more=more)
+        calls = [prompts.PROJECT_CALL_LINE.format(path=f"{MOUNT_PATH}/{index.folder()}/{path}", line=line, name=called) for called, path, line in index.calls(name)]
+        return prompts.PROJECT_USES_PART.format(name=name, total=total, uses="\n".join(lines) or prompts.PROJECT_NOT_FOUND_PART, more=more) + \
+            (prompts.PROJECT_CALLS_PART.format(name=name, calls="\n".join(calls)) if calls else "")

@@ -25,6 +25,7 @@ from .audio_player import AudioPlayer
 from .files_panel import FilesPanel
 from .files_dock import FilesDock, SideDock
 from .side_menu import SideMenu
+from .submit_keys import SubmitKeys
 from .centered_body import CenteredBody, CONTENT_MAX_WIDTH
 from .image_details import ImageDetailsPanel
 from .alarm_box import AlarmBox
@@ -64,6 +65,7 @@ __all__ = [
     "FilesDock",
     "SideDock",
     "SideMenu",
+    "SubmitKeys",
     "CenteredBody",
     "CONTENT_MAX_WIDTH",
     "ImageDetailsPanel",

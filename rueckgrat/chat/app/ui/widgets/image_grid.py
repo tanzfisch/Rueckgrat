@@ -12,16 +12,18 @@ SPACING = 4
 
 class ImageGrid(ft.Row):
     """the images of a message: one image full size (centred, like before), several as small square tiles in a 2x2 grid.
-    more than MAX_TILES: the last tile is dimmed with "+n" for the hidden ones, a tap opens it"""
-    def __init__(self, image_paths: list[str], alignment: ft.Alignment = ft.Alignment.CENTER_LEFT):
+    more than MAX_TILES: the last tile is dimmed with "+n" for the hidden ones, a tap opens it.
+    on_info(path): the info button on each image (the image tool's page, without it there is none)"""
+    def __init__(self, image_paths: list[str], alignment: ft.Alignment = ft.Alignment.CENTER_LEFT, on_info=None):
         super().__init__()
         self.image_paths = list(image_paths)
         if len(self.image_paths) == 1:
             # one image, its longer side at most SINGLE_MAX, smaller if the bubble is narrower
-            self.controls = [ft.Container(content=Image(image_path=self.image_paths[0], max_edge=SINGLE_MAX), alignment=alignment, expand=True)]
+            self.controls = [ft.Container(content=Image(image_path=self.image_paths[0], max_edge=SINGLE_MAX, on_info=self._info(on_info, self.image_paths[0])),
+                                          alignment=alignment, expand=True)]
             self.expand = True
             return
-        tiles = [self._tile(path) for path in self.image_paths[:MAX_TILES]]
+        tiles = [self._tile(path, self._info(on_info, path)) for path in self.image_paths[:MAX_TILES]]
         hidden = len(self.image_paths) - MAX_TILES
         if hidden > 0:
             tiles[-1] = self._more_tile(self.image_paths[MAX_TILES - 1], hidden)
@@ -40,8 +42,12 @@ class ImageGrid(ft.Row):
                             border_radius=theme.RADIUS // 2, clip_behavior=ft.ClipBehavior.ANTI_ALIAS)
 
     @staticmethod
-    def _tile(path: str) -> ft.Control:
-        return ImageGrid._square(Image(image_path=path, fit=ft.BoxFit.COVER, fill=True))
+    def _info(on_info, path: str):
+        return (lambda: on_info(path)) if on_info else None
+
+    @staticmethod
+    def _tile(path: str, on_info=None) -> ft.Control:
+        return ImageGrid._square(Image(image_path=path, fit=ft.BoxFit.COVER, fill=True, on_info=on_info))
 
     @staticmethod
     def _more_tile(path: str, hidden: int) -> ft.Control:

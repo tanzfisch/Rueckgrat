@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app.common import get_logger, Utils
+from app.common import get_logger, Utils, DEFAULT_IMAGE_RESOLUTION, DEFAULT_IMAGE_QUALITY
 logger = get_logger()
 
 class Screen:
@@ -423,6 +423,42 @@ class RueckgratConfig:
     @enter_sends.setter
     def enter_sends(self, value: bool):
         self._set("chat", "enter_sends", "true" if value else "false")
+
+    @property
+    def image_resolution(self) -> str:
+        """#271 the aspect ratio last chosen in the image tool ("16:9"), a key of IMAGE_RESOLUTIONS"""
+        return self._get("chat", "image_resolution", DEFAULT_IMAGE_RESOLUTION)
+
+    @image_resolution.setter
+    def image_resolution(self, value: str):
+        self._set("chat", "image_resolution", value)
+
+    @property
+    def image_quality(self) -> str:
+        """#271 the quality last chosen in the image tool, a key of IMAGE_QUALITIES"""
+        return self._get("chat", "image_quality", DEFAULT_IMAGE_QUALITY)
+
+    @image_quality.setter
+    def image_quality(self, value: str):
+        self._set("chat", "image_quality", value)
+
+    @property
+    def image_batch(self) -> str:
+        """#271 how many images the image tool makes at once, as last chosen ("1".."4")"""
+        return self._get("chat", "image_batch", "1")
+
+    @image_batch.setter
+    def image_batch(self, value: str):
+        self._set("chat", "image_batch", value)
+
+    @property
+    def image_seed_lock(self) -> bool:
+        """#271 the image tool keeps the seed of its seed field instead of a random one"""
+        return self._get("chat", "image_seed_lock", "false") == "true"
+
+    @image_seed_lock.setter
+    def image_seed_lock(self, value: bool):
+        self._set("chat", "image_seed_lock", "true" if value else "false")
 
     @property
     def theme(self) -> str:

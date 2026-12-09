@@ -51,6 +51,73 @@ class ImageRequest(BaseModel):
             data.pop("reference_image_key", None)
         return data
 
+# #271 the resolution presets of the image tool: aspect ratio -> (width, height), about 1 MP, multiples of 64.
+# the app's dropdown and the hub's check of a request use this one list (app/common is mounted into the hub and the node)
+IMAGE_RESOLUTIONS: dict[str, tuple[int, int]] = {
+    "1:1": (1024, 1024),
+    "4:3": (1152, 896),
+    "3:4": (896, 1152),
+    "3:2": (1216, 832),
+    "2:3": (832, 1216),
+    "16:9": (1344, 768),
+    "9:16": (768, 1344),
+}
+DEFAULT_IMAGE_RESOLUTION = "1:1"
+
+
+def image_resolution(width, height) -> tuple[int, int]:
+    """(width, height) if it is one of the presets, else the default 1:1"""
+    try:
+        size = (int(width), int(height))
+    except (TypeError, ValueError):
+        size = None
+    if size in IMAGE_RESOLUTIONS.values():
+        return size
+    return IMAGE_RESOLUTIONS[DEFAULT_IMAGE_RESOLUTION]
+
+
+def resolution_text(width, height) -> str:
+    return f"{width}\u00d7{height}"
+
+
+# #271 the quality presets of the image tool: name -> steps, Normal (40) is the default
+IMAGE_QUALITIES: dict[str, int] = {"Fast": 20, "Normal": 40, "High": 60}
+DEFAULT_IMAGE_QUALITY = "Normal"
+
+
+def image_steps(quality) -> int:
+    """the steps of a quality preset, Normal for anything else"""
+    return IMAGE_QUALITIES.get(quality, IMAGE_QUALITIES[DEFAULT_IMAGE_QUALITY])
+
+
+def image_quality(steps) -> str:
+    """the preset with these steps (an image's stored generation), Normal if there is none"""
+    return next((name for name, value in IMAGE_QUALITIES.items() if value == steps), DEFAULT_IMAGE_QUALITY)
+
+
+# #271 how many images one request may make: one per seed (seed, seed + 1, ...), each its own file and generation
+MAX_IMAGE_BATCH = 4
+MAX_IMAGE_SEED = 2**31 - 1
+
+
+def image_batch(batch) -> int:
+    """the batch size 1..MAX_IMAGE_BATCH, 1 for anything else"""
+    try:
+        batch = int(batch)
+    except (TypeError, ValueError):
+        return 1
+    return batch if 1 <= batch <= MAX_IMAGE_BATCH else 1
+
+
+def image_seed(seed) -> int | None:
+    """the seed if it is an int in 0..MAX_IMAGE_SEED, else None (the hub picks a random one)"""
+    try:
+        seed = int(seed)
+    except (TypeError, ValueError):
+        return None
+    return seed if 0 <= seed <= MAX_IMAGE_SEED else None
+
+
 class ImageResponse(BaseModel):
     output: str
 

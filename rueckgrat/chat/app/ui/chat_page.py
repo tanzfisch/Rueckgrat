@@ -6,9 +6,9 @@ from app.ui import theme
 
 from app.ui import BasePage
 from app.ui.conversations_page import ConversationsPage
-from app.ui.widgets import ChatBubble, CopyButton, Header, EmojiPicker, StatusWidget, PollView, MapView, PriceView, FileCards, FilesDock, SideMenu, CenteredBody, MessageBox, show_protocol
+from app.ui.widgets import ChatBubble, CopyButton, Header, EmojiPicker, StatusWidget, PollView, MapView, PriceView, FileCards, FilesDock, SideMenu, CenteredBody, MessageBox, SubmitKeys, show_protocol
 from app.audio import Text_To_Speech
-from app.utils import Hub, Contact, Paths, AudioStreamer, RueckgratConfig, Capabilities, ContactFiles, Backroom, ConversationStatus
+from app.utils import Hub, Contact, Paths, AudioStreamer, Capabilities, ContactFiles, Backroom, ConversationStatus
 from app.common import get_logger, Utils
 
 logger = get_logger()
@@ -55,27 +55,24 @@ class ChatPage(BasePage):
         self.status_widget = StatusWidget(on_cancel_job=self._confirm_cancel_job)
         self.status_row = ft.Row(controls=[self.status_widget])   # always the last row, messages go above it
 
-        self._input_focused = False
-        self._enter_sends = RueckgratConfig().enter_sends   # user setting, else ctrl+enter sends
+        self._submit = SubmitKeys(self.send_message)   # enter or ctrl+enter sends (user setting), shared with the image page
         self.input_box = ft.TextField(
             hint_text="Type here...",
             multiline=True,
             min_lines=1,
             max_lines=8,
-            shift_enter=self._enter_sends,   # enter sends, shift+enter is a new line
-            on_submit=(lambda e: self.send_message()) if self._enter_sends else None,
             # autofocus, not focus(): flet 1.0.4 focus() only reaches the normal focus node, a shift_enter field has another one
             autofocus=True,
             expand=True,
             border=ft.NoInputBorder(),
-            on_focus=lambda e: setattr(self, "_input_focused", True),
-            on_blur=lambda e: setattr(self, "_input_focused", False),
             on_change=lambda e: self._on_typing(),
             text_style=ft.TextStyle(
                 font_family="DejaVu Sans",
                 font_family_fallback=["Noto Color Emoji"],
             ),            
         )
+
+        self._submit.attach(self.input_box)
 
         self.icon_size = 24
 
@@ -167,7 +164,7 @@ class ChatPage(BasePage):
         self.controls = [self.side_menu]
 
     def did_mount(self):
-        self.page.on_keyboard_event = self._on_keyboard
+        self.page.on_keyboard_event = self._submit.on_keyboard
         self.files_dock.attach()
 
     def toggle_files(self):
@@ -178,10 +175,6 @@ class ChatPage(BasePage):
         if self.contact_id is None or self.conversation_id is None:
             return None
         return ContactFiles(self.contact_id, self.conversation_id, self.contact.get_name() if self.contact else "")
-
-    def _on_keyboard(self, e: ft.KeyboardEvent):
-        if e.key == "Enter" and e.ctrl and self._input_focused and not self._enter_sends:   # enter_sends: on_submit sends
-            self.send_message()
 
     async def open_emoji_picker(self, e=None):
         result = await EmojiPicker.open(self.page)
@@ -195,10 +188,10 @@ class ChatPage(BasePage):
     def on_system_back(self) -> bool:
         """android back with the keyboard open only hides it, the next back leaves. True if it did"""
         # the focus, not page.media: flet measures view_insets inside the Scaffold body, there the keyboard is always 0
-        logger.info(f"TEMP system back: input focused {self._input_focused}, insets {self.page.media.view_insets.bottom}")
-        if not self._input_focused:
+        logger.info(f"TEMP system back: input focused {self._submit.is_focused()}, insets {self.page.media.view_insets.bottom}")
+        if not self._submit.is_focused():
             return False
-        self._input_focused = False   # on_blur follows, the next back leaves even if it is late
+        self._submit.clear_focus()   # on_blur follows, the next back leaves even if it is late
         self.page.run_task(self._hide_keyboard)
         return True
 
