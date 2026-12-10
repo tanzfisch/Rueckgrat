@@ -10,7 +10,7 @@ the symbols and references come from tree-sitter (SourceFile: the grammar of eac
 tree-sitter-language-pack), for every language the pack has a tags query for, Python too. the index is kept up to date
 by content hash (update): only new and changed files are parsed again and lose their summary, so it is cheap after
 every job. files larger than MAX_FILE_KB (HUB_INDEX_MAX_KB), binary files, build output and the notes are skipped,
-there is no limit on how many files. the summaries are written by the model bottom up (summarize, HUB_INDEX_SUMMARY_LLM):
+there is no limit on how many files. the summaries are written by the general llm bottom up (summarize):
 files, then each folder from its files and folders, the project from the top folder. the hub reaches the files through
 SandboxVolume (reader containers): index.db is loaded into memory (sqlite3 deserialize) and written back whole (save)"""
 import hashlib
@@ -22,13 +22,13 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.utils import prompts
+from app.tasks.find_answer_task import estimate_tokens, fit_tokens
 from app.utils.sandbox_volume import (SandboxVolume, PROJECTS, INDEX_FILE, INDEX_DB, CONVENTIONS_FILE, PROJECT_FILE, BUILT)
 
 from app.common import get_logger
 logger = get_logger()
 
 MAX_FILE_KB = int(os.environ.get("HUB_INDEX_MAX_KB") or 256)   # a larger file is not indexed
-SUMMARY_LLM = os.environ.get("HUB_INDEX_SUMMARY_LLM") or "instruct_llm"     # "llm" or "instruct_llm" (Infrastructure.pick_llm)
 SCHEMA_VERSION = 1
 SCHEMA = """
 CREATE TABLE files (path TEXT PRIMARY KEY, lang TEXT, hash TEXT, size INTEGER, lines INTEGER, summary TEXT);
@@ -51,7 +51,14 @@ BRIEF_ENTRIES = 40          # files and folders of a folder its summary sees
 BATCH_CHARS = 9000          # of the files or folders one summary call sees
 BATCH_ITEMS = 25
 CONVENTION_CHARS = 4000     # of one convention source the distilling call sees
-CONVENTIONS_CHARS = 30000   # of all of them
+CONVENTIONS_LINES = 60      # of the distilled text (the prompt asks for 45), the rest is cut
+SAMPLE_TOKENS = 1200        # of the conventions call's code sample: layout and signatures (_sample), of CONVENTIONS_TOKENS
+SAMPLE_FOLDERS = 30         # folders (two levels) in the sample
+SAMPLE_TESTS = 8            # test files in the sample
+SAMPLE_FILES = 4            # most used files whose signatures the sample shows
+SAMPLE_SYMBOLS = 12         # signatures of each
+SAMPLE_LINE_CHARS = 120     # of one signature
+CONVENTIONS_TOKENS = 5000   # of all of them by estimate_tokens, and of the prompt around them: kept for the general llm the call goes to now: sized for a slot of 8192 (the smallest llama slot in use), a longer prompt was refused with 400
 FIND_LIMIT = 40
 USES_LIMIT = 60
 OVERVIEW_FOLDERS = 30       # folders index.md lists (two levels when they fit, else the top level)
@@ -59,11 +66,16 @@ OVERVIEW_ENTRIES = 10
 OVERVIEW_BUILD = 15
 OVERVIEW_LANGUAGES = 8
 # the docs and configs that say how a project is written, built and tested (scan_conventions)
-CONVENTION = re.compile(r"^(?:README[^/]*|CONTRIBUTING[^/]*|DEVELOPMENT[^/]*|HACKING[^/]*|STYLE[^/]*|CODING[^/]*|AGENTS\.md|"
+CONVENTION = re.compile(r"^(?:README[^/]*|CONVENTIONS[^/]*|CONTRIBUTING[^/]*|DEVELOPMENT[^/]*|HACKING[^/]*|STYLE[^/]*|CODING[^/]*|AGENTS\.md|"
+                        r"Makefile|justfile|package\.json|pytest\.ini|noxfile\.py|\.gitlab-ci\.yml|Jenkinsfile|"
                         r"CLAUDE\.md|\.cursorrules|\.cursor/rules/[^/]+|\.github/copilot-instructions\.md|\.editorconfig|"
                         r"\.clang-format|\.clang-tidy|pyproject\.toml|setup\.cfg|tox\.ini|\.flake8|\.pylintrc|ruff\.toml|"
                         r"\.eslintrc[^/]*|eslint\.config\.[^/]+|\.prettierrc[^/]*|tsconfig\.json|\.?rustfmt\.toml|"
                         r"\.github/workflows/[^/]+\.ya?ml|docs?/[^/]+\.(?:md|rst|txt))$", re.IGNORECASE)
+# a source that is the project's own rules: it gets twice the share of the conventions call
+CONVENTION_FIRST = re.compile(r"^(?:CONVENTIONS[^/]*|AGENTS\.md|CLAUDE\.md|CONTRIBUTING[^/]*|\.cursorrules|\.cursor/rules/[^/]+|"
+                              r"\.github/copilot-instructions\.md)$", re.IGNORECASE)
+TESTS = re.compile(r"(?:^|/)(?:tests?|spec|__tests__)/|(?:^|/)test_[^/]*$|_test\.[^/]+$|\.(?:test|spec)\.[^/]+$", re.IGNORECASE)    # a test file
 # the files that say how a project builds and tests, at most two folders below the top (write_overview)
 BUILD = re.compile(r"(?:^|/)(?:CMakeLists\.txt|Makefile|meson\.build|configure\.ac|pyproject\.toml|setup\.py|requirements[^/]*\.txt|"
                    r"package\.json|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(?:\.kts)?|pytest\.ini|tox\.ini|Dockerfile|"
@@ -363,7 +375,7 @@ class ProjectIndex:
     # ------------------------------------------------------------ the summaries (the model)
 
     def summarize(self, agent) -> int:
-        """the summaries the index lacks, by agent's llm (AgentJob.chat with SUMMARY_LLM), bottom up: the files without
+        """the summaries the index lacks, by agent's llm (AgentJob.chat, the general llm), bottom up: the files without
         one, then every folder whose files' or folders' summaries changed, deepest first, the project ("") last.
         returns how many were written. stops when the agent is stopped"""
         conn = self._conn()
@@ -411,7 +423,7 @@ class ProjectIndex:
                 break
             reply = agent.chat([{"role": "user", "content": prompt.format(
                 project=posixpath.basename(self._folder), items="\n\n".join(f"### {path}\n{brief}" for path, brief in batch))}],
-                0.2, json_schema=SUMMARY_SCHEMA, llm=SUMMARY_LLM)
+                0.2, json_schema=SUMMARY_SCHEMA)
             summaries = self._summaries(reply)
             for path, _ in batch:
                 summary = " ".join(str(summaries.get(path) or "").split())[:SUMMARY_CHARS]
@@ -454,26 +466,62 @@ class ProjectIndex:
     # ------------------------------------------------------------ the conventions and the top layer
 
     def scan_conventions(self, agent=None) -> int:
-        """conventions.md from the project's docs and configs (CONVENTION): distilled by agent's llm when there is one,
-        and a list of its sources. returns how many sources, nothing written without one"""
-        sources = sorted(path for (path,) in self._conn().execute("SELECT path FROM files") if CONVENTION.match(path))
-        if not sources:
-            return 0
+        """conventions.md, always: the five sections (INDEX_CONVENTIONS_SECTIONS) distilled by agent's llm from the project's
+        docs and configs (CONVENTION, the project's own rules first) and a code sample (_sample), and a list of the sources.
+        without an llm, or when it says nothing, "not distilled yet". returns how many sources"""
+        sources = sorted((path for (path,) in self._conn().execute("SELECT path FROM files") if CONVENTION.match(path)),
+                         key=lambda path: not CONVENTION_FIRST.match(path))
         distilled = ""
         if agent is not None:
-            texts, size = [], 0
-            for path in sources:
-                text = self._text(path)[:CONVENTION_CHARS]
-                if size + len(text) > CONVENTIONS_CHARS:
-                    break
-                texts.append(f"### {path}\n{text}")
-                size += len(text)
-            distilled = (agent.chat([{"role": "user", "content": prompts.INDEX_CONVENTIONS_PROMPT.format(
-                project=posixpath.basename(self._folder), sources="\n\n".join(texts))}], 0.2, llm=SUMMARY_LLM) or "").strip()
-        text = prompts.INDEX_CONVENTIONS_FILE.format(conventions=distilled or prompts.INDEX_NO_CONVENTIONS_PART,
-                                                     sources="\n".join(f"- `{path}`" for path in sources))
+            project, texts = posixpath.basename(self._folder), []
+            sample = fit_tokens(self._sample(), SAMPLE_TOKENS)
+            room = CONVENTIONS_TOKENS - estimate_tokens(prompts.INDEX_CONVENTIONS_PROMPT.format(project=project, sources="", sample=sample))
+            weights = [2 if CONVENTION_FIRST.match(path) else 1 for path in sources]
+            for number, path in enumerate(sources):
+                head = f"### {path}\n"
+                share = room * weights[number] / sum(weights[number:])      # every source gets a share of what is left, so none is left out for the ones before it
+                left = min(share, room) - estimate_tokens(head) - 2
+                text = fit_tokens(self._text(path)[:CONVENTION_CHARS], left) if left > 0 else ""
+                if not text:
+                    continue
+                texts.append(head + text)
+                room -= estimate_tokens(head + text) + 2
+            reply = (agent.chat([{"role": "user", "content": prompts.INDEX_CONVENTIONS_PROMPT.format(
+                project=project, sources="\n\n".join(texts) or "none", sample=sample)}], 0.2) or "").strip()
+            distilled = self._sections(reply) if reply else ""
+        text = prompts.INDEX_CONVENTIONS_FILE.format(
+            conventions=distilled or f"{prompts.INDEX_NO_CONVENTIONS_PART}\n\n## Housekeeping\n\n{prompts.INDEX_NEVER_COMMIT_PART}",
+            sources="\n".join(f"- `{path}`" for path in sources) or prompts.INDEX_NOT_FOUND_PART)
         self._volume.write_file(f"{self._folder}/{CONVENTIONS_FILE}", text.encode("utf-8"))
         return len(sources)
+
+    @staticmethod
+    def _sections(reply: str) -> str:
+        """the reply of the conventions call cut to CONVENTIONS_LINES, with every section of INDEX_CONVENTIONS_SECTIONS: one
+        it left out says not found, and Housekeeping says the agent never commits"""
+        lines = reply.split("\n")[:CONVENTIONS_LINES]
+        for name in prompts.INDEX_CONVENTIONS_SECTIONS:
+            if not any(line.startswith("#") and name.lower() in line.lower() for line in lines):
+                lines += ["", f"## {name}", prompts.INDEX_NOT_FOUND_PART]
+        at = next(number for number, line in enumerate(lines) if line.startswith("#") and prompts.INDEX_CONVENTIONS_SECTIONS[-1].lower() in line.lower())
+        lines.insert(at + 1, prompts.INDEX_NEVER_COMMIT_PART)
+        return "\n".join(lines)
+
+    def _sample(self) -> str:
+        """the code sample of the conventions call, so style and layout can be read where nothing says them: the folders (two
+        levels), some test files, and the signatures in the files whose classes (else functions) most other files use"""
+        conn = self._conn()
+        folders = [path for (path,) in conn.execute("SELECT path FROM folders WHERE path != '' ORDER BY path") if path.count("/") < 2]
+        tests = [path for (path,) in conn.execute("SELECT path FROM files ORDER BY path") if TESTS.search(path)]
+        used = conn.execute("SELECT s.path, COUNT(*) AS n FROM symbols s LEFT JOIN refs r ON r.name = s.name AND r.path != s.path "
+                            "WHERE s.kind IN ('class', 'function') GROUP BY s.path ORDER BY SUM(s.kind = 'class') DESC, n DESC, s.path LIMIT ?", (SAMPLE_FILES * 4,))
+        lines = ["folders: " + ", ".join(folders[:SAMPLE_FOLDERS]), f"test files ({len(tests)}): " + ", ".join(tests[::max(1, len(tests) // SAMPLE_TESTS)][:SAMPLE_TESTS])]
+        for path in [path for path, _ in used if not TESTS.search(path)][:SAMPLE_FILES]:
+            lines.append(f"#### {path}")
+            lines += ["- " + (signature or name).split("\n")[0][:SAMPLE_LINE_CHARS] for name, signature in conn.execute(
+                "SELECT name, signature FROM symbols WHERE path = ? AND kind IN ('class', 'function', 'method') ORDER BY line LIMIT ?",
+                (path, SAMPLE_SYMBOLS))]
+        return "\n".join(lines)
 
     def _text(self, path: str) -> str:
         """the text of a file of the folder: read by update, else from the files, "" when it can't be read"""
@@ -571,6 +619,12 @@ class ProjectIndex:
         total = conn.execute("SELECT COUNT(*) FROM refs WHERE name = ?", (name,)).fetchone()[0]
         rows = conn.execute("SELECT kind, path, line, scope FROM refs WHERE name = ? ORDER BY path, line LIMIT ?", (name, USES_LIMIT)).fetchall()
         return total, rows
+
+    def calls(self, name: str) -> List[Tuple[str, str, int]]:
+        """[(called name, path, first line)] at most USES_LIMIT: the calls made inside the definitions of name (the refs whose scope it is)"""
+        return self._conn().execute(
+            "SELECT r.name, r.path, MIN(r.line) FROM refs r JOIN symbols s ON s.path = r.path AND s.name = ? AND r.line BETWEEN s.line AND s.end_line "
+            "WHERE r.scope = ? AND r.kind = 'call' GROUP BY r.name, r.path ORDER BY r.path, MIN(r.line), r.name LIMIT ?", (name, name, USES_LIMIT)).fetchall()
 
 
 SUMMARY_SCHEMA = {"type": "object", "properties": {"summaries": {"type": "object", "additionalProperties": {"type": "string"}}},

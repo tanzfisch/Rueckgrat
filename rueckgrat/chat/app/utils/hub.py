@@ -338,10 +338,37 @@ class Hub:
         return cls.websocket_client.send_message(json.dumps(payload))
 
     @classmethod
-    def generate_image(cls, prompt: str, request_id: str) -> bool:
-        """image tool: the hub answers with {"generated_image": {request_id, prompt, filename, image_path or error}}"""
-        payload = {"generate_image": {"prompt": prompt, "request_id": request_id}}
+    def generate_image(cls, prompt: str, request_id: str, negative_prompt: str = "",
+                       width: int | None = None, height: int | None = None, quality: str | None = None,
+                       batch: int = 1, seed: int | None = None) -> bool:
+        """image tool: the hub answers with {"generated_image": {request_id, prompt, filename, image_path or error}}.
+        an empty negative prompt: the hub uses its default"""
+        payload = {"generate_image": {"prompt": prompt, "request_id": request_id, "negative_prompt": negative_prompt,
+                            "width": width, "height": height, "quality": quality, "batch": batch, "seed": seed}}
         return cls.websocket_client.send_message(json.dumps(payload))
+
+    @classmethod
+    def enhance_image_prompt(cls, prompt: str, negative_prompt: str = "") -> tuple[str, str] | None:
+        """#267 the enhance button of the image page: the hub rewrites the prompt with the llm (quality, lighting,
+        english) and returns (positive_prompt, negative_prompt) to show in place, None when it failed"""
+        url = f"{cls.url}/enhance-image-prompt"
+        try:
+            response = requests.post(
+                url,
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                json={"prompt": prompt, "negative_prompt": negative_prompt},
+                timeout=60,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                data = response.json()
+                return data.get("positive_prompt", ""), data.get("negative_prompt", "")
+            logger.error(f"enhance_image_prompt - {response.status_code} {response.reason}")
+            if response.status_code == 401:
+                cls.access_token = ""
+        except Exception as e:
+            logger.error(f"failed to enhance_image_prompt {repr(e)}")
+        return None
 
     @classmethod
     def cancel_job(cls, job_id: str) -> bool:

@@ -14,7 +14,8 @@ import pytest
 # sandbox_volume and a tool first: importing the agent jobs first hits a circular import of the tools package
 from app.utils import project_index
 from app.utils.sandbox_volume import SandboxVolume, AGENT_FOLDER, INDEX_FILE, INDEX_DB, CONVENTIONS_FILE, BUILT
-from app.utils.project_index import ProjectIndex, SourceFile, SUMMARY_LLM
+from app.utils.project_index import ProjectIndex, SourceFile
+from app.utils.prompts import INDEX_CONVENTIONS_SECTIONS, INDEX_NOT_FOUND_PART, INDEX_NEVER_COMMIT_PART, INDEX_NO_CONVENTIONS_PART
 from app.tools.project_tool import ProjectTool
 from app.agent_jobs.controller import Controller
 from app.agent_jobs.worker import Worker, JOB_TOOLS
@@ -221,7 +222,7 @@ def test_summaries_are_written_bottom_up_by_the_summary_llm(project):
     index.update()
     written = index.summarize(agent)
     assert written == 5 + 4         # the files, then app, src, web and the project
-    assert set(agent.calls) == {SUMMARY_LLM} and SUMMARY_LLM == "instruct_llm"
+    assert set(agent.calls) == {"llm"}      # the general llm, full precision
     assert index.folder_entries("")[0][0] == ("app", 1, "about app")
     assert index.summarize(agent) == 0      # nothing changed: nothing asked again
 
@@ -246,6 +247,33 @@ def test_conventions_from_the_docs_and_their_sources(project):
     text = (project / CONVENTIONS_FILE).read_text()
     assert "- four spaces [README.md]" in text and "- `README.md`" in text
     assert "## Conventions" in index.write_overview()
+    for name in INDEX_CONVENTIONS_SECTIONS:
+        assert f"## {name}" in text                         # the five sections are always there, the reply had one
+    assert text.count(INDEX_NOT_FOUND_PART) == 4 and INDEX_NEVER_COMMIT_PART in text.split("## Housekeeping")[1]
+
+
+def test_conventions_are_written_without_any_source_or_llm(project):
+    """most projects have no conventions file: conventions.md is made anyway, from the code"""
+    (project / "README.md").unlink()
+    index = index_of()
+    index.update()
+    assert index.scan_conventions(StubAgent()) == 0
+    text = (project / CONVENTIONS_FILE).read_text()
+    assert all(f"## {name}" in text for name in INDEX_CONVENTIONS_SECTIONS) and "## Sources\n\n" + INDEX_NOT_FOUND_PART in text
+    assert index.scan_conventions() == 0                    # no llm: not distilled yet, the commit rule is there
+    text = (project / CONVENTIONS_FILE).read_text()
+    assert INDEX_NO_CONVENTIONS_PART in text and INDEX_NEVER_COMMIT_PART in text
+
+
+def test_the_conventions_reply_is_cut_to_its_lines(project):
+    class Long(StubAgent):
+        def chat(self, messages, temperature, json_schema=None, timeout=None, llm="llm"):
+            return "## Code style\n" + "".join(f"- rule {i}\n" for i in range(300))
+    index = index_of()
+    index.update()
+    index.scan_conventions(Long())
+    text = (project / CONVENTIONS_FILE).read_text()
+    assert "- rule 58" in text and "- rule 59" not in text and "## Housekeeping" in text
 
 
 # ---------------------------------------------------------------- the project tool (ProjectTool)
@@ -282,6 +310,12 @@ def test_project_tool_find_uses_and_read(indexed, monkeypatch):
     assert uses.startswith("1 uses of bar:") and "/home/projects/demo/app/main.py:13 call in main" in uses
     read = run_tool(monkeypatch, action="read", path="app/main.py", start=4, lines=2)["text"]
     assert "lines 4 to 5 of 16" in read and "class Foo(Base):" in read
+
+
+def test_project_tool_uses_shows_what_a_function_calls_itself(indexed, monkeypatch):
+    uses = run_tool(monkeypatch, action="uses", name="bar")["text"]
+    assert uses.endswith("bar itself calls:\n- /home/projects/demo/app/main.py:10 baz\n- /home/projects/demo/app/main.py:10 qux")     # its callers first, then its own calls
+    assert "itself calls" not in run_tool(monkeypatch, action="uses", name="baz")["text"]    # baz is not defined here: no calls of its own
 
 
 def test_project_tool_errors(indexed, monkeypatch):
@@ -427,3 +461,57 @@ def test_the_index_runs_at_the_start_and_after_the_check(monkeypatch, project):
     while not c.step():
         pass
     assert index_of().find("extra")
+
+
+class RecordingAgent(StubAgent):
+    """a StubAgent that keeps the prompt of each call"""
+    def __init__(self):
+        super().__init__()
+        self.prompts = []
+
+    def chat(self, messages, temperature, json_schema=None, timeout=None, llm="llm"):
+        self.prompts.append(messages[0]["content"])
+        return super().chat(messages, temperature, json_schema, timeout, llm)
+
+
+def test_the_conventions_call_fits_the_small_slot_of_the_instruct_llm(project):
+    """the distilling call was refused with 400: 7 sources of 4000 chars are about 14000 tokens, the instruct llm's slot is 8192"""
+    from app.tasks.find_answer_task import estimate_tokens
+    from app.utils.project_index import CONVENTIONS_TOKENS
+    docs = project / "docs"
+    docs.mkdir(exist_ok=True)
+    for name in ("agents.md", "communication.md", "tools.md", "test_prompts.md"):
+        (docs / name).write_text("".join(f"- rule {i}: use four spaces, never tabs, and keep the lines short ({name})\n" for i in range(120)))
+    (project / "DEVELOPMENT.md").write_text("".join(f"- development rule {i}: run the tests before a commit\n" for i in range(200)))
+    index = index_of()
+    index.update()
+    agent = RecordingAgent()
+    assert index.scan_conventions(agent) >= 5
+    prompt = agent.prompts[0]
+    assert estimate_tokens(prompt) <= CONVENTIONS_TOKENS
+    for name in ("README.md", "DEVELOPMENT.md", "docs/agents.md", "docs/tools.md"):
+        assert f"### {name}" in prompt                      # every source has a share, none is left out for the ones before it
+
+
+def test_the_conventions_prompt_asks_for_five_sections_from_all_the_sources_and_the_code(project):
+    """the prompt names the five sections and says not found instead of inventing; its sources include the project's own rules
+    first, CI and test configs; it shows the layout and signatures of the code; all of it fits the budget"""
+    from app.tasks.find_answer_task import estimate_tokens
+    from app.utils.project_index import CONVENTIONS_TOKENS
+    for path, data in {"CONVENTIONS.md": b"- one class per file\n", ".github/workflows/test.yml": b"run: pytest -q tests\n",
+                       "pytest.ini": b"[pytest]\ntestpaths = tests\n", "package.json": b'{"scripts": {"test": "jest"}}\n',
+                       "Makefile": b"test:\n\tpytest\n", "tests/test_main.py": b"def test_main():\n    pass\n"}.items():
+        (project / path).parent.mkdir(parents=True, exist_ok=True)
+        (project / path).write_bytes(data)
+    index = index_of()
+    index.update()
+    agent = RecordingAgent()
+    assert index.scan_conventions(agent) == 6
+    prompt = agent.prompts[0]
+    assert all(f"{number}. {name}" in prompt for number, name in enumerate(INDEX_CONVENTIONS_SECTIONS, 1))
+    assert INDEX_NOT_FOUND_PART in prompt and "never invent" in prompt and "no generic advice" in prompt
+    heads = re.findall(r"^### (.+)$", prompt, re.MULTILINE)
+    assert heads[0] == "CONVENTIONS.md"
+    assert {".github/workflows/test.yml", "pytest.ini", "package.json", "Makefile"} <= set(heads)
+    assert "#### app/main.py" in prompt and "- class Foo(Base):" in prompt and "test files (1): tests/test_main.py" in prompt
+    assert estimate_tokens(prompt) <= CONVENTIONS_TOKENS

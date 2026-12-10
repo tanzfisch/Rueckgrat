@@ -1,17 +1,22 @@
 import asyncio
 import os
 import uuid
+from pathlib import Path
 import flet as ft
 from app.ui import theme
 
 from app.ui import BasePage
-from app.ui.widgets import ChatBubble, Header, Image, ImageDetailsPanel, SideDock, SideMenu
-from app.utils import Hub, Paths, Capabilities
-from app.common import get_logger
+from app.ui.widgets import ChatBubble, Header, ImageGrid, ImageDetailsPanel, SideDock, SideMenu, SubmitKeys, CenteredBody
+from app.utils import Hub, Paths, Capabilities, RueckgratConfig
+from app.common import (get_logger, ImageRequest, IMAGE_RESOLUTIONS, DEFAULT_IMAGE_RESOLUTION, resolution_text,
+                        IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, image_quality, MAX_IMAGE_BATCH, image_batch, image_seed)
 
 logger = get_logger()
 
 ASSETS_DIR = os.getenv("FLET_ASSETS_DIR") or "assets"
+DEFAULT_NEGATIVE = ImageRequest.model_fields["negative_prompt"].default    # what the hub uses without a negative prompt
+# the negative prompt is muted and italic, to tell it apart from the positive one
+NEGATIVE_TEXT = {True: "#949494", False: "#4C5759"}    # by theme.is_dark()
 IMAGE_TIMEOUT = 30    # seconds a stored image may take to arrive in the cache, then the slot shows a warning
 
 
@@ -58,40 +63,100 @@ class ImagePage(BasePage):
         self._pending: dict[str, ft.Container] = {}   # request id -> the slot waiting for its image
         self._loading = ft.Container(alignment=ft.Alignment.CENTER, content=_generating("loading..."))
         self.results = ft.ListView(expand=True, spacing=10, padding=0, auto_scroll=True, controls=[self._loading])
-        self.prompt_box = ft.TextField(
-            hint_text="Describe the image...",
-            multiline=True,
-            min_lines=1,
-            max_lines=4,
-            shift_enter=True,   # enter sends, shift+enter is a new line
-            on_submit=self.send,
-            expand=True,
-            border=ft.NoInputBorder(),
-        )
-        self.send_btn = ft.IconButton(icon=ft.Icons.SEND, icon_size=24, on_click=self.send)
+        self._last: tuple | None = None     # prompt, negative prompt, (width, height) and quality of the last request, what retry sends again
+        self._submit = SubmitKeys(self.send)           # enter or ctrl+enter sends (user setting), same as the chat
+        # the input like the chat's: the fields on top, the buttons in a row below
+        self.prompt_box = self._input_field("Describe the image...", max_lines=8)
+        # empty: the hub uses DEFAULT_NEGATIVE
+        self.negative_box = self._input_field("Negative prompt here...", max_lines=4,
+                                              color=NEGATIVE_TEXT[theme.is_dark()], italic=True)
+        # a wand at the right end of each field enhances only its own field. both need a positive prompt
+        self.positive_wand = self._wand("Enhance prompt (needs a positive prompt)", self._enhance_positive)
+        self.negative_wand = self._wand("Generate or improve the negative prompt (needs a positive prompt)", self._enhance_negative)
+        # a row, not the field's suffix: flet shows the suffix only while the field is focused or has text
+        self.prompt_row = self._field_with_wand(self.prompt_box, self.positive_wand)
+        self.negative_row = self._field_with_wand(self.negative_box, self.negative_wand)
+        self.send_btn = ft.IconButton(icon=ft.Icons.SEND, icon_size=24, tooltip="generate", on_click=self.send)
+        # #271 the settings of a request, each as last chosen (kept in the config): resolution, quality, how many images, seed
+        config = RueckgratConfig()
+        self.resolution_dd = self._dropdown([(r, f"{r}  {resolution_text(*size)}") for r, size in IMAGE_RESOLUTIONS.items()],
+                                            config.image_resolution, DEFAULT_IMAGE_RESOLUTION, "resolution", 210, self._on_resolution)
+        self.quality_dd = self._dropdown([(q, q) for q in IMAGE_QUALITIES], config.image_quality, DEFAULT_IMAGE_QUALITY,
+                                         "quality", 130, self._on_quality)
+        self.batch_dd = self._dropdown([(str(n), f"\u00d7{n}") for n in range(1, MAX_IMAGE_BATCH + 1)],
+                                       config.image_batch, "1", "images per request (a grid)", 100, self._on_batch)
+        # unlocked: the hub picks a random seed. locked: the seed of the field is sent (a batch: it and the next ones)
+        self.seed_lock = ft.IconButton(icon=ft.Icons.LOCK_OPEN, selected_icon=ft.Icons.LOCK, selected=config.image_seed_lock, icon_size=20,
+                                       tooltip="keep the seed (unlocked: a random one)", on_click=self._on_seed_lock)
+        self.seed_box = ft.TextField(hint_text="seed", dense=True, width=120, border=ft.NoInputBorder(),
+                                     text_vertical_align=ft.VerticalAlignment.CENTER,
+                                     input_filter=ft.NumbersOnlyInputFilter(), on_change=self._on_seed_change)
+        self.retry_btn = ft.IconButton(icon=ft.Icons.REPLAY, icon_size=24, tooltip="generate the image in the details again",
+                                       disabled=True, on_click=self.retry)
         # new images only while the hub can make them (Capabilities, live), the earlier ones stay
         self.prompt_bar = Capabilities.bind(ft.Container(
             border_radius=20,
             bgcolor=theme.INPUT_BAR,
             padding=8,
-            content=ft.Row(controls=[self.prompt_box, self.send_btn]),
+            content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                self.prompt_row,
+                ft.Divider(height=1, thickness=1, color=ft.Colors.WHITE),
+                self.negative_row,
+                # one row: the settings on the left (wrapping only on a narrow window), the buttons at the right edge, all bottom
+                # aligned. the column stretches its children across the prompt bar, else a row is only as wide as its controls
+                ft.Row(spacing=8, vertical_alignment=ft.CrossAxisAlignment.END,
+                       controls=[
+                           ft.Row(expand=True, wrap=True, spacing=8, run_spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                  controls=[self.resolution_dd, self.quality_dd, self.batch_dd, self.seed_lock, self.seed_box]),
+                           ft.Row(tight=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.END,
+                                  controls=[self.retry_btn, self.send_btn]),
+                       ]),
+            ]),
         ), "image")
         self.no_image = Capabilities.bind(ft.Text("Image generation is not available right now.", color=theme.TEXT_DIM), "image", available=False)
         self.details = ImageDetailsPanel(on_close=lambda: self.details_dock.close())
         self.details_dock = SideDock(ft.Container(
             expand=True,
             margin=20,
-            content=ft.Column(expand=True, controls=[self.header, self.results, self.no_image, self.prompt_bar]),
+            content=ft.Column(expand=True, controls=[
+                self.header,        # all the way across
+                # the results and the input at most CONTENT_MAX_WIDTH, centred on the window, like the chat
+                CenteredBody(ft.Column(expand=True, controls=[self.results, self.no_image, self.prompt_bar]),
+                             left=lambda: self.side_menu.content_left() + 20),
+            ]),
         ), self.details, auto_open=self._auto_details)
         self.side_menu = SideMenu(self.details_dock, build=lambda: self.header.tools_menu("image"),
                                   on_shown=lambda shown: self.header.show_tools_button(not shown))
         self.controls = [self.side_menu]
+
+    @staticmethod
+    def _dropdown(options: list[tuple[str, str]], value: str, default: str, tooltip: str, width: int, on_select) -> ft.Dropdown:
+        """a compact dropdown of (key, text) options, on the default if value is none of the keys"""
+        keys = [key for key, _ in options]
+        return ft.Dropdown(options=[ft.DropdownOption(key=key, text=text) for key, text in options],
+                           value=value if value in keys else default, tooltip=tooltip, dense=True, width=width,
+                           border=ft.NoInputBorder(), on_select=on_select)
+
+    def _input_field(self, hint: str, max_lines: int, color: str | None = None, italic: bool = False) -> ft.TextField:
+        """a text field of the input, same as the chat's (multiline, borderless), enter or ctrl+enter sends"""
+        field = ft.TextField(
+            hint_text=hint,
+            multiline=True,
+            min_lines=1,
+            max_lines=max_lines,
+            expand=True,
+            border=ft.NoInputBorder(),
+            text_style=ft.TextStyle(font_family="DejaVu Sans", font_family_fallback=["Noto Color Emoji"], color=color, italic=italic),
+        )
+        self._submit.attach(field)
+        return field
 
     def on_go_back(self, e=None):
         self.navigator.back()
 
     def on_enter(self, **kwargs):
         self._active = True
+        self.page.on_keyboard_event = self._submit.on_keyboard   # ctrl+enter
         Hub.register_incomming_message(self.on_incomming_message)
         self.details_dock.attach()
         if self.details_dock.is_wide and not self.details_dock.is_open:
@@ -118,6 +183,12 @@ class ImagePage(BasePage):
     def _select(self, filename: str, created_at=None):
         """the image the details are about: the last generated one, or the one whose info button was pressed"""
         self.details.select(filename, {"created_at": created_at} if created_at else None)
+        self._enable_retry()    # retry generates the image in the details again, also one of the history
+
+    def _enable_retry(self):
+        if self.retry_btn.disabled:
+            self.retry_btn.disabled = False
+            _update(self.retry_btn)
 
     def _show_details(self, filename: str, created_at=None):
         """the info button on an image: select it and open the details if they are closed"""
@@ -151,47 +222,73 @@ class ImagePage(BasePage):
 
     def _history_rows(self, images: list[dict]) -> list[ft.Control]:
         rows = []
-        for item in images:
+        for group in self._grouped(images):
+            first = group[0]
             # rows of a hub that still runs the first version have no request_id and no status: they are done images
-            request_id, status = item.get("request_id"), item.get("status", "done")
+            request_id = first.get("request_id")
+            done = [i for i in group if i.get("status", "done") == "done" and i.get("file_name")]
+            files = [i["file_name"] for i in done]
             # an entry that was sent or arrived while loading is already there
-            if item.get("file_name") in self._shown or (request_id and request_id in self._requests):
+            if (request_id and request_id in self._requests) or any(f in self._shown for f in files):
                 continue
             if request_id:
                 self._requests.add(request_id)
-            if status == "done":
-                self._shown.add(item["file_name"])
-                slot = self._image_slot(item["file_name"], item.get("created_at"))
-            elif status == "pending":
+            if any(i.get("status", "done") == "pending" for i in group):
                 slot = self._pending_slot(request_id)    # the live result fills it
+            elif files:
+                self._shown.update(files)
+                slot = self._image_slot(files, first.get("created_at"))
             else:
                 slot = self._error_slot("image generation failed or was interrupted")
-            rows += self._rows(item["prompt"], slot)
+            info = next((i for i in group if i.get("negative_prompt") is not None), first)   # the generation info is there once an image is done
+            rows += self._rows(first["prompt"], slot, info.get("negative_prompt"))
         return rows
 
     @staticmethod
-    def _rows(prompt: str, slot: ft.Container) -> list[ft.Control]:
-        prompt_row = ft.Row(controls=[ft.Container(expand=15), ft.Container(content=ChatBubble("user", prompt), expand=85, **theme.STYLES["chat_user"])])
+    def _grouped(images: list[dict]) -> list[list[dict]]:
+        """the rows of one request (a batch) together, in the order of their first row. a row without a request id is alone"""
+        groups: dict[str, list[dict]] = {}
+        for n, item in enumerate(images):
+            groups.setdefault(item.get("request_id") or f"row {n}", []).append(item)
+        return list(groups.values())
+
+    def _rows(self, prompt: str, slot: ft.Container, negative_prompt: str | None = None) -> list[ft.Control]:
+        """the prompt bubble and the image slot. the bubble: the positive prompt, and below the white divider the negative
+        prompt, styled like the negative input field. negative None (not known, e.g. history of an older hub): none shown"""
+        bubble = ChatBubble("user", prompt)
+        if negative_prompt is not None:
+            bubble.body.controls += [
+                ft.Divider(height=1, thickness=1, color=ft.Colors.WHITE),
+                ft.Text(negative_prompt or DEFAULT_NEGATIVE, italic=True, color=NEGATIVE_TEXT[theme.is_dark()],
+                        font_family="DejaVu Sans"),
+            ]
+        # no answer on this page: the prompt bubble is as wide as the tool (the chat leaves 15% for the answer side), on the page's
+        # background (black in the dark theme) instead of the chat's user colour
+        prompt_row = ft.Container(content=bubble, **{**theme.STYLES["chat_user"], "bgcolor": theme.BACKGROUND})
         return [prompt_row, slot]
 
-    def _image_slot(self, filename: str, created_at=None) -> ft.Container:
+    def _image_slot(self, filenames: list[str], created_at=None) -> ft.Container:
         slot = ft.Container(alignment=ft.Alignment.CENTER)
-        self._show_image(slot, filename, created_at)
+        self._show_images(slot, filenames, created_at)
         return slot
 
-    def _show_image(self, slot: ft.Container, filename: str, created_at=None):
+    def _show_images(self, slot: ft.Container, filenames: list[str], created_at=None):
         # same as chat images: download into the image cache, Image shows it once the file is there
-        image_path = Paths.get_image_path() / filename
-        if not image_path.exists():
-            Hub.download_file(f"images/{filename}", Paths.get_image_path())
-        slot.content = Image(image_path, on_info=lambda: self._show_details(filename, created_at))
-        self.page.run_task(self._give_up, slot, image_path)
+        paths = []
+        for filename in filenames:
+            image_path = Paths.get_image_path() / filename
+            if not image_path.exists():
+                Hub.download_file(f"images/{filename}", Paths.get_image_path())
+            paths.append(image_path)
+        # the chat's grid: one image up to its single image size, a batch as tiles in a grid; each has the info button
+        slot.content = ImageGrid(paths, ft.Alignment.CENTER, on_info=lambda path: self._show_details(Path(path).name, created_at))
+        self.page.run_task(self._give_up, slot, paths)
 
-    async def _give_up(self, slot: ft.Container, image_path):
-        """the Image widget waits for the file forever. the hub has it already, so if the download failed
+    async def _give_up(self, slot: ft.Container, image_paths: list[Path]):
+        """the Image widget waits for the file forever. the hub has it already, so if no download worked
         (401 after the token ran out, 404, hub down) it will not come: warn instead of an endless loader"""
         await asyncio.sleep(IMAGE_TIMEOUT)
-        if not image_path.exists():
+        if not any(path.exists() for path in image_paths):
             slot.content = self._error_slot("image could not be loaded").content
             _update(slot)
 
@@ -208,38 +305,146 @@ class ImagePage(BasePage):
         self.results.controls += rows
         _update(self.results)
 
+    @staticmethod
+    def _wand(tooltip: str, on_click) -> ft.IconButton:
+        """the enhance wand of a field: the loading gif is its selected state"""
+        return ft.IconButton(
+            icon=ft.Icons.AUTO_FIX_HIGH,
+            selected_icon=ft.Image(src=f"{ASSETS_DIR}/icons/loading.gif", width=24, height=24, fit=ft.BoxFit.CONTAIN),
+            icon_size=20,
+            tooltip=tooltip,
+            on_click=on_click,
+        )
+
+    def _set_wand_busy(self, wand: ft.IconButton, busy: bool):
+        wand.selected = busy
+        wand.disabled = busy     # only while its own request runs; an empty positive prompt is simply ignored
+        _update(wand)
+
+    @staticmethod
+    def _field_with_wand(field: ft.TextField, wand: ft.IconButton) -> ft.Row:
+        return ft.Row(spacing=0, vertical_alignment=ft.CrossAxisAlignment.START, controls=[field, wand])
+
+    async def _enhance_positive(self, e=None):
+        """the wand of the positive field: the hub's llm rewrites the positive prompt in place"""
+        await self._enhance(False)
+
+    async def _enhance_negative(self, e=None):
+        """the wand of the negative field: the hub's llm writes a negative prompt for the positive prompt, or improves the one in
+        the field (the positive prompt as context)"""
+        await self._enhance(True)
+
+    async def _enhance(self, negative: bool):
+        """enhances one field with the hub's enhance call, the other field is not changed. on a failure or an empty positive
+        prompt the field stays as it was"""
+        prompt = (self.prompt_box.value or "").strip()
+        if not prompt:
+            return
+        wand, field = (self.negative_wand, self.negative_box) if negative else (self.positive_wand, self.prompt_box)
+        self._set_wand_busy(wand, True)
+        try:
+            negative_text = (self.negative_box.value or "").strip() if negative else ""
+            result = await asyncio.to_thread(Hub.enhance_image_prompt, prompt, negative_text)
+        finally:
+            self._set_wand_busy(wand, False)
+        if not result:
+            return  # failed, the hub logs it
+        text = result[1 if negative else 0]
+        if text:
+            field.value = text
+            _update(field)
+
     def send(self, e=None):
         prompt = (self.prompt_box.value or "").strip()
         if not prompt:
             return
+        if self._generate(prompt, (self.negative_box.value or "").strip(), self._resolution(), self.quality_dd.value,
+                          image_batch(self.batch_dd.value), self._seed()):
+            self.prompt_box.value = ""
+            self.negative_box.value = ""
+            _update(self.prompt_box)
+            _update(self.negative_box)
+
+    def _resolution(self) -> tuple[int, int]:
+        """the chosen preset's (width, height)"""
+        return IMAGE_RESOLUTIONS.get(self.resolution_dd.value, IMAGE_RESOLUTIONS[DEFAULT_IMAGE_RESOLUTION])
+
+    def _on_resolution(self, e=None):
+        RueckgratConfig().image_resolution = self.resolution_dd.value
+
+    def _on_quality(self, e=None):
+        RueckgratConfig().image_quality = self.quality_dd.value
+
+    def _on_batch(self, e=None):
+        RueckgratConfig().image_batch = self.batch_dd.value
+
+    def _seed(self) -> int | None:
+        """the seed to send: the one in the seed field while it is locked, else none (the hub picks a random one)"""
+        return image_seed(self.seed_box.value) if self.seed_lock.selected else None
+
+    def _lock_seed(self, locked: bool):
+        self.seed_lock.selected = locked
+        RueckgratConfig().image_seed_lock = locked
+        _update(self.seed_lock)
+
+    def _on_seed_lock(self, e=None):
+        self._lock_seed(not self.seed_lock.selected)
+
+    def _on_seed_change(self, e=None):
+        if self.seed_box.value and not self.seed_lock.selected:     # a seed typed in is meant to be used
+            self._lock_seed(True)
+
+    async def retry(self, e=None):
+        """generates the image shown in the details again, one image: its prompt, negative prompt, resolution and quality
+        (its generation info on the hub), else the last request of this visit. the hub picks a new seed: a new image,
+        unless the seed is locked"""
+        prompt, negative_prompt, size, quality = "", "", None, None
+        file_key = self.details.file_key
+        if file_key:
+            generation = await asyncio.to_thread(Hub.get_image_generation, file_key) or {}
+            prompt = (generation.get("positive_prompt") or "").strip()
+            negative_prompt = (generation.get("negative_prompt") or "").strip()
+            size = (generation.get("width"), generation.get("height"))
+            quality = image_quality(generation.get("steps"))
+        if not prompt and self._last is not None:
+            prompt, negative_prompt, size, quality = self._last
+        if prompt:
+            self._generate(prompt, negative_prompt, size or self._resolution(), quality or self.quality_dd.value, 1, self._seed())
+
+    def _generate(self, prompt: str, negative_prompt: str, size: tuple, quality: str, batch: int, seed: int | None) -> bool:
+        """asks the hub for batch images and shows their pending slot. False if it could not be sent"""
         request_id = uuid.uuid4().hex
-        if not Hub.generate_image(prompt, request_id):
-            return  # not connected, the connection banner shows it
-        self.prompt_box.value = ""
-        _update(self.prompt_box)
+        width, height = size
+        if not Hub.generate_image(prompt, request_id, negative_prompt, width, height, quality, batch, seed):
+            return False  # not connected, the connection banner shows it
+        self._last = (prompt, negative_prompt, (width, height), quality)
+        self._enable_retry()
         self._requests.add(request_id)
-        self._add(self._rows(prompt, self._pending_slot(request_id)))
+        self._add(self._rows(prompt, self._pending_slot(request_id), negative_prompt))
+        return True
 
     def on_incomming_message(self, message: dict):
         if "generated_image" not in message:
             return
         generated = message["generated_image"]
-        filename = generated.get("filename")
-        if filename and filename in self._shown:
+        # the images of the request (one per seed), a hub that still makes one has only filename
+        images = generated.get("images") or ([{"filename": generated["filename"]}] if generated.get("filename") else [])
+        filenames = [image["filename"] for image in images]
+        if filenames and all(filename in self._shown for filename in filenames):
             return
         slot = self._pending.pop(generated.get("request_id"), None)
         self._requests.add(generated.get("request_id"))
         # a result nobody on this page asked for (earlier visit of this page, another device): the hub stored it, show it here too
-        new_slot = ft.Container(alignment=ft.Alignment.CENTER) if slot is None else None
-        if new_slot is not None:
-            slot = new_slot
-        if filename:
-            self._shown.add(filename)
-            self._show_image(slot, filename)
-            self._select(filename)      # the last generated one now
+        new_entry = slot is None
+        if new_entry:
+            slot = ft.Container(alignment=ft.Alignment.CENTER)
+        if filenames:
+            self._shown.update(filenames)
+            self._show_images(slot, filenames)
+            self._select(filenames[0])      # the last generated one now
         else:
             slot.content = self._error_slot(generated.get("error", "image generation failed")).content
-        if new_slot is not None:
-            self._add(self._rows(generated.get("prompt", ""), new_slot))
+        if new_entry:
+            self._add(self._rows(generated.get("prompt", ""), slot, generated.get("negative_prompt")))
         else:
             _update(slot)

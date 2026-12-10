@@ -269,13 +269,13 @@ READ_FILE_EMPTY_PART = "{path}: the file is empty"
 READ_FILE_BINARY_PART = "{path} is not a text file"
 READ_FILE_TOO_LARGE_PART = "{path} is larger than {limit} MB, look into it with commands instead"
 
-PROJECT_DESCRIPTION = "finds its way in a project: its map, a folder's or file's summary and symbols, where a name is defined and used"
+PROJECT_DESCRIPTION = "finds its way in a project: its map, a folder's or file's summary and symbols, where a name is defined, who calls it and what it calls"
 PROJECT_PROMPT = """
 PROJECT:
 Use to find your way in a project folder before you open files: the project's index (made at the job's start, files you changed since may differ).
 - overview: the project's map ({index}), read it first.
 - folder: the files and folders of a folder with what each is for. file: the classes and functions of a file with their lines.
-- find: where a class, function or variable is defined. uses: where it is called, used or imported.
+- find: where a class, function or variable is defined. uses: where it is called, used or imported, and what a function calls itself. Ask uses for the callers of a name before you change related code.
 - read: the lines of a file, like read_file.
 
 Parameters:
@@ -305,6 +305,8 @@ PROJECT_NO_SYMBOLS_PART = "(no symbols)"
 PROJECT_FIND_PART = "definitions of {name}:\n{found}"
 PROJECT_FOUND_LINE = "- {path}:{line} [{kind}] {signature}{doc}"
 PROJECT_NOT_FOUND_PART = "(none in the index)"
+PROJECT_CALLS_PART = "\n{name} itself calls:\n{calls}"
+PROJECT_CALL_LINE = "- {path}:{line} {name}"
 PROJECT_USES_PART = "{total} uses of {name}:\n{uses}{more}"
 PROJECT_USE_LINE = "- {path}:{line} {kind}{scope}"
 PROJECT_MORE_PART = "\n... {count} more"
@@ -664,7 +666,7 @@ A conversation has one job at a time: while it runs, the user's messages go to i
 A job works in one project folder and keeps notes there, so a follow-up continues the same work: by default a new job continues this conversation's last job, in the same folder.
 {jobs}
 Parameters:
-- prompt (string, required): the full instructions for the job, in the user's own words. Keep every detail the user gave: what to do and what to report back. Never add names, numbers, tickers or places the user did not say. If the user says "these" or "my" without naming them, keep it like that and add: ask the user which ones.
+- prompt (string, required): the full instructions for the job, in the user's own words. Keep every detail the user gave: what to do and what to report back. What the user says is so now and should not be stays an instruction to change it: "the prompt is enhanced automatically, it should not be" is "remove the automatic enhancing", with the user's own sentence. Never add names, numbers, tickers or places the user did not say. If the user says "these" or "my" without naming them, keep it like that and add: ask the user which ones.
 The job does not see the conversation: code the user gave to run goes into the prompt word for word, with what to report (the output, whether it works).
 To fix or change a program or project made earlier, say that it is in your files already and is changed there, not made again, name it if you know it, and keep what the user says is wrong or wants changed.
 - project (string): the project folder name. An existing project's name continues that project, a new short lowercase name (e.g. snake_game) starts a new project: give one whenever the user asks for something new that is not a change of the last job's work.

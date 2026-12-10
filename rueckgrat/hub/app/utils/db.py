@@ -958,6 +958,11 @@ class ChatDB:
                 conn.execute("UPDATE generated_images SET status = ?, file_name = ? WHERE id = ?", (status, file_name, row_id))
                 conn.commit()
                 return True
+            except sqlite3.IntegrityError:
+                # the same image (same prompt, settings and seed) is in this user's history already: this row is not needed
+                conn.execute("DELETE FROM generated_images WHERE id = ?", (row_id,))
+                conn.commit()
+                return True
             except Exception as e:
                 logger.error(f"failed setting generated image {row_id} to {status}: {e}")
         return False
@@ -966,11 +971,15 @@ class ChatDB:
         """the latest rows (pending, done and failed) of this user only, oldest first"""
         with self.get_connection() as conn:
             try:
+                # the negative prompt of a done image is in its stored generation (images), none while it is pending
                 rows = conn.execute("""
-                    SELECT id, prompt, request_id, file_name, status, created_at FROM (
+                    SELECT g.id, g.prompt, g.request_id, g.file_name, g.status, g.created_at,
+                           json_extract(i.generation, '$.negative_prompt') AS negative_prompt,
+                           json_extract(i.generation, '$.width') AS width, json_extract(i.generation, '$.height') AS height,
+                           json_extract(i.generation, '$.seed') AS seed FROM (
                         SELECT id, prompt, request_id, file_name, status, created_at FROM generated_images
                         WHERE user_id = ? ORDER BY id DESC LIMIT ?
-                    ) ORDER BY id
+                    ) g LEFT JOIN images i ON i.file_key = g.file_name ORDER BY g.id
                 """, (user_id, limit)).fetchall()
                 return [dict(row) for row in rows]
             except Exception as e:
