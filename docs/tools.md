@@ -53,6 +53,7 @@ There are 26 tools, registered in this order in `ToolRegistry.__init__`.
 | `bash` | Laya; the project questions | LLM classifier; no project questions | | detected, sequential | |
 | `read_file` | not detected: a worker's loop tool | the same | | loop, sequential | |
 | `edit_file` | not detected: a worker's loop tool | the same | | loop, sequential | |
+| `project` | not detected: a worker's loop tool | the same | | loop, sequential | |
 | `write_file` | Laya; the project questions | LLM classifier; no project questions | | detected, detached | |
 | `share_file` | Laya; also a companion of `bash` when the detection did not pick it | LLM classifier; the same companion offer | | detected, companion, sequential | |
 | `find_tools` | not detected: a prompt tool | the same | | optional | |
@@ -93,6 +94,7 @@ Without Laya, the LLM classifier judges every candidate: its mandatory verdict m
 | `bash` | ✓ | ✓ |  |  |
 | `read_file` |  | ✓ |  |  |
 | `edit_file` |  | ✓ |  |  |
+| `project` |  | ✓ |  |  |
 | `write_file` | ✓ | ✓ |  |  |
 | `share_file` | ✓ |  |  | ✓ |
 | `find_tools` | ✓ |  |  |  |
@@ -104,7 +106,7 @@ Without Laya, the LLM classifier judges every candidate: its mandatory verdict m
 ¹ Not in the tool setup: the chat reply calls it itself at its end (`REPLY_TOOLS`).
 ² Only when the contact's settings allow photos.
 
-Each kind of agent has one fixed list (`JOB_TOOLS`, `TaskJob.ALWAYS_TOOLS`, the companion's `ALWAYS_TOOLS`), of the tools the registry can use now. A companion pass also drops the tools the user's settings exclude (`take_photo` when photos are not allowed). A chat turn's exclusions are `CHAT_EXCLUDED_TOOLS` and `REPLY_TOOLS` (`MetaTask`). `read_file` and `edit_file` (`LOOP_TOOLS`) are only for a job's worker. Every tool still needs its capabilities (Needs above).
+Each kind of agent has one fixed list (`JOB_TOOLS`, `TaskJob.ALWAYS_TOOLS`, the companion's `ALWAYS_TOOLS`), of the tools the registry can use now. A companion pass also drops the tools the user's settings exclude (`take_photo` when photos are not allowed). A chat turn's exclusions are `CHAT_EXCLUDED_TOOLS` and `REPLY_TOOLS` (`MetaTask`). `read_file`, `edit_file` and `project` (`LOOP_TOOLS`) are only for a job's worker. Every tool still needs its capabilities (Needs above).
 
 # Choosing tools
 
@@ -144,7 +146,7 @@ A tool is mandatory when its score reaches its mandatory threshold and recommend
 The text scores:
 
 - `fetch_url` scores 1.0 when the message holds a link (`URL_PATTERN`), so it is mandatory.
-- `spawn_job` scores its recommended threshold (0.7) when `MessageShape(prompt).complexity()` is at least 0.35 (`JOB_COMPLEXITY`), a message of several steps. A text score never makes it mandatory.
+- `spawn_job` scores its mandatory threshold when the message names a git repository (`REPO_REF`: a github.com, gitlab.com or codeberg.org `owner/repo` URL, `git@host:path.git`, or a path ending in `.git`), so it outranks `fetch_url` (a priority tool is the only mandatory one, `ToolRegistry.bands`). A message of several steps (`MessageShape(prompt).complexity()` at least 0.35, `JOB_COMPLEXITY`) scores only its recommended threshold: the model decides. A plain article link still makes only `fetch_url` mandatory.
 - `bash` scores its recommended threshold (0.75) when the message asks to write or create a script or program and also to run or execute it. A text score never makes it mandatory. It does not fire on writing a script alone, or on running code the user already gave.
 When a tool's text_score reaches recommended, the tools in its `caps` list stay recommended at most (`ToolDetectionTask._cap`). `bash` caps `generate_image`, so a write-and-run script does not force image generation.
 - `show_map` scores 0.8 (`WHERE_SCORE`, its mandatory threshold) for a short question like "where is ..." (`SHORT_WHERE`), unless the place is a word like "the" without a name after it.
@@ -171,7 +173,7 @@ In a chat turn the detection also gets the contact's `SandboxVolume`, and Laya i
 2  date_calc
 3  search_memory, find_tools, websearch, fetch_url, weather, price_finder
 4  convert
-5  calculate, bash, read_file, edit_file, share_file
+5  calculate, bash, project, read_file, edit_file, share_file
 6  show_map, poll, write_file, generate_image, take_photo, remember
 7  text_to_speech, make_pdf
 8  join_files
@@ -201,7 +203,7 @@ Then:
 
 ## Running the calls
 
-`ToolRegistry.execute` runs the calls of a round together, each on its own thread (not on the task queue's workers, so they cannot block each other). The calls of `sequential` tools (`bash`, `read_file`, `edit_file`, `share_file`, `reset_sandbox`) share one lane and run one after another in their order, because they work on the same files. Calls of excluded tools are dropped, also when the LLM wrote them without being offered the tool.
+`ToolRegistry.execute` runs the calls of a round together, each on its own thread (not on the task queue's workers, so they cannot block each other). The calls of `sequential` tools (`bash`, `project`, `read_file`, `edit_file`, `share_file`, `reset_sandbox`) share one lane and run one after another in their order, because they work on the same files. Calls of excluded tools are dropped, also when the LLM wrote them without being offered the tool.
 
 Detached calls: in a chat turn, a call of a `DETACHED_TOOLS` tool (`show_map`, `poll`, `write_file`, `generate_image`, `take_photo`, `remember`, `text_to_speech`) for a stored message starts in the background and is not waited for. The reply gets the tool's planned result instead (made from the call alone), and the tool attaches its file or data to the message when it is done. If the turn is already gone, those calls are dropped.
 
@@ -281,7 +283,7 @@ Searches what the user told the contact before, for a `query`: the 5 nearest mem
 
 ## spawn_job
 
-Hands a `prompt` to a background job: one worker agent works on it in a loop in a project folder, then the contact reports in a new message. Optional `project` (a folder name: an existing project continues, a new name starts one) and `continue_job` (an earlier job's id). By default a job continues the folder of the conversation's last job; the tool's prompt lists the conversation's newest jobs with their ids and folders, and its result names the job id and folder. It is also how code is run: a program to write and run, or code from the user's message to run (word for word), becomes a job whose worker writes and runs it in the sandbox with `bash`. There is at most one job per conversation. It is the second priority tool: when it is called, nothing runs after its round. See `agents.md`.
+Hands a `prompt` to a background job: one worker agent works on it in a loop in a project folder, then the contact reports in a new message. Optional `project` (a folder name: an existing project continues, a new name starts one), `continue_job` (an earlier job's id) and `repo` (#263: a public git repository on any host, `https://<host>/<path>`, that the job clones into a project folder named after it and works on). By default a job continues the folder of the conversation's last job; the tool's prompt lists the conversation's newest jobs with their ids and folders, and its result names the job id and folder. It is also how code is run: a program to write and run, or code from the user's message to run (word for word), becomes a job whose worker writes and runs it in the sandbox with `bash`. There is at most one job per conversation. It is the second priority tool: when it is called, nothing runs after its round. See `agents.md`.
 
 ## poll
 
@@ -306,6 +308,10 @@ Starts the contact's sandbox over (`what`, `system` by default): a fresh contain
 ## read_file
 
 A worker's loop tool. Reads a text file of the contact's files (`path`, up to 1 MB) from line `start`, `lines` lines (200, at most 400), numbered, long lines cut at 500 characters.
+
+## project
+
+A worker's loop tool (#263). Finds its way in a project folder through its index (`ProjectIndex`, see "The project index" in `agents.md`) instead of reading everything: `action` `overview` returns `.rueckgrat/index.md`, `folder` (`path`) the files and folders of a folder with their summaries, `file` (`path`) the symbols of a file with their lines, signatures and first doc lines, `find` (`name`) where a name is defined (the exact name, else names that hold it, any case, at most 40), `uses` (`name`) where it is called, used or imported and in which function (at most 60 and how many there are), then what the function itself calls (`ProjectIndex.calls`: the calls whose scope it is, at most 60), `read` the lines of a file like `read_file` (`path`, `start`, `lines`). The project is the one of `path` (full, or relative to the folder the conversation's bash is in), else the one bash is in. The index is from the job's start: a file changed since may differ, a new one is not in it yet.
 
 ## edit_file
 

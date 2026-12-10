@@ -3,8 +3,9 @@ from . import prompts
 logger = get_logger()
 
 class GenericImagePromptCompiler:
-    def __init__(self, prompt: str, infrastructure, temperature, seed: int):
+    def __init__(self, prompt: str, infrastructure, temperature, seed: int, negative_prompt: str = ""):
         self.prompt = prompt
+        self.negative_prompt = negative_prompt     # the negative prompt to improve, none: the llm writes one for the prompt
         self.infrastructure = infrastructure
         self.temperature = temperature
         self.seed = seed
@@ -12,6 +13,8 @@ class GenericImagePromptCompiler:
     def _build_prompt(self) -> str:
         try:
             prompt = prompts.GENERIC_IMAGE_PROMPT.format(prompt=self.prompt)
+            if self.negative_prompt:
+                prompt += prompts.NEGATIVE_IMPROVE_PROMPT.replace("{negative_prompt}", self.negative_prompt)
             messages = [{"role": "developer", "content": prompt}]
 
             new_prompt = self.infrastructure.chat(

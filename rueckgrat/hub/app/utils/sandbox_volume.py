@@ -15,7 +15,9 @@ the backup (snapshot, restore): a second volume of the contact the hub alone mou
 the layout (LAYOUT, made when the sandbox container is made):
   projects/<name>/        one folder per project
   projects/<name>/.rueckgrat/  the agent's own files of the project: PROJECT.md (what it is, how to run and test it,
-                          decisions, open items; its first line names the project), todo.md (the running job's plan).
+                          decisions, open items; its first line names the project), todo.md (the running job's plan),
+                          #263 the project's index (ProjectIndex): index.md (its map's top layer), index.db (files,
+                          symbols, references, folders), conventions.md (the conventions of a cloned project).
                           a job never delivers them (Controller.delivery), shared and zipped they are like other files
   workdir/<conversation>/ where bash of a conversation starts, its scratch work
   data/documents/<hash>/  the files write_file writes, <hash> of the content: a write never overwrites another
@@ -49,6 +51,11 @@ AGENT_FOLDER = ".rueckgrat"    # the agent's own files in a project folder: its 
 PROJECT_FILE = f"{AGENT_FOLDER}/PROJECT.md"
 TODO_FILE = f"{AGENT_FOLDER}/todo.md"
 OLD_PROJECT_FILE = "PROJECT.md"     # where a project made before AGENT_FOLDER keeps it (projects reads it when there is no PROJECT_FILE)
+INDEX_FILE = f"{AGENT_FOLDER}/index.md"     # #263 the top layer of the project's map (ProjectIndex)
+INDEX_DB = f"{AGENT_FOLDER}/index.db"       # #263 its files, symbols, references and folders (sqlite)
+CONVENTIONS_FILE = f"{AGENT_FOLDER}/conventions.md"     # #263 the project's conventions, from its docs and configs
+# build output and the agent's own notes (AGENT_FOLDER): a job never delivers them (Controller.delivery), the index skips them
+BUILT = re.compile(rf"(?:^|/)(?:build|cmake-build-[^/]*|CMakeFiles|dist|target|{re.escape(AGENT_FOLDER)})/|\.(?:o|obj|a|so|pyc|class|exe)$")
 WORKDIR = "workdir"
 DOCUMENTS = "data/documents"
 IMAGES = "data/images"

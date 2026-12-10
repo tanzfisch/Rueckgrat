@@ -16,7 +16,9 @@ from .poll_tool import PollTool
 from .map_tool import MapTool
 from .price_finder_tool import PriceFinderTool
 from .bash_tool import BashTool
-from .file_tools import ReadFileTool, EditFileTool
+from .read_file_tool import ReadFileTool
+from .edit_file_tool import EditFileTool
+from .project_tool import ProjectTool
 from .write_file_tool import WriteFileTool
 from .share_file_tool import ShareFileTool
 from .reset_sandbox_tool import ResetSandboxTool
@@ -46,6 +48,7 @@ __all__ = [
     "BashTool",
     "ReadFileTool",
     "EditFileTool",
+    "ProjectTool",
     "WriteFileTool",
     "ShareFileTool",
     "ResetSandboxTool",

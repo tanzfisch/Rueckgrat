@@ -27,6 +27,7 @@ from app.tools.conversion_tool import RateRefresher
 from app.agent_jobs import AgentJob
 from app.agent_jobs.job_monitor import JobMonitor
 from app.tasks import TaskQueue, MetaTask, AssistantImageTask, ContactGeneratorTask, TranslateTask, GenerateImageTask
+from app.utils.generic_image_prompt_compiler import GenericImagePromptCompiler
 from app.tasks.transcript_tasks import TranscriptSummaryTask, TranscriptEnhanceTask, enhanceable
 from app.tasks.turns import Turns
 from app.utils.tts_stream import TtsStreams
@@ -1175,6 +1176,10 @@ class TranscriptSummaryRequest(BaseModel):
 class TranscriptEnhanceRequest(BaseModel):
     title: str = ""         # the copy's name: the app's title of the original plus " (enhanced)"
 
+class EnhanceImagePromptRequest(BaseModel):
+    prompt: str
+    negative_prompt: str = ""    # the wand of the negative field, when it has text: the negative prompt to improve
+
 TRANSCRIPT_TITLE_MAX = 200
 
 SEGMENT_TEXT_MAX = 20000
@@ -1293,6 +1298,23 @@ def enhance_transcript(transcript_id: int, request: TranscriptEnhanceRequest, us
         if not copy_id:
             raise HTTPException(status_code=500, detail="the enhanced copy could not be saved")
         return {"transcript_id": copy_id, "enhanced": len(texts), "segments": len(said)}
+
+@app.post("/enhance-image-prompt")
+def enhance_image_prompt(request: EnhanceImagePromptRequest, username: str = Depends(get_current_user)):
+    """#267 enhance an image prompt with the llm (quality, lighting, english) so the user can review it before generating.
+    the prompt is not changed automatically when generating: only this call, triggered by the app's button, does it.
+    {"positive_prompt", "negative_prompt"} or 502 when the llm could not do it"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        prompt = request.prompt.strip()
+        if not prompt:
+            raise HTTPException(status_code=400, detail="prompt is empty")
+        seed = random.randint(0, 2**31 - 1)
+        prompts = GenericImagePromptCompiler(prompt, app.state.infrastructure, 0.7, seed, request.negative_prompt.strip()).build()
+        if not prompts or not prompts[0]:
+            raise HTTPException(status_code=502, detail="the prompt could not be enhanced")
+        positive_prompt, negative_prompt = prompts
+        return {"positive_prompt": positive_prompt, "negative_prompt": negative_prompt}
 
 @app.post("/transcripts/{transcript_id}/segments/{segment_id}/split")
 def split_transcript_segment(transcript_id: int, segment_id: int, request: TranscriptSplitRequest,
@@ -1639,7 +1661,9 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
                         app.state.task_queue.add(job)
                     elif "generate_image" in data:
                         generate_image = data["generate_image"]   # image tool, the result goes back as {"generated_image": ...}
-                        job = GenerateImageTask(user_id, generate_image["prompt"], app.state.db, app.state.infrastructure, generate_image.get("request_id", ""))
+                        job = GenerateImageTask(user_id, generate_image["prompt"], app.state.db, app.state.infrastructure, generate_image.get("request_id", ""), generate_image.get("negative_prompt", ""),
+                                            generate_image.get("width"), generate_image.get("height"),
+                                            generate_image.get("quality"), generate_image.get("batch"), generate_image.get("seed"))
                         app.state.task_queue.add(job)
                     elif "contact_opened" in data:  # #167 the surprise version of a held reach-out, if there is one
                         contact_id, conversation_id = _contact_event(data, "contact_opened")

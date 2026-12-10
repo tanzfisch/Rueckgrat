@@ -162,6 +162,16 @@ Use the following json format for the output and nothing else
 - positive_prompt: be specific but also add detail when helpfull. add quality and lighting information
 - negative_prompt: exclude what not to expect in the image
             """
+# the wand in the negative prompt field when it already has text: improve that negative prompt, the positive prompt is the context
+NEGATIVE_IMPROVE_PROMPT = """
+
+The user already wrote this negative prompt for the image:
+
+{negative_prompt}
+
+Improve it: keep what it means and make it more effective at excluding what should not be in the image. Return both fields in the json, but only negative_prompt is used.
+"""
+
 
 # ---------------------------------------------------------------- contact images (ContactImagePromptCompiler): the framing per ImageType, stable diffusion prompt words
 
@@ -176,3 +186,88 @@ UPPER_BODY_NEGATIVE_FOCUS_PART = "full body, long shot, head to toe, feet visibl
 FULL_BODY_FOCUS_PART = "full body, head to toe, entire figure in frame, head not cropped, centered, camera pulled back"
 
 FULL_BODY_NEGATIVE_FOCUS_PART = "cropped head, partial body, upper body only, medium shot, close-up, legs or feet cut off, subject out of frame, off-center, camera too close"
+
+# ---------------------------------------------------------------- the project index (ProjectIndex, #263)
+# INDEX_FILES_PROMPT, INDEX_FOLDERS_PROMPT, INDEX_PROJECT_PROMPT: project (the folder's name), items ("### path" and what
+# the call sees of it, one block each); the reply is {"summaries": {path: summary}}
+# INDEX_CONVENTIONS_PROMPT: project, sources ("### path" and the start of its text), sample (the layout and the signatures
+# of the most used files, ProjectIndex._sample). INDEX_CONVENTIONS_SECTIONS: the headings it asks for, each one is there in
+# the file (ProjectIndex._sections, INDEX_NOT_FOUND_PART for one the reply left out). INDEX_CONVENTIONS_FILE: conventions
+# (the distilled text or INDEX_NO_CONVENTIONS_PART), sources (one "- `path`" line each)
+# INDEX_MD: name, overview, folders, entries, build (lines or INDEX_MD_NONE_PART), conventions (INDEX_MD_CONVENTIONS_PART
+# or ""), files, symbols (counts), languages
+
+INDEX_FILES_PROMPT = """You index the project {project} for a programmer who has never seen it. For each file below write one short sentence: what the file is for and what it holds. No "This file", start with the purpose. Only what you see, never guess names.
+
+{items}
+
+Reply with json only: {{"summaries": {{"<path as given after ###>": "<sentence>", ...}}}} with every path."""
+
+INDEX_FOLDERS_PROMPT = """You index the project {project} for a programmer who has never seen it. For each folder below (its folders and files with their summaries) write one short sentence: what the folder is for. Start with the purpose. Only what you see.
+
+{items}
+
+Reply with json only: {{"summaries": {{"<path as given after ###>": "<sentence>", ...}}}} with every path."""
+
+INDEX_PROJECT_PROMPT = """You index the project {project} for a programmer who has never seen it. Below are its top folders and files with their summaries. In two or three sentences say what the project is, what it is made of and how its main parts fit together. Only what you see.
+
+{items}
+
+Reply with json only: {{"summaries": {{".": "<two or three sentences>"}}}}"""
+
+INDEX_CONVENTIONS_SECTIONS = ("How to check a change", "How the parts talk to each other", "Code style", "Where things go", "Housekeeping")
+INDEX_CONVENTIONS_PROMPT = """You write conventions.md of the project {project} for an agent that will change its code and has never seen it. Use the docs and configs and the code below. Write exactly these five sections as markdown in this order, each starting with a heading line "## <name>" (the name only), then short bullets, the whole text about one page (at most 45 lines):
+1. How to check a change: the exact test commands, where the tests live, and how to run a quick test without the full stack (from pytest, pyproject, package.json scripts, Makefile, CI workflows).
+2. How the parts talk to each other: the components and their protocols (HTTP, websockets, ...), which side owns which endpoints, where the client wrapper classes live.
+3. Code style: the project's concrete rules: file and class layout, naming, encapsulation, reuse before adding. When nothing is written down, infer them from the code.
+4. Where things go: where new modules, tasks, prompts, settings, tests and docs belong.
+5. Housekeeping: the changelog and the docs to update when something changes, the project's rules for commits.
+Only lines an agent could get wrong in this project: no descriptions of files and folders (a separate index has them) and no generic advice. Only what the docs, configs and code show, never invent: when they say nothing for a section, write the one line "- not found in the sources" under it. Name the file a rule comes from in brackets. CONVENTIONS, AGENTS, CONTRIBUTING and CLAUDE files outrank the rest. Markdown only, no introduction.
+
+THE DOCS AND CONFIGS:
+{sources}
+
+THE CODE (folders, tests and the signatures of the most used files, from the index):
+{sample}"""
+INDEX_NOT_FOUND_PART = "- not found in the sources"
+INDEX_NEVER_COMMIT_PART = "- You never commit or push: the user does that."
+
+INDEX_CONVENTIONS_FILE = """# Conventions
+
+Made from the project's docs and configs when it was cloned. Follow them; the sources say more.
+
+{conventions}
+
+## Sources
+
+{sources}
+"""
+INDEX_NO_CONVENTIONS_PART = "Not distilled yet: read the sources."
+
+INDEX_MD = """# {name}: the project's map
+
+Made by the hub at the start and end of every job, do not edit it. Go deeper with the project tool: folder, file, find, uses, read.
+
+## Overview
+
+{overview}
+
+## Main folders
+
+{folders}
+
+## Entry points
+
+{entries}
+
+## Build and test
+
+{build}
+{conventions}
+## Size
+
+{files} files, {symbols} symbols. Languages: {languages}.
+"""
+INDEX_MD_CONVENTIONS_PART = "\n## Conventions\n\nIn `{file}`: read it before you change the code.\n"
+INDEX_MD_NO_OVERVIEW_PART = "No summary yet: see `{file}` and the folders below."
+INDEX_MD_NONE_PART = "- none found"

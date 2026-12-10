@@ -49,6 +49,8 @@ templates, filled with str.format (literal braces doubled):
                                               BASH_PROJECTS_UNKNOWN_PART, turns: BASH_ONE_TURN_PART (a tool setup) or
                                               BASH_LOOP_PART (an agent job's worker, Worker)
   READ_FILE_PROMPT, EDIT_FILE_PROMPT          files: the sandbox files folder
+  PROJECT_PROMPT                              files: the sandbox files folder, index: a project's index.md in its folder
+  PROJECT_*_PART, PROJECT_*_LINE              #263 the project tool's results (ProjectTool): paths in full, the index's rows
   READ_FILE_PART                              path: the full path, first, last: the lines shown, total: its lines, lines: the
                                               numbered lines
   EDIT_FILE_WRITTEN_PART                      path: the full path, lines: its lines now
@@ -266,6 +268,48 @@ READ_FILE_PART = "{path}: lines {first} to {last} of {total}\n{lines}"
 READ_FILE_EMPTY_PART = "{path}: the file is empty"
 READ_FILE_BINARY_PART = "{path} is not a text file"
 READ_FILE_TOO_LARGE_PART = "{path} is larger than {limit} MB, look into it with commands instead"
+
+PROJECT_DESCRIPTION = "finds its way in a project: its map, a folder's or file's summary and symbols, where a name is defined, who calls it and what it calls"
+PROJECT_PROMPT = """
+PROJECT:
+Use to find your way in a project folder before you open files: the project's index (made at the job's start, files you changed since may differ).
+- overview: the project's map ({index}), read it first.
+- folder: the files and folders of a folder with what each is for. file: the classes and functions of a file with their lines.
+- find: where a class, function or variable is defined. uses: where it is called, used or imported, and what a function calls itself. Ask uses for the callers of a name before you change related code.
+- read: the lines of a file, like read_file.
+
+Parameters:
+- action (string, required): overview, folder, file, find, uses or read
+- path (string): the folder or file for folder, file and read, full or relative to your folder, e.g. src or {files}/projects/game/src/main.cpp
+- name (string): the name for find and uses, e.g. Player or update_score
+- start, lines (number, optional): for read, like read_file
+
+Examples:
+{{"tool": "project", "action": "overview"}}
+{{"tool": "project", "action": "folder", "path": "src"}}
+{{"tool": "project", "action": "find", "name": "Player"}}
+{{"tool": "project", "action": "uses", "name": "update_score"}}
+"""
+PROJECT_UNKNOWN_ACTION_PART = "unknown action {action!r}: {actions}"
+PROJECT_NO_NAME_PART = "{action} needs a name"
+PROJECT_NO_PROJECT_PART = "{path} is not in a project folder (~/projects/<name>)"
+PROJECT_NO_INDEX_PART = "{folder} has no index yet (it is made at a job's start and end): look around with bash (ls, grep) instead"
+PROJECT_NOT_INDEXED_PART = "{path} is not in the index: not there, new since the job started, binary or too large. Use read_file or bash"
+PROJECT_FOLDER_PART = "{path}/:\n{entries}"
+PROJECT_FOLDER_LINE = "- {name}/ ({files} files): {summary}"
+PROJECT_FILE_LINE = "- {name} ({lang}, {lines} lines): {summary}"
+PROJECT_EMPTY_PART = "(no indexed files)"
+PROJECT_FILE_PART = "{path} ({lang}, {lines} lines): {summary}\n{symbols}"
+PROJECT_SYMBOL_LINE = "{line:>5}-{end} [{kind}] {signature}{doc}"
+PROJECT_NO_SYMBOLS_PART = "(no symbols)"
+PROJECT_FIND_PART = "definitions of {name}:\n{found}"
+PROJECT_FOUND_LINE = "- {path}:{line} [{kind}] {signature}{doc}"
+PROJECT_NOT_FOUND_PART = "(none in the index)"
+PROJECT_CALLS_PART = "\n{name} itself calls:\n{calls}"
+PROJECT_CALL_LINE = "- {path}:{line} {name}"
+PROJECT_USES_PART = "{total} uses of {name}:\n{uses}{more}"
+PROJECT_USE_LINE = "- {path}:{line} {kind}{scope}"
+PROJECT_MORE_PART = "\n... {count} more"
 
 EDIT_FILE_DESCRIPTION = "changes a text file of your sandbox files: replaces one exact piece of its text, or writes the whole file"
 EDIT_FILE_PROMPT = """
@@ -622,16 +666,18 @@ A conversation has one job at a time: while it runs, the user's messages go to i
 A job works in one project folder and keeps notes there, so a follow-up continues the same work: by default a new job continues this conversation's last job, in the same folder.
 {jobs}
 Parameters:
-- prompt (string, required): the full instructions for the job, in the user's own words. Keep every detail the user gave: what to do and what to report back. Never add names, numbers, tickers or places the user did not say. If the user says "these" or "my" without naming them, keep it like that and add: ask the user which ones.
+- prompt (string, required): the full instructions for the job, in the user's own words. Keep every detail the user gave: what to do and what to report back. What the user says is so now and should not be stays an instruction to change it: "the prompt is enhanced automatically, it should not be" is "remove the automatic enhancing", with the user's own sentence. Never add names, numbers, tickers or places the user did not say. If the user says "these" or "my" without naming them, keep it like that and add: ask the user which ones.
 The job does not see the conversation: code the user gave to run goes into the prompt word for word, with what to report (the output, whether it works).
 To fix or change a program or project made earlier, say that it is in your files already and is changed there, not made again, name it if you know it, and keep what the user says is wrong or wants changed.
 - project (string): the project folder name. An existing project's name continues that project, a new short lowercase name (e.g. snake_game) starts a new project: give one whenever the user asks for something new that is not a change of the last job's work.
 - continue_job (string): the id of an earlier job of this conversation to continue in its folder, when it is not the last one.
+- repo (string): a public git repository the user wants worked on, e.g. https://github.com/owner/name or https://gitlab.com/group/name: the job clones it into a project folder named after it (or project) and works there. Only when the user names the repository.
 
 Examples:
 {{"tool": "spawn_job", "prompt": "find three reviews of the new Pixel phone and summarize them", "project": "pixel_reviews"}}
 {{"tool": "spawn_job", "prompt": "the snake game in your files crashes when space is pressed: fix it there, not made again, and test it", "project": "snake_game"}}
 {{"tool": "spawn_job", "prompt": "make the page you built look blue instead of green"}}
+{{"tool": "spawn_job", "prompt": "look at the tetris clone on github and add a pause key", "repo": "https://github.com/owner/tetris"}}
 {{"tool": "spawn_job", "prompt": "write a python program that computes the 50th Fibonacci number, run it and report the output", "project": "fibonacci"}}
 {{"tool": "spawn_job", "prompt": "compare the prices of my two favourite games in three shops and tell me where they are cheapest (ask the user which games)", "project": "game_prices"}}
 """

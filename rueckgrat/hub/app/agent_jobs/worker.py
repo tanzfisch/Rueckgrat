@@ -25,18 +25,23 @@ from typing import Optional, Dict, Any, List, Tuple
 
 from . import prompts
 from .agent_job import AgentJob, JOB_LLM_TIMEOUT
-from app.utils.sandbox_volume import SandboxVolume, MOUNT_PATH, AGENT_FOLDER, PROJECT_FILE, TODO_FILE, OLD_PROJECT_FILE
+from app.utils.sandbox_volume import (SandboxVolume, MOUNT_PATH, AGENT_FOLDER, PROJECT_FILE, TODO_FILE, OLD_PROJECT_FILE, INDEX_FILE,
+                                      CONVENTIONS_FILE)
 
 from app.common import get_logger
 logger = get_logger()
 
-MAX_CALLS = int(os.environ.get("HUB_JOB_WORKER_CALLS") or 100)                 # tool calls of one worker
-TIME_LIMIT = 60 * float(os.environ.get("HUB_JOB_WORKER_MINUTES") or 30)       # seconds of one worker, a slow model needs them
+MAX_CALLS = int(os.environ.get("HUB_JOB_WORKER_CALLS") or 1000)                # tool calls of one worker
+TIME_LIMIT = 60 * float(os.environ.get("HUB_JOB_WORKER_MINUTES") or 480)      # seconds of one worker, a slow model needs them
 # its replies are json of TURN_SCHEMA (the node's grammar), else free text: the parser takes json, fences and <tool_call> xml
 JSON_REPLIES = (os.environ.get("HUB_JOB_WORKER_JSON") or "true").lower() in ("1", "true", "yes")
 CALLS_PER_TURN = 3
-KEEP_TURNS = 4              # the last turns the model sees whole, the ones before as one line per call (_history)
+MIN_KEEP_TURNS = 4          # the last turns the model always sees whole, the ones before as one line per call (_history)
+PROMPT_SHARE = 0.75         # of a llama slot's context for the whole prompt, the rest is for the reply: the turns after the first message and the earlier lines are shown whole as long as they fit (_keep_chars)
 EARLIER_SHARE = 0.1         # of a llama slot's context for those lines, the oldest turns that do not fit are left out (_earlier_chars)
+NO_PROGRESS_CALLS = 40      # calls in a row without a written file that get a notice to look at the todo, once (_notice)
+PROGRESS_TOOLS = ("edit_file", "write_file")    # a call of these that worked is progress: it resets the two notices (_notice)
+READ_TOOLS = ("read_file", "project")           # the same call of these twice, no file written between, gets a notice (_notice)
 DEFAULT_SLOT_TOKENS = 8192  # the context without a known slot (Infrastructure.chat's context_size)
 MAX_FAILED_TURNS = 3        # turns in a row without a call that end a worker with an error (step)
 FAILED_CHAT_WAIT = 2.0      # seconds before the next turn after a chat the node did not answer (step)
@@ -44,6 +49,7 @@ UNREADABLE_CHARS = 120      # of a call that could not be read, in its error
 RESULT_CHARS = 4000         # of one call's result in a turn, its start and its end
 ARGUMENT_CHARS = 1500       # of one argument of a call in the turns the model sees again (an edit's whole file)
 LINE_CHARS = 160            # of one call in the short lines of the older turns
+READ_RANGE = re.compile(r"^(.+): lines (\d+) to (\d+) of (\d+)")      # a read's result (READ_FILE_PART): file, first and last line shown, its lines
 MIN_LLM_SECONDS = 60        # an llm call gets at least this, even when the time limit is nearly up
 CHARS_PER_TOKEN = 3         # of code and json, for the reply size the prompt names (_reply_chars)
 MIN_REPLY_TOKENS = 4096     # without an llm (Infrastructure.MIN_LONG_REPLY_TOKENS)
@@ -51,7 +57,7 @@ FINISH = "finish"
 PASS_CALLS = 8              # tool calls of a task's or companion pass's lookup (lookup)
 # a job's worker has these (Worker.always): what it may need for a step, not photos, share_file (the job delivers the
 # files itself, Controller) or the chat's tools (spawn_job, remember, poll, show_map, task, find_tools)
-JOB_TOOLS = ("bash", "read_file", "edit_file", "write_file", "reset_sandbox", "websearch", "fetch_url",
+JOB_TOOLS = ("bash", "project", "read_file", "edit_file", "write_file", "reset_sandbox", "websearch", "fetch_url",
              "calculate", "convert", "current_time", "date_calc", "weather", "price_finder", "generate_image",
              "join_files", "text_to_speech", "make_pdf", "search_memory")
 CHANGING_TOOLS = {"bash", "edit_file"}  # a worker with one of them backs the files up before it starts (_back_up)
@@ -208,6 +214,8 @@ class Worker(AgentJob):
         self._first = ""            # its first message without the earlier turns (_prompt, made once)
         self._inbox: queue.Queue = queue.Queue()    # the user's messages while it runs (add_message)
         self._messages: List[str] = []              # the ones read so far, every turn after them shows them (_ask)
+        self._seen: Dict[str, int] = {}             # a read call (json) -> the number of the turn that made it last, since the last file it wrote (_notice)
+        self._idle = 0              # the calls in a row without a written file (_notice)
 
     def set_folder(self, folder: str) -> None:
         """the job's folder below MOUNT_PATH (Controller.choose_folder), "" without one"""
@@ -232,6 +240,8 @@ class Worker(AgentJob):
         note, calls, errors = parse_turn(self._ask(), self.tools + [FINISH])
         turn = {"note": note, "calls": [{"call": None, "text": error, "ok": False} for error in errors]}
         self.turns.append(turn)
+        if note:
+            self.trace("note", note=note, turn=len(self.turns))
         self.failed_turns = 0 if calls else self.failed_turns + 1
         if not calls:
             self.calls += 1
@@ -251,7 +261,7 @@ class Worker(AgentJob):
                 continue
             self.calls += 1
             text, ok = self._run(call)
-            turn["calls"].append({"call": call, "text": text, "ok": ok})
+            turn["calls"].append({"call": call, "text": self._notice(call, ok, text), "ok": ok})
         return False
 
     def _fail(self) -> None:
@@ -285,7 +295,7 @@ class Worker(AgentJob):
         self.trace("tools", tools=self.tools)
         if CHANGING_TOOLS & set(self.tools):
             self._back_up()
-        if self._folder and "bash" in self.tools:
+        if self._folder:
             self._enter()
         self._before = self._snapshot()
         self._first = self._prompt()
@@ -343,7 +353,8 @@ class Worker(AgentJob):
                 registry.notes(self.tools, tuple(name for name in registry.tools if name not in self.tools))
         folder = prompts.FOLDER_PART.format(path=self.folder()) if self._folder else ""
         notes = prompts.WORKER_NOTES_PART.format(notes=f"{self.folder()}/{AGENT_FOLDER}", project_file=PROJECT_FILE, todo_file=TODO_FILE,
-                                                 old_project_file=OLD_PROJECT_FILE) if self._folder else ""
+                                                 old_project_file=OLD_PROJECT_FILE, index_file=INDEX_FILE,
+                                                 conventions_file=CONVENTIONS_FILE) if self._folder else ""
         return prompts.WORKER_PROMPT.format(
             role=self.role, task=f"{self.prompt}{folder}",
             check=prompts.WORKER_CHECK_PART.format(check=self.check, folder=self.folder()) if self.check else "", notes=notes,
@@ -367,16 +378,24 @@ class Worker(AgentJob):
 
     def _history(self) -> Tuple[str, List[Dict[str, str]]]:
         """the turns so far: the older ones as short lines (_earlier) for the end of the first message, "" for none,
-        and the last KEEP_TURNS whole as assistant (its calls) and user (their results) messages"""
-        older, recent = self.turns[:-KEEP_TURNS], self.turns[-KEEP_TURNS:]
-        messages = []
-        for turn in recent:
-            calls = [self._shown(entry["call"]) for entry in turn["calls"] if entry["call"] is not None]
-            messages.append({"role": "assistant", "content": json.dumps({"note": turn["note"], "calls": calls}, ensure_ascii=False, separators=(",", ":"))})
-            results = "\n\n".join(f"[{number}] {entry['call']['tool'] if entry['call'] else 'error'}: {entry['text']}"
-                                  for number, entry in enumerate(turn["calls"], 1))
-            messages.append({"role": "user", "content": prompts.WORKER_RESULTS_PART.format(results=results)})
-        return self._earlier(older), messages
+        and the newest whole as assistant (its calls) and user (their results) messages: as many as fit _keep_chars,
+        at least MIN_KEEP_TURNS"""
+        room, kept = self._keep_chars(), []
+        for turn in reversed(self.turns):
+            pair = self._messages_of(turn)
+            room -= sum(len(message["content"]) for message in pair)
+            if room < 0 and len(kept) >= MIN_KEEP_TURNS:
+                break
+            kept.append(pair)
+        return self._earlier(self.turns[:len(self.turns) - len(kept)]), [message for pair in reversed(kept) for message in pair]
+
+    def _messages_of(self, turn: Dict[str, Any]) -> List[Dict[str, str]]:
+        """one turn whole: the assistant message (its note and calls) and the user message (their results)"""
+        calls = [self._shown(entry["call"]) for entry in turn["calls"] if entry["call"] is not None]
+        results = "\n\n".join(f"[{number}] {entry['call']['tool'] if entry['call'] else 'error'}: {entry['text']}"
+                              for number, entry in enumerate(turn["calls"], 1))
+        return [{"role": "assistant", "content": json.dumps({"note": turn["note"], "calls": calls}, ensure_ascii=False, separators=(",", ":"))},
+                {"role": "user", "content": prompts.WORKER_RESULTS_PART.format(results=results)}]
 
     def _earlier(self, older: List[Dict[str, Any]]) -> str:
         """the older turns for the end of the first message, "" for none: one short line per call under a line for the
@@ -400,12 +419,20 @@ class Worker(AgentJob):
         lines = ([left_out_part.format(count=left_out)] if left_out else []) + kept[::-1]
         return prompts.WORKER_EARLIER_PART.format(lines="\n".join(lines)) if lines else ""
 
-    def _earlier_chars(self) -> int:
-        """how many characters the lines of the older turns may have: EARLIER_SHARE of the llm's slot context in
-        characters (Infrastructure.slot_context, DEFAULT_SLOT_TOKENS when unknown), so the first message stays a small
-        part of the prompt while a long job keeps as much of its history as fits"""
+    def _slot_chars(self, share: float) -> int:
+        """share of the llm's slot context in characters (Infrastructure.slot_context, DEFAULT_SLOT_TOKENS when unknown)"""
         tokens = (self.infrastructure.slot_context() if self.infrastructure is not None else None) or DEFAULT_SLOT_TOKENS
-        return int(tokens * CHARS_PER_TOKEN * EARLIER_SHARE)
+        return int(tokens * CHARS_PER_TOKEN * share)
+
+    def _earlier_chars(self) -> int:
+        """how many characters the lines of the older turns may have: EARLIER_SHARE of the slot, so the first message stays
+        a small part of the prompt while a long job keeps as much of its history as fits"""
+        return self._slot_chars(EARLIER_SHARE)
+
+    def _keep_chars(self) -> int:
+        """how many characters the whole turns may have: what is left of PROMPT_SHARE of the slot after the first message
+        and the lines of the older turns (all of their room, the user's messages not counted), 0 when it has no room"""
+        return max(0, self._slot_chars(PROMPT_SHARE) - len(self._first) - self._earlier_chars())
 
     @staticmethod
     def _shown(call: Dict[str, Any]) -> Dict[str, Any]:
@@ -419,11 +446,36 @@ class Worker(AgentJob):
         if call is None:
             return f"error: {' '.join(entry['text'].split())[:LINE_CHARS]}"
         arguments = " ".join(json.dumps({k: v for k, v in call.items() if k != "tool"}, ensure_ascii=False, separators=(",", ":")).split())
+        read = READ_RANGE.match(entry["text"] or "") if entry["ok"] else None
+        if read:    # what it read: the file and its lines, so it sees it read them
+            return f"{call['tool']} read {read.group(1)} lines {read.group(2)}-{read.group(3)} of {read.group(4)} -> ok"
         code = EXIT_CODE.search(entry["text"] or "")
         outcome = f"exit code {code.group(1)}" if code else ("ok" if entry["ok"] else f"failed: {' '.join(entry['text'].split())[:80]}")
         return f"{call['tool']} {arguments[:LINE_CHARS]} -> {outcome}"
 
     # ------------------------------------------------------------ the calls
+
+    def _notice(self, call: Dict[str, Any], ok: bool, text: str) -> str:
+        """text of a job's worker's call with a notice added: a READ_TOOLS call it made before with no file written since
+        (WORKER_REPEAT_PART, the turn it was made), and once NO_PROGRESS_CALLS calls in a row without a written file
+        (WORKER_NO_PROGRESS_PART). a written file (PROGRESS_TOOLS) starts both again. a pass's lookup has no notes: no notices"""
+        if not self._folder:
+            return text
+        if call["tool"] in PROGRESS_TOOLS and ok:
+            self._seen.clear()
+            self._idle = 0
+            return text
+        notices = []
+        self._idle += 1
+        if call["tool"] in READ_TOOLS:
+            key, turn = json.dumps(call, sort_keys=True, ensure_ascii=False, default=str), len(self.turns)
+            before = self._seen.get(key)
+            if before is not None and before != turn:
+                notices.append(prompts.WORKER_REPEAT_PART.format(turn=before, turns=turn - before))
+            self._seen[key] = turn
+        if self._idle == NO_PROGRESS_CALLS:
+            notices.append(prompts.WORKER_NO_PROGRESS_PART.format(calls=NO_PROGRESS_CALLS))
+        return "\n".join([text, *notices])
 
     def _run(self, call: Dict[str, Any]) -> Tuple[str, bool]:
         """runs one call (ToolRegistry.execute) in the background with an agent's llm timeout: (its result text clipped,

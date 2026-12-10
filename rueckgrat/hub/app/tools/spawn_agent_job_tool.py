@@ -1,3 +1,4 @@
+import re
 import threading
 import time
 from typing import Dict, Any
@@ -20,6 +21,15 @@ JOB_COMPLEXITY = 0.35       # a message whose shape (MessageShape.complexity) re
 
 
 JOBS_LISTED = 5             # the conversation's newest jobs its prompt names (prompt_for)
+# #263 a git repository named in the message: github/gitlab/codeberg owner/repo (https optional, .git and a trailing
+# slash optional, not a page under the repo), git@host:path.git, or anything ending in .git. its text_score is then
+# mandatory, so spawn_job (a PRIORITY_TOOLS tool) is the only mandatory tool (ToolRegistry.bands) and fetch_url, which
+# also scores 1.0 for any link, is not called
+REPO_REF = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:github\.com|gitlab\.com|codeberg\.org)/[\w.-]+/[\w.-]+?(?:\.git)?/?(?![\w/-])"
+    r"|git@[\w.-]+:[\w./-]+\.git"
+    r"|\b\S+\.git\b",
+    re.IGNORECASE)
 
 
 class SpawnAgentJobTool(Tool):
@@ -68,13 +78,17 @@ class SpawnAgentJobTool(Tool):
 
     @classmethod
     def text_score(cls, prompt: str) -> float:
-        """a message of several steps (MessageShape.complexity at least JOB_COMPLEXITY) recommends spawn_job, never more:
-        the model decides"""
+        """mandatory when the message names a git repository (REPO_REF): spawn_job then outranks a link's fetch_url
+        (ToolRegistry.bands). a message of several steps (MessageShape.complexity at least JOB_COMPLEXITY) recommends
+        spawn_job, never more than that: the model decides"""
+        if REPO_REF.search(prompt or ""):
+            return cls.thresholds[1]
         return cls.thresholds[0] if MessageShape(prompt).complexity() >= JOB_COMPLEXITY else 0.0
 
     def execute(self) -> None:
         prompt = str(self.tool_call.get("prompt") or "").strip()
         continue_job, project = str(self.tool_call.get("continue_job") or "").strip(), str(self.tool_call.get("project") or "").strip()
+        repo = str(self.tool_call.get("repo") or "").strip()     # #263 a public git repository the job clones and works on
         job_id = uuid4().hex     # the one id of this job: jobs.id, the tool result and the logs use this same value
         with self.running_lock:     # one job per conversation: the check and the start in one go
             current = self._running_in(self.get_user_id(), self.get_conversation_id())
@@ -94,7 +108,7 @@ class SpawnAgentJobTool(Tool):
                                                              conversation_id=self.get_conversation_id(), message_id=self.message_id,
                                                              time_limit=DEFAULT_TIME_LIMIT))
                     self.controller = Controller(prompt, job_id, infrastructure=self.infrastructure, progress=self._progress, tool_context=tool_context,
-                                                 protocol=protocol, continue_job=continue_job, project=project)
+                                                 protocol=protocol, continue_job=continue_job, project=project, repo=repo)
                     self.running[job_id] = self
         if current is not None:
             # the user's message is in its inbox already (main.py, add_message), the job's next review reads it

@@ -9,12 +9,15 @@ placeholders, filled with str.format (literal json braces are doubled):
                              reply_chars (about how many characters one reply holds, Worker._reply_chars)
   WORKER_CHECK_PART          check: the job's check of the files it names, a command, folder: where it runs (Worker.folder)
   WORKER_NOTES_PART          notes: the job's AGENT_FOLDER, absolute, project_file, todo_file: its files there,
-                             old_project_file: where a project made before AGENT_FOLDER has its PROJECT.md
+                             old_project_file: where a project made before AGENT_FOLDER has its PROJECT.md,
+                             index_file, conventions_file: #263 the project's index.md and conventions.md there
   FOLDER_PART                path: a job worker's folder, absolute (Worker.folder)
   WORKER_EARLIER_PART        lines: the older turns, one short line per call (the same turns in a row as one), the newest that fit
   WORKER_LEFT_OUT_PART       count: the oldest turns that did not fit, at the start of the lines
   WORKER_LEFT_OUT_NOTES_PART count: the same for a job's worker, whose notes keep what they did
   WORKER_RESULTS_PART        results: the results of a turn's calls, "[n] tool: text" each
+  WORKER_REPEAT_PART         turn: a turn that made the same call, turns: how many turns ago (Worker._notice, added to a repeated read's result)
+  WORKER_NO_PROGRESS_PART    calls: the calls in a row without a written file (Worker._notice, added once to the last one's result)
   WORKER_BUDGET_LEFT_PART    calls (left), total, minutes (left)
   WORKER_NOT_RUN_PART        count: calls per turn
   WORKER_UNREADABLE_PART     text: the start of what could not be read
@@ -38,6 +41,9 @@ placeholders, filled with str.format (literal json braces are doubled):
   RETRY_PART                 failed: CHECK_FAILED_PART or WORKER_ERROR_PART, after the goal of the retry (Controller._start)
   CHECKED_PART               check: the check the job passed (Controller.step)
   JOB_FAILED_PART            attempts, failed: why the job failed (Controller.step)
+  REPO_INVALID_PART          repo: the repo spawn_job gave that is not a public git repository's address (Controller._clone)
+  REPO_SSH_PART              repo: an ssh address, which the sandbox cannot clone (no keys)
+  CLONE_FAILED_PART          repo, folder, output: the clone's error output (Controller._clone)
 """
 
 # ---------------------------------------------------------------- the workers (Worker)
@@ -65,10 +71,13 @@ Reply with json only, a short note (what you learned, what you do next) and your
 WORKER_CHECK_PART = "\nTHE CHECK: after you finish, the job runs `{check}` in {folder}/ in a clean shell (HOME is the sandbox home, so ~/... works; no saved variables), with the check you give in finish. Only they decide whether your goal is reached.\n"
 WORKER_NOTES_PART = """
 YOUR NOTES in {notes}/, your memory between turns and between jobs on this folder (the user does not see them):
-- {todo_file}: your plan as a checklist. Write it first, tick items off and add new ones as you go.
+- {todo_file}: your plan as a checklist with one item for each thing the goal asks, also what has to be removed or changed, not only what is added. Write it first, tick items off and add new ones as you go. An item goes only when it is done.
+- Only your last turns are shown whole: write what you learn (where things are, what calls what, with file and line) into {todo_file} under the checklist as you go, and before you read a file again write down what you need from it.
 - {project_file}: its first line says in one sentence what the project is, then how to run and test it, the decisions made and what is still open. Read it first when it is there, update it before you finish.
 - A {old_project_file} at the top of your folder is from before: move it to {project_file}.
-- Build, run and test what you make while you work, and fix what fails before you finish.
+- {index_file}: the project's map, made by the hub at the start and end of every job (never edit it). When it is there, read it first (project, overview) and find files and names with the project tool instead of reading everything. After you find a name you will change, ask uses for who calls it before you change related code.
+- {conventions_file}: the project's conventions (how to check a change, how the parts talk, style, where things go, housekeeping): read it first and follow them. In a new project write it yourself as you decide them.
+- Build, run and test what you make while you work, and fix what fails before you finish. A syntax check alone does not show that the goal is reached: check the behaviour the goal asks for.
 """
 WORKER_FINISH_TOOL_PART = """
 FINISH:
@@ -82,14 +91,14 @@ Example:
 """
 JOB_FINISH_TOOL_PART = """
 FINISH:
-Use as your last call, when your goal is reached or you can get no further. Update your notes before.
+Use as your last call, when your goal is reached or you can get no further. Update your notes before. First trace the default path, what runs when the user does nothing special, through the code as it is now (read it again), and compare it with the goal: every mismatch is a part of the goal that is not done.
 
 Parameters:
-- summary (string, required): what you made or changed, with the facts and numbers the user needs
+- summary (string, required): what you made or changed and how you checked it, with the facts and numbers the user needs. Say only what you checked, and name every part of the goal that is not done or not checked.
 - check (string): one shell command, run in your folder in a clean shell after you finish, that exits with 0 when the work is done: it builds and tests it, or test -s of the files the job asks for (exit code 124 of a timeout counts as passed). HOME is the sandbox home, so ~/... works. It installs nothing. "" when nothing can be checked.
 
 Example:
-{"tool": "finish", "summary": "wordstat builds with cmake, ctest passes 12 tests", "check": "cmake -B build && cmake --build build && ctest --test-dir build"}
+{"tool": "finish", "summary": "wordstat builds with cmake, ctest passes 12 tests; all of the goal is done", "check": "cmake -B build && cmake --build build && ctest --test-dir build"}
 """
 WORKER_EARLIER_PART = "\n\nYOUR EARLIER TURNS (shortened):\n{lines}"
 WORKER_LEFT_OUT_PART = "({count} turns before these are left out)"
@@ -101,6 +110,8 @@ WORKER_UNREADABLE_PART = "unreadable, write the call as json: {text}"
 WORKER_CUT_OFF_PART = "your reply was cut off, its last call did not run: write shorter calls, a long file piece by piece"
 WORKER_UNKNOWN_TOOL_PART = "{tool} is not your tool, not run (yours: {tools}, finish)"
 WORKER_NO_CALL_PART = 'no call in your reply, write json: {"note": "...", "calls": [...]}'
+WORKER_REPEAT_PART = "you made this same call in turn {turn} ({turns} turns ago) and wrote no file since: look in your notes first, and write down what you need from it"
+WORKER_NO_PROGRESS_PART = "{calls} calls in a row without writing a file: read your todo, then work on an open item or finish and name what of the goal is not done"
 WORKER_NO_RESULT_PART = "no result (nothing found)"
 WORKER_CHANGED_PART = "files changed: {files}"
 WORKER_COMMANDS_PART = "commands: {commands}"
@@ -122,6 +133,9 @@ RETRY_PART = "\n\nTHE LAST ATTEMPT did not reach the goal, {failed}"
 CHECKED_PART = "checked: `{check}` passed"
 NOT_CHECKED_PART = "not checked"
 JOB_FAILED_PART = "the job did not reach its goal after {attempts} attempt(s), {failed}"
+REPO_INVALID_PART = "{repo} is not the address of a public git repository (https://<host>/<path>)"
+REPO_SSH_PART = "{repo} cannot be cloned over ssh: the sandbox has no keys, use an https address of a public repository"
+CLONE_FAILED_PART = "{repo} could not be cloned into {folder}: {output}"
 CONTINUE_PART = """
 
 THIS JOB CONTINUES the work in your folder: change it there, do not start it again. Read your notes first.

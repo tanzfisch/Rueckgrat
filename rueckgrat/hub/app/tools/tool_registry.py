@@ -24,7 +24,9 @@ from .poll_tool import PollTool
 from .map_tool import MapTool
 from .price_finder_tool import PriceFinderTool
 from .bash_tool import BashTool
-from .file_tools import ReadFileTool, EditFileTool
+from .read_file_tool import ReadFileTool
+from .edit_file_tool import EditFileTool
+from .project_tool import ProjectTool
 from .write_file_tool import WriteFileTool
 from .share_file_tool import ShareFileTool
 from .reset_sandbox_tool import ResetSandboxTool
@@ -44,7 +46,7 @@ class ToolRegistry:
         "date_calc",
         ("search_memory", "find_tools", "websearch", "fetch_url", "weather", "price_finder"),
         "convert",
-        ("calculate", "reset_sandbox", "bash", "read_file", "edit_file", "share_file"),    # share_file in bash's round: it runs after the calls that make the files
+        ("calculate", "reset_sandbox", "bash", "project", "read_file", "edit_file", "share_file"),    # share_file in bash's round: it runs after the calls that make the files
         ("show_map", "poll", "write_file", "generate_image", "take_photo", "remember"),
         ("text_to_speech", "make_pdf"),   # after write_file and bash: they speak or print the files those wrote
         "join_files",       # after text_to_speech: it joins the audio files it made
@@ -55,10 +57,10 @@ class ToolRegistry:
     PRIORITY_TOOLS = ("task", "spawn_job")   # highest first: one overrides all other tools and the ones after it here
     # only an agent job's worker loop offers these (Worker), no tool setup detects or offers them: they read and change
     # one file a step at a time, a setup writes all its calls at once
-    LOOP_TOOLS = ("read_file", "edit_file")
+    LOOP_TOOLS = ("read_file", "edit_file", "project")
     DETACHED_TOOLS = ("show_map", "poll", "write_file", "generate_image", "take_photo", "remember", "text_to_speech")
     REPLY_TOOLS = ("remember", "take_photo")    # a chat reply calls these itself at its end (MetaTask), not the tool setup
-    CHAT_EXCLUDED_TOOLS = LOOP_TOOLS    # read_file and edit_file: only an agent job's workers, a chat turn neither detects nor offers them (MetaTask)
+    CHAT_EXCLUDED_TOOLS = LOOP_TOOLS    # read_file, edit_file and project: only an agent job's workers, a chat turn neither detects nor offers them (MetaTask)
     REPLY_CALL = re.compile(r'(?:^|\n)[ \t]*(?:```(?:json)?\s*)?\{\s*"tool"')   # where the calls at the end of a reply start
     PROJECT_QUESTIONS = [
         "Does the user report a bug in a program, like a crash, an error or wrong behaviour?",
@@ -104,6 +106,7 @@ class ToolRegistry:
         self._register_tool(BashTool)
         self._register_tool(ReadFileTool)
         self._register_tool(EditFileTool)
+        self._register_tool(ProjectTool)
         self._register_tool(WriteFileTool)
         self._register_tool(ShareFileTool)
         self._register_tool(ResetSandboxTool)
