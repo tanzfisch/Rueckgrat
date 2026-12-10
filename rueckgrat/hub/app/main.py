@@ -1663,7 +1663,7 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
                         generate_image = data["generate_image"]   # image tool, the result goes back as {"generated_image": ...}
                         job = GenerateImageTask(user_id, generate_image["prompt"], app.state.db, app.state.infrastructure, generate_image.get("request_id", ""), generate_image.get("negative_prompt", ""),
                                             generate_image.get("width"), generate_image.get("height"),
-                                            generate_image.get("quality"), generate_image.get("batch"), generate_image.get("seed"))
+                                            generate_image.get("quality"), generate_image.get("batch"), generate_image.get("seed"), generate_image.get("steps"))
                         app.state.task_queue.add(job)
                     elif "contact_opened" in data:  # #167 the surprise version of a held reach-out, if there is one
                         contact_id, conversation_id = _contact_event(data, "contact_opened")

@@ -340,11 +340,12 @@ class Hub:
     @classmethod
     def generate_image(cls, prompt: str, request_id: str, negative_prompt: str = "",
                        width: int | None = None, height: int | None = None, quality: str | None = None,
-                       batch: int = 1, seed: int | None = None) -> bool:
+                       batch: int = 1, seed: int | None = None, steps: int | None = None) -> bool:
         """image tool: the hub answers with {"generated_image": {request_id, prompt, filename, image_path or error}}.
         an empty negative prompt: the hub uses its default"""
         payload = {"generate_image": {"prompt": prompt, "request_id": request_id, "negative_prompt": negative_prompt,
-                            "width": width, "height": height, "quality": quality, "batch": batch, "seed": seed}}
+                            "width": width, "height": height, "quality": quality, "batch": batch, "seed": seed,
+                            **({"steps": steps} if steps else {})}}
         return cls.websocket_client.send_message(json.dumps(payload))
 
     @classmethod

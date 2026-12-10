@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.43.0
+------
+
+#272 reuse image gen parameters
+
 0.42.0
 ------
 
