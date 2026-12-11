@@ -32,6 +32,8 @@ class ChatDB:
         db._read_only = True
         return db
 
+    CAMERA_PERMISSIONS = ("cameras_allowed", "surveillance_allowed", "surveillance_manage_allowed")    # COD-95 columns of users and invites
+
     def __init__(self, db_path):
         self.db_path = db_path
 
@@ -119,6 +121,9 @@ class ChatDB:
                 password TEXT,
                 email TEXT NOT NULL DEFAULT '',
                 nsfw_allowed INTEGER NOT NULL DEFAULT 0,
+                cameras_allowed INTEGER NOT NULL DEFAULT 0,
+                surveillance_allowed INTEGER NOT NULL DEFAULT 0,
+                surveillance_manage_allowed INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )""")
 
@@ -136,6 +141,9 @@ class ChatDB:
                 used_at TEXT DEFAULT NULL,
                 used_by INTEGER DEFAULT NULL,
                 nsfw_allowed INTEGER NOT NULL DEFAULT 0,
+                cameras_allowed INTEGER NOT NULL DEFAULT 0,
+                surveillance_allowed INTEGER NOT NULL DEFAULT 0,
+                surveillance_manage_allowed INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (used_by) REFERENCES users(id) ON DELETE SET NULL
         )""")
@@ -455,6 +463,117 @@ class ChatDB:
             label TEXT NOT NULL DEFAULT '',
             FOREIGN KEY (transcript_id) REFERENCES transcripts(id) ON DELETE CASCADE
         )""")
+        # #273 the cameras a scan found (the node with camera_relay looks for them) and their streams, shared by all users who
+        # may use them (user_id: who found it first). name: what discovery found, label: the users' name for it. username / password: the camera's login (RTSP, ONVIF), only for
+        # the node that resolves and relays the streams, never in a listing. the stream urls have no credentials.
+        # additive like message_files: SCHEMA_VERSION stays put
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS cameras (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            uid TEXT NOT NULL,
+            host TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            label TEXT NOT NULL DEFAULT '',
+            vendor TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            onvif_url TEXT NOT NULL DEFAULT '',
+            rtsp_port INTEGER NOT NULL DEFAULT 0,
+            found_by TEXT NOT NULL DEFAULT '',
+            username TEXT NOT NULL DEFAULT '',
+            password TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT '',
+            last_seen TEXT DEFAULT CURRENT_TIMESTAMP,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, uid),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_streams (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            camera_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            url TEXT NOT NULL,
+            codec TEXT NOT NULL DEFAULT '',
+            width INTEGER NOT NULL DEFAULT 0,
+            height INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (camera_id, kind),
+            FOREIGN KEY (camera_id) REFERENCES cameras(id) ON DELETE CASCADE
+        )""")
+        # #273 what the camera detection saw (the node's CameraDetector, CameraBroker fetches it): one row per event, uid
+        # the node's id (an event changes while it goes on). started_at / ended_at: unix seconds (ended_at NULL while it
+        # goes on). kind motion, person or face; label: the known people's names; message: what the apps show.
+        # image_key: its snapshot in /hub/images (ImageStore). the faces with their SFace features in camera_event_faces,
+        # the known people (shared too) in camera_faces with the features they were named by (camera_face_embeddings).
+        # additive: SCHEMA_VERSION stays put
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            camera_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            uid TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            started_at REAL NOT NULL,
+            ended_at REAL,
+            label TEXT NOT NULL DEFAULT '',
+            message TEXT NOT NULL DEFAULT '',
+            boxes_json TEXT NOT NULL DEFAULT '[]',
+            image_key TEXT NOT NULL DEFAULT '',
+            suppressed INTEGER NOT NULL DEFAULT 0,
+            notified INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (camera_id) REFERENCES cameras(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""")
+        # #273 the groups of the known people (family, friends, ...), shared like them. log_mode: what an event of them
+        # keeps (images: snapshot and clip, text: only what was seen, none: nothing, CameraBroker.log_mode), color: on
+        # the timeline, importance: 0.0 - 1.0, how much an event of them matters to a companion (CameraBroker.importance)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_face_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            log_mode TEXT NOT NULL DEFAULT 'images' CHECK (log_mode IN ('images', 'text', 'none')),
+            color TEXT NOT NULL DEFAULT '#66BB6A',
+            importance REAL NOT NULL DEFAULT 0.5,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )""")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_faces (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            group_id INTEGER REFERENCES camera_face_groups(id) ON DELETE SET NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (user_id, name),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_face_embeddings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            face_id INTEGER NOT NULL,
+            embedding BLOB NOT NULL,
+            FOREIGN KEY (face_id) REFERENCES camera_faces(id) ON DELETE CASCADE
+        )""")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_event_faces (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            box_json TEXT NOT NULL,
+            score REAL NOT NULL DEFAULT 0,
+            embedding BLOB NOT NULL,
+            face_id INTEGER,
+            FOREIGN KEY (event_id) REFERENCES camera_events(id) ON DELETE CASCADE,
+            FOREIGN KEY (face_id) REFERENCES camera_faces(id) ON DELETE SET NULL
+        )""")
+        # #273 an event's clip: one frame a second from 5 s before its start to 5 s after its end (the node's
+        # CameraEvent.clip), at: unix seconds it was taken, image_key: in /hub/images (ImageStore) like the snapshot
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_event_frames (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL,
+            at REAL NOT NULL,
+            image_key TEXT NOT NULL,
+            FOREIGN KEY (event_id) REFERENCES camera_events(id) ON DELETE CASCADE
+        )""")
         # sqlite does not index foreign keys by itself: the lookups by conversation, contact and message
         for index, table_columns in (
             ("idx_messages_conversation", "messages(conversation_id)"),
@@ -468,8 +587,28 @@ class ChatDB:
             ("idx_transcripts_user", "transcripts(user_id)"),
             ("idx_transcript_segments_transcript", "transcript_segments(transcript_id)"),
             ("idx_transcript_bookmarks_transcript", "transcript_bookmarks(transcript_id)"),
+            ("idx_cameras_user", "cameras(user_id)"),
+            ("idx_camera_events_user", "camera_events(user_id, started_at)"),
+            ("idx_camera_event_faces_event", "camera_event_faces(event_id)"),
+            ("idx_camera_event_frames_event", "camera_event_frames(event_id, at)"),
+            ("idx_camera_face_embeddings_face", "camera_face_embeddings(face_id)"),
         ):
             cursor.execute(f"CREATE INDEX IF NOT EXISTS {index} ON {table_columns}")
+
+        # #273 who may use the cameras and the surveillance tool, a known person's group, an event forgotten for its
+        # group (suppressed) and how far the companions heard of it (notified, CameraBroker._notify). additive: a db made
+        # before has the columns added (off / no group for everybody), SCHEMA_VERSION stays put. COD-95: the same for
+        # surveillance_manage_allowed (changing the surveillance: cameras, settings, people, groups, deleting events), so
+        # users who had the surveillance tool only look at it until the hub management tool lets them change it
+        added = [(table, column, "INTEGER NOT NULL DEFAULT 0") for table in ("users", "invites") for column in self.CAMERA_PERMISSIONS]
+        added += [("camera_faces", "group_id", "INTEGER REFERENCES camera_face_groups(id) ON DELETE SET NULL"),
+                  ("camera_events", "suppressed", "INTEGER NOT NULL DEFAULT 0"),
+                  ("camera_events", "notified", "INTEGER NOT NULL DEFAULT 0"),
+                  ("camera_events", "person_count", "INTEGER NOT NULL DEFAULT 0")]     # #273 the most people at once
+        added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
+        for table, column, definition in added:
+            if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
         cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
@@ -490,13 +629,15 @@ class ChatDB:
         conn.row_factory = sqlite3.Row
         return conn
 
-    def create_user(self, username: str, passwd: str = None, nsfw_allowed: bool = False) -> int:
+    def create_user(self, username: str, passwd: str = None, nsfw_allowed: bool = False, cameras_allowed: bool = False,
+                    surveillance_allowed: bool = False, surveillance_manage_allowed: bool = False) -> int:
         with self.get_connection() as conn:
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    "INSERT INTO users (username, password, nsfw_allowed) VALUES (?, ?, ?)",
-                    (username, passwd, 1 if nsfw_allowed else 0)
+                    "INSERT INTO users (username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed) VALUES (?, ?, ?, ?, ?, ?)",
+                    (username, passwd, 1 if nsfw_allowed else 0, 1 if cameras_allowed else 0, 1 if surveillance_allowed else 0,
+                     1 if surveillance_manage_allowed else 0)
                 )
                 conn.commit()
                 logger.info("created user")
@@ -520,7 +661,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, created_at FROM users WHERE username = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, created_at FROM users WHERE username = ?",
                 (user_name,)
             )
             row = cursor.fetchone()
@@ -610,6 +751,28 @@ class ChatDB:
             row = conn.execute("SELECT nsfw_allowed FROM users WHERE id = ?", (user_id,)).fetchone()
             return bool(row and row["nsfw_allowed"])
 
+    def _user_permission(self, user_id: int, column: str) -> bool:
+        """a permission column of users (CAMERA_PERMISSIONS), read now: False for an unknown user"""
+        assert column in self.CAMERA_PERMISSIONS
+        with self.get_connection() as conn:
+            row = conn.execute(f"SELECT {column} FROM users WHERE id = ?", (user_id,)).fetchone()
+            return bool(row and row[column])
+
+    def user_cameras_allowed(self, user_id: int) -> bool:
+        """#273 True if the user may watch, listen and talk to the cameras (surveillance_allowed includes it, COD-95
+        surveillance_manage_allowed too). Unknown user = False"""
+        return self._user_permission(user_id, "cameras_allowed") or self.user_surveillance_allowed(user_id)
+
+    def user_surveillance_allowed(self, user_id: int) -> bool:
+        """#273 True if the user may use the surveillance tool (look at the events and known people; COD-95
+        surveillance_manage_allowed includes it). Unknown user = False"""
+        return self._user_permission(user_id, "surveillance_allowed") or self.user_surveillance_manage_allowed(user_id)
+
+    def user_surveillance_manage_allowed(self, user_id: int) -> bool:
+        """COD-95 True if the user may change the surveillance: scan for cameras, their names, logins and settings, name
+        people and their groups, delete events. Unknown user = False"""
+        return self._user_permission(user_id, "surveillance_manage_allowed")
+
     def get_user_id(self, user_name: str):
         """
         Retrieve the user ID for a given username.
@@ -629,7 +792,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, created_at FROM users WHERE id = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, created_at FROM users WHERE id = ?",
                 (user_id,)
             )
             row = cursor.fetchone()
@@ -1443,6 +1606,10 @@ class ChatDB:
                     if cursor.execute("SELECT 1 FROM user_settings WHERE profile_image_key = ? LIMIT 1", (file_key,)).fetchone():
                         continue
 
+                    # #273 a camera event's snapshot or clip frame (a companion sent it with a message) stays with the event
+                    if self._camera_image_used(conn, file_key):
+                        continue
+
                     # an image tool image picked as a contact image stays in the image tool's list
                     if cursor.execute("SELECT 1 FROM generated_images WHERE file_name = ? LIMIT 1", (file_key,)).fetchone():
                         continue
@@ -1866,6 +2033,516 @@ class ChatDB:
             EXISTS (SELECT 1 FROM conversation_summary_vectors v WHERE v.conversation_id = c.id) AS has_vector
         FROM conversations c LEFT JOIN conversation_summaries s ON s.conversation_id = c.id
     """
+
+    CAMERA_FIELDS = ("uid", "host", "name", "vendor", "model", "onvif_url", "rtsp_port")
+    # #273 what a camera's feed interruption (event kind feed_interrupted) does, per camera: column -> (sql type, default).
+    # enabled: whether it is looked for at all, grace_seconds: from when on it is a camera_down event,
+    # black_threshold: how dark is black (the node's FeedCheck, 0: the stream only).
+    # #273 what the camera detection does on it: log_mode, what its events keep at most (images, text: no pictures,
+    # none: nothing, CameraBroker.log_mode), the detectors (on unless switched off) and its sound (on unless switched off,
+    # and the categories), ignore_zones: JSON [{name, box: [x0, y0, x1, y1] 0..1, scope: all or a detector,
+    # mask_snapshot}] (the node's IgnoreZones). smoke_threshold: smoke is an event from this percentage (its score) on
+    CAMERA_DETECTORS = ("motion", "person", "face", "animal", "fire")
+    CAMERA_AUDIO_CATEGORIES = ("glass_break", "alarm", "barking", "baby_cry")
+    CAMERA_SETTINGS = {"feed_interrupted_enabled": ("INTEGER", 1), "feed_interrupted_grace_seconds": ("INTEGER", 300),
+                       "feed_interrupted_black_threshold": ("INTEGER", 8), "log_mode": ("TEXT", "'images'"),
+                       **{f"{name}_enabled": ("INTEGER", 1) for name in CAMERA_DETECTORS},
+                       "audio_enabled": ("INTEGER", 1),
+                       **{f"{name}_enabled": ("INTEGER", 1) for name in CAMERA_AUDIO_CATEGORIES},
+                       "smoke_threshold": ("INTEGER", 60),
+                       "ignore_zones": ("TEXT", "'[]'")}
+
+    def save_cameras(self, user_id: int, cameras: list[dict]) -> list[int]:
+        """#273 what a scan found (Camera.to_dict): a known camera (same uid, else same host, whoever found it) gets what
+        was found now, the label and login stay. a new one is the user's (its cameras are shared by all who may use them).
+        returns the ids, in order"""
+        ids = []
+        with self.get_connection() as conn:
+            try:
+                for camera in cameras:
+                    found_by = ",".join(camera.get("found_by") or [])
+                    row = conn.execute("SELECT id, uid FROM cameras WHERE uid = ?", (camera["uid"],)).fetchone() \
+                        or conn.execute("SELECT id, uid FROM cameras WHERE host = ? ORDER BY id LIMIT 1", (camera["host"],)).fetchone()
+                    if row is None:
+                        cursor = conn.execute(f"""INSERT INTO cameras (user_id, {', '.join(self.CAMERA_FIELDS)}, found_by)
+                                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                              (user_id, *(camera.get(f) or ("" if f != "rtsp_port" else 0) for f in self.CAMERA_FIELDS), found_by))
+                        ids.append(cursor.lastrowid)
+                        continue
+                    # an address based uid gives way to the camera's own (ONVIF), never the other way round
+                    uid = row["uid"] if camera["uid"].startswith("host:") and not row["uid"].startswith("host:") else camera["uid"]
+                    conn.execute("""UPDATE cameras SET uid = ?, host = ?, name = COALESCE(NULLIF(?, ''), name),
+                                    vendor = COALESCE(NULLIF(?, ''), vendor), model = COALESCE(NULLIF(?, ''), model),
+                                    onvif_url = COALESCE(NULLIF(?, ''), onvif_url), rtsp_port = COALESCE(NULLIF(?, 0), rtsp_port),
+                                    found_by = ?, last_seen = CURRENT_TIMESTAMP WHERE id = ?""",
+                                 (uid, camera["host"], camera.get("name", ""), camera.get("vendor", ""), camera.get("model", ""),
+                                  camera.get("onvif_url", ""), int(camera.get("rtsp_port") or 0), found_by, row["id"]))
+                    ids.append(row["id"])
+                conn.commit()
+            except Exception as e:
+                logger.error(f"failed saving the cameras of user {user_id}: {e}")
+                return []
+        return ids
+
+    @staticmethod
+    def _camera(conn, row) -> dict:
+        """a camera as the app sees it: no login, only whether it has one, and its streams without their urls"""
+        streams = conn.execute("SELECT kind, codec, width, height FROM camera_streams WHERE camera_id = ? ORDER BY kind",
+                               (row["id"],)).fetchall()
+        return {"id": row["id"], "name": row["label"] or row["name"] or row["host"], "label": row["label"],
+                "host": row["host"], "vendor": row["vendor"], "model": row["model"],
+                "found_by": [f for f in row["found_by"].split(",") if f], "status": row["status"],
+                "has_login": bool(row["username"]), "last_seen": row["last_seen"], "streams": [dict(s) for s in streams],
+                "settings": ChatDB.camera_settings(row)}
+
+    @classmethod
+    def camera_settings(cls, row) -> dict:
+        """the camera's settings (CAMERA_SETTINGS) of its row, enabled as a bool, the ignore zones as a list"""
+        settings = {column: bool(row[column]) if column.endswith("_enabled") else row[column] for column in cls.CAMERA_SETTINGS}
+        try:
+            settings["ignore_zones"] = json.loads(settings["ignore_zones"] or "[]")
+        except ValueError:
+            settings["ignore_zones"] = []
+        return settings
+
+    def get_cameras(self) -> list[dict]:
+        """#273 the cameras in the order they were found (see _camera: without their login)"""
+        with self.get_connection() as conn:
+            try:
+                rows = conn.execute("SELECT * FROM cameras ORDER BY id").fetchall()
+                return [self._camera(conn, row) for row in rows]
+            except Exception as e:
+                logger.error(f"failed reading the cameras: {e}")
+        return []
+
+    def get_camera(self, camera_id: int) -> dict | None:
+        """#273 one camera (without its login), None for an unknown one"""
+        with self.get_connection() as conn:
+            try:
+                row = conn.execute("SELECT * FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+                return self._camera(conn, row) if row else None
+            except Exception as e:
+                logger.error(f"failed reading camera {camera_id}: {e}")
+        return None
+
+    def camera_source(self, camera_id: int) -> dict | None:
+        """#273 what the node needs to resolve the camera's streams: {"camera": Camera.to_dict, "username", "password"}.
+        the login leaves the hub only this way and through relay_cameras, never logged"""
+        with self.get_connection() as conn:
+            try:
+                row = conn.execute("SELECT * FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+            except Exception as e:
+                logger.error(f"failed reading camera {camera_id}: {e}")
+                return None
+        if row is None:
+            return None
+        camera = {f: row[f] for f in self.CAMERA_FIELDS}
+        camera["found_by"] = [f for f in row["found_by"].split(",") if f]
+        return {"camera": camera, "username": row["username"], "password": row["password"]}
+
+    def relay_cameras(self) -> list[dict]:
+        """#273 every user's cameras with streams, for the relay: [{id, username, password, streams: {kind: url}, feed:
+        {enabled, black_threshold}, settings (camera_settings)}]"""
+        with self.get_connection() as conn:
+            try:
+                rows = conn.execute("""SELECT c.*, s.kind, s.url FROM cameras c
+                                       JOIN camera_streams s ON s.camera_id = c.id ORDER BY c.id""").fetchall()
+            except Exception as e:
+                logger.error(f"failed reading the cameras to relay: {e}")
+                return []
+        cameras: dict[int, dict] = {}
+        for row in rows:
+            camera = cameras.setdefault(row["id"], {"id": row["id"], "username": row["username"], "password": row["password"], "streams": {},
+                                                    "feed": {"enabled": bool(row["feed_interrupted_enabled"]),
+                                                             "black_threshold": row["feed_interrupted_black_threshold"]},
+                                                    "settings": self.camera_settings(row)})
+            camera["streams"][row["kind"]] = row["url"]
+        return list(cameras.values())
+
+    def update_camera(self, camera_id: int, label: str | None = None, username: str | None = None,
+                      password: str | None = None) -> bool:
+        """#273 the label and the camera's login, None: stays as it is. False for an unknown camera"""
+        changes = {key: value for key, value in (("label", label), ("username", username), ("password", password)) if value is not None}
+        with self.get_connection() as conn:
+            try:
+                if not conn.execute("SELECT 1 FROM cameras WHERE id = ?", (camera_id,)).fetchone():
+                    return False
+                if changes:
+                    conn.execute(f"UPDATE cameras SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), camera_id))
+                    conn.commit()
+                return True
+            except Exception as e:
+                logger.error(f"failed updating camera {camera_id}: {e}")
+        return False
+
+    def update_camera_settings(self, camera_id: int, **settings) -> bool:
+        """#273 the camera's settings (CAMERA_SETTINGS) that are given, the others stay. False for an unknown camera"""
+        changes = {key: int(value) if key.endswith("_enabled") else json.dumps(value) if key == "ignore_zones" else value
+                   for key, value in settings.items() if key in self.CAMERA_SETTINGS and value is not None}
+        with self.get_connection() as conn:
+            try:
+                if not conn.execute("SELECT 1 FROM cameras WHERE id = ?", (camera_id,)).fetchone():
+                    return False
+                if changes:
+                    conn.execute(f"UPDATE cameras SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), camera_id))
+                    conn.commit()
+                return True
+            except Exception as e:
+                logger.error(f"failed updating the settings of camera {camera_id}: {e}")
+        return False
+
+    def set_camera_streams(self, camera_id: int, streams: list[dict], status: str) -> bool:
+        """#273 the camera's streams (CameraStream.to_dict) instead of the ones before, and how resolving them went"""
+        with self.get_connection() as conn:
+            try:
+                conn.execute("DELETE FROM camera_streams WHERE camera_id = ?", (camera_id,))
+                conn.executemany("INSERT INTO camera_streams (camera_id, kind, url, codec, width, height) VALUES (?, ?, ?, ?, ?, ?)",
+                                 [(camera_id, s["kind"], s["url"], s.get("codec", ""), int(s.get("width") or 0), int(s.get("height") or 0))
+                                  for s in streams])
+                conn.execute("UPDATE cameras SET status = ? WHERE id = ?", (status, camera_id))
+                conn.commit()
+                return True
+            except Exception as e:
+                logger.error(f"failed saving the streams of camera {camera_id}: {e}")
+        return False
+
+    def delete_camera(self, camera_id: int) -> bool:
+        """#273 the camera and its streams. False for an unknown camera"""
+        with self.get_connection() as conn:
+            try:
+                deleted = conn.execute("DELETE FROM cameras WHERE id = ?", (camera_id,)).rowcount
+                conn.commit()
+                return deleted > 0
+            except Exception as e:
+                logger.error(f"failed deleting camera {camera_id}: {e}")
+        return False
+
+    def camera_user(self, camera_id: int) -> int | None:
+        """#273 the user who found the camera (its events are theirs in the db), None for an unknown camera"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT user_id FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+            return row["user_id"] if row else None
+
+    def save_camera_event(self, camera_id: int, user_id: int, event: dict, label: str, message: str, image_key: str,
+                          faces: list[dict]) -> tuple[int, str] | None:
+        """#273 an event of the camera detection (the node's CameraEvent.to_dict), new or changed (same uid): its kind, end,
+        boxes, label, message and snapshot. faces [{box, score, embedding (float32 bytes), face_id}] replace the ones
+        before when there are any. returns (its id, the image key it had before when that is another one, else ""),
+        None on an error"""
+        with self.get_connection() as conn:
+            try:
+                row = conn.execute("SELECT id, image_key, kind FROM camera_events WHERE uid = ?", (event["uid"],)).fetchone()
+                values = (event["kind"], event.get("ended_at"), label, message, json.dumps(event.get("boxes") or []), image_key)
+                person_count = int(event.get("person_count") or 0)
+                if row is None:
+                    event_id = conn.execute("""INSERT INTO camera_events (camera_id, user_id, uid, kind, ended_at, label, message,
+                                               boxes_json, image_key, started_at, person_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                            (camera_id, user_id, event["uid"], *values, float(event["started_at"]), person_count)).lastrowid
+                    old_key = ""
+                else:
+                    event_id, old_key = row["id"], row["image_key"] if image_key and row["image_key"] != image_key else ""
+                    values = (self.kept_kind(row["kind"], event["kind"]), *values[1:])
+                    if values[0] == "camera_down":      # escalated already: its label stays, the node still calls it feed_interrupted
+                        values = (*values[:3], self.camera_down_message(message), *values[4:])
+                    conn.execute("""UPDATE camera_events SET kind = ?, ended_at = ?, label = ?, message = ?, boxes_json = ?,
+                                    image_key = COALESCE(NULLIF(?, ''), image_key), person_count = MAX(person_count, ?)
+                                    WHERE id = ?""", (*values, person_count, event_id))
+                if faces:
+                    conn.execute("DELETE FROM camera_event_faces WHERE event_id = ?", (event_id,))
+                    conn.executemany("""INSERT INTO camera_event_faces (event_id, box_json, score, embedding, face_id)
+                                        VALUES (?, ?, ?, ?, ?)""",
+                                     [(event_id, json.dumps(f["box"]), float(f.get("score") or 0), f["embedding"], f.get("face_id"))
+                                      for f in faces])
+                conn.commit()
+                return event_id, old_key
+            except Exception as e:
+                logger.error(f"failed saving an event of camera {camera_id}: {e}")
+        return None
+
+    @staticmethod
+    def _camera_event(conn, row) -> dict:
+        """an event as the apps see it: its faces without their features, with the name of the known ones"""
+        faces = conn.execute("""SELECT ef.id, ef.box_json, ef.score, f.name, g.id AS group_id, g.name AS group_name,
+                                g.log_mode, g.color, g.importance FROM camera_event_faces ef
+                                LEFT JOIN camera_faces f ON f.id = ef.face_id LEFT JOIN camera_face_groups g ON g.id = f.group_id
+                                WHERE ef.event_id = ? ORDER BY ef.id""", (row["id"],)).fetchall()
+        camera = conn.execute("SELECT * FROM cameras WHERE id = ?", (row["camera_id"],)).fetchone() if row["kind"] in ("feed_interrupted", "camera_down") else None
+        return {"id": row["id"], "camera_id": row["camera_id"], "kind": row["kind"], "started_at": row["started_at"],
+                "ended_at": row["ended_at"], "label": row["label"], "message": row["message"],
+                **({"feed": ChatDB.camera_settings(camera)} if camera else {}),
+                "boxes": json.loads(row["boxes_json"] or "[]"), "has_image": bool(row["image_key"]),
+                "person_count": row["person_count"],
+                "frames": conn.execute("SELECT COUNT(*) FROM camera_event_frames WHERE event_id = ?", (row["id"],)).fetchone()[0],
+                "faces": [{"id": f["id"], "box": json.loads(f["box_json"]), "score": f["score"], "name": f["name"] or "",
+                           "group_id": f["group_id"], "group": f["group_name"] or "", "log_mode": f["log_mode"],
+                           "color": f["color"], "importance": f["importance"]} for f in faces]}
+
+    def get_camera_events(self, since: float, until: float, camera_id: int | None = None, limit: int = 2000) -> list[dict]:
+        """#273 the events (_camera_event) between since and until (unix seconds, the ones going on then too),
+        of one camera or all, oldest first"""
+        with self.get_connection() as conn:
+            try:
+                rows = conn.execute("""SELECT * FROM camera_events WHERE started_at <= ? AND suppressed = 0
+                                       AND COALESCE(ended_at, started_at) >= ? AND (? IS NULL OR camera_id = ?)
+                                       ORDER BY started_at, id LIMIT ?""",
+                                    (until, since, camera_id, camera_id, limit)).fetchall()
+                return [self._camera_event(conn, row) for row in rows]
+            except Exception as e:
+                logger.error(f"failed reading the camera events: {e}")
+        return []
+
+    def get_camera_event(self, event_id: int) -> dict | None:
+        """#273 one event with its image_key, None for an unknown one"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT * FROM camera_events WHERE id = ?", (event_id,)).fetchone()
+            return {**self._camera_event(conn, row), "image_key": row["image_key"], "notified": row["notified"]} if row else None
+
+    def open_feed_events(self) -> list[int]:
+        """#273 the ids of the interrupted feeds that go on and are not camera_down yet (CameraBroker.check_feeds)"""
+        with self.get_connection() as conn:
+            return [row["id"] for row in conn.execute("""SELECT id FROM camera_events WHERE kind = 'feed_interrupted'
+                                                         AND ended_at IS NULL AND suppressed = 0""")]
+
+    @staticmethod
+    def kept_kind(stored: str, kind: str) -> str:
+        """the kind a re-sent event gets: camera_down stays (the hub escalated it, the node only knows feed_interrupted)"""
+        return stored if stored == "camera_down" and kind == "feed_interrupted" else kind
+
+    @staticmethod
+    def camera_down_message(message: str) -> str:
+        """the message of an interrupted feed once it is camera_down: "camera down" instead of 'feed interrupted'"""
+        return message.replace("feed interrupted", "camera down", 1) if message.startswith("feed interrupted") else message
+
+    def escalate_camera_event(self, event_id: int) -> bool:
+        """#273 an interrupted feed that lasted its camera's grace time is a camera_down event from now on (its kind and
+        message). False if it is none or escalated already"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT message FROM camera_events WHERE id = ? AND kind = 'feed_interrupted'", (event_id,)).fetchone()
+            if row is None:
+                return False
+            conn.execute("UPDATE camera_events SET kind = 'camera_down', message = ? WHERE id = ?",
+                         (self.camera_down_message(row["message"]), event_id))
+            conn.commit()
+            return True
+
+    def camera_event_suppressed(self, uid: str) -> bool:
+        """#273 the node's event uid was forgotten for its faces' group (reduce_camera_event): its re-sends stay away"""
+        with self.get_connection() as conn:
+            return conn.execute("SELECT 1 FROM camera_events WHERE uid = ? AND suppressed = 1", (uid,)).fetchone() is not None
+
+    def reduce_camera_event(self, event_id: int, suppress: bool) -> list[str]:
+        """#273 the event keeps no pictures (its faces' group logs text only): no snapshot, no clip. suppress (the group
+        logs nothing): nothing else either, only the forgotten row with its uid stays. the image keys nothing refers to any more"""
+        with self.get_connection() as conn:
+            try:
+                keys = {row["image_key"] for row in conn.execute(
+                    "SELECT image_key FROM camera_events WHERE id = ? AND image_key != '' UNION "
+                    "SELECT image_key FROM camera_event_frames WHERE event_id = ?", (event_id, event_id))}
+                conn.execute("DELETE FROM camera_event_frames WHERE event_id = ?", (event_id,))
+                conn.execute("UPDATE camera_events SET image_key = '' WHERE id = ?", (event_id,))
+                if suppress:
+                    conn.execute("DELETE FROM camera_event_faces WHERE event_id = ?", (event_id,))
+                    conn.execute("""UPDATE camera_events SET suppressed = 1, label = '', message = '', boxes_json = '[]'
+                                    WHERE id = ?""", (event_id,))
+                conn.commit()
+                return sorted(key for key in keys if not self._camera_image_used(conn, key))
+            except Exception as e:
+                logger.error(f"failed reducing camera event {event_id}: {e}")
+        return []
+
+    def delete_camera_event(self, event_id: int) -> list[str] | None:
+        """#273 a user deleted the event: its snapshot, clip, faces and what it said go (reduce_camera_event), only the
+        forgotten row with its uid stays, so the node's re-sends of it (it keeps its events a while, a restarted hub
+        fetches them all again) stay away. the image keys nothing refers to any more, None for an unknown event or one
+        deleted already"""
+        with self.get_connection() as conn:
+            if not conn.execute("SELECT 1 FROM camera_events WHERE id = ? AND suppressed = 0", (event_id,)).fetchone():
+                return None
+        return self.reduce_camera_event(event_id, True)
+
+    def set_camera_event_notified(self, event_id: int, notified: int) -> None:
+        """#273 how far the companions heard of the event (CameraBroker._notify)"""
+        with self.get_connection() as conn:
+            conn.execute("UPDATE camera_events SET notified = ? WHERE id = ?", (notified, event_id))
+            conn.commit()
+
+    def set_camera_event_label(self, event_id: int, label: str, message: str) -> None:
+        with self.get_connection() as conn:
+            conn.execute("UPDATE camera_events SET label = ?, message = ? WHERE id = ?", (label, message, event_id))
+            conn.commit()
+
+    def save_camera_event_frames(self, event_id: int, frames: list[tuple[float, str]]) -> bool:
+        """#273 the clip of an event [(taken at, image key)] instead of the one before"""
+        with self.get_connection() as conn:
+            try:
+                conn.execute("DELETE FROM camera_event_frames WHERE event_id = ?", (event_id,))
+                conn.executemany("INSERT INTO camera_event_frames (event_id, at, image_key) VALUES (?, ?, ?)",
+                                 [(event_id, float(at), key) for at, key in frames])
+                conn.commit()
+                return True
+            except Exception as e:
+                logger.error(f"failed saving the clip of camera event {event_id}: {e}")
+        return False
+
+    def get_camera_event_frames(self, event_id: int) -> list[dict] | None:
+        """#273 the clip of an event [{id, at, image_key}], oldest first, None for an unknown event"""
+        with self.get_connection() as conn:
+            if not conn.execute("SELECT 1 FROM camera_events WHERE id = ?", (event_id,)).fetchone():
+                return None
+            rows = conn.execute("SELECT id, at, image_key FROM camera_event_frames WHERE event_id = ? ORDER BY at, id",
+                                (event_id,)).fetchall()
+            return [{"id": row["id"], "at": row["at"], "image_key": row["image_key"]} for row in rows]
+
+    def prune_camera_events(self, before: float) -> list[str]:
+        """#273 deletes the events that ended before (unix seconds) with their clips: the image keys no event (snapshot
+        or clip frame) refers to any more"""
+        with self.get_connection() as conn:
+            try:
+                old = "SELECT id FROM camera_events WHERE COALESCE(ended_at, started_at) < ?"
+                keys = {row["image_key"] for row in conn.execute(
+                    "SELECT image_key FROM camera_events WHERE COALESCE(ended_at, started_at) < ? AND image_key != ''", (before,))}
+                keys |= {row["image_key"] for row in conn.execute(
+                    f"SELECT image_key FROM camera_event_frames WHERE event_id IN ({old})", (before,))}
+                conn.execute(f"DELETE FROM camera_event_frames WHERE event_id IN ({old})", (before,))
+                conn.execute("DELETE FROM camera_events WHERE COALESCE(ended_at, started_at) < ?", (before,))
+                conn.commit()
+                return sorted(key for key in keys if not self._camera_image_used(conn, key))
+            except Exception as e:
+                logger.error(f"failed pruning the camera events: {e}")
+        return []
+
+    def camera_image_in_use(self, image_key: str) -> bool:
+        with self.get_connection() as conn:
+            return self._camera_image_used(conn, image_key)
+
+    @staticmethod
+    def _camera_image_used(conn, image_key: str) -> bool:
+        """an event's snapshot or a frame of a clip (the same JPEG is the same key)"""
+        return conn.execute("SELECT 1 FROM camera_events WHERE image_key = ? UNION ALL "
+                            "SELECT 1 FROM camera_event_frames WHERE image_key = ? UNION ALL "
+                            "SELECT 1 FROM attachments WHERE file_name = ? LIMIT 1", (image_key, image_key, image_key)).fetchone() is not None
+
+    def match_camera_face(self, embedding: bytes, max_distance: float) -> tuple[int, str] | None:
+        """#273 the known person whose features are nearest to embedding (float32 bytes, by cosine distance,
+        sqlite-vec), (face id, name) if within max_distance, else None"""
+        with self.get_connection() as conn:
+            try:
+                row = conn.execute("""SELECT f.id, f.name, MIN(vec_distance_cosine(e.embedding, ?)) AS distance
+                                      FROM camera_face_embeddings e JOIN camera_faces f ON f.id = e.face_id
+                                      GROUP BY f.id ORDER BY distance LIMIT 1""",
+                                   (embedding,)).fetchone()
+            except Exception as e:
+                logger.error(f"failed matching a face: {e}")
+                return None
+        return (row["id"], row["name"]) if row and row["distance"] is not None and row["distance"] <= max_distance else None
+
+    def get_camera_faces(self) -> list[dict]:
+        """#273 the known people: [{id, name, samples (how many faces they were named by), created_at}]"""
+        with self.get_connection() as conn:
+            rows = conn.execute("""SELECT f.id, f.name, f.created_at, f.group_id, COALESCE(g.name, '') AS "group",
+                                   COUNT(e.id) AS samples FROM camera_faces f
+                                   LEFT JOIN camera_face_embeddings e ON e.face_id = f.id
+                                   LEFT JOIN camera_face_groups g ON g.id = f.group_id
+                                   GROUP BY f.id ORDER BY f.name""").fetchall()
+            return [dict(row) for row in rows]
+
+    def update_camera_face(self, face_id: int, name: str | None = None, group_id: int | None = None) -> bool:
+        """#273 a known person's name and group (None: unchanged, group_id 0: no group). False for an unknown person,
+        a name another person has or an unknown group"""
+        changes = {key: value for key, value in (("name", name), ("group_id", group_id)) if value is not None}
+        if changes.get("group_id") == 0:
+            changes["group_id"] = None
+        with self.get_connection() as conn:
+            try:
+                if not conn.execute("SELECT 1 FROM camera_faces WHERE id = ?", (face_id,)).fetchone():
+                    return False
+                if changes:
+                    conn.execute(f"UPDATE camera_faces SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?",
+                                 (*changes.values(), face_id))
+                    conn.commit()
+                return True
+            except sqlite3.IntegrityError as e:
+                logger.info(f"camera face {face_id} not changed: {e}")
+        return False
+
+    _CAMERA_FACE_GROUP = """SELECT g.*, (SELECT COUNT(*) FROM camera_faces f WHERE f.group_id = g.id) AS people
+                            FROM camera_face_groups g"""
+
+    def get_camera_face_groups(self) -> list[dict]:
+        """#273 the groups of the known people: [{id, name, log_mode, color, importance, people, created_at}] by name"""
+        with self.get_connection() as conn:
+            return [dict(row) for row in conn.execute(f"{self._CAMERA_FACE_GROUP} ORDER BY g.name").fetchall()]
+
+    def get_camera_face_group(self, group_id: int) -> dict | None:
+        with self.get_connection() as conn:
+            row = conn.execute(f"{self._CAMERA_FACE_GROUP} WHERE g.id = ?", (group_id,)).fetchone()
+            return dict(row) if row else None
+
+    def create_camera_face_group(self, name: str, log_mode: str, color: str, importance: float) -> dict | None:
+        """#273 a new group of known people, None when there is one of that name already"""
+        with self.get_connection() as conn:
+            try:
+                group_id = conn.execute("INSERT INTO camera_face_groups (name, log_mode, color, importance) VALUES (?, ?, ?, ?)",
+                                        (name, log_mode, color, importance)).lastrowid
+                conn.commit()
+            except sqlite3.IntegrityError as e:
+                logger.info(f"camera face group {name!r} not made: {e}")
+                return None
+        return self.get_camera_face_group(group_id)
+
+    def update_camera_face_group(self, group_id: int, **changes) -> dict | None:
+        """#273 a group's name, log_mode, color and importance (the ones given). None for an unknown group or a name
+        another group has. their past events stay as they were, the next ones follow it"""
+        changes = {key: value for key, value in changes.items() if key in ("name", "log_mode", "color", "importance") and value is not None}
+        with self.get_connection() as conn:
+            try:
+                if not conn.execute("SELECT 1 FROM camera_face_groups WHERE id = ?", (group_id,)).fetchone():
+                    return None
+                if changes:
+                    conn.execute(f"UPDATE camera_face_groups SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?",
+                                 (*changes.values(), group_id))
+                    conn.commit()
+            except sqlite3.IntegrityError as e:
+                logger.info(f"camera face group {group_id} not changed: {e}")
+                return None
+        return self.get_camera_face_group(group_id)
+
+    def delete_camera_face_group(self, group_id: int) -> bool:
+        """#273 the group goes, its people stay without a group. False for an unknown group"""
+        with self.get_connection() as conn:
+            conn.execute("UPDATE camera_faces SET group_id = NULL WHERE group_id = ?", (group_id,))
+            deleted = conn.execute("DELETE FROM camera_face_groups WHERE id = ?", (group_id,)).rowcount
+            conn.commit()
+            return deleted > 0
+
+    def add_camera_face(self, user_id: int, name: str, event_face_id: int, group_id: int | None = None) -> dict | None:
+        """#273 the face of an event (camera_event_faces) is name's: the known person name (made if new) gets its
+        features, the event's face their name (a new person is the user's, known people are shared by all who may use the
+        surveillance tool). group_id: the person's group from now on (None: unchanged). returns {id, name, event_id},
+        None for an unknown face"""
+        with self.get_connection() as conn:
+            try:
+                face = conn.execute("SELECT id, event_id, embedding FROM camera_event_faces WHERE id = ?", (event_face_id,)).fetchone()
+                if face is None:
+                    return None
+                known = conn.execute("SELECT id FROM camera_faces WHERE name = ?", (name,)).fetchone()
+                face_id = known["id"] if known else conn.execute("INSERT INTO camera_faces (user_id, name) VALUES (?, ?)", (user_id, name)).lastrowid
+                conn.execute("INSERT INTO camera_face_embeddings (face_id, embedding) VALUES (?, ?)", (face_id, face["embedding"]))
+                conn.execute("UPDATE camera_event_faces SET face_id = ? WHERE id = ?", (face_id, event_face_id))
+                if group_id is not None:
+                    conn.execute("UPDATE camera_faces SET group_id = ? WHERE id = ?", (group_id, face_id))
+                conn.commit()
+                return {"id": face_id, "name": name, "event_id": face["event_id"]}
+            except Exception as e:
+                logger.error(f"failed naming face {event_face_id}: {e}")
+        return None
+
+    def delete_camera_face(self, face_id: int) -> bool:
+        """#273 forgets a known person and their features (their events keep the faces, without the name)"""
+        with self.get_connection() as conn:
+            deleted = conn.execute("DELETE FROM camera_faces WHERE id = ?", (face_id,)).rowcount
+            conn.commit()
+            return deleted > 0
 
     def conversations_to_summarize(self, user_id: int | None = None, limit: int | None = None) -> list[dict]:
         """conversations without a summary, with messages newer than their summary or without a vector, oldest change first.
@@ -2358,10 +3035,13 @@ class ChatDB:
     def _hash_token(token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def create_invite(self, created_by: str | None = None, email: str | None = None, expires_in_days: float | None = 7, max_uses: int = 1, nsfw_allowed: bool = False) -> str:
+    def create_invite(self, created_by: str | None = None, email: str | None = None, expires_in_days: float | None = 7, max_uses: int = 1, nsfw_allowed: bool = False,
+                      cameras_allowed: bool = False, surveillance_allowed: bool = False, surveillance_manage_allowed: bool = False) -> str:
         """
         Creates an invite and returns the plain token. Only its hash is stored.
         nsfw_allowed: the invited user may use NSFW settings (default off = SFW only)
+        cameras_allowed / surveillance_allowed: the invited user may use the cameras / the surveillance tool (default off)
+        surveillance_manage_allowed: the invited user may change the surveillance (COD-95, default off)
         """
         token = secrets.token_urlsafe(24)
         expires_at = None
@@ -2370,8 +3050,10 @@ class ChatDB:
 
         with self.get_connection() as conn:
             conn.execute(
-                "INSERT INTO invites (token_hash, created_by, email, expires_at, max_uses, nsfw_allowed) VALUES (?, ?, ?, ?, ?, ?)",
-                (self._hash_token(token), created_by, email.lower() if email else None, expires_at, max_uses, 1 if nsfw_allowed else 0)
+                "INSERT INTO invites (token_hash, created_by, email, expires_at, max_uses, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (self._hash_token(token), created_by, email.lower() if email else None, expires_at, max_uses, 1 if nsfw_allowed else 0,
+                 1 if cameras_allowed else 0, 1 if surveillance_allowed else 0, 1 if surveillance_manage_allowed else 0)
             )
         logger.info(f"invite created by {created_by or 'no name'}")
         return token
@@ -2379,7 +3061,8 @@ class ChatDB:
     def get_invites(self) -> list:
         with self.get_connection() as conn:
             cursor = conn.execute(
-                "SELECT id, created_by, email, expires_at, max_uses, uses, used_at, used_by, nsfw_allowed, created_at FROM invites ORDER BY id"
+                "SELECT id, created_by, email, expires_at, max_uses, uses, used_at, used_by, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, created_at "
+                "FROM invites ORDER BY id"
             )
             return [dict(row) for row in cursor.fetchall()]
 
@@ -2401,10 +3084,39 @@ class ChatDB:
             cursor = conn.execute("UPDATE users SET nsfw_allowed = ? WHERE username = ?", (1 if nsfw_allowed else 0, username))
             return cursor.rowcount > 0
 
-    def get_users_admin(self) -> list:
-        """users with their NSFW permission, for the hub management tool only (not exposed over HTTP)"""
+    def _set_permission(self, table: str, key: str, value, column: str, allowed: bool) -> bool:
+        """a permission column (CAMERA_PERMISSIONS) of the user (by name) or invite (by id). False if it doesn't exist"""
+        assert column in self.CAMERA_PERMISSIONS
         with self.get_connection() as conn:
-            cursor = conn.execute("SELECT id, username, nsfw_allowed, created_at FROM users ORDER BY id")
+            cursor = conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (1 if allowed else 0, value))
+            return cursor.rowcount > 0
+
+    def set_user_cameras(self, username: str, allowed: bool) -> bool:
+        """#273 the user may use the cameras. the hub checks it on every request, the apps see it on their next login"""
+        return self._set_permission("users", "username", username, "cameras_allowed", allowed)
+
+    def set_user_surveillance(self, username: str, allowed: bool) -> bool:
+        """#273 the user may use the surveillance tool (and so the cameras)"""
+        return self._set_permission("users", "username", username, "surveillance_allowed", allowed)
+
+    def set_user_surveillance_manage(self, username: str, allowed: bool) -> bool:
+        """COD-95 the user may change the surveillance (and so use the surveillance tool and the cameras)"""
+        return self._set_permission("users", "username", username, "surveillance_manage_allowed", allowed)
+
+    def set_invite_cameras(self, invite_id: int, allowed: bool) -> bool:
+        """#273 only affects users who sign up with this invite from now on"""
+        return self._set_permission("invites", "id", invite_id, "cameras_allowed", allowed)
+
+    def set_invite_surveillance(self, invite_id: int, allowed: bool) -> bool:
+        return self._set_permission("invites", "id", invite_id, "surveillance_allowed", allowed)
+
+    def set_invite_surveillance_manage(self, invite_id: int, allowed: bool) -> bool:
+        return self._set_permission("invites", "id", invite_id, "surveillance_manage_allowed", allowed)
+
+    def get_users_admin(self) -> list:
+        """users with their NSFW and camera permissions, for the hub management tool only (not exposed over HTTP)"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("SELECT id, username, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, created_at FROM users ORDER BY id")
             return [dict(row) for row in cursor.fetchall()]
 
     def hub_stats(self, active_minutes: int = 10) -> dict:
@@ -2437,7 +3149,7 @@ class ChatDB:
             # take the write lock up front so two signups can't redeem the last use at once
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT id, email, expires_at, max_uses, uses, nsfw_allowed FROM invites WHERE token_hash = ?",
+                "SELECT id, email, expires_at, max_uses, uses, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed FROM invites WHERE token_hash = ?",
                 (self._hash_token(token),)
             ).fetchone()
 
@@ -2457,10 +3169,11 @@ class ChatDB:
                 return None, reason
 
             try:
-                # the user gets the invite's NSFW permission (0 = SFW only)
+                # the user gets the invite's NSFW permission (0 = SFW only) and camera permissions
                 cursor = conn.execute(
-                    "INSERT INTO users (username, password, nsfw_allowed) VALUES (?, ?, ?)",
-                    (username, passwd, 1 if row["nsfw_allowed"] else 0)
+                    "INSERT INTO users (username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed) VALUES (?, ?, ?, ?, ?, ?)",
+                    (username, passwd, 1 if row["nsfw_allowed"] else 0, 1 if row["cameras_allowed"] else 0, 1 if row["surveillance_allowed"] else 0,
+                     1 if row["surveillance_manage_allowed"] else 0)
                 )
             except sqlite3.IntegrityError:
                 conn.rollback()
@@ -2560,6 +3273,7 @@ class ChatDB:
     # only rows of contacts that are still companions fire
     _COMPANION = "json_extract(c.profile, '$.companion') = 1"
     TASK_KIND = "task"     # #170 the rows of the user's tasks, the others are the companion's own life
+    SURVEILLANCE_KIND = "surveillance"     # #273 a camera event for the companion (SurveillanceJob), no part of its own day
 
     def set_contact_companion(self, user_id: int, contact_id: int, enabled: bool) -> bool:
         """the companion flag lives in the profile. switching it off drops the calendar, on again seeds a new one"""
@@ -2590,12 +3304,23 @@ class ChatDB:
             return conn.execute("SELECT MAX(fired_at) FROM companion_calendar WHERE contact_id = ?", (contact_id,)).fetchone()[0]
 
     def unseeded_companions(self) -> list[dict]:
-        """companions without a calendar yet (the user's tasks don't count): id, user_id"""
+        """companions without a calendar yet (the user's tasks and camera events don't count): id, user_id"""
         with self.get_connection() as conn:
             rows = conn.execute(f"""
                 SELECT c.id, c.user_id FROM contacts c
-                WHERE {self._COMPANION} AND NOT EXISTS (SELECT 1 FROM companion_calendar r WHERE r.contact_id = c.id AND r.kind != ?)
-            """, (self.TASK_KIND,)).fetchall()
+                WHERE {self._COMPANION} AND NOT EXISTS (SELECT 1 FROM companion_calendar r WHERE r.contact_id = c.id AND r.kind NOT IN (?, ?))
+            """, (self.TASK_KIND, self.SURVEILLANCE_KIND)).fetchall()
+            return [dict(row) for row in rows]
+
+    def surveillance_companions(self) -> list[dict]:
+        """#273 the companions that hear of the camera events (companion_settings.surveillance_events on) of users who may
+        use the surveillance tool: id, user_id"""
+        with self.get_connection() as conn:
+            rows = conn.execute(f"""
+                SELECT c.id, c.user_id FROM contacts c JOIN users u ON u.id = c.user_id
+                WHERE {self._COMPANION} AND (u.surveillance_allowed = 1 OR u.surveillance_manage_allowed = 1)
+                AND json_extract(c.profile, '$.companion_settings.surveillance_events') = 'on' ORDER BY c.id
+            """).fetchall()
             return [dict(row) for row in rows]
 
     def add_companion_row(self, contact_id: int, due_at: str, kind: str, note: str = "", recurrence: str = "",

@@ -9,8 +9,10 @@ TOOLS = [
     ("image", ft.Icons.IMAGE, "image generation", ("image",)),
     ("gallery", ft.Icons.PHOTO_LIBRARY, "gallery", ()),
     ("transcribe", ft.Icons.TRANSCRIBE, "transcribe", ()),   # the saved transcripts work without stt, its record button shows it
-    ("backroom", ft.Icons.DOOR_BACK_DOOR, "Backroom", ()),    # #215 the agent jobs, passes and #170 tasks of all contacts
+    ("backroom", ft.Icons.DOOR_BACK_DOOR, "backroom", ()),    # #215 the agent jobs, passes and #170 tasks of all contacts
+    ("cameras", ft.Icons.VIDEOCAM, "cameras", ()),     # #273 watch, listen and talk; the page says when the hub has no camera relay
 ]
+CAMERAS = "cameras"       # #273 offered only to users who may use the cameras (Hub.camera_access)
 BACKROOM = "backroom"   # its tile and the tools button show how many jobs and passes run (Backroom.running_count)
 
 
@@ -153,8 +155,9 @@ class Header(ft.Row):
 
     @classmethod
     def offered_tools(cls) -> list[tuple[str, str, str]]:
-        """(route, icon, label) of each tool the hub can serve (Capabilities), in TOOLS order"""
-        return [(route, icon, label) for route, icon, label, needs in TOOLS if Capabilities.has(*needs)]
+        """(route, icon, label) of each tool the hub can serve (Capabilities) and the user may use, in TOOLS order"""
+        return [(route, icon, label) for route, icon, label, needs in TOOLS
+                if Capabilities.has(*needs) and (route != CAMERAS or Hub.camera_access())]
 
     @classmethod
     def tool_tiles(cls, on_pick, current: str | None = None) -> list[ft.Control]:

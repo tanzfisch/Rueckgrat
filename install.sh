@@ -353,6 +353,14 @@ install_pkg() {
     esac
 }
 
+# lib_installed - true if the shared library (file name, e.g. libmpv.so.2) is known to the dynamic linker
+# Usage: lib_installed libmpv.so.2
+lib_installed() {
+    local libs
+    libs="$(ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null || true)"
+    [[ "$libs" == *"$1"* ]]
+}
+
 # Lookup table: package -> test command
 declare -A pkg_check=(
     ["python3.13-venv"]="python3.13 -m venv --help &> /dev/null"
@@ -360,6 +368,15 @@ declare -A pkg_check=(
     ["python3.11-dev"]="python3.11-config --help &> /dev/null"    
     ["ninja-build"]="command -v ninja &> /dev/null"
     ["libgtk-3-dev"]="pkg-config --exists gtk+-3.0 &> /dev/null"
+    ["libmpv2"]="lib_installed libmpv.so.2"
+    ["mpv-libs"]="lib_installed libmpv.so.2"
+    ["mpv"]="lib_installed libmpv.so.2"
+    ["libgstreamer-plugins-base1.0-0"]="lib_installed libgstapp-1.0.so.0"
+    ["gstreamer1-plugins-base"]="lib_installed libgstapp-1.0.so.0"
+    ["gst-plugins-base"]="lib_installed libgstapp-1.0.so.0"
+    ["gstreamer-plugins-base"]="lib_installed libgstapp-1.0.so.0"
+    ["libportaudio2"]="lib_installed libportaudio.so.2"
+    ["portaudio"]="lib_installed libportaudio.so.2"
 )
 
 # install_dependencies - Check and install missing packages
@@ -949,6 +966,10 @@ setup() {
                 services_json=$(jq '. + [{type: "text_to_decision", name: "decision"}]' <<< "$services_json")
             fi
 
+            if $INSTALL_CAMERAS; then
+                services_json=$(jq '. + [{type: "camera_relay", name: "camera_relay"}]' <<< "$services_json")
+            fi
+
             host_json=$(jq \
                 --arg port "$NODE_PORT" --arg hf_token "${HF_TOKEN:-}" \
                 --argjson services "$services_json" \
@@ -979,6 +1000,11 @@ setup() {
 
         if $INSTALL_CHAT; then
             host_json=$(jq '. + {chat: {}}' <<< "$host_json")
+        fi
+
+        if $INSTALL_SURVEILLANCE; then
+            host_json=$(jq --arg host "$SURVEILLANCE_HUB_HOST" --arg port "$SURVEILLANCE_HUB_PORT" \
+                '. + {surveillance: {hub_host: $host, hub_port: ($port | tonumber)}}' <<< "$host_json")
         fi
 
         hosts_json=$(jq --argjson host "$host_json" '. + [$host]' <<< "$hosts_json")
@@ -1233,6 +1259,12 @@ service_hint() {
         tts)        lines=("Replies read aloud, text into audio files. Without: text only.") ;;
         stt)        lines=("Speak into the chat with the mic, record in the transcribe app. Without: typing only.") ;;
         embedding)  lines=("Long-term memory: contacts remember facts and find them and earlier conversations again. Without: no memories.") ;;
+        cameras)    lines=("Finds the IP cameras (ONVIF, mDNS, RTSP) in this machine's network and relays their live streams (go2rtc) through the hub to the surveillance app."
+                           "Switches this node to host networking, so the node's container shares this machine's network (needed to find cameras)."
+                           "Without: no cameras.") ;;
+        surveillance) lines=("A desktop app to scan for cameras and watch them live, a remote view of the hub's camera relay. Needs libmpv for the video."
+                           "Runs on its own, the chat client is not needed: it has its own settings and trusts the hub's certificate itself."
+                           "Without: no camera view (the relay is not useful on its own).") ;;
         decision)   lines=("Laya spots the tools each message needs, fast and accurate, and filters earlier conversations for memory search."
                            "Without: the LLM has to judge every message, this will be significantly slower.") ;;
         cloudflare) lines=("Reach the hub from outside your network through a Cloudflare tunnel, requires no open ports.") ;;
@@ -1310,6 +1342,9 @@ select_hf_token() {
 # Sets: INSTALL_CHAT, INSTALL_HUB, INSTALL_NODE, INSTALL_LLAMA
 select_components() {
     INSTALL_CHAT=false;
+    INSTALL_SURVEILLANCE=false
+    SURVEILLANCE_HUB_HOST=""
+    SURVEILLANCE_HUB_PORT=""
     INSTALL_HUB=false;
     INSTALL_NODE=false
     INSTALL_LLAMA=false; 
@@ -1320,6 +1355,7 @@ select_components() {
     INSTALL_STT=false
     INSTALL_EMBEDDING=false
     INSTALL_DECISION=false
+    INSTALL_CAMERAS=false
     reset_instruct
     HF_TOKEN=""
     HUB_SECRET_KEY=""
@@ -1336,6 +1372,17 @@ select_components() {
     read_tty "Install native chat client? (Y/n): " "Y"
     [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_CHAT=true
     echo -e "\e[1A\e[K [$( [[ $INSTALL_CHAT == true ]] && echo '✅' || echo '⚫' )] Native Chat Client"
+
+    service_hint " " surveillance
+    read_tty "Install native surveillance client? (y/N): " "N"
+    [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_SURVEILLANCE=true
+    echo -e "\e[1A\e[K [$( [[ $INSTALL_SURVEILLANCE == true ]] && echo '✅' || echo '⚫' )] Native Surveillance Client"
+    if $INSTALL_SURVEILLANCE; then
+        read_setting "     Hub host name (or IP address, then $SURVEILLANCE_HUB_HOST_DEFAULT is added to /etc/hosts)" "$SURVEILLANCE_HUB_HOST_DEFAULT" '^[A-Za-z0-9._-]+$'
+        SURVEILLANCE_HUB_HOST=$REPLY
+        read_setting "     Hub port" "$SURVEILLANCE_HUB_PORT_DEFAULT" '^[0-9]+$'
+        SURVEILLANCE_HUB_PORT=$REPLY
+    fi
 
     service_hint " " hub
     read_tty "Install Hub? (Y/n): " "Y"
@@ -1457,6 +1504,11 @@ select_components() {
             echo -e "         Selected model: $INSTALL_INSTRUCT_MODEL"
         fi
 
+        service_hint "     " cameras
+        read_tty "Install camera relay on Node? Switches the node to host networking (y/N): " "N"
+        [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_CAMERAS=true
+        echo -e "\e[1A\e[K     [$( [[ $INSTALL_CAMERAS == true ]] && echo '✅' || echo '⚫' )] Camera relay"
+
         if $INSTALL_LLAMA || $INSTALL_INSTRUCT; then
             select_hf_token
         fi
@@ -1470,12 +1522,13 @@ select_components() {
 _format_host_jq='
   "\nHost: \($h.addr)",
   "  "+(if $h.chat then "[✅]" else "[⚫]" end)+" Native Chat Client",
+  "  "+(if $h.surveillance then "[✅]" else "[⚫]" end)+" Native Surveillance Client",
   "  "+(if $h.hub then "[✅]" else "[⚫]" end)+" Hub"+(if $h.hub.signup_mode then " (signup: \($h.hub.signup_mode))" else "" end)
       +(if $h.hub and (($h.hub.secret_key // "") == "") then " ⚠️ no secret key, default token key" else "" end)
       +(if $h.hub.maintenance then " (maintenance \($h.hub.maintenance.start)-\($h.hub.maintenance.end))" else "" end)
       +({"webdav": " (WebDAV)", "smb": " (SMB)"}[$h.hub.file_share.kind // "none"] // ""),
   "  "+(if $h.node then "[✅]" else "[⚫]" end)+" Node",
-  "  "+($h.node.services[]? | "    [✅] \(.name)" + (if .name == "tts" then " (\(.model // "chatterbox"))" else "" end) + (if .workers then " (\(.workers) workers)" else "" end)),
+  "  "+($h.node.services[]? | "    [✅] \(.name)" + (if .name == "tts" then " (\(.model // "chatterbox"))" else "" end) + (if .workers then " (\(.workers) workers)" else "" end) + (if .type == "camera_relay" then " (host network)" else "" end)),
   "  "+($h.node.modules[]? | "    [✅] \(.name)")
 '
 
@@ -1635,7 +1688,7 @@ seed_default_users() {
     done
 
     for name in "${names[@]}"; do
-        docker exec rueckgrat_hub python -m app.hub_management user create "$name" --nsfw \
+        docker exec rueckgrat_hub python -m app.hub_management user create "$name" --nsfw --cameras --surveillance \
             || echo "⚠️ Warning: could not create user $name"
     done
 }
@@ -1669,6 +1722,22 @@ gen_caddy_cert() {
     fi
     echo "key: $CADDY_KEY"
     echo "crt: $CADDY_CERT"
+}
+
+
+# check_compose_reset - the camera relay's compose.cameras.yml uses "!reset" (Docker Compose 2.24 or newer)
+# Usage: check_compose_reset
+# Returns: 1 with an explanation if docker compose is older, or missing
+check_compose_reset() {
+    local version
+    version="$(docker compose version --short 2>/dev/null || true)"
+    version="${version#v}"
+    version="${version%%[-+]*}"
+    if [[ -z "$version" ]] || ! version_ge "$version" "$COMPOSE_RESET_MIN"; then
+        echo "❌ Error: the camera relay needs Docker Compose $COMPOSE_RESET_MIN or newer, found: ${version:-none}."
+        echo "   Update the docker compose plugin (docker-compose-plugin, or Docker from get.docker.com) and install again."
+        return 1
+    fi
 }
 
 # deploy_node - Build and start Node container
@@ -1708,6 +1777,14 @@ deploy_node() {
 
     if [ "$INSTALL_DECISION" = true ]; then
         BUILD_ARGS+=(--build-arg INSTALL_DECISION=true)
+    fi
+
+    # #273 the camera relay: go2rtc in the node, the node on the host network for the discovery multicasts
+    if [ "$INSTALL_CAMERAS" = true ]; then
+        check_compose_reset || exit 1
+        echo "⚠️ Warning: camera relay: the node runs on the host network (its port ${NODE_PORT:-$NODE_PORT_DEFAULT} is this machine's port directly)"
+        BUILD_ARGS+=(--build-arg INSTALL_CAMERAS=true)
+        COMPOSE_FILES+=(-f compose.cameras.yml)
     fi
 
     if [[ "$INSTALL_IMAGE_GEN" == true || "$INSTALL_TTS" == true || "$INSTALL_DECISION" == true ]]; then
@@ -1985,7 +2062,8 @@ deploy_llama() {
 # Usage: deploy_chat_native
 # No arguments
 deploy_chat_native() {
-    install_dependencies python3 python3.13-venv alsa-utils libportaudio2 portaudio19-dev
+    # libmpv2 and GStreamer: the cameras tool's video player (#273, flet-video in the full desktop client)
+    install_dependencies python3 python3.13-venv alsa-utils libportaudio2 portaudio19-dev libmpv2 libgstreamer-plugins-base1.0-0
 
     print_section
     echo "📦 chat..."
@@ -2023,6 +2101,61 @@ deploy_chat_native() {
     .venv/bin/python -m pip install -r requirements_desktop.txt
 
     popd > /dev/null
+}
+
+# surveillance_packages - the system packages of the surveillance client for this distro: the video player (libmpv),
+# its media backend (GStreamer) and PortAudio for push-to-talk (sounddevice records the mic, #273)
+# Usage: surveillance_packages
+# Output: package names, space separated
+surveillance_packages() {
+    case "$DISTRO" in
+        *debian*|*ubuntu*) echo "libmpv2 libgstreamer-plugins-base1.0-0 libportaudio2" ;;
+        *fedora*|*rhel*|*centos*|*rocky*|*alma*) echo "mpv-libs gstreamer1-plugins-base portaudio" ;;
+        *arch*) echo "mpv gst-plugins-base portaudio" ;;
+        *suse*|*opensuse*) echo "libmpv2 gstreamer-plugins-base libportaudio2" ;;
+        *) echo "❌ Error: Unsupported distro $DISTRO" >&2; return 1 ;;
+    esac
+}
+
+# deploy_surveillance_native - Install the surveillance client (native), like deploy_chat_native: system packages, venv, requirements.
+# Independent of chat: its own settings file (the hub's host and port written here), it trusts the hub's certificate on first use.
+# Usage: deploy_surveillance_native
+deploy_surveillance_native() {
+    local pkgs=() pkg line
+    line="$(surveillance_packages)" || exit 1
+    read -ra pkgs <<< "$line"
+    for pkg in "${pkgs[@]}"; do
+        eval "${pkg_check[$pkg]:-command -v $pkg &> /dev/null}" && continue
+        package_available "$pkg" || {
+            echo "❌ Error: your distro has no package $pkg (the surveillance client's video player needs libmpv.so.2, on Fedora it is in RPM Fusion)"
+            exit 1
+        }
+    done
+    install_dependencies python3 python3.13-venv "${pkgs[@]}"
+    lib_installed libmpv.so.2 || echo "⚠️ Warning: libmpv.so.2 not found, the surveillance client can not play video"
+
+    print_section
+    echo "📦 surveillance..."
+
+    pushd rueckgrat/surveillance > /dev/null
+
+    [ -x .venv/bin/python ] || { rm -rf .venv; python3 -m venv .venv; }
+    .venv/bin/python -m pip install -r requirements.txt
+
+    # its own settings: the hub. an IP address gets the hub's name, the certificate is made for the name
+    if [[ -n "${SURVEILLANCE_HUB_HOST:-}" ]]; then
+        local hub_host="$SURVEILLANCE_HUB_HOST"
+        if [[ "$hub_host" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+            local hosts_file="${HOSTS_FILE:-/etc/hosts}"
+            grep -qFw "$SURVEILLANCE_HUB_HOST_DEFAULT" "$hosts_file" \
+                || echo "$hub_host $SURVEILLANCE_HUB_HOST_DEFAULT" | sudo tee -a "$hosts_file" > /dev/null
+            hub_host="$SURVEILLANCE_HUB_HOST_DEFAULT"
+        fi
+        .venv/bin/python -m app.surveillance_config "$hub_host" "${SURVEILLANCE_HUB_PORT:-$SURVEILLANCE_HUB_PORT_DEFAULT}"
+    fi
+
+    popd > /dev/null
+    echo "✅ Surveillance client installed, start it with: cd rueckgrat/surveillance && ./run.sh"
 }
 
 # chat_dist_suffix - Version part of the chat build file names in dist/ (APK and Linux packages)
@@ -2348,6 +2481,9 @@ parse_host_config() {
     [[ -f "${REGISTRY_JSON:-}" ]] || { echo "❌ Error: REGISTRY_JSON not set or missing" >&2; exit 1; }
 
     INSTALL_CHAT=false
+    INSTALL_SURVEILLANCE=false
+    SURVEILLANCE_HUB_HOST=""
+    SURVEILLANCE_HUB_PORT=""
     INSTALL_HUB=false
     INSTALL_NODE=false
     INSTALL_LLAMA=false
@@ -2357,6 +2493,7 @@ parse_host_config() {
     INSTALL_STT=false
     INSTALL_EMBEDDING=false
     INSTALL_DECISION=false
+    INSTALL_CAMERAS=false
     reset_instruct
     HF_TOKEN=""
     INSTALL_CLOUDFLARED=false
@@ -2416,6 +2553,13 @@ parse_host_config() {
 
     if echo "$host_config" | jq -e '.chat' >/dev/null; then
         INSTALL_CHAT=true
+    fi
+
+    if echo "$host_config" | jq -e '.surveillance' >/dev/null; then
+        INSTALL_SURVEILLANCE=true
+        # configs without the hub: the client asks for it at its first start
+        SURVEILLANCE_HUB_HOST=$(echo "$host_config" | jq -r '.surveillance.hub_host // empty')
+        SURVEILLANCE_HUB_PORT=$(echo "$host_config" | jq -r '.surveillance.hub_port // empty')
     fi
 
     if echo "$host_config" | jq -e '.cloudflared' >/dev/null; then
@@ -2501,6 +2645,9 @@ parse_host_config() {
             if [[ "$type" == "text_to_decision" ]]; then
                 INSTALL_DECISION=true
             fi
+            if [[ "$type" == "camera_relay" ]]; then
+                INSTALL_CAMERAS=true
+            fi
         done < <(echo "$host_config" | jq -c '.node.services // [] | .[]')
 
         while IFS= read -r item; do
@@ -2521,6 +2668,9 @@ parse_host_config() {
             fi
             if [[ "$type" == "text_to_decision" ]]; then
                 INSTALL_DECISION=true
+            fi
+            if [[ "$type" == "camera_relay" ]]; then
+                INSTALL_CAMERAS=true
             fi
         done < <(echo "$host_config" | jq -c '.node.modules // [] | .[]')
     fi
@@ -2614,6 +2764,10 @@ deploy_components() {
 
     if $INSTALL_CHAT; then
         deploy_chat_native
+    fi
+
+    if $INSTALL_SURVEILLANCE; then
+        deploy_surveillance_native
     fi
 }
 
@@ -3051,6 +3205,9 @@ sync_on_hosts() {
 
 readonly CONTAINER_MODELS_DIR="/models"
 readonly REMOTE_DIR="Rueckgrat-install"        # where the installer copies itself to on every host
+readonly SURVEILLANCE_HUB_HOST_DEFAULT="rueckgrat.hub"   # the name the hub's certificate is made for
+readonly SURVEILLANCE_HUB_PORT_DEFAULT=443                # caddy
+readonly COMPOSE_RESET_MIN="2.24"                  # docker compose that knows "!reset" (compose.cameras.yml)
 readonly HUB_PORT_DEFAULT=14223
 readonly SIGNUP_MODE_DEFAULT="invite"                # open: anyone can sign up, invite: signup needs an invite token
 readonly NODE_PORT_DEFAULT=7346

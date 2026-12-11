@@ -27,7 +27,7 @@ class EmojiPicker:
         ]
         self.dialog = ft.AlertDialog(
             open=True,
-            modal=True,
+            modal=False,
             content_padding=ft.Padding.all(15),
             actions_padding=ft.Padding.all(0),
             content=ft.Container(

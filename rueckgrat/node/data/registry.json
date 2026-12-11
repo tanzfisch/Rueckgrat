@@ -989,6 +989,52 @@
     "install_path": "llm/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S"
   },
 
+  "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M": {
+    "description": "AtomicChat uncensored Qwen4-35B-A3B MoE (AD-Q4_K_M, 2 shards, ~38.6 GB)",
+    "type": "llm",
+    "compatibility": ["llama.cpp"],
+    "comment": "not tested; shard 2 holds per_layer_token_embd.weight; optional repair LoRA included (pass --lora Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf)",
+    "files": [
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf", "path": "" },
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00002-of-00002.gguf", "path": "" },
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-BF16.gguf", "path": "" },
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf", "path": "" }
+    ],
+    "llama": {
+      "model_file": "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf",
+      "max_context": 16384,
+      "gpu_layers": -1,
+      "flash_attn": "on",
+      "temp": 0.7,
+      "n_parallel": 1,
+      "extra_args": "-ot per_layer_token_embd.weight=CPU --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup"
+    },
+    "install_path": "llm/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M"
+  },
+
+  "Qwen4-35B-A3B-Uncensored-Q8_0": {
+    "description": "AtomicChat uncensored Qwen4-35B-A3B MoE (Q8_0, 2 shards, ~60.0 GB)",
+    "type": "llm",
+    "compatibility": ["llama.cpp"],
+    "comment": "not tested; shard 2 holds per_layer_token_embd.weight; optional repair LoRA included (pass --lora Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf)",
+    "files": [
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf", "path": "" },
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf", "path": "" },
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-BF16.gguf", "path": "" },
+      { "source": "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf", "path": "" }
+    ],
+    "llama": {
+      "model_file": "Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf",
+      "max_context": 16384,
+      "gpu_layers": -1,
+      "flash_attn": "on",
+      "temp": 0.7,
+      "n_parallel": 1,
+      "extra_args": "-ot per_layer_token_embd.weight=CPU --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup"
+    },
+    "install_path": "llm/Qwen4-35B-A3B-Uncensored-Q8_0"
+  },
+
   "DeepSeek-V4.1-Flash-1017-abliterated-Mix-128G": {
     "description": "",
     "type": "llm",
@@ -1252,6 +1298,28 @@
       { "source": "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/w600k_r50.onnx", "path": "insightface/models/buffalo_l" }
     ],
     "install_path": "image_gen/faceid-plusv2-sdxl"
+  },
+  "camera-detection": {
+    "description": "#273 the camera detection on the cpu: YOLOX-S person detection, YuNet face detection, SFace face features (OpenCV Zoo)",
+    "type": "detection",
+    "compatibility": ["CameraDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. YOLOX-S and SFace Apache-2.0, YuNet MIT",
+    "files": [
+      { "source": "https://huggingface.co/opencv/object_detection_yolox/resolve/main/object_detection_yolox_2022nov.onnx", "path": "" },
+      { "source": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx", "path": "" },
+      { "source": "https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx", "path": "" }
+    ],
+    "install_path": "cameras/detection"
+  },
+  "camera-audio": {
+    "description": "#273 the camera sound detection on the cpu: YAMNet (AudioSet, 521 classes) as ONNX, for breaking glass, alarms, barking and a baby crying",
+    "type": "detection",
+    "compatibility": ["AudioDetector"],
+    "comment": "installed by the camera relay the first time a camera is listened to (its audio detection switched on). YAMNet Apache-2.0 (Google), ONNX export of jafet21/yamnetonnx, input 16 kHz mono float32, output scores [frames x 521]",
+    "files": [
+      { "source": "https://huggingface.co/jafet21/yamnetonnx/resolve/main/yamnet.onnx", "path": "" }
+    ],
+    "install_path": "cameras/audio"
   }
 }
 

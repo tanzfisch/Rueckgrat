@@ -4,7 +4,16 @@ Changelog
 0.43.0
 ------
 
-#272 reuse image gen parameters
+- #272 reuse image gen parameters
+- #273 survailance tool
+  - the installer asks for the camera relay (a node service, default no): it sets INSTALL_CAMERAS, puts the node on the host network with compose.cameras.yml and stops with an explanation when Docker Compose is older than 2.24
+  - the installer asks for the native surveillance client (default no): independent of chat: it asks for the hub, writes its own settings file, installs libmpv and GStreamer for the distro and its own venv, run it with rueckgrat/surveillance/run.sh
+  - who may use it is set per user, like NSFW: cameras (watch, listen and talk in chat's cameras tool and the surveillance app) and surveillance (the surveillance app: scan, names and logins, the timeline with its clips, known people; includes the cameras). both are off for everybody until set, with hub_management user create / modify (--cameras, --surveillance, the first takes effect at once on the hub) and invite create / modify. the hub refuses the others (403), chat hides the tool and the surveillance app does not let them in. cameras, events and known people are shared by all users who may use them
+  - known people belong to groups (family, friends, any): "Who is this?" picks one, none or makes a new one; the surveillance app's People renames groups, changes what their people's events keep and their colour, moves, renames and forgets people. a group keeps images (snapshot and clip), text (only what was seen) or none (the event is forgotten for good). anybody unknown or in no group keeps everything, an event with several faces keeps what the most detailed asks for. a change counts for the next events only
+  - the timeline shows anybody unknown or in no group in red, people of a group in its colour
+  - every event has an importance from 0.0 to 1.0 (movement 0.1, a person 0.5, anybody unknown or in no group 0.95, else their group's)
+  - a camera whose feed is interrupted is an event too (feed_interrupted): the stream stopped sending, or the picture is black or one flat colour (an error screen) for 10 seconds, logged like movement. it has no snapshot while the stream is gone and shows in magenta on the timeline. once it lasted the camera's grace time (default 5 minutes), going on or ended, it becomes a camera down event (camera_down, dark purple on the timeline) and the companions hear of it once, although the camera never came back. per camera, in its edit dialog of the surveillance app: whether to look for it, after how many minutes it becomes camera down and how dark black is (0: only the stream)
+  - a companion can hear of the camera events (Surveillance events in its companion settings, only for users of the surveillance tool): when an event ended, and once more when its faces became known, it gets the camera, who with their group and the importance and decides itself whether to tell you, with the snapshot when the event kept it and photos are allowed. its quiet hours count
 
 0.42.0
 ------

@@ -24,6 +24,7 @@ from app.ui import (
     GalleryPage,
     TranscribePage,
     BackroomPage,
+    CameraViewerPage,
 )
 from app.ui import theme
 from app.ui.settings_page import chat_version
@@ -52,6 +53,7 @@ PAGES = {
     "gallery": GalleryPage,
     "transcribe": TranscribePage,
     "backroom": BackroomPage,
+    "cameras": CameraViewerPage,
 }
 ROOT_PAGES = {"login", "initial_settings", "contacts"}
 MAX_STACK = 20
@@ -231,7 +233,7 @@ class App:
             self._save_window()
         if e.type == ft.WindowEventType.CLOSE:
             self._save_window()
-            self._confirm_exit(lambda ok: ok and self.page.run_task(self._destroy_window))
+            self.page.run_task(self._destroy_window)
 
     async def _destroy_window(self):
         try:

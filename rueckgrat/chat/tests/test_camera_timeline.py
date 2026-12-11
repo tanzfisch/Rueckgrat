@@ -1,0 +1,889 @@
+"""#273 the surveillance app's timeline: CameraTimeline (range, markers, playhead, play / pause, real time and event to
+event, previous / next) and CamerasPage in Timeline mode (each event in its camera's cell: snapshot and message). no
+window, no camera: the controls are never put on a page, the hub is a stand-in"""
+import asyncio
+import time
+from datetime import datetime, time as dtime, timedelta
+from types import SimpleNamespace
+
+import flet as ft
+import pytest
+
+from app.utils import Hub
+from app.ui.widgets import CamerasPage
+from app.ui.widgets.camera_clip_cache import CameraClipCache
+from app.ui.widgets.camera_event_cell import CameraEventCell
+from app.ui.widgets.camera_event_dialog import CameraEventDialog
+from app.ui.widgets.camera_timeline import CameraTimeline
+from app.common.camera.ui.camera_tile import CameraTile
+
+NOW = 1_800_000_000.0
+CAMERAS = [{"id": 1, "name": "Master", "status": "ok", "streams": [{"kind": "main", "codec": "h264"}, {"kind": "sub", "codec": "h264"}]},
+           {"id": 2, "name": "Door", "status": "ok", "streams": [{"kind": "main", "codec": "h264"}]}]
+
+
+def event(event_id, camera_id, started, ended=None, kind="motion", message="movement detected", faces=()):
+    return {"id": event_id, "camera_id": camera_id, "kind": kind, "started_at": started, "ended_at": ended,
+            "label": "", "message": message, "boxes": [], "has_image": True, "faces": list(faces)}
+
+
+EVENTS = [event(3, 2, NOW - 600, NOW - 590, "person", "person detected"),
+          event(1, 1, NOW - 3600, NOW - 3590),
+          event(2, 2, NOW - 3600, NOW - 3500, "face", "face detected", faces=[{"id": 7, "box": [0, 0, 1, 1], "score": 0.9, "name": ""}])]
+
+
+class FakePage:
+    def __init__(self):
+        self.tasks, self.dialogs = [], []
+
+    def run_task(self, handler, *args):
+        self.tasks.append((handler, args))
+
+    def update(self, *controls):
+        pass
+
+    def show_dialog(self, dialog):
+        dialog.open = True
+        self.dialogs.append(dialog)
+
+    def pop_dialog(self):
+        opened = [d for d in self.dialogs if getattr(d, "open", False)]
+        if opened:
+            opened[-1].open = False
+            return opened[-1]
+        return None
+
+    def run(self):
+        """runs the recorded tasks (and the ones they record) one after the other"""
+        while self.tasks:
+            handler, args = self.tasks.pop(0)
+            asyncio.run(handler(*args))
+
+
+class Loader:
+    def __init__(self, events=EVENTS):
+        self.events, self.asked = list(events), []
+
+    def __call__(self, since, until):
+        self.asked.append((since, until))
+        return [dict(e) for e in self.events if e["started_at"] <= until and (e["ended_at"] or e["started_at"]) >= since]
+
+
+def timeline(events=EVENTS):
+    shown = []
+    loader = Loader(events)
+    line = CameraTimeline(loader, lambda active: shown.append(sorted(e["id"] for e in active)), now=lambda: NOW)
+    line.loader, line.shown = loader, shown
+    return line
+
+
+def loaded(events=EVENTS):
+    line = timeline(events)
+    assert asyncio.run(line.load(show_latest=False))
+    return line
+
+
+########### CameraTimeline
+def test_the_last_24_hours_load_sorted_with_a_marker_each():
+    line = loaded()
+    assert line.time_range() == (NOW - 86400, NOW) and line.loader.asked == [(NOW - 86400, NOW)]
+    assert [e["id"] for e in line.events()] == [1, 2, 3] and line.position() == NOW - 86400
+    markers = [c for c in line._markers.controls if c.bottom == 0]
+    assert len(markers) == 3 and line._info.value == ""
+    line._track_resized(SimpleNamespace(width=1000))
+    markers = [c for c in line._markers.controls if c.bottom == 0]
+    assert line.marker_left(line.events()[2]) == pytest.approx((86400 - 600) / 86400 * 1000 - 3)
+    assert markers[2].left == pytest.approx(line.marker_left(line.events()[2]))
+    assert markers[1].bgcolor == CameraTimeline.UNKNOWN_COLOR          # an unknown face: red
+
+
+def test_the_latest_event_shows_when_the_timeline_opens_with_nothing_at_the_playhead():
+    line = timeline()
+    assert asyncio.run(line.load())
+    assert line.current()["id"] == 3 and line.position() == NOW - 600 and line.shown[-1] == [3]
+    asyncio.run(line.load())                                          # loaded again: where it is stays
+    assert line.current()["id"] == 3
+    line.seek(NOW - 100)
+    asyncio.run(line.load(show_latest=False))                         # asked not to (the page after naming a face)
+    assert line.current() is None
+    assert asyncio.run(line.set_preset("15m")) and line.current()["id"] == 3
+
+
+def test_the_range_has_short_presets():
+    assert list(CameraTimeline.PRESETS)[:2] == ["15m", "1h"]
+    line = loaded()
+    assert asyncio.run(line.set_preset("15m")) and line.time_range() == (NOW - 900, NOW)
+    assert [e["id"] for e in line.events()] == [3]
+    line.open_range_dialog()
+    assert line._start_field.value == line.format_time(NOW - 900)
+    asyncio.run(line._preset_changed(SimpleNamespace(control=SimpleNamespace(selected=["6h"]))))
+    assert line.time_range() == (NOW - 6 * 3600, NOW)
+    asyncio.run(line._preset_changed(SimpleNamespace(control=SimpleNamespace(selected=[]))))   # the same tapped again
+    assert line.time_range() == (NOW - 6 * 3600, NOW) and line._presets.selected == ["6h"]
+
+
+def test_the_controls_wrap_side_by_side_without_expanding_or_scrolling_children():
+    """wide windows put playback and scope side by side; no expanding or scrolling child inside the wrapping row"""
+    line = loaded()
+    column = line.content
+    rows = [c for c in column.controls if isinstance(c, ft.Row)]
+    assert len(rows) == 2 and not rows[0].wrap and rows[1].wrap
+    toolbar = rows[1]
+    assert len(toolbar.controls) == 2
+    all_items = []
+    for group in toolbar.controls:
+        assert isinstance(group, ft.Row) and group.tight and not group.wrap and not group.scroll
+        assert not getattr(group, "expand", None)
+        for item in group.controls:
+            assert not getattr(item, "expand", None) and not getattr(item, "scroll", None)
+            all_items.append(item)
+    assert line._play_button in all_items and line._presets in all_items
+    assert line._start_field not in all_items and line._end_field not in all_items   # in the custom range dialog
+    presets = toolbar.controls[1]
+    assert presets.controls == [line._presets, line._custom_button]                  # the calendar button after 7d
+    assert line._custom_button.tooltip == "Custom date range" and not line._custom_button.selected
+    assert not any(isinstance(c, ft.Icon) for c in presets.controls)
+
+
+def test_a_hub_that_does_not_answer_keeps_the_events():
+    line = loaded()
+    line.loader.events = None
+    line._load_events = lambda since, until: None
+    assert not asyncio.run(line.load()) and len(line.events()) == 3 and "did not answer" in line._info.value
+
+
+def test_the_playhead_shows_each_cameras_event_while_it_lasts_and_a_little_after():
+    line = loaded()
+    line.seek(NOW - 3600)
+    assert sorted(e["id"] for e in line.active_events()) == [1, 2]
+    line.seek(NOW - 3590 + CameraTimeline.HOLD_SECONDS + 1)       # camera 1's ended, camera 2's goes on
+    assert [e["id"] for e in line.active_events()] == [2]
+    line.seek(NOW - 1000)
+    assert line.active_events() == []
+    assert line.shown[-3:] == [[1, 2], [2], []]
+    line.seek(NOW - 999)
+    assert line.shown[-1] == []  and len(line.shown) == 4          # nothing changed: not shown again (1 from load)
+
+
+def test_the_track_seeks_where_it_is_tapped_and_dragged():
+    line = loaded()
+    line._track_resized(SimpleNamespace(width=1000))
+    line._track_tapped(SimpleNamespace(local_position=SimpleNamespace(x=500)))
+    assert line.position() == pytest.approx(NOW - 43200)
+    line._track_dragged(SimpleNamespace(local_position=SimpleNamespace(x=2000)))
+    assert line.position() == NOW
+    assert line.playhead_left() == pytest.approx(999)
+
+
+def test_next_and_previous_go_through_every_event_also_two_at_the_same_time():
+    line = loaded()
+    assert line.next_event() and line.current()["id"] == 1 and line.position() == NOW - 3600
+    assert line.next_event() and line.current()["id"] == 2 and line.position() == NOW - 3600
+    assert [e["id"] for e in line.active_events() if e["camera_id"] == 2] == [2]
+    assert line.next_event() and line.current()["id"] == 3
+    assert not line.next_event() and line.current()["id"] == 3
+    assert line.prev_event() and line.current()["id"] == 2
+    assert line.prev_event() and line.prev_event() is False and line.current()["id"] == 1
+    line.seek(NOW - 100)
+    assert line.current() is None and line.prev_event() and line.current()["id"] == 3
+
+
+def test_a_marker_jumps_to_its_event():
+    line = loaded()
+    marker = [c for c in line._markers.controls if c.bottom == 0][2]
+    marker.on_click(None)
+    assert line.current()["id"] == 3 and line.position() == NOW - 600 and line.shown[-1] == [3]
+
+
+def test_real_time_moves_the_playhead_at_its_speed_and_stops_at_the_end():
+    line = loaded()
+    line.seek(NOW - 30)
+    line.set_speed(60)
+    line.play()
+    assert line.is_playing() and line._play_button.icon == ft.Icons.PAUSE
+    line.tick(0.25)
+    assert line.position() == pytest.approx(NOW - 15)
+    line.tick(0.25)
+    assert line.position() == NOW and not line.is_playing() and line._play_button.icon == ft.Icons.PLAY_ARROW
+    line.play()                                   # from the end: it starts over
+    assert line.position() == NOW - 86400 and line.is_playing()
+    line.pause()
+    line.tick(10)
+    assert line.position() == NOW - 86400
+
+
+def test_events_mode_jumps_from_event_to_event_and_pauses_after_the_last():
+    line = loaded()
+    line.set_mode(CameraTimeline.EVENTS)
+    assert not line._speed_menu.visible
+    line.play()
+    assert line.current()["id"] == 1                # straight to the first, the empty stretch skipped
+    line.tick(CameraTimeline.EVENT_SECONDS - 0.5)
+    assert line.current()["id"] == 1
+    line.tick(0.5)
+    assert line.current()["id"] == 2
+    line.tick(CameraTimeline.EVENT_SECONDS)
+    line.tick(CameraTimeline.EVENT_SECONDS)
+    assert line.current()["id"] == 3 and not line.is_playing()
+
+
+def test_events_mode_without_events_does_not_play():
+    line = loaded([])
+    line.set_mode(CameraTimeline.EVENTS)
+    line.play()
+    assert not line.is_playing() and line._info.value == ""
+
+
+def test_play_runs_its_ticks_on_the_page(monkeypatch):
+    page = FakePage()
+    monkeypatch.setattr(CameraTimeline, "page", property(lambda self: page), raising=False)
+    line = loaded()
+    line.play()
+    assert page.tasks == [(line._run, ())]
+    line.close()
+    assert not line.is_playing()
+    asyncio.run(line._run())                     # closed: ends at once
+
+
+def test_a_preset_is_the_last_hours_up_to_now():
+    line = loaded()
+    assert asyncio.run(line.set_preset("1h"))
+    assert line.loader.asked[-1] == (NOW - 3600, NOW) and line._presets.selected == ["1h"]
+    assert [e["id"] for e in line.events()] == [1, 2, 3]
+    asyncio.run(line.set_preset("7d"))
+    assert line.time_range() == (NOW - 7 * 86400, NOW)
+
+
+def test_a_typed_range_in_local_time():
+    line = loaded()
+    start, end = datetime.fromtimestamp(NOW - 1200), datetime.fromtimestamp(NOW - 300)
+    line.open_range_dialog()
+    line._start_field.value, line._end_field.value = start.strftime("%Y-%m-%d %H:%M"), end.strftime("%Y-%m-%d %H:%M")
+    asyncio.run(line._range_submitted(None))
+    since, until = line.time_range()
+    assert since == start.replace(second=0).timestamp() and until == end.replace(second=0).timestamp()
+    assert [e["id"] for e in line.events()] == [3] and line._presets.selected == []
+    assert line._custom_button.selected
+    line.open_range_dialog()
+    line._start_field.value = "yesterday"
+    asyncio.run(line._range_submitted(None))
+    assert line._start_field.error_text and line.time_range() == (since, until)
+    assert not asyncio.run(line.set_range(until, since)) and line.time_range() == (since, until)
+
+
+########### CamerasPage in Timeline mode
+@pytest.fixture
+def page(monkeypatch):
+    fake = FakePage()
+    monkeypatch.setattr(CamerasPage, "page", property(lambda self: fake), raising=False)
+    monkeypatch.setattr(Hub, "access_token", "token")
+    monkeypatch.setattr(Hub, "surveillance_manage_allowed", True)     # COD-95: the surveillance user of these tests may change it
+    monkeypatch.setattr(Hub, "url", "https://hub.invalid", raising=False)
+    monkeypatch.setattr(Hub, "get_cameras", classmethod(lambda cls: (list(CAMERAS), True)))
+    monkeypatch.setattr(Hub, "get_camera_snapshot", classmethod(lambda cls, camera_id: None))
+    # the page's timeline runs on the real clock: the events moved to now
+    delta = time.time() - NOW
+    fake.loaded = Loader([{**e, "started_at": e["started_at"] + delta, "ended_at": e["ended_at"] and e["ended_at"] + delta}
+                          for e in EVENTS])
+    fake.at = lambda ts: ts + delta
+    fake.images, fake.named, fake.chosen, fake.groups = [], [], [], []
+    monkeypatch.setattr(Hub, "get_camera_face_groups", classmethod(lambda cls: list(fake.groups)))
+    monkeypatch.setattr(Hub, "get_camera_events", classmethod(lambda cls, since, until, camera_id=None: fake.loaded(since, until)))
+
+    def image(cls, event_id):
+        fake.images.append(event_id)
+        return f"jpeg-{event_id}".encode()
+    monkeypatch.setattr(Hub, "get_camera_event_image", classmethod(image))
+
+    def add_face(cls, name, event_face_id, **group):
+        fake.named.append((name, event_face_id))
+        fake.chosen.append(group)
+        return {"id": 1, "name": name, "event_id": 2}
+    monkeypatch.setattr(Hub, "add_camera_face", classmethod(add_face))
+    return fake
+
+
+def managed(page) -> CamerasPage:
+    cameras = CamerasPage(lambda: None)
+    asyncio.run(cameras.reload())
+    return cameras
+
+
+def body(cameras):
+    return cameras.content.controls[1].content
+
+
+def test_only_the_surveillance_app_has_the_timeline():
+    assert CamerasPage(lambda: None)._modes is not None
+    assert CamerasPage(manage=False)._modes is None
+
+
+def test_timeline_mode_shows_every_camera_above_the_timeline(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    line, grid = body(cameras).controls                                  # the timeline on top
+    assert cameras.mode() == CamerasPage.TIMELINE and line is cameras.timeline()
+    assert [c.camera_id() for c in grid.controls] == [1, 2] and all(isinstance(c, CameraEventCell) for c in grid.controls)
+    assert all(not c.tile().plays_stream() for c in grid.controls)       # stills only, no players
+    page.run()                                                           # the events load
+    assert len(cameras.timeline().events()) == 3
+
+
+def test_an_event_shows_its_snapshot_and_message_in_its_cameras_cell(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    master, door = cameras.timeline_cells()
+    assert door.caption() == "person detected" and master.caption() == ""      # opened at the latest event
+    assert master.details() == "" and master.caption() == "" and master._caption.value == CameraEventCell.NOTHING
+    cameras.timeline().jump(cameras.timeline().events()[0])      # camera 1 (Master): movement
+    page.run()                                            # its snapshot from the hub
+    assert master.caption() == "movement detected" and master.tile().shows_still()
+    assert master.tile()._image.src == b"jpeg-1" and door.caption() == "face detected"
+    assert "(10 s)" in master.details() and "(1 min 40 s)" in door.details()
+    cameras.timeline().seek(page.at(NOW - 600))
+    page.run()
+    assert master.caption() == "" and not master.tile().shows_still()
+    assert door.caption() == "person detected" and door.tile()._image.src == b"jpeg-3"
+    cameras.timeline().seek(page.at(NOW - 3600))
+    page.run()
+    assert sorted(page.images) == [1, 2, 3]               # a snapshot seen before comes from the cache
+
+
+def timeline_body(cameras) -> list:
+    return body(cameras).controls
+
+
+def details_texts(cameras) -> list[str]:
+    return [t.value for t in cameras._timeline_details.controls if isinstance(t, ft.Text)]
+
+
+def viewers(control) -> list:
+    found = []
+
+    def walk(c):
+        if isinstance(c, ft.InteractiveViewer):
+            found.append(c)
+        children = list(getattr(c, "controls", None) or [])
+        if isinstance(getattr(c, "content", None), ft.Control):
+            children.append(c.content)
+        for child in children:
+            walk(child)
+    walk(control)
+    return found
+
+
+def test_a_click_on_a_camera_shows_it_on_its_own_inline_with_its_events_details(page, monkeypatch):
+    monkeypatch.setattr(CameraEventDialog, "page", property(lambda self: page), raising=False)
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    master, door = cameras.timeline_cells()
+    assert not door.is_zoomable() and viewers(cameras) == []          # the grid does not zoom
+    cameras.timeline().seek(page.at(NOW - 3600))
+    page.run()
+    door._clicked(None)
+    assert page.dialogs == []                                         # no overlay dialog
+    assert cameras.timeline_camera() == 2
+    line, bar, cell, details = timeline_body(cameras)
+    assert line is cameras.timeline() and cell is door               # the same cell as in the grid, under the timeline
+    assert [c.camera_id() for c in cameras.timeline_cells()] == [1, 2]
+    assert door.is_zoomable() and viewers(cameras) == [door._picture.content]
+    zoom = door._picture.content
+    assert zoom.content is door.tile() and zoom.min_scale == 1.0 and zoom.max_scale >= 4.0
+    assert zoom.pan_enabled and zoom.scale_enabled and zoom.trackpad_scroll_causes_scale
+    assert door.caption() == "face detected" and door.tile()._image.src == b"jpeg-2"
+    assert "Door" in details_texts(cameras) and "1 min 40 s" in details_texts(cameras)
+    assert "unknown person 1" in details_texts(cameras)
+    button = details.controls[-1]
+    asyncio.run(button.on_click(None))
+    assert page.dialogs[-1].title.value == "Who is this?"            # naming still asks, in its own dialog
+
+
+def test_a_camera_without_an_event_can_be_shown_on_its_own_too(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    master = cameras.timeline_cells()[0]
+    master._clicked(None)
+    assert cameras.timeline_camera() == 1 and page.dialogs == []
+    assert timeline_body(cameras)[2] is master and master.is_zoomable() and cameras._timeline_details is None
+
+
+def test_back_returns_the_timeline_to_its_grid(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    cameras.timeline_cells()[1]._clicked(None)
+    bar = timeline_body(cameras)[1]
+    bar.controls[0].on_click(None)
+    assert cameras.timeline_camera() is None and page.dialogs == []
+    line, grid = timeline_body(cameras)
+    assert [c.camera_id() for c in grid.controls] == [1, 2]
+    assert viewers(cameras) == [] and not any(c.is_zoomable() for c in cameras.timeline_cells())
+
+
+def test_the_playhead_moving_updates_the_details_of_the_camera_on_its_own(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    cameras.timeline_cells()[1]._clicked(None)
+    cameras.timeline().seek(page.at(NOW - 600))
+    page.run()
+    assert "person detected" in cameras.timeline_cells()[1].caption()
+    assert "person detected" in details_texts(cameras) and "unknown person 1" not in details_texts(cameras)
+    cameras.timeline().seek(page.at(NOW - 100))
+    page.run()
+    assert cameras._timeline_details is None and cameras.timeline_camera() == 2
+
+
+def test_live_and_a_reload_without_that_camera_leave_the_timeline_camera_on_its_own(page, monkeypatch):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    cameras.timeline_cells()[1]._clicked(None)
+    cameras.show_live()
+    assert cameras.timeline_camera() is None and cameras._timeline_single is None
+    cameras.show_timeline()
+    page.run()
+    assert cameras.timeline_camera() is None and len(timeline_body(cameras)[1].controls) == 2
+    cameras.timeline_cells()[1]._clicked(None)
+    monkeypatch.setattr(Hub, "get_cameras", classmethod(lambda cls: (CAMERAS[:1], True)))
+    asyncio.run(cameras.reload())
+    page.run()
+    assert cameras.timeline_camera() is None
+    assert [c.camera_id() for c in timeline_body(cameras)[1].controls] == [1]
+
+
+def test_an_unnamed_face_can_be_named(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    door = cameras.timeline_cells()[1]
+    cameras.timeline().seek(page.at(NOW - 3600))
+    page.run()
+    assert door._name_button.visible and door.unnamed_face()["id"] == 7
+    asyncio.run(door._name_clicked(None))
+    dialog = page.dialogs[-1]
+    dialog.content.controls[0].value = "  Ann "
+    asyncio.run(dialog.actions[1].on_click(None))
+    assert page.named == [("Ann", 7)] and not dialog.open
+    assert len(page.loaded.asked) == 2                    # the events again, with the name
+
+
+def test_back_to_live_stops_the_playback_and_shows_the_live_tiles(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    cameras.timeline()._playing = True
+    cameras.show_live()
+    assert cameras.mode() == CamerasPage.LIVE and cameras.timeline() is None and cameras.timeline_cells() == []
+    assert not cameras._timeline.is_playing()
+    assert all(isinstance(t, CameraTile) for t in body(cameras).controls) and len(body(cameras).controls) == 2
+
+
+def test_the_mode_buttons_switch(page):
+    cameras = managed(page)
+    asyncio.run(cameras._mode_changed(SimpleNamespace(control=SimpleNamespace(selected=["timeline"]))))
+    assert cameras.mode() == CamerasPage.TIMELINE and cameras._modes.selected == ["timeline"]
+    asyncio.run(cameras.reload())                         # Reload keeps the timeline (and loads its events again)
+    assert cameras.mode() == CamerasPage.TIMELINE
+    asyncio.run(cameras._mode_changed(SimpleNamespace(control=SimpleNamespace(selected=["live"]))))
+    assert cameras.mode() == CamerasPage.LIVE
+
+
+def test_close_stops_the_timeline(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    cameras.close()
+    assert cameras._timeline._closed
+
+
+def test_timeline_draws_duration_spans_above_start_markers():
+    line = loaded([
+        event(1, 1, NOW - 600, kind="motion", ended=NOW - 595, message="movement detected"),
+        event(2, 1, NOW - 400, kind="person", ended=NOW - 200, message="person detected"),
+    ])
+    asyncio.run(line.set_preset("15m"))
+    spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
+    markers = [c for c in line._markers.controls if c.bottom == 0]
+    assert len(spans) == 2 and len(markers) == 2
+    assert spans[1].width > spans[0].width and spans[0].width >= CameraTimeline.MARKER_WIDTH
+    assert all(m.width == CameraTimeline.MARKER_WIDTH for m in markers)
+
+
+def test_timeline_merges_nearby_events_into_one_top_span_with_highest_priority_color():
+    line = loaded([
+        event(1, 1, NOW - 400, kind="face", ended=NOW - 390, message="face detected"),
+        event(2, 1, NOW - 370, kind="motion", ended=NOW - 360, message="movement detected"),
+        event(3, 1, NOW - 340, kind="motion", ended=NOW - 330, message="movement detected"),
+        event(4, 1, NOW - 100, kind="motion", ended=NOW - 95, message="movement detected"),
+    ])
+    asyncio.run(line.set_preset("15m"))
+    spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
+    markers = [c for c in line._markers.controls if c.bottom == 0]
+    assert len(spans) == 2 and len(markers) == 4
+    assert spans[0].bgcolor == CameraTimeline.SPAN_COLORS["face"]
+    assert spans[0].width > spans[1].width
+    assert markers[0].bgcolor == CameraTimeline.COLORS["face"]
+    assert markers[1].bgcolor == CameraTimeline.COLORS["motion"]
+
+
+def test_an_interrupted_feed_has_a_colour_of_its_own_and_outlasts_motion_in_its_episode():
+    line = loaded([event(1, 1, NOW - 3000, NOW - 2000, kind="feed_interrupted", message="feed interrupted: stream lost"),
+                   event(2, 1, NOW - 2995, NOW - 2990, kind="motion", message="movement detected"),
+                   event(3, 1, NOW - 500, None, kind="feed_interrupted", message="feed interrupted: black screen")])
+    asyncio.run(line.set_preset("1h"))
+    colour = CameraTimeline.COLORS["feed_interrupted"]
+    others = [c for kind, c in CameraTimeline.COLORS.items() if kind != "feed_interrupted"] + [CameraTimeline.UNKNOWN_COLOR, CameraTimeline.KNOWN_COLOR]
+    assert colour not in others and CameraTimeline.SPAN_COLORS["feed_interrupted"] not in \
+        [c for k, c in CameraTimeline.SPAN_COLORS.items() if k != "feed_interrupted"] + [CameraTimeline.UNKNOWN_SPAN_COLOR]
+    drawn = [c for c in line._markers.controls if c.bottom == 0]
+    assert [m.bgcolor for m in drawn] == [colour, CameraTimeline.COLORS["motion"], colour]
+    spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
+    assert [s.bgcolor for s in spans] == [CameraTimeline.SPAN_COLORS["feed_interrupted"]] * 2      # the motion inside it does not win
+    assert line._event_tooltip(line.events()[0]).endswith("feed interrupted: stream lost")
+    assert line._event_tooltip(line.events()[2]).endswith("feed interrupted: black screen")
+
+
+def test_camera_down_has_its_own_colour_and_wins_an_episode_over_an_interrupted_feed_and_motion():
+    line = loaded([event(1, 1, NOW - 3000, NOW - 2500, kind="feed_interrupted", message="feed interrupted: stream lost"),
+                   event(2, 1, NOW - 2490, NOW - 2000, kind="camera_down", message="camera down: stream lost"),
+                   event(3, 1, NOW - 2480, NOW - 2470, kind="motion", message="movement detected"),
+                   event(4, 1, NOW - 500, None, kind="camera_down", message="camera down: black screen")])
+    asyncio.run(line.set_preset("1h"))
+    magenta, purple = CameraTimeline.COLORS["feed_interrupted"], CameraTimeline.COLORS["camera_down"]
+    assert magenta != purple
+    assert purple not in [c for k, c in CameraTimeline.COLORS.items() if k != "camera_down"] + [CameraTimeline.UNKNOWN_COLOR, CameraTimeline.KNOWN_COLOR]
+    drawn = [c for c in line._markers.controls if c.bottom == 0]
+    assert [m.bgcolor for m in drawn] == [magenta, purple, CameraTimeline.COLORS["motion"], purple]
+    spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
+    assert [s.bgcolor for s in spans] == [CameraTimeline.SPAN_COLORS["camera_down"]] * 2
+    assert line._event_priority(line.events()[1]) > line._event_priority(line.events()[0])
+    assert line._event_tooltip(line.events()[1]).endswith("camera down: stream lost")
+    assert line._event_tooltip(line.events()[3]).endswith("camera down: black screen")
+
+
+def test_position_label_sits_above_track_and_follows_playhead():
+    line = loaded()
+    assert line.content.controls[0] is line._position_strip and line.content.controls[1] is line._track
+    line._track_resized(SimpleNamespace(width=1000))
+    line.seek(NOW - 86400)
+    assert line._position_badge.left == 0.0
+    line.seek(NOW - 43200)
+    assert line._position_badge.left == pytest.approx(500.0 - CameraTimeline.POSITION_LABEL_WIDTH / 2)
+    line.seek(NOW)
+    assert line._position_badge.left == pytest.approx(1000.0 - CameraTimeline.POSITION_LABEL_WIDTH)
+
+
+
+class FakeClip:
+    """the Hub's clip of an event: three frames, each a second apart"""
+
+    def __init__(self):
+        self.asked = []
+
+    def get_camera_event_frames(self, event_id):
+        return [{"id": 11, "at": NOW - 10}, {"id": 12, "at": NOW - 9}, {"id": 13, "at": NOW - 8}]
+
+    def get_camera_event_frame(self, event_id, frame_id):
+        self.asked.append(frame_id)
+        return f"frame-{frame_id}".encode()
+
+
+def test_an_event_with_a_clip_steps_and_plays_through_its_frames(page, monkeypatch):
+    monkeypatch.setattr(CameraEventDialog, "page", property(lambda self: page), raising=False)
+    monkeypatch.setattr(CameraEventDialog, "PLAY_SECONDS", 0)
+    clip = FakeClip()
+    dialog = CameraEventDialog("Door", {**event(5, 2, NOW - 5, NOW - 3), "frames": 3}, b"snap", clip=clip)
+    previous, play, following, label = dialog.content.controls[1].controls
+    asyncio.run(dialog.load_clip())
+    assert dialog.content.controls[0].src == b"snap" and dialog.frame_index() == -1 and "3 frames" in label.value
+    asyncio.run(following.on_click(None))
+    assert dialog.frame_index() == 0 and dialog.content.controls[0].src == b"frame-11" and label.value.startswith("1/3")
+    asyncio.run(previous.on_click(None))
+    assert dialog.frame_index() == 0
+    dialog.open = True                                        # shown (page.show_dialog): it plays while open
+    asyncio.run(play.on_click(None))                          # plays to the last frame, then stops
+    assert dialog.frame_index() == 2 and dialog.content.controls[0].src == b"frame-13"
+    assert play.icon == ft.Icons.PLAY_ARROW and clip.asked == [11, 12, 13]
+    asyncio.run(play.on_click(None))                          # from the start again, the frames come from the cache
+    assert dialog.frame_index() == 2 and clip.asked == [11, 12, 13]
+
+
+def test_a_clip_without_a_snapshot_takes_its_place_and_no_clip_shows_no_buttons(page, monkeypatch):
+    monkeypatch.setattr(CameraEventDialog, "page", property(lambda self: page), raising=False)
+    dialog = CameraEventDialog("Door", {**event(5, 2, NOW - 5, NOW - 3), "frames": 3}, None, clip=FakeClip())
+    asyncio.run(dialog.load_clip())
+    asyncio.run(dialog.show_frame(1))
+    assert isinstance(dialog.content.controls[0], ft.Image) and dialog.content.controls[0].src == b"frame-12"
+    plain = CameraEventDialog("Door", event(5, 2, NOW - 5, NOW - 3), b"snap", clip=FakeClip())
+    icons = [c.icon for row in plain.content.controls[1:] if isinstance(row, ft.Row) for c in row.controls
+             if isinstance(c, ft.IconButton)]
+    assert ft.Icons.SKIP_NEXT not in icons
+
+
+########### the timeline's cells play the clips of the events
+def clip_events(page, monkeypatch, frames=15, has_clip=True):
+    """one event of the Door camera, 4 s long, with a clip of frames (a second apart, from 5 s before its start: ids
+    100 ..) the Hub serves: page.frames_asked the lists, page.frame_asked the frames fetched"""
+    start = page.at(NOW - 600)
+    page.start = start
+    page.loaded = Loader([{**event(5, 2, start, start + 4), "frames": frames}])
+    page.frames_asked, page.frame_asked = [], []
+
+    def get_frames(cls, event_id):
+        page.frames_asked.append(event_id)
+        return [{"id": 100 + i, "at": start + (i - 5)} for i in range(frames)] if has_clip else []
+
+    def get_frame(cls, event_id, frame_id):
+        page.frame_asked.append(frame_id)
+        return f"frame-{frame_id}".encode()
+    monkeypatch.setattr(Hub, "get_camera_event_frames", classmethod(get_frames))
+    monkeypatch.setattr(Hub, "get_camera_event_frame", classmethod(get_frame))
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    return cameras, cameras.timeline_cells()[1]         # the Door camera
+
+
+def shown_at(page, cameras, cell, ts):
+    cameras.timeline().seek(ts)
+    page.run()
+    return cell.tile()._image.src
+
+
+def test_the_clip_frame_of_a_second_is_the_latest_one_taken_at_or_before_it():
+    frames = [{"id": 1, "at": 10.0}, {"id": 2, "at": 11.0}, {"id": 3, "at": 12.0}]
+    assert CameraClipCache.index_at(frames, 11.0) == 1 and CameraClipCache.index_at(frames, 11.9) == 1
+    assert CameraClipCache.index_at(frames, 9.0) == 0 and CameraClipCache.index_at(frames, 99.0) == 2
+    assert CameraClipCache.index_at([], 11.0) == -1
+
+
+def test_an_event_with_a_clip_is_at_the_playhead_from_its_pre_roll_on():
+    clip = {**event(5, 2, NOW - 100, NOW - 96), "frames": 15}
+    plain = event(6, 1, NOW - 100, NOW - 96)
+    line = loaded([clip, plain])
+    line.seek(NOW - 104)
+    assert [e["id"] for e in line.active_events()] == [5]       # the pre-roll: the clip has begun, the plain event not
+    line.seek(NOW - 100)
+    assert sorted(e["id"] for e in line.active_events()) == [5, 6]
+    line.seek(NOW - 106)
+    assert line.active_events() == []
+    line.shown.clear()
+    for step in range(4):                                       # a clip's cell is told on every move, a plain one's not
+        line.seek(NOW - 104 + step * 0.25)
+    assert len(line.shown) == 4
+    line.seek(NOW - 100 + 20)
+    line.shown.clear()
+    line.seek(NOW - 100 + 20.25)
+    assert line.shown == []
+
+
+def test_a_cell_plays_the_clip_with_the_playhead_and_fetches_every_frame_once(page, monkeypatch):
+    cameras, door = clip_events(page, monkeypatch)
+    start = page.start
+    assert page.frames_asked == [5] and door.caption() == "movement detected"
+    assert door.tile()._image.src == b"frame-105"                   # opened at the event's start: the frame of that second
+    assert shown_at(page, cameras, door, start - 5) == b"frame-100"          # pre-roll
+    assert shown_at(page, cameras, door, start + 2.5) == b"frame-107"        # during the event
+    assert shown_at(page, cameras, door, start + 4 + 3) == b"frame-112"      # post-roll
+    shown = []
+    for step in range(60):                                          # playing at 1x: a tick every quarter of a second
+        shown.append(shown_at(page, cameras, door, start - 5 + step * 0.25))
+    assert [s for i, s in enumerate(shown) if i == 0 or s != shown[i - 1]] == [f"frame-{100 + i}".encode() for i in range(15)]
+    asked = list(page.frame_asked)
+    assert len(asked) == len(set(asked)) and page.frames_asked == [5]
+    for step in range(60):                                          # and again, and backwards: all from the cache
+        shown_at(page, cameras, door, start + 9 - step * 0.25)
+    assert page.frame_asked == asked and page.frames_asked == [5]
+    assert shown_at(page, cameras, door, start + 3) == b"frame-108"          # fast forward lands on the frame of its second
+    assert shown_at(page, cameras, door, start + 8) == b"frame-113"
+
+
+def test_an_event_without_a_clip_keeps_its_snapshot(page, monkeypatch):
+    cameras, door = clip_events(page, monkeypatch, frames=0)
+    assert door.tile()._image.src == b"jpeg-5"
+    assert shown_at(page, cameras, door, page.start + 2) == b"jpeg-5"
+    assert page.frames_asked == [] and page.frame_asked == []
+    cameras, door = clip_events(page, monkeypatch, has_clip=False)    # it says it has one, the hub has none (yet)
+    for step in range(8):
+        assert shown_at(page, cameras, door, page.start + step) == b"jpeg-5"
+    assert page.frames_asked == [5] and page.frame_asked == []        # asked once, not on every tick
+
+
+def test_a_late_frame_never_overwrites_a_newer_playhead(page, monkeypatch):
+    cameras, door = clip_events(page, monkeypatch)
+    page.frame_asked.clear()
+    cameras.timeline().seek(page.start - 5)
+    cameras.timeline().seek(page.start + 2.5)
+    cameras.timeline().seek(page.start + 6)
+    while page.tasks:                                                # the answers come in the opposite order
+        handler, args = page.tasks.pop(-1)
+        asyncio.run(handler(*args))
+        assert door.tile()._image.src not in (b"frame-100", b"frame-107") or not page.tasks
+    assert door.tile()._image.src == b"frame-111"
+    cameras.show_live()                                              # a frame arriving after the timeline went does nothing
+    assert asyncio.run(cameras._load_clip(5, 105)) is None and cameras.timeline_cells() == []
+
+
+########### the timeline refreshes itself
+def ticking(line, clock):
+    line._now = lambda: clock[0]
+    return line
+
+
+def test_a_refresh_moves_a_range_ending_at_now_on_and_keeps_the_playhead():
+    clock = [NOW]
+    line = ticking(loaded(), clock)
+    line.seek(NOW - 3000)
+    since, until = line.time_range()
+    clock[0] = NOW + 300
+    line.loader.events.append(event(4, 1, NOW + 100, NOW + 110))
+    assert asyncio.run(line.refresh())
+    assert line.time_range() == (since + 300, until + 300) and line.position() == NOW - 3000
+    assert 4 in [e["id"] for e in line.events()] and line.loader.asked[-1] == (since + 300, until + 300)
+    assert line._end_field.value == line.format_time(until + 300)
+    line.seek(line.time_range()[1])                          # at the end: it stays at the end (now)
+    clock[0] = NOW + 600
+    asyncio.run(line.refresh())
+    assert line.position() == NOW + 600 == line.time_range()[1]
+
+
+def test_a_refresh_leaves_a_historical_range_and_its_playhead_alone():
+    clock = [NOW]
+    line = ticking(timeline(), clock)
+    asyncio.run(line.set_range(NOW - 7200, NOW - 3600))
+    line.seek(NOW - 3600)                                    # at the end of the historical range
+    line.loader.events.append(event(4, 1, NOW - 5000, NOW - 4990))
+    asyncio.run(line.refresh())
+    assert line.time_range() == (NOW - 7200, NOW - 3600) and line.position() == NOW - 3600
+    assert 4 in [e["id"] for e in line.events()]
+
+
+def test_a_refresh_without_changes_draws_nothing_again_and_a_silent_hub_keeps_the_range():
+    clock = [NOW]
+    line = ticking(loaded(), clock)
+    shown = len(line.shown)
+    assert asyncio.run(line.refresh()) and len(line.shown) == shown      # same events, same range
+    before = line.time_range()
+    clock[0] = NOW + 60
+    line.loader.__call__ = None
+    line._load_events = lambda since, until: None
+    assert not asyncio.run(line.refresh()) and line.time_range() == before
+
+
+def test_the_timeline_refreshes_itself_and_has_no_reload_button(page, monkeypatch):
+    cameras = managed(page)
+    assert cameras._reload.visible
+    cameras.show_timeline()
+    page.run()
+    assert not cameras._reload.visible                       # the timeline refreshes itself
+    assert not cameras._refreshing                           # (the loop only runs on a real page)
+    calls = []
+
+    async def refresh():
+        calls.append(cameras.mode())
+        if len(calls) == 2:
+            cameras.show_live()
+    monkeypatch.setattr(cameras.timeline(), "refresh", refresh)
+    monkeypatch.setattr(CameraTimeline, "REFRESH_SECONDS", 0)
+    cameras._unmounted = False
+    asyncio.run(cameras._auto_refresh())
+    assert calls == [CamerasPage.TIMELINE, CamerasPage.TIMELINE] and cameras._reload.visible
+
+
+########### picking From and To with a date and a time
+def test_clicking_from_or_to_picks_a_date_then_a_time_into_the_field(monkeypatch):
+    fake = FakePage()
+    monkeypatch.setattr(CameraTimeline, "page", property(lambda self: fake), raising=False)
+    line = loaded()
+    line.open_range_dialog()
+    dialog = fake.dialogs[-1]
+    asyncio.run(line._start_field.on_click(SimpleNamespace(control=line._start_field)))
+    dates = fake.dialogs[-1]
+    start = datetime.fromtimestamp(line.time_range()[0])
+    assert isinstance(dates, ft.DatePicker) and dates.value == datetime.fromtimestamp(line.time_range()[0]).date()
+    day = (start - timedelta(days=1)).date()
+    dates.value = day
+    asyncio.run(dates.on_change(SimpleNamespace(control=dates)))
+    times = fake.dialogs[-1]
+    assert isinstance(times, ft.TimePicker) and (times.value.hour, times.value.minute) == (start.hour, start.minute)
+    times.value = dtime(8, 15)
+    asyncio.run(times.on_change(SimpleNamespace(control=times)))
+    since = datetime.combine(day, dtime(8, 15)).timestamp()
+    assert line._start_field.value == datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M")
+    assert line.time_range()[1] == NOW and line._presets.selected == ["24h"]    # not before Apply
+    assert dialog.open and line.range_dialog_open()
+
+    asyncio.run(line._end_field.on_click(SimpleNamespace(control=line._end_field)))
+    dates = fake.dialogs[-1]
+    dates.value = datetime.combine(day, dtime(0, 0))    # a datetime works as well
+    asyncio.run(dates.on_change(SimpleNamespace(control=dates)))
+    times = fake.dialogs[-1]
+    times.value = "09:30"
+    asyncio.run(times.on_change(SimpleNamespace(control=times)))
+    assert line._end_field.value == datetime.combine(day, dtime(9, 30)).strftime("%Y-%m-%d %H:%M")
+    assert line.time_range()[1] == NOW
+    asyncio.run(dialog.actions[1].on_click(None))                           # Apply
+    assert datetime.fromtimestamp(line.time_range()[0]) == datetime.combine(day, dtime(8, 15))
+    assert datetime.fromtimestamp(line.time_range()[1]) == datetime.combine(day, dtime(9, 30))
+    assert not dialog.open and not line.range_dialog_open()
+    assert line._presets.selected == [] and line._custom_button.selected
+
+
+def test_the_custom_range_dialog_validates_and_cancel_keeps_the_range(monkeypatch):
+    fake = FakePage()
+    monkeypatch.setattr(CameraTimeline, "page", property(lambda self: fake), raising=False)
+    line = loaded()
+    before = line.time_range()
+    asyncio.run(line._custom_button.on_click(None))
+    dialog = fake.dialogs[-1]
+    assert isinstance(dialog, ft.AlertDialog) and dialog.open and line.range_dialog_open()
+    assert dialog.content.controls == [line._start_field, line._end_field]
+    assert [a.text if hasattr(a, "text") else a.content for a in dialog.actions] == ["Cancel", "Apply"]
+    assert line._start_field.value == line.format_time(before[0]) and line._end_field.value == line.format_time(before[1])
+
+    line._start_field.value, line._end_field.value = line._end_field.value, line._start_field.value   # From after To
+    asyncio.run(line._start_field.on_submit(None))                          # Enter applies
+    assert line._start_field.error_text == "before To" and dialog.open and line.time_range() == before
+
+    asyncio.run(dialog.actions[0].on_click(None))                           # Cancel
+    assert not dialog.open and not line.range_dialog_open() and line.time_range() == before
+    assert line._presets.selected == ["24h"] and not line._custom_button.selected
+
+    line.open_range_dialog()
+    start = datetime.fromtimestamp(NOW - 7200)
+    line._start_field.value = start.strftime("%Y-%m-%d %H:%M")
+    asyncio.run(fake.dialogs[-1].actions[1].on_click(None))
+    assert line.time_range() == (start.replace(second=0).timestamp(), NOW)
+    assert line._custom_button.selected and line._presets.selected == []
+    line.open_range_dialog()                                                # a custom range can be adjusted again
+    assert fake.dialogs[-1].open
+    asyncio.run(fake.dialogs[-1].actions[0].on_click(None))
+
+    asyncio.run(line.set_preset("1h"))                                      # a preset ends the custom range
+    assert not line._custom_button.selected and line._presets.selected == ["1h"]
+
+
+def test_a_clip_keeps_its_controls_under_the_camera_on_its_own(page, monkeypatch):
+    cameras, door = clip_events(page, monkeypatch)
+    cameras.timeline().seek(page.start + 1)
+    page.run()
+    door._clicked(None)
+    page.run()
+    assert page.dialogs == [] and cameras.timeline_camera() == 2
+    rows = timeline_body(cameras)
+    assert rows[2] is door and rows[3] is cameras._timeline_dialog.content.controls[1]   # the clip controls
+    assert rows[4] is cameras._timeline_details
+    previous, play, following, label = rows[3].controls
+    asyncio.run(following.on_click(None))
+    assert cameras._timeline_dialog.frame_index() == 0 and door.tile()._image.src == b"frame-100"
+    asyncio.run(following.on_click(None))
+    assert door.tile()._image.src == b"frame-101" and label.value.startswith("2/")
+    cameras.timeline().seek(page.start + 2)                  # the playhead shows its own frame again
+    page.run()
+    assert cameras.timeline_camera() == 2 and door.is_zoomable()
+    bar = timeline_body(cameras)[1]
+    bar.controls[0].on_click(None)
+    assert cameras.timeline_camera() is None and not door.is_zoomable()

@@ -596,7 +596,8 @@ class TranscribePage(BasePage):
 
         field = ft.TextField(value=transcript.name(bookmark), autofocus=True, max_length=200, on_submit=lambda e: close("save"))
         page.show_dialog(ft.AlertDialog(
-            modal=True,
+            modal=False,
+            on_dismiss=lambda e: done.done() or done.set_result(""),
             title=ft.Text("Bookmark"),
             content=ft.Container(width=320, content=field),
             actions=[

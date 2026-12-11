@@ -68,6 +68,30 @@ ENV USE_LLAMA=$INSTALL_LLAMA
 ARG INSTALL_INSTRUCT_LLAMA=false
 ENV USE_INSTRUCT_LLAMA=$INSTALL_INSTRUCT_LLAMA
 
+# #273 the camera relay: zeroconf (mDNS discovery), go2rtc, the unmodified release binary (MIT), checked against its sha256,
+# and ffmpeg, which go2rtc runs to turn a camera's audio (G.711) into AAC for listening, video stays copied
+ARG INSTALL_CAMERAS=false
+ENV USE_CAMERAS=$INSTALL_CAMERAS
+ARG GO2RTC_VERSION=1.10.0
+ARG GO2RTC_SHA256_AMD64=4446615151954aa0dd107f69f93cbc643058d891c685c02ac93c385c67c5b922
+ARG GO2RTC_SHA256_ARM64=60cf1bd3fa7fe6fbcbcba94fc61fc628a7576b14e4b485609b68160c86900b58
+COPY requirements_cameras.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$INSTALL_CAMERAS" = "true" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/* && \
+      pip install -r requirements_cameras.txt && \
+      arch="$(dpkg --print-architecture)" && \
+      case "$arch" in \
+        amd64) sum="$GO2RTC_SHA256_AMD64" ;; \
+        arm64) sum="$GO2RTC_SHA256_ARM64" ;; \
+        *) echo "no go2rtc build for $arch"; exit 1 ;; \
+      esac && \
+      python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/usr/local/bin/go2rtc')" \
+        "https://github.com/AlexxIT/go2rtc/releases/download/v$GO2RTC_VERSION/go2rtc_linux_$arch" && \
+      echo "$sum  /usr/local/bin/go2rtc" | sha256sum -c - && \
+      chmod 755 /usr/local/bin/go2rtc; \
+    fi
+
 COPY app app
 COPY data data
 

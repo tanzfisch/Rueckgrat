@@ -11,7 +11,8 @@ from typing import Annotated, Dict, Iterable, List, Literal, Optional
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError
 
-from app.common import IMAGE_STYLE_OPTIONS, CHATTINESS_OPTIONS, QUIET_HOUR_OPTIONS, PHOTO_OPTIONS, REACH_WINDOW_OPTIONS
+from app.common import (IMAGE_STYLE_OPTIONS, CHATTINESS_OPTIONS, QUIET_HOUR_OPTIONS, PHOTO_OPTIONS, REACH_WINDOW_OPTIONS,
+                        SURVEILLANCE_EVENT_OPTIONS)
 
 GENDERS = ("male", "female")     # the contacts table's CHECK
 NO_CIRCUMSTANCE = "none"         # #253 the circumstance answer "nothing new applies", never a key
@@ -112,6 +113,7 @@ class CompanionSettings(Part):
     quiet_until: option(QUIET_HOUR_OPTIONS) = None
     photos: option(PHOTO_OPTIONS) = None
     reach_window: option(REACH_WINDOW_OPTIONS) = None
+    surveillance_events: option(SURVEILLANCE_EVENT_OPTIONS) = None      # #273 ChatDB.surveillance_companions
 
 
 class Circumstance(Part):

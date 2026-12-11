@@ -8,17 +8,20 @@ import io
 import wave
 import hashlib
 import secrets
+import queue
+import time
 from tqdm import tqdm
 from pathlib import Path
 import numpy as np
 import torch
 
 from fastapi.responses import StreamingResponse, Response, FileResponse
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Depends, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, WebSocketException, HTTPException, Depends, Request
 from fastapi.security import HTTPBearer
 from fastapi.concurrency import run_in_threadpool
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Annotated, Literal
 from contextlib import asynccontextmanager
 from app.utils import ChatDB, Infrastructure, ImageType, ImageStore, fence_code
 from app.tools import ToolRegistry, SpawnAgentJobTool, TaskTool
@@ -42,6 +45,7 @@ from app.companion.outreach import Outreach
 from app.companion.user_tasks import UserTasks, TaskError, TaskNotFound
 from app.utils.clock import user_timezone_name, valid_timezone
 from app.utils.document_render import Diagram, DiagramFailed
+from app.utils.camera_broker import CameraBroker
 from app.maintenance import MaintenanceSweeper, maintenance_tasks
 from collections import Counter
 from argon2 import PasswordHasher
@@ -82,6 +86,8 @@ async def lifespan(app: FastAPI):
     app.state.turns = Turns(app.state.db)
 
     app.state.map_tiles = MapTiles(app.state.infrastructure)
+    app.state.cameras = CameraBroker(app.state.db, app.state.infrastructure, app.state.image_store)     # #273
+    app.state.cameras.start()   # #273 the detection's events from the camera relay node
     app.state.map_tiles.clear_offline()     # drawn by the last hub, maybe with other fonts or style
 
     logger.info("loading tool registry")
@@ -104,6 +110,7 @@ async def lifespan(app: FastAPI):
     # proactive companions: a CompanionJob per due row of their calendars
     app.state.companion = CompanionScheduler(app.state.db, app.state.infrastructure, app.state.tool_registry)
     app.state.companion.start()
+    app.state.cameras.set_wake(app.state.companion.wake)     # #273 a camera event for the companions
     # #170 the user's tasks: the task tool and the /tasks routes, the scheduler fires them
     app.state.tasks = UserTasks(app.state.db, wake=app.state.companion.wake)
     TaskTool.tasks = app.state.tasks
@@ -141,6 +148,7 @@ async def lifespan(app: FastAPI):
     yield
 
     app.state.companion.stop()
+    app.state.cameras.stop()
     app.state.maintenance.stop()
     app.state.sandboxes.stop()
     if file_share is not None:
@@ -252,6 +260,33 @@ async def get_current_user_ws(websocket: WebSocket):
     except Exception:
         await websocket.close(code=4001, reason="Invalid token")
         raise
+
+def get_camera_user(username: str = Depends(get_current_user)):
+    """#273 the logged in user, who may use the cameras (cameras_allowed or surveillance_allowed): 403 for the others. the
+    permission is read from the db on every request, a change by the hub management tool counts at once"""
+    if not app.state.db.user_cameras_allowed(app.state.db.get_user_id(username)):
+        raise HTTPException(status_code=403, detail="no access to the cameras")
+    return username
+
+def get_surveillance_user(username: str = Depends(get_current_user)):
+    """#273 the logged in user, who may use the surveillance tool (surveillance_allowed, COD-95 surveillance_manage_allowed
+    includes it): 403 for the others"""
+    if not app.state.db.user_surveillance_allowed(app.state.db.get_user_id(username)):
+        raise HTTPException(status_code=403, detail="no access to the surveillance tool")
+    return username
+
+def get_surveillance_manager(username: str = Depends(get_current_user)):
+    """COD-95 the logged in user, who may change the surveillance (surveillance_manage_allowed): 403 for the others, users
+    who may only look at it too"""
+    if not app.state.db.user_surveillance_manage_allowed(app.state.db.get_user_id(username)):
+        raise HTTPException(status_code=403, detail="no permission to change the surveillance")
+    return username
+
+async def get_camera_user_ws(username: str = Depends(get_current_user_ws)):
+    """#273 get_camera_user for a websocket: closed with 1008 (policy violation) for the others"""
+    if not app.state.db.user_cameras_allowed(app.state.db.get_user_id(username)):
+        raise WebSocketException(code=1008, reason="no access to the cameras")
+    return username
 
 @app.get("/users")
 def get_users():
@@ -399,7 +434,10 @@ def session_response(user: dict, refresh_token: str | None = None) -> dict:
         "refresh_token": refresh_token,
         "user_id": user["id"],
         "user_name": user["username"],
-        "nsfw_allowed": bool(user["nsfw_allowed"])
+        "nsfw_allowed": bool(user["nsfw_allowed"]),
+        "cameras_allowed": bool(user["cameras_allowed"] or user["surveillance_allowed"] or user["surveillance_manage_allowed"]),      # #273 surveillance includes the cameras
+        "surveillance_allowed": bool(user["surveillance_allowed"] or user["surveillance_manage_allowed"]),      # COD-95 managing includes looking
+        "surveillance_manage_allowed": bool(user["surveillance_manage_allowed"])
     }
 
 class RefreshRequest(BaseModel):
@@ -1367,6 +1405,353 @@ def delete_transcript_bookmark(transcript_id: int, bookmark_id: int, username: s
 
 ########### gallery
 GALLERY_MAX_LIMIT = 200
+
+class UpdateCameraRequest(BaseModel):
+    label: str | None = None
+    username: str | None = None
+    password: str | None = None
+
+CAMERA_LABEL_MAX = 100
+CAMERA_LOGIN_MAX = 200
+CAMERA_EVENTS_DEFAULT_SECONDS = 24 * 3600
+
+CameraLogMode = Literal["images", "text", "none"]
+CameraColor = Annotated[str | None, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+CameraImportance = Annotated[float | None, Field(ge=0.0, le=1.0)]
+
+class AddCameraFaceRequest(BaseModel):
+    name: str
+    event_face_id: int
+    group_id: int | None = None         # #273 the person's group, or a new one: group_name (an existing one of that name is taken)
+    group_name: str | None = None
+    log_mode: CameraLogMode = "images"  # of a new group
+    color: CameraColor = None
+    importance: CameraImportance = None
+
+class CameraFaceGroupRequest(BaseModel):
+    name: str | None = None
+    log_mode: CameraLogMode | None = None
+    color: CameraColor = None
+    importance: CameraImportance = None
+
+class CameraIgnoreZone(BaseModel):
+    """#273 a part of a camera's picture the detection leaves alone (the node's IgnoreZones): box [x0, y0, x1, y1] in
+    shares of the picture, scope all or one detector, mask_snapshot: (scope all) black in every picture"""
+    name: str = Field(default="", max_length=60)
+    box: list[Annotated[float, Field(ge=0.0, le=1.0)]] = Field(min_length=4, max_length=4)
+    scope: Literal["all", "motion", "person", "animal", "fire"] = "all"
+    mask_snapshot: bool = False
+
+class CameraSettingsRequest(BaseModel):
+    """#273 a camera's settings (ChatDB.CAMERA_SETTINGS), the ones given: its feed interruption, what its events keep
+    (log_mode), its detectors, its sound and its ignore zones"""
+    feed_interrupted_enabled: bool | None = None
+    feed_interrupted_grace_seconds: int | None = Field(default=None, ge=0, le=7 * 24 * 3600)
+    feed_interrupted_black_threshold: int | None = Field(default=None, ge=0, le=50)     # FeedCheck.MAX_THRESHOLD
+    log_mode: CameraLogMode | None = None
+    motion_enabled: bool | None = None
+    person_enabled: bool | None = None
+    face_enabled: bool | None = None
+    animal_enabled: bool | None = None
+    fire_enabled: bool | None = None
+    audio_enabled: bool | None = None
+    glass_break_enabled: bool | None = None
+    alarm_enabled: bool | None = None
+    barking_enabled: bool | None = None
+    baby_cry_enabled: bool | None = None
+    smoke_threshold: int | None = Field(default=None, ge=0, le=100)      # percent, smoke is an event from it on
+    ignore_zones: list[CameraIgnoreZone] | None = Field(default=None, max_length=32)
+
+class UpdateCameraFaceRequest(BaseModel):
+    name: str | None = None
+    group_id: int | None = None         # 0: no group
+
+@app.get("/cameras/events")
+def get_camera_events(since: float | None = None, until: float | None = None, camera_id: int | None = None,
+                      username: str = Depends(get_surveillance_user)):
+    """#273 what the camera detection saw (movement, people, faces) between since and until (unix seconds, default the
+    last 24 hours), of one camera or all: {"events": [{id, camera_id, kind, started_at, ended_at, label, message, boxes,
+    has_image, faces: [{id, box, score, name}]}]}, oldest first"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        until = time.time() if until is None else until
+        since = until - CAMERA_EVENTS_DEFAULT_SECONDS if since is None else since
+        return {"events": app.state.cameras.list_events(since, until, camera_id)}
+
+@app.get("/cameras/events/{event_id}/image")
+def get_camera_event_image(event_id: int, username: str = Depends(get_surveillance_user)):
+    """#273 the snapshot (jpeg) of an event"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        image = app.state.cameras.event_image(event_id)
+        if image is None:
+            raise HTTPException(status_code=404, detail="no image")
+        return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+@app.delete("/cameras/events/{event_id}")
+def delete_camera_event(event_id: int, username: str = Depends(get_surveillance_manager)):
+    """#273 deletes an event with its snapshot, clip and faces (the cameras and their events are shared by all who may
+    use the surveillance tool; COD-95 only those who may change it, get_surveillance_manager checks that). 404 for an
+    unknown event or one deleted already"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.delete_event(event_id):
+            raise HTTPException(status_code=404, detail="event not found")
+        logger.info(f"camera event {event_id} deleted")
+        return {"status": "ok"}
+
+@app.get("/cameras/events/{event_id}/frames")
+def get_camera_event_frames(event_id: int, username: str = Depends(get_surveillance_user)):
+    """#273 the clip of an event, one frame a second from 5 s before its start to 5 s after its end: {"frames": [{id,
+    at}]}, oldest first (empty while the node still records it, or for events without one)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        frames = app.state.cameras.event_frames(event_id)
+        if frames is None:
+            raise HTTPException(status_code=404, detail="event not found")
+        return {"frames": frames}
+
+@app.get("/cameras/events/{event_id}/frames/{frame_id}")
+def get_camera_event_frame(event_id: int, frame_id: int, username: str = Depends(get_surveillance_user)):
+    """#273 one frame (jpeg) of an event's clip"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        image = app.state.cameras.event_frame(event_id, frame_id)
+        if image is None:
+            raise HTTPException(status_code=404, detail="no frame")
+        return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+@app.get("/cameras/faces")
+def get_camera_faces(username: str = Depends(get_surveillance_user)):
+    """#273 the people the camera detection knows: {"faces": [{id, name, samples, created_at}]}, never their features"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"faces": app.state.cameras.list_faces()}
+
+@app.post("/cameras/faces")
+def add_camera_face(request: AddCameraFaceRequest, username: str = Depends(get_surveillance_manager)):
+    """#273 names the face of an event (event_face_id: an event's faces[].id): {"face": {id, name, event_id}}. the
+    person's next events are named by it"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        name = request.name.strip()[:CAMERA_LABEL_MAX]
+        if not name:
+            raise HTTPException(status_code=400, detail="a name is needed")
+        group_id = request.group_id
+        group_name = (request.group_name or "").strip()[:CAMERA_LABEL_MAX]
+        if group_name:
+            group = app.state.cameras.group(group_name) or \
+                app.state.cameras.create_group(group_name, request.log_mode, request.color, request.importance)
+            group_id = group["id"] if group else None
+        if group_id is not None and app.state.db.get_camera_face_group(group_id) is None:
+            raise HTTPException(status_code=404, detail="group not found")
+        face = app.state.cameras.add_face(user_id, name, request.event_face_id, group_id)
+        if face is None:
+            raise HTTPException(status_code=404, detail="face not found")
+        return {"face": face}
+
+@app.patch("/cameras/faces/{face_id}")
+def update_camera_face(face_id: int, request: UpdateCameraFaceRequest, username: str = Depends(get_surveillance_manager)):
+    """#273 a known person's name and group (group_id 0: no group), for their next events: {"status": "ok"}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        name = request.name.strip()[:CAMERA_LABEL_MAX] if request.name is not None else None
+        if name == "":
+            raise HTTPException(status_code=400, detail="a name is needed")
+        if not app.state.cameras.update_face(face_id, name, request.group_id):
+            raise HTTPException(status_code=404, detail="person or group not found, or the name is taken")
+        return {"status": "ok"}
+
+@app.get("/cameras/face-groups")
+def get_camera_face_groups(username: str = Depends(get_surveillance_user)):
+    """#273 the groups of the known people: {"groups": [{id, name, log_mode, color, importance, people, created_at}]}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"groups": app.state.cameras.list_groups()}
+
+@app.post("/cameras/face-groups")
+def create_camera_face_group(request: CameraFaceGroupRequest, username: str = Depends(get_surveillance_manager)):
+    """#273 a new group (log_mode default images, importance by its log_mode unless given): {"group"}, 409 for a taken name"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        name = (request.name or "").strip()[:CAMERA_LABEL_MAX]
+        if not name:
+            raise HTTPException(status_code=400, detail="a name is needed")
+        group = app.state.cameras.create_group(name, request.log_mode or "images", request.color, request.importance)
+        if group is None:
+            raise HTTPException(status_code=409, detail="there is a group of that name")
+        return {"group": group}
+
+@app.patch("/cameras/face-groups/{group_id}")
+def update_camera_face_group(group_id: int, request: CameraFaceGroupRequest, username: str = Depends(get_surveillance_manager)):
+    """#273 a group's name, log_mode, color, importance (the ones given), for the next events: {"group"}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        name = request.name.strip()[:CAMERA_LABEL_MAX] if request.name is not None else None
+        if name == "":
+            raise HTTPException(status_code=400, detail="a name is needed")
+        group = app.state.cameras.update_group(group_id, name=name, log_mode=request.log_mode, color=request.color,
+                                               importance=request.importance)
+        if group is None:
+            raise HTTPException(status_code=404, detail="group not found or the name is taken")
+        return {"group": group}
+
+@app.delete("/cameras/face-groups/{group_id}")
+def delete_camera_face_group(group_id: int, username: str = Depends(get_surveillance_manager)):
+    """#273 the group goes, its people stay without one"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.delete_group(group_id):
+            raise HTTPException(status_code=404, detail="group not found")
+        return {"status": "ok"}
+
+@app.delete("/cameras/faces/{face_id}")
+def delete_camera_face(face_id: int, username: str = Depends(get_surveillance_manager)):
+    """#273 forgets a known person"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.delete_face(face_id):
+            raise HTTPException(status_code=404, detail="face not found")
+        return {"status": "ok"}
+
+@app.get("/cameras")
+def get_cameras(username: str = Depends(get_camera_user)):
+    """#273 the cameras (ChatDB.get_cameras, without their logins) and whether the camera relay is there now"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"cameras": app.state.db.get_cameras(), "available": app.state.cameras.available()}
+
+@app.post("/cameras/scan")
+def scan_cameras(username: str = Depends(get_surveillance_manager)):
+    """#273 looks for cameras on the camera relay node's network now, keeps them and resolves their streams. slow (seconds)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.available():
+            raise HTTPException(status_code=503, detail="no camera relay")
+        cameras = app.state.cameras.scan(user_id)
+        if cameras is None:
+            raise HTTPException(status_code=502, detail="the camera scan failed")
+        return {"cameras": cameras}
+
+@app.patch("/cameras/{camera_id}")
+def update_camera(camera_id: int, request: UpdateCameraRequest, username: str = Depends(get_surveillance_manager)):
+    """#273 the user's name for the camera and its login (a new login resolves its streams again): {"camera"}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        label = None if request.label is None else request.label.strip()[:CAMERA_LABEL_MAX]
+        login_name = None if request.username is None else request.username.strip()[:CAMERA_LOGIN_MAX]
+        password = None if request.password is None else request.password[:CAMERA_LOGIN_MAX]
+        camera = app.state.cameras.update(camera_id, label, login_name, password)
+        if camera is None:
+            raise HTTPException(status_code=404, detail="camera not found")
+        return {"camera": camera}
+
+@app.patch("/cameras/{camera_id}/settings")
+def update_camera_settings(camera_id: int, request: CameraSettingsRequest, username: str = Depends(get_surveillance_manager)):
+    """#273 the camera's settings (feed interruption, log_mode, detectors, sound, ignore zones: ChatDB.CAMERA_SETTINGS,
+    the ones given), the camera's "settings" say them, the node's detection hears of them: {"camera"}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        camera = app.state.cameras.update_settings(camera_id, **request.model_dump(exclude_none=True))
+        if camera is None:
+            raise HTTPException(status_code=404, detail="camera not found")
+        return {"camera": camera}
+
+@app.post("/cameras/{camera_id}/resolve")
+def resolve_camera(camera_id: int, username: str = Depends(get_surveillance_manager)):
+    """#273 the camera's streams again: {"camera"}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        camera = app.state.cameras.resolve(camera_id)
+        if camera is None:
+            raise HTTPException(status_code=404, detail="camera not found")
+        return {"camera": camera}
+
+@app.delete("/cameras/{camera_id}")
+def delete_camera(camera_id: int, username: str = Depends(get_surveillance_manager)):
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.delete(camera_id):
+            raise HTTPException(status_code=404, detail="camera not found")
+        return {"status": "ok"}
+
+@app.get("/cameras/{camera_id}/stream")
+def camera_stream(camera_id: int, kind: str = "sub", username: str = Depends(get_camera_user)):
+    """#273 the camera's live main or sub stream as fragmented MP4, from the node's go2rtc through the hub"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        upstream = app.state.cameras.stream(camera_id, kind)
+        if upstream is None:
+            raise HTTPException(status_code=404, detail="stream not available")
+
+    def chunks():
+        try:
+            yield from upstream.iter_content(64 * 1024)
+        except Exception:
+            pass    # the camera, the node or go2rtc ended the stream
+        finally:
+            upstream.close()
+    return StreamingResponse(chunks(), media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+TALK_FORMAT = {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1}    # what the node's go2rtc reads (Go2rtcProcess.TALK_INPUT)
+
+@app.websocket("/ws/cameras/{camera_id}/talk")
+async def camera_talk(websocket: WebSocket, camera_id: int, username: str = Depends(get_camera_user_ws)):
+    """#273 push-to-talk to the camera's speaker, the app's AudioStreamer talking: {"type": "audio.start", encoding,
+    sample_rate, channels} first, then the recorded audio (binary), {"type": "audio.stop"} at the end. the hub answers
+    {"type": "talk.ready"} or {"type": "error", "text"} (then closes) and closes after audio.stop when all audio is at the
+    node. the audio streams on to the node's go2rtc, which sends it to the camera's RTSP backchannel"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        await websocket.accept()
+        audio = queue.Queue()   # the recorded audio, also while the talk starts, None ends it
+        talk = None
+
+        async def run_talk():
+            """starts the talk at the node, then uploads the audio until it ends"""
+            token = await asyncio.to_thread(app.state.cameras.start_talk, camera_id)
+            if token is None:
+                await websocket.send_json({"type": "error", "text": "this camera takes no audio"})
+                await websocket.close()
+                return
+            await websocket.send_json({"type": "talk.ready"})
+            await asyncio.to_thread(app.state.cameras.talk, token, iter(audio.get, None))
+
+        try:
+            # always reading (uvicorn stops reading at 32 queued messages, the app's pings go unanswered then)
+            while (msg := await websocket.receive())["type"] != "websocket.disconnect":
+                if msg.get("bytes"):
+                    if talk is not None:
+                        audio.put(msg["bytes"])
+                    continue
+                data = json.loads(msg.get("text") or "{}")
+                if data.get("type") == "audio.stop":
+                    break
+                if data.get("type") == "audio.start" and talk is None:
+                    if any(data.get(key) != value for key, value in TALK_FORMAT.items()):
+                        await websocket.send_json({"type": "error", "text": "unsupported audio format"})
+                        break
+                    talk = asyncio.create_task(run_talk())
+        except (WebSocketDisconnect, RuntimeError):
+            pass    # the app went away, or run_talk closed it
+        finally:
+            audio.put(None)     # the end of the upload, the end of the talk
+            if talk is not None:
+                await asyncio.gather(talk, return_exceptions=True)
+        try:
+            await websocket.close()
+        except Exception:
+            pass    # closed already
+
+@app.get("/cameras/{camera_id}/snapshot")
+def camera_snapshot(camera_id: int, username: str = Depends(get_camera_user)):
+    """#273 one still image of the camera (jpeg)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        image = app.state.cameras.snapshot(camera_id)
+        if image is None:
+            raise HTTPException(status_code=404, detail="no snapshot")
+        return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 @app.get("/gallery")
 def get_gallery(limit: int = 60, offset: int = 0, username: str = Depends(get_current_user)):

@@ -13,6 +13,7 @@ from .image_page import ImagePage
 from .gallery_page import GalleryPage
 from .transcribe_page import TranscribePage
 from .backroom_page import BackroomPage
+from .camera_viewer_page import CameraViewerPage
 
 
 __all__ = [
@@ -31,4 +32,5 @@ __all__ = [
     "GalleryPage",
     "TranscribePage",
     "BackroomPage",
+    "CameraViewerPage",
 ]

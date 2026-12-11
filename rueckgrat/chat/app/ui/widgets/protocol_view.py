@@ -169,7 +169,7 @@ def show_protocol(page: ft.Page, job: dict):
         page.pop_dialog()
 
     dialog = ft.AlertDialog(
-        modal=True,
+        modal=False,
         title=ft.Text(job.get("name") or "protocol", no_wrap=False),
         content=ft.Container(view, width=DIALOG_WIDTH, height=DIALOG_HEIGHT),
         actions=[ft.TextButton("Close", on_click=close, style=theme.STYLES["button"]["style"])],
