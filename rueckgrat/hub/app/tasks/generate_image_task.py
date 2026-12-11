@@ -3,7 +3,7 @@ from .task_queue import Task
 from .image_task import ImageTask, ImageRequest
 from typing import Dict, Any
 
-from app.common import get_logger, Utils, image_resolution, image_steps, image_batch, image_seed, MAX_IMAGE_SEED
+from app.common import get_logger, Utils, image_resolution, image_steps, exact_steps, image_batch, image_seed, MAX_IMAGE_SEED
 logger = get_logger()
 
 MODEL = "DreamShaperXL_Turbo_V2-SFW"    # the sfw default of the other image jobs
@@ -20,16 +20,17 @@ class GenerateImageTask(Task):
     prompt, negative_prompt, width, height, images: [{filename, image_path, seed}] or error}}, filename and image_path of the first
     image too (older apps)"""
     def __init__(self, user_id: int, prompt: str, db, infrastructure, request_id: str = "", negative_prompt: str = "",
-                 width=None, height=None, quality=None, batch=None, seed=None):
+                 width=None, height=None, quality=None, batch=None, seed=None, steps=None):
         super().__init__(user_id=user_id)
         self.db = db
         self.infrastructure = infrastructure
         self.prompt = prompt
         self.request_id = request_id
         self.negative_prompt = negative_prompt.strip() or ImageRequest.model_fields["negative_prompt"].default
-        # #271 one of the resolution presets, anything else is 1:1
+        # the requested size (a preset or a custom one), 1:1 if missing or bad
         self.width, self.height = image_resolution(width, height)
-        self.steps = image_steps(quality)       # the quality preset, Normal if none or unknown
+        # exact steps (#272, a reused image) override the quality preset, Normal if none or unknown
+        self.steps = exact_steps(steps) or image_steps(quality)
         # one image per seed from the first seed on. no (or a bad) seed: a random one, a new image every time, also for the same prompt
         first_seed = image_seed(seed)
         if first_seed is None:

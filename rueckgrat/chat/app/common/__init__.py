@@ -5,7 +5,7 @@ from .common_types import (
     GetMessagesRequest, ModelInfo, GetModelsResponse, InstallModelRequest, InstallModelResponse,
     GetModelURLResponse, GetModelURLResponse, GetModelResponse, RegisteredModel, GetRegisteredModelsResponse,
     IMAGE_RESOLUTIONS, DEFAULT_IMAGE_RESOLUTION, image_resolution, resolution_text,
-    IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, image_steps, image_quality, MAX_IMAGE_BATCH, MAX_IMAGE_SEED, image_batch, image_seed,
+    IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, image_steps, image_quality, exact_steps, MAX_IMAGE_BATCH, MAX_IMAGE_SEED, image_batch, image_seed,
     NodeTTSRequest, HubTTSRequest
 )
 from .utils import Utils, API_VERSION, API_MIN
@@ -34,6 +34,7 @@ __all__ = [
     "DEFAULT_IMAGE_QUALITY",
     "image_steps",
     "image_quality",
+    "exact_steps",
     "MAX_IMAGE_BATCH",
     "MAX_IMAGE_SEED",
     "image_batch",

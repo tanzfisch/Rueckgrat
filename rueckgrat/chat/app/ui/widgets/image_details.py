@@ -32,9 +32,11 @@ class ImageDetailsPanel(ft.Container):
               ("resolution", "Resolution"), ("seed", "Seed"), ("steps", "Steps"), ("cfg", "CFG"))
     NOT_SHOWN = {"output", "reference_image_b64", "width", "height", "reference_image_key"}
 
-    def __init__(self, on_close, on_open_conversation=None):
-        """on_open_conversation(contact_id, conversation_id): the button of an image from a conversation"""
+    def __init__(self, on_close, on_open_conversation=None, on_reuse=None):
+        """on_open_conversation(contact_id, conversation_id): the button of an image from a conversation.
+        on_reuse(generation): #272 the button that copies the shown generation into the image tool's form"""
         self._on_close = on_close
+        self._on_reuse = on_reuse
         self._on_open_conversation = on_open_conversation
         self._file_key: str | None = None
         self._source: dict = {}                             # where the image is from: contact_name, created_at, ids
@@ -44,6 +46,8 @@ class ImageDetailsPanel(ft.Container):
         header = ft.Row([
             ft.Icon(ft.Icons.INFO_OUTLINE, color=theme.TEXT, size=20),
             ft.Text("Details", color=theme.TEXT, weight=ft.FontWeight.BOLD, size=16, expand=True),
+            *([ft.IconButton(icon=ft.Icons.EDIT, icon_size=20, icon_color=theme.TEXT, tooltip="Use these settings",
+                             on_click=self._reuse)] if on_reuse else []),
             ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip="Close",
                           on_click=lambda e: self._on_close()),
         ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
@@ -62,6 +66,19 @@ class ImageDetailsPanel(ft.Container):
         self._file_key = file_key
         self._source = source or {}
         self.refresh()
+
+    async def _reuse(self, e=None):
+        """#272 the shown image's generation, fetched if it is not loaded yet. none (no image, or the hub has none): nothing"""
+        file_key = self._file_key
+        if not file_key:
+            return
+        generation = self._generations.get(file_key)
+        if generation is None:
+            generation = await asyncio.to_thread(Hub.get_image_generation, file_key)
+            if generation:
+                self._generations[file_key] = generation
+        if generation:
+            self._on_reuse(generation)
 
     def refresh(self) -> None:
         """the selected image's details, only while the panel is open on a page"""

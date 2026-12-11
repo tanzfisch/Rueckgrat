@@ -66,12 +66,12 @@ DEFAULT_IMAGE_RESOLUTION = "1:1"
 
 
 def image_resolution(width, height) -> tuple[int, int]:
-    """(width, height) if it is one of the presets, else the default 1:1"""
+    """(width, height) if both are positive ints (a preset or a custom size), else the default 1:1"""
     try:
         size = (int(width), int(height))
     except (TypeError, ValueError):
         size = None
-    if size in IMAGE_RESOLUTIONS.values():
+    if size is not None and size[0] > 0 and size[1] > 0:
         return size
     return IMAGE_RESOLUTIONS[DEFAULT_IMAGE_RESOLUTION]
 
@@ -93,6 +93,15 @@ def image_steps(quality) -> int:
 def image_quality(steps) -> str:
     """the preset with these steps (an image's stored generation), Normal if there is none"""
     return next((name for name, value in IMAGE_QUALITIES.items() if value == steps), DEFAULT_IMAGE_QUALITY)
+
+
+def exact_steps(steps) -> int | None:
+    """#272 the steps if it is a positive int, else None (the quality preset decides)"""
+    try:
+        steps = int(steps)
+    except (TypeError, ValueError):
+        return None
+    return steps if steps > 0 else None
 
 
 # #271 how many images one request may make: one per seed (seed, seed + 1, ...), each its own file and generation
