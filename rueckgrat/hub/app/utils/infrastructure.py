@@ -38,6 +38,7 @@ CAPABILITY_SERVICES = {
     "stt": "speech_to_text",
     "image": "text_to_image",
     "decision": "text_to_decision",
+    "cameras": "camera_relay",              # #273 camera discovery and the go2rtc relay (CameraBroker)
     "embedding": "text_to_embedding",
 }
 INTERNET = "internet"               # the capability of the tools that fetch from the web, the hub probes it
@@ -194,6 +195,9 @@ class Infrastructure:
 
         if not "text_to_decision" in self.node_by_type:
             logger.info("couldn't find text_to_decision service, no laya decisions")
+
+        if not "camera_relay" in self.node_by_type:
+            logger.info("couldn't find camera_relay service, no cameras")
 
         if connect:
             self._live = True
@@ -411,6 +415,19 @@ class Infrastructure:
             return None        
 
         return str(filepath)
+
+    def cameras(self, method: str, route: str, timeout=30, **kwargs) -> Optional[Response]:
+        """#273 a request to the node's camera relay (CameraBroker), its response whatever the status. None when there is
+        no camera relay or it can't be reached. kwargs go to requests (json, stream): never logged, they hold logins"""
+        if not self.available("cameras"):
+            logger.error("no camera relay available")
+            return None
+        node = self.node_by_type["camera_relay"]
+        try:
+            return requests.request(method, f"http://{node.addr}:{node.port}{route}", timeout=timeout, **kwargs)
+        except Exception as e:
+            logger.error(f"camera relay {method} {route} failed: {type(e).__name__}")
+        return None
 
     def tts(self, text: str, voice: str = "", language: str = "", cache: bool = True, background: bool = False) -> Optional[bytes]:
         """forward a speech request to the tts node, returns wav bytes or None. language "" = the node detects it.

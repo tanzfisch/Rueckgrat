@@ -7,10 +7,6 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
-source "$SCRIPT_DIR/install.sh"
-
 dev_usage() {
     echo "Usage: $0 [-c FILE] [-v] [-f] [-h]"
     echo "  -c FILE   infrastructure.json (default: rueckgrat/config/infrastructure.json)"
@@ -36,18 +32,6 @@ stop() {
     docker ps -q --filter "name=rueckgrat_" | xargs -r docker stop
 }
 
-CONFIG_FILE=""
-VERBOSE=false
-DOCKER_PROGRESS_MODE="quiet"
-CLEAN_BUILD=false
-NO_CACHE=""
-YES=true
-KEY_FILE=""
-CERT_FILE=""
-WORKING_DIR="$SCRIPT_DIR"
-
-stop
-
 while [[ $# -gt 0 ]]; do
     case $1 in
         -c|--config)
@@ -58,9 +42,24 @@ while [[ $# -gt 0 ]]; do
         -v|--verbose) VERBOSE=true; DOCKER_PROGRESS_MODE="auto"; shift ;;
         -f|--fresh) CLEAN_BUILD=true; NO_CACHE="--no-cache"; shift ;;
         -h|--help) dev_usage; exit 0 ;;
+        -s|--stop) stop; exit 0;;
         *) echo "Unknown option: $1"; dev_usage; exit 1 ;;
     esac
 done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+source "$SCRIPT_DIR/install.sh"
+
+CONFIG_FILE=""
+VERBOSE=false
+DOCKER_PROGRESS_MODE="quiet"
+CLEAN_BUILD=false
+NO_CACHE=""
+YES=true
+KEY_FILE=""
+CERT_FILE=""
+WORKING_DIR="$SCRIPT_DIR"
 
 export DOCKER_BUILDKIT=1
 export COMPOSE_DOCKER_CLI_BUILD=1
@@ -80,6 +79,8 @@ REGISTRY_JSON="$(pwd)/rueckgrat/node/data/registry.json"
 parse_host_config "$host_config"
 print_header "🔧 Rückgrat Dev"
 format_host $HOST_ADDR
+
+stop
 
 if $CLEAN_BUILD; then
     volume_cleanup

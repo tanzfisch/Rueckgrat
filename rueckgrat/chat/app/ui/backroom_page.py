@@ -35,7 +35,6 @@ class BackroomPage(BasePage):
         super().__init__(navigator)
         self._header = Header(navigator, selected_contact=False)
         self._header.on_go_back = self.on_go_back
-        self._title = ft.Text("Backroom", size=20, weight=ft.FontWeight.BOLD, color=theme.TEXT)
         self._jobs_status = ft.Text("", color=theme.TEXT_DIM)
         self._jobs_view = ft.Column(spacing=8)
         self._status = ft.Text("loading...", color=theme.TEXT_DIM)
@@ -52,7 +51,7 @@ class BackroomPage(BasePage):
         self._side_menu = SideMenu(ft.Container(
             expand=True,
             margin=20,
-            content=ft.Column(expand=True, controls=[self._header, self._title, self._list_view]),
+            content=ft.Column(expand=True, controls=[self._header, self._list_view]),
         ), build=lambda: self._header.tools_menu("backroom"), on_shown=lambda shown: self._header.show_tools_button(not shown))
         self.controls = [self._side_menu]
 
@@ -240,7 +239,7 @@ class BackroomPage(BasePage):
                                 title="Companion on")
 
         page.show_dialog(ft.AlertDialog(
-            modal=True,
+            modal=False,
             title=ft.Text("New task" if task is None else f"Task #{task['id']}"),
             content=ft.Column([contact, text, when, repeat, alarm, error], tight=True, spacing=12, width=EDITOR_WIDTH,
                               horizontal_alignment=ft.CrossAxisAlignment.STRETCH),

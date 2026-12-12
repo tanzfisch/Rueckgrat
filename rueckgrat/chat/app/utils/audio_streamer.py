@@ -12,7 +12,10 @@ import websockets
 from websockets.exceptions import InvalidStatus
 
 from app.common import get_logger
-from .keep_alive import KeepAlive
+try:
+    from .keep_alive import KeepAlive
+except ImportError:
+    KeepAlive = None    # #273 the surveillance app (push-to-talk) shares this file without chat's KeepAlive
 logger = get_logger()
 
 SAMPLE_RATE = 16000
@@ -169,7 +172,8 @@ class AudioStreamer:
         if not await check():
             raise PermissionError("RECORD_AUDIO denied")
         # while visible and after RECORD_AUDIO (Android 14+): without it the OS silences the mic in the background
-        await KeepAlive.set_microphone(True)
+        if KeepAlive is not None:
+            await KeepAlive.set_microphone(True)
         for rate in (16000, 44100):
             started = await self.recorder.start_recording(
                 configuration=self._recorder_config(rate),
@@ -199,7 +203,8 @@ class AudioStreamer:
                 await self.recorder.stop_recording()
         except Exception:
             pass
-        await KeepAlive.set_microphone(False)
+        if KeepAlive is not None:
+            await KeepAlive.set_microphone(False)
 
     async def stop(self):
         self._stop.set()

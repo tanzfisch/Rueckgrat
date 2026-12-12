@@ -1,0 +1,1 @@
+../../../chat/app/utils/hub_trust.py

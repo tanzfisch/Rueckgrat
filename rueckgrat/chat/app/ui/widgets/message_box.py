@@ -33,7 +33,8 @@ class MessageBox:
         color = color and getattr(theme, color)
         if not icon:
             return ft.AlertDialog(
-                modal=True,
+                modal=False,
+                on_dismiss=lambda e: on_result(False) if on_result else None,
                 title=ft.Text(title) if title else None,
                 content=ft.Text(message, text_align=ft.TextAlign.JUSTIFY, no_wrap=False),
                 actions=actions,
@@ -46,7 +47,8 @@ class MessageBox:
         right.append(ft.Text(message, text_align=ft.TextAlign.JUSTIFY, no_wrap=False))
         right.append(ft.Row(actions, alignment=ft.MainAxisAlignment.END))
         return ft.AlertDialog(
-            modal=True,
+            modal=False,
+            on_dismiss=lambda e: on_result(False) if on_result else None,
             # flutter's default content padding is 24 at the bottom on top of the button row, keep it tight
             content_padding=ft.Padding.only(left=24, top=24, right=24, bottom=0),
             content=ft.Row(

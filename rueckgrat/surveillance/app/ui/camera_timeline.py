@@ -1,0 +1,1 @@
+../../../chat/app/ui/widgets/camera_timeline.py

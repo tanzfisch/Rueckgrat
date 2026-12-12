@@ -1,0 +1,11 @@
+# #273 the surveillance client on its own: what its code and the shared app.common / hub client import (no chat UI).
+# push-to-talk records with chat's AudioStreamer: sounddevice on the desktop (PortAudio), flet-audio-recorder on mobile
+flet==1.0.4
+flet-video==1.0.4
+flet-audio-recorder==1.0.4
+sounddevice
+requests
+websockets
+pydantic
+tqdm
+json-repair

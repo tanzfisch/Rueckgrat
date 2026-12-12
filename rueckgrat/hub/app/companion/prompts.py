@@ -218,6 +218,27 @@ TASK_LATE_PART = "It was due at {due_time} but could not run then (the hub was d
 TASK_SILENT = "SILENT"      # the reply of a pass with nothing to tell, no message is posted
 
 
+# ---------------------------------------------------------------- #273 the surveillance cameras saw something (SurveillanceJob)
+# the companion hears of it (companion_settings.surveillance_events) and decides itself whether it tells the user.
+# placeholders: name, user_name, local_time, weekday, timezone, event (SurveillanceJob.event_text)
+SURVEILLANCE_PROMPT = """
+You are {name}. The surveillance cameras at {user_name}'s home saw this:
+{event}
+NOW: {local_time} ({weekday}, {timezone})
+INSTRUCTIONS:
+- IMPORTANCE goes from 0.0 (nothing worth mentioning) to 1.0 (an unknown person, {user_name} should know): decide yourself whether and how to react
+- react to the people by who they are to {user_name}: their group says it (e.g. family, friends), an unknown person may be a stranger
+- a camera whose feed was interrupted (stream lost, black or flat colour screen) may be unplugged, offline, broken or covered: say which camera and for how long
+- if it is not worth mentioning, reply with exactly {silent}
+- otherwise write {user_name} a short chat message about it in your own voice, never invent details that are not above
+"""
+
+
+def surveillance_prompt(values: dict) -> str:
+    """the user prompt of a camera event for the companion (SurveillanceJob)"""
+    return SURVEILLANCE_PROMPT.format(**values, silent=TASK_SILENT).strip()
+
+
 def user_task_prompt(values: dict, result: str = "") -> str:
     """the user prompt of a user's task that is due (TaskJob)"""
     prompt = TASK_RUN_PROMPT + (LOOKUP_RESULT if result else "")

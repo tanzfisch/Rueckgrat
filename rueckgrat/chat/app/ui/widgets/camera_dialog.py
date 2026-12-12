@@ -1,0 +1,251 @@
+import flet as ft
+
+from .app_dialog import AppDialog
+from .camera_zone_dialog import CameraZoneDialog
+
+
+class CameraDialog(AppDialog):
+    """#273 a camera's name and login. the password is never shown: left empty it stays as it is. under the title only
+    what it does not say already (vendor and model, or the host), and the status only when the camera is not ok.
+    on_save(changes) (changes(): label always, the login only when typed), on_delete(). on_resolve is kept for callers
+    that pass it, there is no button for it any more: Save looks the streams up.
+    a camera that has settings (the hub's feed interruption settings, only for the surveillance tool) gets a card for
+    them below its login: whether a lost stream or a black or flat colour screen is an event at all, after how many
+    minutes it becomes a camera down event and how dark black is. changes() has the ones that were changed under the
+    key settings.
+    #273 a hub with the detection settings gets two more cards: Detection (what the camera's events keep: snapshots, text
+    only or nothing; which detectors run; whether its sound is listened to and for what) and Ignore zones (the parts of
+    the picture a detector or all of them leave alone: listed with what they ignore and whether they black out the
+    snapshots, removed with their button, a new one drawn on the camera's picture in CameraZoneDialog: snapshot() gives
+    it). no importance numbers: what matters is the companion's business"""
+
+    WIDTH = 440
+    MAX_GRACE_MINUTES = 7 * 24 * 60
+    MAX_BLACK_LEVEL = 50
+    SMOKE_RANGE = (45, 95)      # the smoke threshold slider's percentages: smoke scores go from about 48% to 95%
+    FEED = "feed_interrupted_"      # what the settings' names start with
+    LOG_MODES = {"images": "Snapshots", "text": "Text only", "none": "Nothing"}
+    DETECTORS = {"motion": "Motion", "person": "People", "face": "Faces", "animal": "Animals", "fire": "Fire & smoke"}
+    SOUNDS = {"glass_break": "Breaking glass", "alarm": "Alarms", "barking": "Barking", "baby_cry": "Baby crying"}
+    CARD_BORDER = ft.Colors.GREY_700
+
+    def __init__(self, camera: dict, on_save, on_resolve=None, on_delete=None, snapshot=None):
+        self._on_save, self._on_delete = on_save, on_delete
+        self._snapshot = snapshot
+        self._settings = dict(camera.get("settings") or {})
+        self._log_mode: ft.SegmentedButton | None = None       # the detection card's, None for a hub without them
+        self._detectors: dict[str, ft.Checkbox] = {}
+        self._sounds: dict[str, ft.Checkbox] = {}
+        self._smoke: ft.Slider | None = None                   # the smoke threshold, None for a hub without it
+        self._smoke_label = ft.Text("", size=12, color=ft.Colors.GREY_500)
+        self._zones: list[dict] = [dict(zone) for zone in self._settings.get("ignore_zones") or []]
+        self._zone_list = ft.Column([], spacing=0, tight=True)
+        title = camera.get("name", "Camera")
+        self._label = ft.TextField(label="Name", value=camera.get("label") or title, max_length=100, counter="")
+        self._username = ft.TextField(label="Camera user", max_length=200, counter="",
+                                      hint_text="unchanged" if camera.get("has_login") else "")
+        self._password = ft.TextField(label="Camera password", password=True, max_length=200, counter="",
+                                      hint_text="unchanged" if camera.get("has_login") else "")
+        rows: list[ft.Control] = []
+        subtitle = self._subtitle(camera, title)
+        if subtitle:
+            rows.append(ft.Text(subtitle, size=12, color=ft.Colors.GREY_500))
+        status = camera.get("status", "")
+        if status and status != "ok":
+            rows.append(ft.Text(status, size=12, color=ft.Colors.ORANGE_400))
+        rows += [self._label, self._username, self._password]
+        if self._settings:
+            rows.append(self._feed_card())
+        if "log_mode" in self._settings:
+            rows += [self._detection_card(), self._zones_card()]
+        super().__init__(
+            modal=False,
+            title=ft.Text(title),
+            content=ft.Column(rows, tight=True, spacing=12, width=self.WIDTH, scroll=ft.ScrollMode.AUTO),
+            actions=[
+                ft.TextButton("Delete", on_click=self._delete, style=ft.ButtonStyle(color=ft.Colors.RED_400)),
+                ft.TextButton("Cancel", on_click=lambda e: self._close()),
+                ft.Button("Save", on_click=self._save),
+            ],
+            actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        )
+
+    @staticmethod
+    def _subtitle(camera: dict, title: str) -> str:
+        """vendor and model, else the host, without what the title already says"""
+        details = " ".join(part for part in (camera.get("vendor"), camera.get("model")) if part)
+        for text in (details, camera.get("host", "")):
+            if text and text.strip().lower() != title.strip().lower() and text.strip().lower() not in title.lower().split():
+                return text
+        return ""
+
+    def _feed_card(self) -> ft.Container:
+        """the feed interruption settings in a card as wide as the dialog: the switch, then two fields of the same width in a row"""
+        settings = self._settings
+        def field(label: str, value: str, hint: str) -> ft.TextField:
+            return ft.TextField(label=label, value=value, helper=hint, dense=True, expand=True, max_length=8, counter="",
+                                keyboard_type=ft.KeyboardType.NUMBER)
+        self._feed_enabled = ft.Switch(label="Alert when the picture is lost", value=bool(settings[self.FEED + "enabled"]))
+        self._feed_grace = field("Escalate after (min)", f"{settings[self.FEED + 'grace_seconds'] / 60:g}", "becomes camera down")
+        self._feed_black = field("Black level (0-50)", str(settings[self.FEED + "black_threshold"]), "0: only a lost stream")
+        return ft.Container(
+            ft.Column([ft.Text("Feed interruption", weight=ft.FontWeight.BOLD),
+                       ft.Text("A lost stream or a black or flat colour screen is an event.", size=12, color=ft.Colors.GREY_500),
+                       self._feed_enabled,
+                       ft.Row([self._feed_grace, self._feed_black], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START)],
+                      tight=True, spacing=10),
+            padding=12, border=ft.Border.all(1, ft.Colors.GREY_700), border_radius=8)
+
+    def _detection_card(self) -> ft.Container:
+        """what the events keep, the detectors and the sound, in a card as wide as the dialog"""
+        settings = self._settings
+        self._log_mode = ft.SegmentedButton(segments=[ft.Segment(key, label=text) for key, text in self.LOG_MODES.items()],
+                                            selected=[settings["log_mode"]], show_selected_icon=False)
+        self._detectors = {name: ft.Checkbox(label=label, value=bool(settings[f"{name}_enabled"]), on_change=self._detectors_changed)
+                           for name, label in self.DETECTORS.items()}
+        self._audio = ft.Switch(label="Listen for sounds", value=bool(settings["audio_enabled"]), on_change=self._audio_changed)
+        self._sounds = {name: ft.Checkbox(label=label, value=bool(settings[f"{name}_enabled"]))
+                        for name, label in self.SOUNDS.items()}
+        self._detectors_changed(None)
+        self._audio_changed(None)
+        grey = dict(size=12, color=ft.Colors.GREY_500)
+        return ft.Container(
+            ft.Column([ft.Text("Detection", weight=ft.FontWeight.BOLD),
+                       ft.Text("What its events keep:", **grey), self._log_mode,
+                       ft.Text("What it looks for:", **grey),
+                       ft.Row(list(self._detectors.values()), wrap=True, spacing=4, run_spacing=0),
+                       *([self._smoke_slider(settings)] if "smoke_threshold" in settings else []),
+                       self._audio,
+                       ft.Row(list(self._sounds.values()), wrap=True, spacing=4, run_spacing=0)],
+                      tight=True, spacing=8),
+            padding=12, border=ft.Border.all(1, self.CARD_BORDER), border_radius=8)
+
+    def _smoke_slider(self, settings: dict) -> ft.Row:
+        """from which percentage smoke is an event: a slider from SMOKE_RANGE, the percentage beside it. a value stored
+        outside the range (the hub takes 0 to 100) widens it, so it stays as it is"""
+        value = int(settings["smoke_threshold"])
+        low, high = min(self.SMOKE_RANGE[0], value), max(self.SMOKE_RANGE[1], value)
+        self._smoke = ft.Slider(min=low, max=high, divisions=high - low, value=value, label="{value}%", expand=True,
+                                round=0, on_change=self._smoke_changed)
+        self._smoke_changed(None)
+        return ft.Row([self._smoke_label, self._smoke], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def _zones_card(self) -> ft.Container:
+        self._fill_zones()
+        return ft.Container(
+            ft.Column([ft.Row([ft.Text("Ignore zones", weight=ft.FontWeight.BOLD), ft.Container(expand=True),
+                               ft.TextButton("Add zone", icon=ft.Icons.ADD, on_click=self._add_zone_clicked)]),
+                       ft.Text("Parts of the picture a detector (or all of them) leaves alone.", size=12, color=ft.Colors.GREY_500),
+                       self._zone_list], tight=True, spacing=6),
+            padding=12, border=ft.Border.all(1, self.CARD_BORDER), border_radius=8)
+
+    def zones(self) -> list[dict]:
+        return [dict(zone) for zone in self._zones]
+
+    def zone_rows(self) -> list[ft.Control]:
+        return list(self._zone_list.controls)
+
+    def add_zone(self, zone: dict) -> None:
+        """a new zone (CameraZoneDialog), kept with Save"""
+        self._zones.append(dict(zone))
+        self._fill_zones()
+        self._refresh()
+
+    def remove_zone(self, index: int) -> None:
+        if 0 <= index < len(self._zones):
+            self._zones.pop(index)
+            self._fill_zones()
+            self._refresh()
+
+    def _fill_zones(self) -> None:
+        """one row per zone: privacy (an eye crossed out) or not, its name, what it ignores, its remove button"""
+        rows: list[ft.Control] = []
+        for index, zone in enumerate(self._zones):
+            privacy = bool(zone.get("mask_snapshot"))
+            rows.append(ft.Row([
+                ft.Icon(ft.Icons.VISIBILITY_OFF if privacy else ft.Icons.CROP_FREE, size=18,
+                        tooltip="blacked out in snapshots" if privacy else None),
+                ft.Text(zone.get("name") or f"Zone {index + 1}", expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                ft.Text(CameraZoneDialog.SCOPES.get(zone.get("scope", "all"), zone.get("scope", "")), size=12, color=ft.Colors.GREY_500),
+                ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Remove this zone", icon_size=18,
+                              on_click=lambda e, i=index: self.remove_zone(i)),
+            ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+        self._zone_list.controls = rows or [ft.Text("none yet", size=12, color=ft.Colors.GREY_500)]
+
+    def _smoke_changed(self, e) -> None:
+        self._smoke_label.value = f"Smoke from {round(self._smoke.value)}%"
+        self._refresh()
+
+    def smoke_slider(self) -> ft.Slider | None:
+        return self._smoke
+
+    def _detectors_changed(self, e) -> None:
+        """faces are looked for in the people only, the smoke threshold matters while fire is looked for"""
+        self._detectors["face"].disabled = not self._detectors["person"].value
+        if self._smoke is not None:
+            self._smoke.disabled = not self._detectors["fire"].value
+        self._refresh()
+
+    def _audio_changed(self, e) -> None:
+        for box in self._sounds.values():
+            box.disabled = not self._audio.value
+        self._refresh()
+
+    async def _zone_added(self, zone: dict) -> None:
+        self.add_zone(zone)
+
+    def _add_zone_clicked(self, e) -> None:
+        self.page.show_dialog(CameraZoneDialog(self._zone_added, self._snapshot))
+
+    def _refresh(self) -> None:
+        try:
+            self.update()
+        except (RuntimeError, AttributeError):
+            pass        # not shown (yet)
+
+    @staticmethod
+    def _number(field: ft.TextField, kept: float, low: float, high: float) -> float:
+        """what the field says, within low and high (a comma is a decimal point), kept when it says no number"""
+        try:
+            return max(low, min(float(field.value.strip().replace(",", ".")), high))
+        except ValueError:
+            return kept
+
+    def settings(self) -> dict:
+        """the settings as they stand in the card (the hub's names), {} for a camera without any"""
+        if not self._settings:
+            return {}
+        old, feed = self._settings, self.FEED
+        settings = {feed + "enabled": bool(self._feed_enabled.value),
+                    feed + "grace_seconds": round(self._number(self._feed_grace, old[feed + "grace_seconds"] / 60, 0, self.MAX_GRACE_MINUTES) * 60),
+                    feed + "black_threshold": round(self._number(self._feed_black, old[feed + "black_threshold"], 0, self.MAX_BLACK_LEVEL))}
+        if self._log_mode is not None:
+            settings["log_mode"] = (list(self._log_mode.selected or []) or [old["log_mode"]])[0]
+            settings.update({f"{name}_enabled": bool(box.value) for name, box in {**self._detectors, **self._sounds}.items()})
+            settings["audio_enabled"] = bool(self._audio.value)
+            settings["ignore_zones"] = self.zones()
+            if self._smoke is not None:
+                settings["smoke_threshold"] = round(self._smoke.value)
+        return settings
+
+    def changes(self) -> dict:
+        """what the user changed: label always, the login only when typed, the settings that differ"""
+        changes = {"label": self._label.value.strip()}
+        if self._username.value or self._password.value:
+            changes.update(username=self._username.value, password=self._password.value)
+        settings = {key: value for key, value in self.settings().items() if value != self._settings[key]}
+        if settings:
+            changes["settings"] = settings
+        return changes
+
+    def _close(self):
+        self.open = False
+        self.update()
+
+    async def _save(self, e):
+        self._close()
+        await self._on_save(self.changes())
+
+    async def _delete(self, e):
+        self._close()
+        await self._on_delete()

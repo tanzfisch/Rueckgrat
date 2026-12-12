@@ -9,7 +9,7 @@ from app.utils import Contact, Hub, Capabilities
 from app.audio import Text_To_Speech
 from app.common import (
     get_logger, Utils, IMAGE_STYLE_OPTIONS, IMAGE_STYLE_ICONS, CHATTINESS_OPTIONS, 
-    QUIET_HOUR_OPTIONS, PHOTO_OPTIONS, REACH_WINDOW_OPTIONS
+    QUIET_HOUR_OPTIONS, PHOTO_OPTIONS, REACH_WINDOW_OPTIONS, SURVEILLANCE_EVENT_OPTIONS
 )
 
 logger = get_logger()
@@ -23,6 +23,7 @@ PROFILE_SECTIONS = [
         ("Quiet until (default 08:00, the same hour twice: never quiet)", ["companion_settings", "quiet_until"], "select"),
         ("Photos (default allowed)", ["companion_settings", "photos"], "select"),
         ("Reach-out window (default 1 hour)", ["companion_settings", "reach_window"], "select"),
+        ("Surveillance events (default off)", ["companion_settings", "surveillance_events"], "select"),
     ]),
     ("Story", [
         ("Background", ["background_hook"], "text"),
@@ -81,7 +82,11 @@ SELECT_OPTIONS = {
     ("companion_settings", "quiet_until"): QUIET_HOUR_OPTIONS,
     ("companion_settings", "photos"): PHOTO_OPTIONS,
     ("companion_settings", "reach_window"): REACH_WINDOW_OPTIONS,
+    ("companion_settings", "surveillance_events"): SURVEILLANCE_EVENT_OPTIONS,
 }
+
+# #273 fields only users who may use the surveillance tool see (a hidden field keeps its value)
+SURVEILLANCE_FIELDS = {("companion_settings", "surveillance_events")}
 
 # optional images for "select" fields, keyed by key path: {stored value: image src shown in front of the option}
 SELECT_ICONS = {
@@ -242,6 +247,7 @@ class ProfilePage(BasePage):
             controls.append(ft.Text(section, style=theme.STYLES["section_heading"]))
             for label, path, kind in fields:
                 field = _select_field(label, path) if kind == "select" else _text_field(label, kind)
+                field.visible = tuple(path) not in SURVEILLANCE_FIELDS or Hub.surveillance_allowed
                 self.profile_fields.append((path, kind, field))
                 controls.append(field)
         self.companion_settings = ft.Column(controls=companion_controls, spacing=12, visible=False)

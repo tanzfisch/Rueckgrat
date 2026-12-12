@@ -1,0 +1,24 @@
+import flet as ft
+
+
+class LoginView(ft.Container):
+    """#273 name and password for the hub. login(name, password) gives None or the message to show. message: shown from
+    the start (why the user is back here)"""
+
+    def __init__(self, login, message: str = "", **kwargs):
+        self._login = login
+        self._name = ft.TextField(label="Name", autofocus=True, width=320)
+        self._password = ft.TextField(label="Password", password=True, can_reveal_password=True, width=320,
+                                      on_submit=self._submit)
+        self._error = ft.Text(message, color=ft.Colors.ERROR, visible=bool(message))
+        super().__init__(expand=True, alignment=ft.Alignment.CENTER, content=ft.Column(
+            [ft.Text("Rückgrat surveillance", size=22), self._name, self._password, self._error,
+             ft.Button("Login", on_click=self._submit)],
+            tight=True, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.CENTER), **kwargs)
+
+    async def _submit(self, e):
+        message = await self._login(self._name.value.strip(), self._password.value)
+        self._password.value = ""
+        self._error.value = message or ""
+        self._error.visible = bool(message)
+        self.update()

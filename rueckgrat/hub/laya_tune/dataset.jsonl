@@ -319,9 +319,10 @@
 {"lang": "en", "text": "What does this output? x=5; print(x*x if x>3 else 0)", "labels": {"bash": "M"}, "reviewed": true}
 {"lang": "en", "text": "Run: import datetime; print(datetime.date.today())", "labels": {"bash": "M"}, "reviewed": true}
 {"lang": "en", "text": "Check Bitcoin every hour and ping me if under 55k.", "labels": {"task": "M"}, "reviewed": true}
-{"lang": "en", "text": "Watch NZD/USD daily and alert on 5% drop.", "labels": {"task": "M"}, "reviewed": false}
-{"lang": "en", "text": "Alert me when Tesla stock drops below 200.", "labels": {"task": "M"}, "reviewed": false}
-{"lang": "en", "text": "Create a REST API with authentication.", "labels": {"spawn_job": "M"}, "reviewed": false}
+{"lang": "en", "text": "Find me a mechanical kitchen scale with a flat profile so it can't tip over.", "labels": {"websearch": "M"}, "reviewed": true}
+{"lang": "en", "text": "Watch NZD/USD daily and alert on 5% drop.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Alert me when Tesla stock drops below 200.", "labels": {"task": "M"}, "reviewed": true}
+{"lang": "en", "text": "Create a REST API with authentication.", "labels": {"spawn_job": "M"}, "reviewed": true}
 {"lang": "en", "text": "Develop an expense tracker desktop app.", "labels": {"spawn_job": "M"}, "reviewed": false}
 {"lang": "en", "text": "Full e-commerce site with cart and admin.", "labels": {"spawn_job": "M"}, "reviewed": false}
 {"lang": "en", "text": "Cheapest Kindle Paperwhite right now?", "labels": {"price_finder": "M"}, "reviewed": false}

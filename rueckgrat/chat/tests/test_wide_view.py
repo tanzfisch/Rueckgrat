@@ -190,6 +190,7 @@ def test_contacts_menu_frames_the_current_contact_without_the_new_and_import_row
 
 ########### the tools menu of the tool pages
 def test_tools_menu_is_a_vertical_list_of_the_offered_tools_and_frames_the_current_one(monkeypatch):
+    monkeypatch.setattr(Hub, "cameras_allowed", True)
     monkeypatch.setattr(Capabilities, "has", classmethod(lambda cls, *names: "image" not in names))
     navigator = Navigator()
     menu = ToolsMenu(navigator, "gallery")
