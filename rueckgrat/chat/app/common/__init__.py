@@ -5,7 +5,7 @@ from .common_types import (
     GetMessagesRequest, ModelInfo, GetModelsResponse, InstallModelRequest, InstallModelResponse,
     GetModelURLResponse, GetModelURLResponse, GetModelResponse, RegisteredModel, GetRegisteredModelsResponse,
     IMAGE_RESOLUTIONS, DEFAULT_IMAGE_RESOLUTION, image_resolution, resolution_text,
-    IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, image_steps, image_quality, MAX_IMAGE_BATCH, MAX_IMAGE_SEED, image_batch, image_seed,
+    IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, image_steps, image_quality, exact_steps, MAX_IMAGE_BATCH, MAX_IMAGE_SEED, image_batch, image_seed,
     NodeTTSRequest, HubTTSRequest
 )
 from .utils import Utils, API_VERSION, API_MIN
@@ -14,7 +14,8 @@ from .websocket_client import WebSocketClient
 from .image_styles import IMAGE_STYLES, IMAGE_STYLE_OPTIONS, DEFAULT_IMAGE_STYLE, IMAGE_STYLE_ICONS
 from .companion_settings import (
     CHATTINESS_OPTIONS, DEFAULT_CHATTINESS, QUIET_HOUR_OPTIONS, DEFAULT_QUIET_FROM, DEFAULT_QUIET_UNTIL,
-    PHOTO_OPTIONS, DEFAULT_PHOTOS, REACH_WINDOW_OPTIONS, DEFAULT_REACH_WINDOW
+    PHOTO_OPTIONS, DEFAULT_PHOTOS, REACH_WINDOW_OPTIONS, DEFAULT_REACH_WINDOW, SURVEILLANCE_EVENT_OPTIONS,
+    DEFAULT_SURVEILLANCE_EVENTS
 )
 
 __all__ = [
@@ -34,6 +35,7 @@ __all__ = [
     "DEFAULT_IMAGE_QUALITY",
     "image_steps",
     "image_quality",
+    "exact_steps",
     "MAX_IMAGE_BATCH",
     "MAX_IMAGE_SEED",
     "image_batch",
@@ -68,5 +70,7 @@ __all__ = [
     "PHOTO_OPTIONS",
     "DEFAULT_PHOTOS",
     "REACH_WINDOW_OPTIONS",
-    "DEFAULT_REACH_WINDOW"
+    "DEFAULT_REACH_WINDOW",
+    "SURVEILLANCE_EVENT_OPTIONS",
+    "DEFAULT_SURVEILLANCE_EVENTS"
 ]

@@ -3,16 +3,18 @@ Hub management tool (signup invites and users), run inside the hub container:
 
     docker exec -it rueckgrat_hub python -m app.hub_management invite create
     docker exec -it rueckgrat_hub python -m app.hub_management invite create --email a@b.c --days 3 --max-uses 2
-    docker exec -it rueckgrat_hub python -m app.hub_management invite create --nsfw on
+    docker exec -it rueckgrat_hub python -m app.hub_management invite create --nsfw on --cameras on --surveillance on
     docker exec -it rueckgrat_hub python -m app.hub_management invite list
     docker exec -it rueckgrat_hub python -m app.hub_management invite remove 4
     docker exec -it rueckgrat_hub python -m app.hub_management invite modify 4 --nsfw on
     docker exec -it rueckgrat_hub python -m app.hub_management invite modify 4 --nsfw          (asks: on or off?)
+    docker exec -it rueckgrat_hub python -m app.hub_management invite modify 4 --cameras on --surveillance off
     docker exec -it rueckgrat_hub python -m app.hub_management user create [UserName]
-    docker exec -it rueckgrat_hub python -m app.hub_management user create [UserName] --password secret --nsfw
+    docker exec -it rueckgrat_hub python -m app.hub_management user create [UserName] --password secret --nsfw --cameras --surveillance
     docker exec -it rueckgrat_hub python -m app.hub_management user list
     docker exec -it rueckgrat_hub python -m app.hub_management user modify [UserName] --nsfw off
     docker exec -it rueckgrat_hub python -m app.hub_management user modify [UserName] --nsfw       (asks: on or off?)
+    docker exec -it rueckgrat_hub python -m app.hub_management user modify [UserName] --cameras on --surveillance off
     docker exec -it rueckgrat_hub python -m app.hub_management companion list
     docker exec -it rueckgrat_hub python -m app.hub_management companion list --user [UserName]
     docker exec -it rueckgrat_hub python -m app.hub_management companion status 31
@@ -64,8 +66,16 @@ def print_table(header, rows, width=100, empty=None):
             print(f"{GRAY_BG if i % 2 else ''}{line:<{width}}{RESET}")
 
 
+def camera_access(row):
+    """#273 what an invite or user may use: manage (COD-95: change the surveillance, includes the surveillance tool),
+    surveillance (includes the cameras), cameras or nothing"""
+    if row["surveillance_manage_allowed"]:
+        return "manage"         # COD-95: includes the surveillance tool and the cameras
+    return "surveillance" if row["surveillance_allowed"] else "cameras" if row["cameras_allowed"] else "-"
+
+
 def print_invites(invites):
-    header = f"{'ID':<5} {'BY':<12} {'EMAIL':<28} {'USES':<6} {'EXPIRES (UTC)':<17} {'CONTENT':<8} {'STATUS'}"
+    header = f"{'ID':<5} {'BY':<12} {'EMAIL':<28} {'USES':<6} {'EXPIRES (UTC)':<17} {'CONTENT':<8} {'CAMERAS':<13} {'STATUS'}"
     lines = []
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for invite in invites:
@@ -81,17 +91,17 @@ def print_invites(invites):
         email = invite["email"] or "-"
         uses = f"{invite['uses']}/{invite['max_uses']}"
         content = "NSFW" if invite["nsfw_allowed"] else "SFW"
-        lines.append(f"{str(invite['id']):<5} {invite['created_by'] or '-':<12} {email:<28} {uses:<6} {expires:<17} {content:<8} {status}")
+        lines.append(f"{str(invite['id']):<5} {invite['created_by'] or '-':<12} {email:<28} {uses:<6} {expires:<17} {content:<8} {camera_access(invite):<13} {status}")
     print_table(header, lines, empty="No invites")
 
 
 def print_users(users):
-    header = f"{'ID':<5} {'USER':<20} {'CONTENT':<8} {'CREATED (UTC)'}"
+    header = f"{'ID':<5} {'USER':<20} {'CONTENT':<8} {'CAMERAS':<13} {'CREATED (UTC)'}"
     lines = []
     for user in users:
         content = "NSFW" if user["nsfw_allowed"] else "SFW"
         created = (user["created_at"] or "")[:16]
-        lines.append(f"{str(user['id']):<5} {user['username']:<20} {content:<8} {created}")
+        lines.append(f"{str(user['id']):<5} {user['username']:<20} {content:<8} {camera_access(user):<13} {created}")
     print_table(header, lines, empty="No users")
 
 
@@ -243,17 +253,34 @@ def offline_command(args, settings=None, http_get=None):
     ])
 
 
-def add_nsfw_switch(cmd):
-    # "--nsfw on" / "--nsfw off", or just "--nsfw" (value None) to be asked
-    cmd.add_argument("--nsfw", nargs="?", choices=["on", "off"], required=True,
-                     help="on = NSFW allowed, off = SFW only, leave out on/off to be asked")
+PERMISSIONS = (("nsfw", "NSFW"), ("cameras", "cameras"), ("surveillance", "surveillance"),
+               ("manage", "surveillance manage"))    # the switches of modify (manage: COD-95)
 
 
-def resolve_nsfw(value):
+def add_permission_switches(cmd):
+    # "--nsfw on" / "--nsfw off", or just "--nsfw" (value None) to be asked, left out: not in args. same for --cameras and --surveillance
+    for name, label in PERMISSIONS:
+        cmd.add_argument(f"--{name}", nargs="?", choices=["on", "off"], default=argparse.SUPPRESS,
+                         help=f"{label} on or off, leave out on/off to be asked" + (" (includes the cameras)" if name == "surveillance" else " (COD-95: change the surveillance, includes the surveillance tool)" if name == "manage" else ""))
+
+
+def resolve_switch(value, label):
     # returns True for on, False for off, asks until it gets on or off
     while value not in ("on", "off"):
-        value = input("NSFW on or off? ").strip().lower()
+        value = input(f"{label} on or off? ").strip().lower()
     return value == "on"
+
+
+def modify_permissions(args, setters):
+    # sets the permissions given (setters: name -> set(on)), returns what was set, None if the user or invite is not found
+    changes = []
+    for name, label in PERMISSIONS:
+        if hasattr(args, name):
+            on = resolve_switch(getattr(args, name), label)
+            if not setters[name](on):
+                return None
+            changes.append(f"{label} {'on' if on else 'off'}")
+    return ", ".join(changes)
 
 
 def main():
@@ -262,27 +289,37 @@ def main():
         description="hub management: signup invites, users and the offline features",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""commands:
-  invite create [--email EMAIL] [--days N] [--max-uses N] [--nsfw on|off]
+  invite create [--email EMAIL] [--days N] [--max-uses N] [--nsfw on|off] [--cameras on|off] [--surveillance on|off] [--manage on|off]
                   create an invite and print its token
       --email     only this email may use the invite
       --days      days until expiry, 0 for never (default 7)
       --max-uses  how many signups the invite allows (default 1)
       --nsfw      on = the invited user may use NSFW settings, off = SFW only (default off)
+      --cameras   on = the invited user may watch the cameras (default off)
+      --surveillance
+                  on = the invited user may use the surveillance tool, which includes the cameras (default off)
+      --manage    on = the invited user may change the surveillance (cameras, settings, people, groups, events),
+                  which includes the surveillance tool (default off)
   invite list     list all invites, 'email': None means not bound
   invite remove ID
                   delete an invite by its id (see invite list)
-  invite modify ID --nsfw [on|off]
-                  allow (on) or forbid (off) NSFW for an invite, asks if on/off is left out
+  invite modify ID [--nsfw [on|off]] [--cameras [on|off]] [--surveillance [on|off]] [--manage [on|off]]
+                  allow (on) or forbid (off) NSFW, the cameras or the surveillance tool for an invite,
+                  asks if on/off is left out
                   (only for signups from now on)
 
-  user create NAME [--password PASSWORD] [--nsfw]
+  user create NAME [--password PASSWORD] [--nsfw] [--cameras] [--surveillance] [--manage]
                   create a user directly, without an invite
       --password  password to log in with (default empty = log in with an empty password)
       --nsfw      the user may use NSFW settings (default off = SFW only)
-  user list       list all users and their NSFW permission
-  user modify NAME --nsfw [on|off]
-                  allow (on) or forbid (off) NSFW for a user, asks if on/off is left out
-                  (takes effect on their next login)
+      --cameras   the user may watch the cameras (default off)
+      --surveillance
+                  the user may use the surveillance tool, which includes the cameras (default off)
+      --manage    the user may change the surveillance, which includes the surveillance tool (default off)
+  user list       list all users and their NSFW and camera permissions
+  user modify NAME [--nsfw [on|off]] [--cameras [on|off]] [--surveillance [on|off]] [--manage [on|off]]
+                  allow (on) or forbid (off) NSFW, the cameras or the surveillance tool for a user, asks if on/off
+                  is left out (NSFW takes effect on their next login, the cameras at once)
 
   companion list [--user NAME]
                   the companions (and contacts with a companion log), or all contacts of a user
@@ -330,15 +367,18 @@ def main():
     create.add_argument("--days", type=float, default=7, help="days until expiry, 0 for never (default 7)")
     create.add_argument("--max-uses", type=int, default=1, help="how many signups the invite allows (default 1)")
     create.add_argument("--nsfw", choices=["on", "off"], default="off", help="on = the invited user may use NSFW settings, off = SFW only (default off)")
+    create.add_argument("--cameras", choices=["on", "off"], default="off", help="on = the invited user may watch the cameras (default off)")
+    create.add_argument("--surveillance", choices=["on", "off"], default="off", help="on = the invited user may use the surveillance tool and the cameras (default off)")
+    create.add_argument("--manage", choices=["on", "off"], default="off", help="on = the invited user may change the surveillance and use the surveillance tool (default off)")
 
     invite_actions.add_parser("list", help="list all invites")
 
     remove = invite_actions.add_parser("remove", help="delete an invite")
     remove.add_argument("id", type=int, help="invite id as shown by invite list")
 
-    invite_modify = invite_actions.add_parser("modify", help="change an invite's NSFW permission")
+    invite_modify = invite_actions.add_parser("modify", help="change an invite's NSFW and camera permissions")
     invite_modify.add_argument("id", type=int, help="invite id as shown by invite list")
-    add_nsfw_switch(invite_modify)
+    add_permission_switches(invite_modify)
 
     # --- user ---
     user = nouns.add_parser("user", help="manage users")
@@ -348,12 +388,15 @@ def main():
     user_create.add_argument("name", help="user name to log in with")
     user_create.add_argument("--password", default="", help="password to log in with (default empty)")
     user_create.add_argument("--nsfw", action="store_true", help="the user may use NSFW settings (default off = SFW only)")
+    user_create.add_argument("--cameras", action="store_true", help="the user may watch the cameras (default off)")
+    user_create.add_argument("--surveillance", action="store_true", help="the user may use the surveillance tool and the cameras (default off)")
+    user_create.add_argument("--manage", action="store_true", help="the user may change the surveillance and use the surveillance tool (default off)")
 
-    user_actions.add_parser("list", help="list all users and their NSFW permission")
+    user_actions.add_parser("list", help="list all users and their NSFW and camera permissions")
 
-    user_modify = user_actions.add_parser("modify", help="change a user's NSFW permission")
+    user_modify = user_actions.add_parser("modify", help="change a user's NSFW and camera permissions")
     user_modify.add_argument("name", help="user name as shown by user list")
-    add_nsfw_switch(user_modify)
+    add_permission_switches(user_modify)
 
     # --- companion (read only) ---
     companion = nouns.add_parser("companion", help="look at the companions (read only)")
@@ -401,6 +444,8 @@ def main():
     simulate.add_argument("state", choices=["on", "off"])
 
     args = parser.parse_args()
+    if getattr(args, "action", None) == "modify" and args.noun in ("invite", "user") and not any(hasattr(args, name) for name, _ in PERMISSIONS):
+        parser.error("modify needs at least one of --nsfw, --cameras, --surveillance, --manage")
     if args.noun == "offline":
         offline_command(args)
         return
@@ -439,7 +484,8 @@ def main():
         if args.action == "create":
             if args.max_uses < 1:
                 parser.error("--max-uses must be at least 1")
-            token = db.create_invite("no name", args.email, args.days or None, args.max_uses, args.nsfw == "on")
+            token = db.create_invite("no name", args.email, args.days or None, args.max_uses, args.nsfw == "on",
+                                     args.cameras == "on", args.surveillance == "on", args.manage == "on")
             print(f"created new token: {token}")
             print(f"signup url: {SIGNUP_URL.format(token=token)}")
         elif args.action == "list":
@@ -447,26 +493,32 @@ def main():
         elif args.action == "remove":
             print("removed" if db.remove_invite(args.id) else "not found")
         elif args.action == "modify":
-            nsfw = resolve_nsfw(args.nsfw)
-            ok = db.set_invite_nsfw(args.id, nsfw)
-            print(f"invite {args.id}: {'NSFW' if nsfw else 'SFW'}" if ok else "not found")
+            changes = modify_permissions(args, {"nsfw": lambda on: db.set_invite_nsfw(args.id, on),
+                                                "cameras": lambda on: db.set_invite_cameras(args.id, on),
+                                                "surveillance": lambda on: db.set_invite_surveillance(args.id, on),
+                                                "manage": lambda on: db.set_invite_surveillance_manage(args.id, on)})
+            print(f"invite {args.id}: {changes}" if changes else "not found")
     elif args.noun == "maintenance":
         maintenance_run(db, args)
     elif args.noun == "user":
         if args.action == "create":
             # same hashing as signup in main.py (argon2). An empty password is hashed too,
             # so login with an empty password works (verify_password rejects a missing hash)
-            user_id = db.create_user(args.name, PasswordHasher().hash(args.password), args.nsfw)
+            user_id = db.create_user(args.name, PasswordHasher().hash(args.password), args.nsfw,
+                                  args.cameras, args.surveillance, args.manage)
             if user_id is None:
                 print("user already exists")
             else:
-                print(f"created user {args.name} (id {user_id}), {'NSFW' if args.nsfw else 'SFW'}")
+                print(f"created user {args.name} (id {user_id}), {'NSFW' if args.nsfw else 'SFW'}, "
+                      f"cameras: {camera_access({'cameras_allowed': args.cameras, 'surveillance_allowed': args.surveillance, 'surveillance_manage_allowed': args.manage})}")
         elif args.action == "list":
             print_users(db.get_users_admin())
         elif args.action == "modify":
-            nsfw = resolve_nsfw(args.nsfw)
-            ok = db.set_user_nsfw(args.name, nsfw)
-            print(f"{args.name}: {'NSFW' if nsfw else 'SFW'} (on their next login)" if ok else "not found")
+            changes = modify_permissions(args, {"nsfw": lambda on: db.set_user_nsfw(args.name, on),
+                                                "cameras": lambda on: db.set_user_cameras(args.name, on),
+                                                "surveillance": lambda on: db.set_user_surveillance(args.name, on),
+                                                "manage": lambda on: db.set_user_surveillance_manage(args.name, on)})
+            print(f"{args.name}: {changes} (the apps see it on their next login)" if changes else "not found")
 
 def print_protocols(db, args):
     """#174 protocol list / show / tools"""

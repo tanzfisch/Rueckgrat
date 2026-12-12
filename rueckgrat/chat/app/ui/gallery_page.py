@@ -82,7 +82,8 @@ class GalleryPage(BasePage):
             self.details = self.details_dock = self.side_menu = None
             self.controls = [content]
         else:
-            self.details = ImageDetailsPanel(on_close=lambda: self.details_dock.close(), on_open_conversation=self._open_conversation)
+            self.details = ImageDetailsPanel(on_close=lambda: self.details_dock.close(), on_open_conversation=self._open_conversation,
+                                             on_reuse=self._reuse)
             self.details_dock = SideDock(content, self.details, auto_open=self._auto_details)
             self.side_menu = SideMenu(self.details_dock, build=lambda: self.header.tools_menu("gallery"),
                                       on_shown=lambda shown: self.header.show_tools_button(not shown))
@@ -122,6 +123,10 @@ class GalleryPage(BasePage):
         if not self.details_dock.is_open:
             self.details_dock.open_panel()
             self.details.refresh()
+
+    def _reuse(self, generation: dict):
+        """#272 the image tool opens with this image's generation in its form"""
+        self.navigator("image", reuse=generation)
 
     def _open_conversation(self, contact_id: int, conversation_id: int):
         self.navigator("chat", contact_id=contact_id, conversation_id=conversation_id)

@@ -3,7 +3,8 @@ from datetime import datetime, timedelta
 
 from . import prompts
 from app.common import (Utils, CHATTINESS_OPTIONS, DEFAULT_CHATTINESS, QUIET_HOUR_OPTIONS, DEFAULT_QUIET_FROM,
-                        DEFAULT_QUIET_UNTIL, PHOTO_OPTIONS, DEFAULT_PHOTOS, REACH_WINDOW_OPTIONS, DEFAULT_REACH_WINDOW)
+                        DEFAULT_QUIET_UNTIL, PHOTO_OPTIONS, DEFAULT_PHOTOS, REACH_WINDOW_OPTIONS, DEFAULT_REACH_WINDOW,
+                        SURVEILLANCE_EVENT_OPTIONS, DEFAULT_SURVEILLANCE_EVENTS)
 
 USER_ACTIVE_MINUTES = 30        # the user wrote that recently: they are chatting, don't interrupt
 
@@ -53,6 +54,8 @@ class CompanionSettings:
         self.photos = pick("photos", PHOTO_OPTIONS, DEFAULT_PHOTOS) == "allowed"
         self.reach_window_name = pick("reach_window", REACH_WINDOW_OPTIONS, DEFAULT_REACH_WINDOW)
         self.reach_window = REACH_WINDOWS[self.reach_window_name]
+        # #273 it hears of the camera events (ChatDB.surveillance_companions picks them by the stored value)
+        self.surveillance_events = pick("surveillance_events", SURVEILLANCE_EVENT_OPTIONS, DEFAULT_SURVEILLANCE_EVENTS) == "on"
 
     @property
     def excluded_tools(self) -> tuple:
@@ -96,4 +99,5 @@ class CompanionSettings:
         quiet = "never quiet" if self.quiet_from == self.quiet_until else f"quiet {self.quiet_from}-{self.quiet_until}h"
         return (f"{self.chattiness_name}: {self.chattiness.max_per_day}/day, {self.chattiness.min_hours:g}h apart, {quiet}, "
                 f"not within {USER_ACTIVE_MINUTES} min of the user writing, {self.chattiness.max_rows} rows per pass, "
-                f"photos {'allowed' if self.photos else 'never'}, reach window {self.reach_window_name}")
+                f"photos {'allowed' if self.photos else 'never'}, reach window {self.reach_window_name}, "
+                f"surveillance events {'on' if self.surveillance_events else 'off'}")

@@ -1,0 +1,1 @@
+../../../chat/app/ui/widgets/talk_button.py

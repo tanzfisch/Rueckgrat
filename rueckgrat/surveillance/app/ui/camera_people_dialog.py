@@ -1,0 +1,1 @@
+../../../chat/app/ui/widgets/camera_people_dialog.py

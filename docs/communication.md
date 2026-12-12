@@ -66,6 +66,7 @@ Service types the hub knows, and the node modules behind them:
 | `image` | `text_to_image` | Image generation |
 | `decision` | `text_to_decision` | Laya tool detection and similar judgements |
 | `embedding` | `text_to_embedding` | Text embeddings for memory search |
+| `cameras` | `camera_relay` | Finds IP cameras in the node's network (ONVIF, mDNS, RTSP probe), relays their streams with go2rtc. Off unless chosen in the installer, which puts this node on the host network (`compose.cameras.yml`, Docker Compose 2.24+) |
 
 Only the LLM is mandatory. A missing or down optional module is a warning or a capability that is off, not a failed node: the other modules on that node keep working. If a module fails to load at startup, `GET /capabilities` reports it as not loaded.
 

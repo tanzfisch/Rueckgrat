@@ -1,0 +1,8 @@
+# #273 the camera relay: mDNS discovery (pure python). go2rtc is a release binary, see the Dockerfile
+zeroconf
+# #273 the camera detection on the cpu (CameraDetector): numpy for the motion gate, OpenCV's dnn for the person detector
+# (YOLOX) and its FaceDetectorYN / FaceRecognizerSF (YuNet, SFace). the models are the registry's camera-detection
+numpy
+opencv-python-headless
+# #273 the camera sound detection (AudioDetector): YAMNet as ONNX on the cpu, the model is the registry's camera-audio
+onnxruntime

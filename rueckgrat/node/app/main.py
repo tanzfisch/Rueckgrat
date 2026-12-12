@@ -3,9 +3,11 @@ import re
 import os
 import asyncio
 import concurrent.futures
+import requests
 
 from tqdm import tqdm
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from starlette.requests import ClientDisconnect
 from fastapi.responses import StreamingResponse, Response
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -51,6 +53,10 @@ def _decision():
     from app.utils.decision import DecisionModel
     return DecisionModel()
 
+def _camera_relay():
+    from app.utils.camera_relay import CameraRelay
+    return CameraRelay()
+
 # the modules of a node: (service type the hub knows it by, the env flag that installs it, how it is made)
 MODULES = [
     ("text_to_text", "USE_LLAMA", _llama),
@@ -60,6 +66,7 @@ MODULES = [
     ("speech_to_text", "USE_STT", _stt),
     ("text_to_embedding", "USE_EMBEDDING", _embedder),
     ("text_to_decision", "USE_DECISION", _decision),
+    ("camera_relay", "USE_CAMERAS", _camera_relay),     # #273 camera discovery and the go2rtc relay
 ]
 
 @asynccontextmanager
@@ -76,6 +83,7 @@ async def lifespan(app: FastAPI):
     app.state.stt = modules.get("speech_to_text")
     app.state.embedder = modules.get("text_to_embedding")
     app.state.decision = modules.get("text_to_decision")
+    app.state.cameras = modules.get("camera_relay")
 
     # keep image cache clean
     app.state.cleanup_worker = CleanupWorker(folder="/node/images")
@@ -91,6 +99,8 @@ async def lifespan(app: FastAPI):
     yield
 
     app.state.cleanup_worker.stop()
+    if app.state.cameras:
+        app.state.cameras.stop()
     
     logger.info("node shut down")
 
@@ -146,6 +156,121 @@ def image(request: ImageRequest):
     if not response:
         logger.error("failed to generate image with comfyui")
     return response
+
+class CameraScanRequest(BaseModel):
+    timeout: float = 6.0
+
+class CameraResolveRequest(BaseModel):
+    camera: Dict[str, Any]
+    username: str = ""
+    password: str = ""
+
+class CameraSyncRequest(BaseModel):
+    cameras: List[Dict[str, Any]]
+
+CAMERA_SCAN_MAX_SECONDS = 30
+CAMERA_CHUNK = 64 * 1024
+
+def _cameras():
+    """#273 the camera_relay module, 503 when this node has none or its go2rtc does not run"""
+    if not app.state.modules.ready("camera_relay"):
+        raise HTTPException(status_code=503, detail="no camera relay on this node")
+    return app.state.cameras
+
+@app.post("/cameras/scan")
+def scan_cameras(request: CameraScanRequest):
+    """#273 the cameras on this node's local network: {"cameras": [Camera.to_dict]}. runs when the hub asks (a user's scan)"""
+    return {"cameras": _cameras().scan(min(max(request.timeout, 1.0), CAMERA_SCAN_MAX_SECONDS))}
+
+@app.post("/cameras/resolve")
+def resolve_camera(request: CameraResolveRequest):
+    """#273 a camera's streams with its login: {"streams": [CameraStream.to_dict]}, the urls without credentials"""
+    return {"streams": _cameras().resolve(request.camera, request.username, request.password)}
+
+@app.put("/cameras/streams")
+def sync_cameras(request: CameraSyncRequest):
+    """#273 every camera go2rtc relays, from the hub's db (with the credentials, never logged)"""
+    if not _cameras().sync(request.cameras):
+        raise HTTPException(status_code=502, detail="go2rtc did not take the streams")
+    return {"status": "ok"}
+
+@app.get("/cameras/events")
+def camera_events(since: int = 0):
+    """#273 the detection's events (movement, people, faces) that changed after the revision since: {"boot", "revision",
+    "events": [CameraEvent.to_dict, the snapshot as base64 JPEG], "detection"}. the hub asks every few seconds"""
+    return _cameras().events_since(max(0, since))
+
+@app.get("/cameras/events/{uid}/clip")
+def camera_event_clip(uid: str):
+    """#273 the clip of an event, one frame a second from 5 s before its start to 5 s after its end: {"frames": [{at,
+    image (base64 JPEG)}]}. the hub fetches it once the event's clip_complete. 404 while it records or when it is gone"""
+    frames = _cameras().event_clip(uid)
+    if frames is None:
+        raise HTTPException(status_code=404, detail="no clip")
+    return {"frames": frames}
+
+@app.get("/cameras/{name}/{kind}.mp4")
+def camera_stream(name: str, kind: str):
+    """#273 the camera's live stream as fragmented MP4 from go2rtc, for the hub to pass on, with the camera's privacy
+    zones painted black (CameraRelay.live_stream). 404 if it is not relayed"""
+    cameras = _cameras()
+    stream = cameras.live_stream(name, kind)
+    if stream is None:
+        raise HTTPException(status_code=404, detail="stream not relayed")
+    if stream is False:
+        raise HTTPException(status_code=502, detail="live stream not available")
+
+    def chunks():
+        try:
+            yield from (stream.chunks() if hasattr(stream, "chunks") else stream.iter_content(CAMERA_CHUNK))
+        except requests.RequestException:
+            pass    # the camera or go2rtc stopped the stream
+        finally:
+            cameras.close_live_stream(name, stream)
+    return StreamingResponse(chunks(), media_type="video/mp4")
+
+@app.post("/cameras/{name}/talk")
+def start_camera_talk(name: str):
+    """#273 push-to-talk to the camera's speaker: {"token"} of the session the audio goes through (PUT /cameras/talk/{token}).
+    409 if the camera takes no audio (no RTSP backchannel), 404 if go2rtc does not relay it"""
+    cameras = _cameras()
+    token = cameras.start_talk(name)
+    if token is None:
+        status = 409 if cameras.mp4_url(name, "main") else 404
+        raise HTTPException(status_code=status, detail="the camera takes no audio" if status == 409 else "stream not relayed")
+    return {"token": token}
+
+@app.put("/cameras/talk/{token}")
+async def camera_talk(token: str, request: Request):
+    """#273 the talk's audio from the hub as it is recorded (a streamed body, raw PCM 16 bit 16 kHz mono): its end ends the talk"""
+    cameras = _cameras()
+    session = cameras.talk_session(token)
+    if session is None:
+        raise HTTPException(status_code=404, detail="no such talk")
+    try:
+        async for chunk in request.stream():
+            session.feed(chunk)
+    except ClientDisconnect:
+        pass    # the hub went away: the talk is over
+    finally:
+        cameras.stop_talk(token)
+    return {"status": "ok"}
+
+@app.get("/cameras/talk/{token}")
+def camera_talk_audio(token: str, request: Request):
+    """#273 the talk's audio for go2rtc's ffmpeg (loopback only), as it comes in"""
+    session = _cameras().talk_session(token)
+    if session is None or request.client is None or request.client.host != "127.0.0.1":
+        raise HTTPException(status_code=404, detail="no such talk")
+    return StreamingResponse(session.chunks(), media_type="application/octet-stream")
+
+@app.get("/cameras/{name}/snapshot")
+def camera_snapshot(name: str):
+    """#273 one still image of the camera (its ONVIF snapshot url, else go2rtc's frame), 404 if there is none"""
+    image = _cameras().snapshot(name)
+    if image is None:
+        raise HTTPException(status_code=404, detail="no snapshot")
+    return Response(content=image, media_type="image/jpeg")
 
 TTS_BUSY_RETRY_AFTER = 5    # seconds, the Retry-After of a busy answer (the speech queue is full)
 

@@ -1,0 +1,7 @@
+# #273 the camera relay (camera_relay among a node's services): the node on the host network, so the ONVIF WS-Discovery
+# and mDNS multicasts reach the cameras' network and their answers come back (docker's bridge drops them). the node's
+# port is the host's port directly then, go2rtc's api stays on loopback (GO2RTC_API_PORT). needs docker compose 2.24+ (!reset)
+services:
+  node:
+    network_mode: host
+    ports: !reset []

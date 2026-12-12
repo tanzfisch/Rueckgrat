@@ -135,7 +135,7 @@ chmod +x install.sh
 ./install.sh
 ```
 
-The installer supports multi-host deploy, component selection (native chat, hub, node, llama-server, ImageGen, TTS, STT, text embeddings, Laya decisions), an optional Cloudflare tunnel, an optional [Project NOMAD](#offline-with-project-nomad) in your network, an optional [network drive](#access-ais-files-as-a-network-drive) (WebDAV or SMB) of the AI's files and an optional Android APK of the chat client.
+The installer supports multi-host deploy, component selection (native chat, native surveillance client, hub, node, llama-server, ImageGen, TTS, STT, text embeddings, Laya decisions, camera relay), an optional Cloudflare tunnel, an optional [Project NOMAD](#offline-with-project-nomad) in your network, an optional [network drive](#access-ais-files-as-a-network-drive) (WebDAV or SMB) of the AI's files and an optional Android APK of the chat client.
 Before each component it says in a line or two what the component brings and what is missing without it. The LLM (llama-server on one node) is required, and the installer warns when no host runs one.
 
 Run chat natively:
@@ -144,6 +144,15 @@ Run chat natively:
 cd rueckgrat/chat
 ./run.sh
 ```
+
+The camera relay (a node service) and the native surveillance client are off unless you say yes to them, the default answer is no. The camera relay finds IP cameras in the node's network and relays their live streams through the hub, so the installer switches that node to host networking and needs Docker Compose 2.24 or newer (it stops with an explanation when yours is older). The surveillance client works without the chat client: it asks for the hub, installs libmpv and GStreamer with your distro's package manager, makes its own venv and starts with:
+
+```bash
+cd rueckgrat/surveillance
+./run.sh
+```
+
+See [rueckgrat/surveillance](rueckgrat/surveillance/README.md) for how the parts fit together.
 
 Alternatively clone first and then install:
 

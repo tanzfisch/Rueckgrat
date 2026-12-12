@@ -36,6 +36,9 @@ class Hub:
     refresh_token = ""
     token_time = 0.0    # time.time() of the access token (wall clock, it counts while the phone sleeps), it is refreshed before the hub's 60 minutes run out
     nsfw_allowed = False
+    cameras_allowed = False         # #273 the hub's answer at login: may the user watch the cameras (surveillance_allowed includes it)
+    surveillance_allowed = False    # #273 may the user use the surveillance tool
+    surveillance_manage_allowed = False    # COD-95 may the user change the surveillance (cameras, settings, people, groups, events)
     download_queue = DownloadQueue()
     ws_task = None
     websocket_client = None
@@ -173,6 +176,11 @@ class Hub:
             )
 
     @classmethod
+    def camera_access(cls) -> bool:
+        """#273 the user may use the cameras (the hub says no to the others, the apps do not offer them)"""
+        return cls.cameras_allowed or cls.surveillance_allowed
+
+    @classmethod
     def _on_login_success(cls, token: str):
         cls.ws_task = asyncio.create_task(cls._start_websocket(token))
 
@@ -185,6 +193,9 @@ class Hub:
         cls.user_id = data.get("user_id", -1)
         cls.user_name = data.get("user_name", cls.user_name)
         cls.nsfw_allowed = bool(data.get("nsfw_allowed", False))
+        cls.cameras_allowed = bool(data.get("cameras_allowed", False))
+        cls.surveillance_allowed = bool(data.get("surveillance_allowed", False))
+        cls.surveillance_manage_allowed = bool(data.get("surveillance_manage_allowed", False))
         cls.config.refresh_token = cls.refresh_token
         cls._notify_session(True)
 
@@ -285,6 +296,7 @@ class Hub:
         cls.user_id = -1
         cls.user_name = ""
         cls.nsfw_allowed = False
+        cls.cameras_allowed = cls.surveillance_allowed = cls.surveillance_manage_allowed = False
         cls._notify_session(False)
 
     @classmethod
@@ -340,11 +352,12 @@ class Hub:
     @classmethod
     def generate_image(cls, prompt: str, request_id: str, negative_prompt: str = "",
                        width: int | None = None, height: int | None = None, quality: str | None = None,
-                       batch: int = 1, seed: int | None = None) -> bool:
+                       batch: int = 1, seed: int | None = None, steps: int | None = None) -> bool:
         """image tool: the hub answers with {"generated_image": {request_id, prompt, filename, image_path or error}}.
         an empty negative prompt: the hub uses its default"""
         payload = {"generate_image": {"prompt": prompt, "request_id": request_id, "negative_prompt": negative_prompt,
-                            "width": width, "height": height, "quality": quality, "batch": batch, "seed": seed}}
+                            "width": width, "height": height, "quality": quality, "batch": batch, "seed": seed,
+                            **({"steps": steps} if steps else {})}}
         return cls.websocket_client.send_message(json.dumps(payload))
 
     @classmethod
@@ -720,22 +733,181 @@ class Hub:
         return None
 
     @classmethod
-    def _transcripts(cls, send, route: str = "", timeout: float = 10, **kwargs):
-        """#198 the hub's json answer of /transcripts{route}, None on an error"""
+    def _json(cls, send, path: str, timeout: float = 10, **kwargs):
+        """the hub's json answer of path, None on an error"""
         try:
             response = send(
-                f"{cls.url}/transcripts{route}",
-                headers={"Authorization": f"Bearer {cls.access_token}"},
+                f"{cls.url}{path}",
+                headers=cls.auth_headers(),
                 timeout=timeout,
                 verify=cls.server_cert,
                 **kwargs,
             )
             if response.status_code == 200:
                 return response.json()
-            logger.error(f"transcripts{route} - {response.status_code} {response.reason}")
+            logger.error(f"{path} - {response.status_code} {response.reason}")
         except Exception as e:
-            logger.error(f"failed to reach transcripts{route} {repr(e)}")
+            logger.error(f"failed to reach {path} {repr(e)}")
         return None
+
+    @classmethod
+    def auth_headers(cls) -> dict:
+        """what a request to the hub authenticates with, e.g. a player that opens a hub url itself (CameraTile)"""
+        return {"Authorization": f"Bearer {cls.access_token}"}
+
+    @classmethod
+    def _transcripts(cls, send, route: str = "", timeout: float = 10, **kwargs):
+        """#198 the hub's json answer of /transcripts{route}, None on an error"""
+        return cls._json(send, f"/transcripts{route}", timeout, **kwargs)
+
+    @classmethod
+    def get_cameras(cls) -> tuple[list | None, bool]:
+        """#273 the user's cameras [{id, name, label, host, vendor, model, found_by, status, has_login, last_seen, streams:
+        [{kind, codec, width, height}]}] (None on an error) and whether the hub's camera relay is there now"""
+        data = cls._json(requests.get, "/cameras")
+        return (data.get("cameras", []), bool(data.get("available"))) if data else (None, False)
+
+    @classmethod
+    def scan_cameras(cls) -> list | None:
+        """#273 the hub's camera relay looks for cameras now (all its discoverers): the user's cameras afterwards, None on an error. slow"""
+        data = cls._json(requests.post, "/cameras/scan", timeout=180)
+        return data.get("cameras", []) if data else None
+
+    @classmethod
+    def update_camera(cls, camera_id: int, **changes) -> dict | None:
+        """#273 changes: label, username, password (None or left out: unchanged). the camera afterwards, None on an error"""
+        data = cls._json(requests.patch, f"/cameras/{camera_id}", timeout=120, json=changes)
+        return data.get("camera") if data else None
+
+    @classmethod
+    def update_camera_settings(cls, camera_id: int, **settings) -> dict | None:
+        """#273 the camera's settings (the hub's names: feed_interrupted_enabled, _grace_seconds, _black_threshold,
+        log_mode, <detector>_enabled, audio_enabled, <sound>_enabled, ignore_zones; the ones given). the camera
+        afterwards, None on an error"""
+        data = cls._json(requests.patch, f"/cameras/{camera_id}/settings", json=settings)
+        return data.get("camera") if data else None
+
+    @classmethod
+    def resolve_camera(cls, camera_id: int) -> dict | None:
+        """#273 the camera's streams looked up again, the camera afterwards or None"""
+        data = cls._json(requests.post, f"/cameras/{camera_id}/resolve", timeout=120)
+        return data.get("camera") if data else None
+
+    @classmethod
+    def delete_camera(cls, camera_id: int) -> bool:
+        return cls._json(requests.delete, f"/cameras/{camera_id}") is not None
+
+    @classmethod
+    def camera_stream_url(cls, camera_id: int, kind: str = "sub") -> str:
+        """#273 where the camera's main or sub stream plays as MP4 (with auth_headers, trusting server_cert)"""
+        return f"{cls.url}/cameras/{camera_id}/stream?kind={kind}"
+
+    @classmethod
+    def camera_talk_uri(cls, camera_id: int) -> str:
+        """#273 the websocket of push-to-talk to the camera's speaker (AudioStreamer, with access_token and server_cert)"""
+        return f"{cls.uri}/cameras/{camera_id}/talk"
+
+    @classmethod
+    def get_camera_snapshot(cls, camera_id: int) -> bytes | None:
+        """#273 one still image (jpeg) of the camera, None on an error"""
+        try:
+            response = requests.get(f"{cls.url}/cameras/{camera_id}/snapshot", headers=cls.auth_headers(), timeout=15,
+                                    verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.content
+        except Exception as e:
+            logger.debug(f"camera snapshot failed {repr(e)}")
+        return None
+
+    @classmethod
+    def get_camera_events(cls, since: float, until: float, camera_id: int | None = None) -> list | None:
+        """#273 what the camera detection saw between since and until (unix seconds), oldest first: [{id, camera_id, kind,
+        started_at, ended_at, label, message, boxes, has_image, faces: [{id, box, score, name}]}], None on an error"""
+        params = {"since": since, "until": until} | ({"camera_id": camera_id} if camera_id is not None else {})
+        data = cls._json(requests.get, "/cameras/events", timeout=30, params=params)
+        return data.get("events", []) if data else None
+
+    @classmethod
+    def get_camera_event_image(cls, event_id: int) -> bytes | None:
+        """#273 the snapshot (jpeg) of an event, None on an error"""
+        try:
+            response = requests.get(f"{cls.url}/cameras/events/{event_id}/image", headers=cls.auth_headers(), timeout=15,
+                                    verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.content
+        except Exception as e:
+            logger.debug(f"camera event image failed {repr(e)}")
+        return None
+
+    @classmethod
+    def delete_camera_event(cls, event_id: int) -> bool:
+        """#273 deletes an event of the camera detection with its snapshot and clip, False on an error"""
+        return cls._json(requests.delete, f"/cameras/events/{event_id}") is not None
+
+    @classmethod
+    def get_camera_event_frames(cls, event_id: int) -> list | None:
+        """#273 the clip of an event, one frame a second from 5 s before its start to 5 s after its end: [{id, at}],
+        oldest first, None on an error"""
+        data = cls._json(requests.get, f"/cameras/events/{event_id}/frames")
+        return data.get("frames", []) if data else None
+
+    @classmethod
+    def get_camera_event_frame(cls, event_id: int, frame_id: int) -> bytes | None:
+        """#273 one frame (jpeg) of an event's clip, None on an error"""
+        try:
+            response = requests.get(f"{cls.url}/cameras/events/{event_id}/frames/{frame_id}", headers=cls.auth_headers(),
+                                    timeout=15, verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.content
+        except Exception as e:
+            logger.debug(f"camera event frame failed {repr(e)}")
+        return None
+
+    @classmethod
+    def get_camera_faces(cls) -> list | None:
+        """#273 the people the camera detection knows [{id, name, group_id, group, samples, created_at}], None on an error"""
+        data = cls._json(requests.get, "/cameras/faces")
+        return data.get("faces", []) if data else None
+
+    @classmethod
+    def add_camera_face(cls, name: str, event_face_id: int, group_id: int | None = None, group: dict | None = None) -> dict | None:
+        """#273 an event's face (its faces[].id) is name's: {id, name, event_id}, None on an error. group_id: their group,
+        group: a new one instead ({name, log_mode, color}, an existing one of that name is taken)"""
+        request = {"name": name, "event_face_id": event_face_id, "group_id": group_id}
+        if group:
+            request.update(group_name=group["name"], log_mode=group.get("log_mode", "images"), color=group.get("color"))
+        data = cls._json(requests.post, "/cameras/faces", json=request)
+        return data.get("face") if data else None
+
+    @classmethod
+    def update_camera_face(cls, face_id: int, **changes) -> bool:
+        """#273 a known person's name and group_id (0: no group)"""
+        return cls._json(requests.patch, f"/cameras/faces/{face_id}", json=changes) is not None
+
+    @classmethod
+    def get_camera_face_groups(cls) -> list | None:
+        """#273 the groups of the known people [{id, name, log_mode, color, importance, people}], None on an error"""
+        data = cls._json(requests.get, "/cameras/face-groups")
+        return data.get("groups", []) if data else None
+
+    @classmethod
+    def create_camera_face_group(cls, name: str, log_mode: str = "images", color: str | None = None) -> dict | None:
+        data = cls._json(requests.post, "/cameras/face-groups", json={"name": name, "log_mode": log_mode, "color": color})
+        return data.get("group") if data else None
+
+    @classmethod
+    def update_camera_face_group(cls, group_id: int, **changes) -> dict | None:
+        """#273 a group's name, log_mode, color or importance"""
+        data = cls._json(requests.patch, f"/cameras/face-groups/{group_id}", json=changes)
+        return data.get("group") if data else None
+
+    @classmethod
+    def delete_camera_face_group(cls, group_id: int) -> bool:
+        return cls._json(requests.delete, f"/cameras/face-groups/{group_id}") is not None
+
+    @classmethod
+    def delete_camera_face(cls, face_id: int) -> bool:
+        return cls._json(requests.delete, f"/cameras/faces/{face_id}") is not None
 
     @classmethod
     def create_transcript(cls, language: str = "") -> int:
@@ -1490,6 +1662,7 @@ class Hub:
         cls.access_token = ""
         cls.user_name = ""
         cls.nsfw_allowed = False
+        cls.cameras_allowed = cls.surveillance_allowed = cls.surveillance_manage_allowed = False
 
         try:
             response = requests.post(

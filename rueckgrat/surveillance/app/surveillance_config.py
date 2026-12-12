@@ -1,0 +1,99 @@
+import configparser
+import os
+import sys
+from pathlib import Path
+
+from app.common import get_logger
+
+logger = get_logger()
+
+
+class SurveillanceConfig:
+    """#273 the surveillance client's own settings file (~/.config/RueckgratSurveillance/surveillance.conf, or under
+    XDG_CONFIG_HOME): the hub's host and port, the session (stay logged in) and the log level. next to it the app keeps
+    the certificates it trusts (hub-certs, see HubTrust). nothing of chat's is read, the client runs without chat.
+    it has what Hub needs of a config: host, port, data_dir(), reload(), refresh_token.
+    install.sh sets the hub with: python -m app.surveillance_config HOST PORT"""
+
+    DEFAULT_HOST = "rueckgrat.hub"
+    DEFAULT_PORT = "443"
+
+    def __init__(self):
+        self.config_path = self._config_path()
+        self.config = configparser.ConfigParser()
+        self.reload()
+
+    @staticmethod
+    def _config_path() -> Path:
+        base = os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
+        return Path(base) / "RueckgratSurveillance" / "surveillance.conf"
+
+    def data_dir(self) -> Path:
+        return self.config_path.parent
+
+    def reload(self):
+        """the file as it is now (the installer or another instance may have written it)"""
+        self.config = configparser.ConfigParser()
+        if self.config_path.exists():
+            with open(self.config_path, encoding="utf-8-sig") as f:
+                self.config.read_file(f)
+
+    def has_config(self) -> bool:
+        """the hub was set, by the installer or the user"""
+        return self.config.has_option("hub", "host")
+
+    @property
+    def host(self) -> str:
+        return self.config.get("hub", "host", fallback=self.DEFAULT_HOST)
+
+    @host.setter
+    def host(self, value):
+        self._set("hub", "host", value)
+
+    @property
+    def port(self) -> str:
+        return self.config.get("hub", "port", fallback=self.DEFAULT_PORT)
+
+    @port.setter
+    def port(self, value):
+        self._set("hub", "port", value)
+
+    @property
+    def refresh_token(self) -> str:
+        """the stored session (stay logged in), "" when logged out"""
+        return self.config.get("session", "refresh_token", fallback="")
+
+    @refresh_token.setter
+    def refresh_token(self, value):
+        self._set("session", "refresh_token", value or "")
+
+    @property
+    def log_level(self) -> str:
+        return self.config.get("app", "log_level", fallback="INFO")
+
+    def _set(self, section: str, key: str, value):
+        """one setting into the file as it is now, not the copy read at the start (the session token changes while the app runs)"""
+        self.reload()
+        if section not in self.config:
+            self.config[section] = {}
+        self.config[section][key] = str(value)
+        self._write()
+
+    def _write(self):
+        """owner read/write only: it holds the session token"""
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.config_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError as e:
+            logger.debug(f"chmod 0o600 {self.config_path} failed: {e}")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            self.config.write(f)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: python -m app.surveillance_config HOST PORT")
+    config = SurveillanceConfig()
+    config.host, config.port = sys.argv[1], sys.argv[2]
+    print(f"hub {config.host}:{config.port} saved in {config.config_path}")

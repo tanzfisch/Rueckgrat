@@ -150,7 +150,7 @@ class ConversationList(ft.ListView):
 
         self.page.show_dialog(
             ft.AlertDialog(
-                modal=True,
+                modal=False,
                 title=ft.Text("Delete conversation"),
                 content=ft.Text("Are you sure you want to delete this conversation?"),
                 actions=[

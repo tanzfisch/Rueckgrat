@@ -1,0 +1,1 @@
+../../../chat/app/ui/widgets/app_dialog.py

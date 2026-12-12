@@ -31,3 +31,11 @@ REACH_WINDOW_OPTIONS = {
     "4h": "4 hours, more independent",
 }
 DEFAULT_REACH_WINDOW = "1h"
+
+# #273 whether it hears of what the surveillance cameras see (only for users who may use the surveillance tool): who, their
+# group and how much it matters (0.0 - 1.0), it decides itself whether it tells you. its quiet hours count
+SURVEILLANCE_EVENT_OPTIONS = {
+    "off": "hears nothing of the cameras",
+    "on": "hears what the cameras see and decides itself whether to tell you",
+}
+DEFAULT_SURVEILLANCE_EVENTS = "off"

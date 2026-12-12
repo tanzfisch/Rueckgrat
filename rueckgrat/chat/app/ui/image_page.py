@@ -8,8 +8,8 @@ from app.ui import theme
 from app.ui import BasePage
 from app.ui.widgets import ChatBubble, Header, ImageGrid, ImageDetailsPanel, SideDock, SideMenu, SubmitKeys, CenteredBody
 from app.utils import Hub, Paths, Capabilities, RueckgratConfig
-from app.common import (get_logger, ImageRequest, IMAGE_RESOLUTIONS, DEFAULT_IMAGE_RESOLUTION, resolution_text,
-                        IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, image_quality, MAX_IMAGE_BATCH, image_batch, image_seed)
+from app.common import (get_logger, ImageRequest, IMAGE_RESOLUTIONS, DEFAULT_IMAGE_RESOLUTION, resolution_text, image_resolution,
+                        IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, exact_steps, MAX_IMAGE_BATCH, image_batch, image_seed)
 
 logger = get_logger()
 
@@ -63,7 +63,7 @@ class ImagePage(BasePage):
         self._pending: dict[str, ft.Container] = {}   # request id -> the slot waiting for its image
         self._loading = ft.Container(alignment=ft.Alignment.CENTER, content=_generating("loading..."))
         self.results = ft.ListView(expand=True, spacing=10, padding=0, auto_scroll=True, controls=[self._loading])
-        self._last: tuple | None = None     # prompt, negative prompt, (width, height) and quality of the last request, what retry sends again
+        self._last: tuple | None = None     # prompt, negative prompt, (width, height), quality preset and exact steps of the last request, what retry sends again
         self._submit = SubmitKeys(self.send)           # enter or ctrl+enter sends (user setting), same as the chat
         # the input like the chat's: the fields on top, the buttons in a row below
         self.prompt_box = self._input_field("Describe the image...", max_lines=8)
@@ -79,9 +79,11 @@ class ImagePage(BasePage):
         self.send_btn = ft.IconButton(icon=ft.Icons.SEND, icon_size=24, tooltip="generate", on_click=self.send)
         # #271 the settings of a request, each as last chosen (kept in the config): resolution, quality, how many images, seed
         config = RueckgratConfig()
-        self.resolution_dd = self._dropdown([(r, f"{r}  {resolution_text(*size)}") for r, size in IMAGE_RESOLUTIONS.items()],
+        self._resolution_options = [(r, f"{r}  {resolution_text(*size)}") for r, size in IMAGE_RESOLUTIONS.items()]
+        self._quality_options = [(q, q) for q in IMAGE_QUALITIES]
+        self.resolution_dd = self._dropdown(self._resolution_options,
                                             config.image_resolution, DEFAULT_IMAGE_RESOLUTION, "resolution", 210, self._on_resolution)
-        self.quality_dd = self._dropdown([(q, q) for q in IMAGE_QUALITIES], config.image_quality, DEFAULT_IMAGE_QUALITY,
+        self.quality_dd = self._dropdown(self._quality_options, config.image_quality, DEFAULT_IMAGE_QUALITY,
                                          "quality", 130, self._on_quality)
         self.batch_dd = self._dropdown([(str(n), f"\u00d7{n}") for n in range(1, MAX_IMAGE_BATCH + 1)],
                                        config.image_batch, "1", "images per request (a grid)", 100, self._on_batch)
@@ -114,7 +116,7 @@ class ImagePage(BasePage):
             ]),
         ), "image")
         self.no_image = Capabilities.bind(ft.Text("Image generation is not available right now.", color=theme.TEXT_DIM), "image", available=False)
-        self.details = ImageDetailsPanel(on_close=lambda: self.details_dock.close())
+        self.details = ImageDetailsPanel(on_close=lambda: self.details_dock.close(), on_reuse=self.use_settings)
         self.details_dock = SideDock(ft.Container(
             expand=True,
             margin=20,
@@ -163,6 +165,8 @@ class ImagePage(BasePage):
             self.toggle_details()   # a wide window has room for them beside the images (a very wide one opened them already)
         self.side_menu.attach()     # after the dock: its resize listener is given back first
         self.page.run_task(self._load_history)
+        if kwargs.get("reuse"):     # #272 from the gallery's details: its generation goes into the form
+            self.use_settings(kwargs["reuse"])
 
     def on_leave(self):
         self._active = False
@@ -240,8 +244,7 @@ class ImagePage(BasePage):
                 slot = self._image_slot(files, first.get("created_at"))
             else:
                 slot = self._error_slot("image generation failed or was interrupted")
-            info = next((i for i in group if i.get("negative_prompt") is not None), first)   # the generation info is there once an image is done
-            rows += self._rows(first["prompt"], slot, info.get("negative_prompt"))
+            rows += self._rows(first["prompt"], slot)
         return rows
 
     @staticmethod
@@ -252,16 +255,9 @@ class ImagePage(BasePage):
             groups.setdefault(item.get("request_id") or f"row {n}", []).append(item)
         return list(groups.values())
 
-    def _rows(self, prompt: str, slot: ft.Container, negative_prompt: str | None = None) -> list[ft.Control]:
-        """the prompt bubble and the image slot. the bubble: the positive prompt, and below the white divider the negative
-        prompt, styled like the negative input field. negative None (not known, e.g. history of an older hub): none shown"""
+    def _rows(self, prompt: str, slot: ft.Container) -> list[ft.Control]:
+        """the prompt bubble and the image slot. the bubble shows only the positive prompt, the details show the rest"""
         bubble = ChatBubble("user", prompt)
-        if negative_prompt is not None:
-            bubble.body.controls += [
-                ft.Divider(height=1, thickness=1, color=ft.Colors.WHITE),
-                ft.Text(negative_prompt or DEFAULT_NEGATIVE, italic=True, color=NEGATIVE_TEXT[theme.is_dark()],
-                        font_family="DejaVu Sans"),
-            ]
         # no answer on this page: the prompt bubble is as wide as the tool (the chat leaves 15% for the answer side), on the page's
         # background (black in the dark theme) instead of the chat's user colour
         prompt_row = ft.Container(content=bubble, **{**theme.STYLES["chat_user"], "bgcolor": theme.BACKGROUND})
@@ -358,22 +354,48 @@ class ImagePage(BasePage):
         prompt = (self.prompt_box.value or "").strip()
         if not prompt:
             return
-        if self._generate(prompt, (self.negative_box.value or "").strip(), self._resolution(), self.quality_dd.value,
-                          image_batch(self.batch_dd.value), self._seed()):
+        quality, steps = self._quality()
+        if self._generate(prompt, (self.negative_box.value or "").strip(), self._resolution(), quality,
+                          image_batch(self.batch_dd.value), self._seed(), steps):
             self.prompt_box.value = ""
             self.negative_box.value = ""
             _update(self.prompt_box)
             _update(self.negative_box)
 
+    @staticmethod
+    def _choose(dropdown: ft.Dropdown, presets: list[tuple[str, str]], key: str, text: str):
+        """#272 selects key. a key that is no preset (a reused custom size or step count) is a dynamic extra option at the
+        end, which replaces an earlier custom one; a preset drops it"""
+        options = presets + ([] if key in dict(presets) else [(key, text)])
+        dropdown.options = [ft.DropdownOption(key=k, text=t) for k, t in options]
+        dropdown.value = key
+
     def _resolution(self) -> tuple[int, int]:
-        """the chosen preset's (width, height)"""
-        return IMAGE_RESOLUTIONS.get(self.resolution_dd.value, IMAGE_RESOLUTIONS[DEFAULT_IMAGE_RESOLUTION])
+        """the chosen (width, height): a preset's, or a custom option's own "W×H"""
+        value = self.resolution_dd.value
+        if value in IMAGE_RESOLUTIONS:
+            return IMAGE_RESOLUTIONS[value]
+        width, _, height = (value or "").partition("\u00d7")
+        return image_resolution(width, height)
+
+    def _quality(self) -> tuple[str | None, int | None]:
+        """(quality preset, exact steps) of the choice: a preset and None, or None and the steps of a custom option"""
+        value = self.quality_dd.value
+        if value in IMAGE_QUALITIES:
+            return value, None
+        return None, exact_steps(value)
 
     def _on_resolution(self, e=None):
-        RueckgratConfig().image_resolution = self.resolution_dd.value
+        if e is not None and self.resolution_dd.value in IMAGE_RESOLUTIONS:   # the user picked a preset: the custom option goes
+            self._choose(self.resolution_dd, self._resolution_options, self.resolution_dd.value, "")
+        if self.resolution_dd.value in IMAGE_RESOLUTIONS:   # custom values are not kept
+            RueckgratConfig().image_resolution = self.resolution_dd.value
 
     def _on_quality(self, e=None):
-        RueckgratConfig().image_quality = self.quality_dd.value
+        if e is not None and self.quality_dd.value in IMAGE_QUALITIES:
+            self._choose(self.quality_dd, self._quality_options, self.quality_dd.value, "")
+        if self.quality_dd.value in IMAGE_QUALITIES:
+            RueckgratConfig().image_quality = self.quality_dd.value
 
     def _on_batch(self, e=None):
         RueckgratConfig().image_batch = self.batch_dd.value
@@ -394,33 +416,66 @@ class ImagePage(BasePage):
         if self.seed_box.value and not self.seed_lock.selected:     # a seed typed in is meant to be used
             self._lock_seed(True)
 
+    def _use_size(self, size: tuple[int, int]):
+        """the resolution choice of a size: its preset, else a custom option "W×H" (not kept in the config)"""
+        key = next((k for k, preset in IMAGE_RESOLUTIONS.items() if preset == size), resolution_text(*size))
+        self._choose(self.resolution_dd, self._resolution_options, key, key)
+        self._on_resolution()
+
+    def _use_steps(self, steps):
+        """the quality choice of a step count: its preset, else a custom option "Custom (n steps)". none: Normal"""
+        steps = exact_steps(steps)
+        preset = next((k for k, value in IMAGE_QUALITIES.items() if value == steps), None)
+        if preset is not None or steps is None:
+            self._choose(self.quality_dd, self._quality_options, preset or DEFAULT_IMAGE_QUALITY, "")
+        else:
+            self._choose(self.quality_dd, self._quality_options, str(steps), f"Custom ({steps} steps)")
+        self._on_quality()
+
+    def use_settings(self, generation: dict):
+        """#272 the generation of an image (its details, also from the gallery) into the form, to generate it again: the
+        positive prompt, the negative prompt (empty if it was the hub's default), the exact resolution and steps (a preset or a
+        custom option) and the seed, locked so the image is reproduced. the batch is left as it is, nothing is sent"""
+        self.prompt_box.value = (generation.get("positive_prompt") or "").strip()
+        negative_prompt = (generation.get("negative_prompt") or "").strip()
+        self.negative_box.value = "" if negative_prompt == DEFAULT_NEGATIVE else negative_prompt
+        self._use_size(image_resolution(generation.get("width"), generation.get("height")))
+        self._use_steps(generation.get("steps"))
+        seed = image_seed(generation.get("seed"))
+        if seed is not None:
+            self.seed_box.value = str(seed)
+            self._lock_seed(True)
+        for control in (self.prompt_box, self.negative_box, self.resolution_dd, self.quality_dd, self.seed_box):
+            _update(control)
+
     async def retry(self, e=None):
         """generates the image shown in the details again, one image: its prompt, negative prompt, resolution and quality
         (its generation info on the hub), else the last request of this visit. the hub picks a new seed: a new image,
         unless the seed is locked"""
-        prompt, negative_prompt, size, quality = "", "", None, None
+        prompt, negative_prompt, size, quality, steps = "", "", None, None, None
         file_key = self.details.file_key
         if file_key:
             generation = await asyncio.to_thread(Hub.get_image_generation, file_key) or {}
             prompt = (generation.get("positive_prompt") or "").strip()
             negative_prompt = (generation.get("negative_prompt") or "").strip()
-            size = (generation.get("width"), generation.get("height"))
-            quality = image_quality(generation.get("steps"))
+            size = image_resolution(generation.get("width"), generation.get("height")) if generation.get("width") else None
+            steps = exact_steps(generation.get("steps"))
         if not prompt and self._last is not None:
-            prompt, negative_prompt, size, quality = self._last
+            prompt, negative_prompt, size, quality, steps = self._last
         if prompt:
-            self._generate(prompt, negative_prompt, size or self._resolution(), quality or self.quality_dd.value, 1, self._seed())
+            self._generate(prompt, negative_prompt, size or self._resolution(), quality, 1, self._seed(), steps)
 
-    def _generate(self, prompt: str, negative_prompt: str, size: tuple, quality: str, batch: int, seed: int | None) -> bool:
+    def _generate(self, prompt: str, negative_prompt: str, size: tuple, quality: str | None, batch: int, seed: int | None,
+                  steps: int | None = None) -> bool:
         """asks the hub for batch images and shows their pending slot. False if it could not be sent"""
         request_id = uuid.uuid4().hex
         width, height = size
-        if not Hub.generate_image(prompt, request_id, negative_prompt, width, height, quality, batch, seed):
+        if not Hub.generate_image(prompt, request_id, negative_prompt, width, height, quality, batch, seed, steps=steps):
             return False  # not connected, the connection banner shows it
-        self._last = (prompt, negative_prompt, (width, height), quality)
+        self._last = (prompt, negative_prompt, (width, height), quality, steps)
         self._enable_retry()
         self._requests.add(request_id)
-        self._add(self._rows(prompt, self._pending_slot(request_id), negative_prompt))
+        self._add(self._rows(prompt, self._pending_slot(request_id)))
         return True
 
     def on_incomming_message(self, message: dict):
@@ -445,6 +500,6 @@ class ImagePage(BasePage):
         else:
             slot.content = self._error_slot(generated.get("error", "image generation failed")).content
         if new_entry:
-            self._add(self._rows(generated.get("prompt", ""), slot, generated.get("negative_prompt")))
+            self._add(self._rows(generated.get("prompt", ""), slot))
         else:
             _update(slot)
