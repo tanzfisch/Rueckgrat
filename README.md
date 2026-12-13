@@ -245,7 +245,9 @@ sudo apt install ./dist/rueckgrat-chat[version]-x86_64.deb
 
 The app lands in `/opt/rueckgrat-chat`, started with `rueckgrat-chat` or from the application menu.
 
-Publishing a GitHub release also builds these packages for x86_64 and aarch64, and the Android APK, and attaches them to the release. To build them again for an existing tag, run the Release workflow from the Actions tab.
+The surveillance app is packed the same way with `./install.sh --linux-packages surveillance`: `rueckgrat-surveillance` in `/opt/rueckgrat-surveillance`, menu entry "Rückgrat Surveillance". It needs libmpv for the video (the build installs `libmpv-dev`); the release packages are built on Ubuntu 24.04 and need libmpv.so.2, so Debian 13, Ubuntu 24.04 or newer.
+
+Publishing a GitHub release also builds these packages of chat and surveillance for x86_64 and aarch64, and the Android APK, and attaches them to the release. To build them again for an existing tag, run the Release workflow from the Actions tab.
 
 ## Chat installer for Windows
 
@@ -259,6 +261,8 @@ cd Rueckgrat\rueckgrat\chat
 ```
 
 The files land in `dist\`. Publishing a GitHub release builds them as well and attaches them to the release.
+
+The surveillance app has its own installer, `rueckgrat-surveillance-[version]-x64-setup.exe` (in `%LOCALAPPDATA%\Programs\RueckgratSurveillance`, Start menu entry "Rückgrat Surveillance"), built from the repository root with `.\scripts\windows_installer.ps1 surveillance`.
 
 ## Windows
 

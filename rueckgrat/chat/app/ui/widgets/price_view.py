@@ -2,13 +2,13 @@ import flet as ft
 from app.ui import theme
 
 from app.common import get_logger
+from app.common.remote_images import remote_images
 logger = get_logger()
 
 PODIUM = 3
 PODIUM_ORDER = (1, 0, 2)        # the places left to right: silver, gold in the middle, bronze
 STEP_HEIGHTS = (56, 40, 28)     # gold's step is the highest, like at the olympics
 IMAGE_SIZE = 72
-
 
 def price_text(finding: dict) -> str:
     """1,299.00 NZD"""
@@ -17,7 +17,6 @@ def price_text(finding: dict) -> str:
     except (TypeError, ValueError):
         return ""
 
-
 class PriceView(ft.Column):
     """the price ranking under an assistant answer (the hub's PriceFinderTool): the best three on a podium (2nd left,
     1st in the middle and highest, 3rd right) with the product's picture, price and shop, more finds in a list under it.
@@ -25,6 +24,8 @@ class PriceView(ft.Column):
     def __init__(self, prices: dict):
         super().__init__(spacing=10, tight=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.prices = prices
+        self._mounted = False       # shown on the page (did_mount .. will_unmount): only then a loaded picture is shown
+        self._pending_pictures: list[tuple[str, ft.Container]] = []     # (url, its frame) of the podium pictures still to load
         findings = [finding for finding in prices.get("findings") or [] if isinstance(finding, dict)]
         podium = findings[:PODIUM]
         self.controls = [
@@ -39,12 +40,54 @@ class PriceView(ft.Column):
             self.controls.append(ft.Column([self._row(place, finding) for place, finding in enumerate(findings[PODIUM:], PODIUM + 1)],
                                            spacing=4, tight=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
 
+    def did_mount(self):
+        super().did_mount()
+        self._mounted = True
+        if self._pending_pictures:
+            self.page.run_thread(self._load_pictures)
+
+    def will_unmount(self):
+        self._mounted = False
+        super().will_unmount()
+
     def _image(self, finding: dict) -> ft.Control:
-        placeholder = ft.Icon(ft.Icons.SHOPPING_BAG_OUTLINED, size=IMAGE_SIZE // 2, color=theme.TEXT_DIM)
+        """the product picture of a find, the shopping bag until it is loaded. the picture is never given to Flutter as a
+        url: on the Linux full desktop client loading an https image there crashes it, so it is fetched in Python"""
+        content = self._placeholder()
         image = finding.get("image")
-        content = ft.Image(src=image, width=IMAGE_SIZE, height=IMAGE_SIZE, fit=ft.BoxFit.CONTAIN, border_radius=6,
-                           error_content=placeholder) if image else placeholder
-        return ft.Container(content=content, height=IMAGE_SIZE, alignment=ft.Alignment.CENTER)
+        if isinstance(image, (bytes, bytearray)):
+            content = self._picture(bytes(image))
+        elif isinstance(image, str) and image.startswith(("https://", "http://")):
+            cached = remote_images.cached(image)
+            if cached:
+                content = self._picture(cached)
+        frame = ft.Container(content=content, height=IMAGE_SIZE, alignment=ft.Alignment.CENTER)
+        if isinstance(image, str) and image.startswith(("https://", "http://")) and not remote_images.cached(image):
+            self._pending_pictures.append((image, frame))
+        return frame
+
+    def _placeholder(self) -> ft.Icon:
+        return ft.Icon(ft.Icons.SHOPPING_BAG_OUTLINED, size=IMAGE_SIZE // 2, color=theme.TEXT_DIM)
+
+    def _picture(self, image: bytes) -> ft.Image:
+        return ft.Image(src=image, width=IMAGE_SIZE, height=IMAGE_SIZE, fit=ft.BoxFit.CONTAIN, border_radius=6,
+                        error_content=self._placeholder())
+
+    def _load_pictures(self):
+        """the podium pictures from their shops, one after the other on one background thread, each shown as it arrives.
+        a picture that does not load leaves the shopping bag"""
+        for url, frame in self._pending_pictures:
+            if not self._mounted:
+                return
+            picture = remote_images.cached(url)
+            if picture is None:
+                picture = remote_images.get(url)
+            if picture and self._mounted:
+                frame.content = self._picture(picture)
+                try:
+                    frame.update()
+                except Exception:
+                    return  # the chat was left meanwhile
 
     def _place(self, place: int, finding: dict) -> ft.Column:
         """one podium place: the find's card on its step in the medal's colour"""
