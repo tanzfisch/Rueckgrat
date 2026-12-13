@@ -1,6 +1,12 @@
 Changelog
 =========
 
+0.45.0
+------
+
+- fixed ui spacing for camera tool in chat app
+- fixed file type for camera_dialog and cameras_page so they get picked up by windows installer
+
 0.44.0
 ------
 
