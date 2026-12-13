@@ -86,6 +86,7 @@ jobs:
           # install.sh checks for python3.13 -m venv and creates the venv with python3; Debian 12 has Python 3.11,
           # which flet 1.0.4 supports (it needs 3.10 or newer). the app bundles its own Python anyway
           ln -sf /usr/bin/python3 /usr/local/bin/python3.13
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           if [ ! -e .git ]; then
             git init -q
             git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
