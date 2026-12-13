@@ -31,10 +31,13 @@ jobs:
   linux-packages:
     name: Linux packages (${{ matrix.app }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    # null: directly on the runner (chat). debian:bookworm for the surveillance
+    container: ${{ fromJSON(matrix.container) }}
     # built on the oldest supported Ubuntu: the chat links against the build machine's GLib/glibc,
     # so a newer build host (24.04) makes packages that fail on Debian 12 and other older distros.
     # the surveillance links libmpv too: 22.04 only has libmpv.so.1, which Debian 12+ and Ubuntu 24.04+ no longer
-    # have, so it is built on 24.04 for libmpv.so.2 (Debian 13, Ubuntu 24.04 and newer)
+    # have. built on 24.04 it links that host's newer GLib (g_once_init_enter_pointer, missing on Debian 12), so it
+    # is built in a debian:bookworm container instead: libmpv.so.2 and GLib 2.74 / glibc 2.36 (Debian 12 and newer)
     strategy:
       fail-fast: false
       matrix:
@@ -42,15 +45,19 @@ jobs:
           - runner: ubuntu-22.04
             arch: x86_64
             app: chat
+            container: 'null'
           - runner: ubuntu-22.04-arm
             arch: aarch64
             app: chat
+            container: 'null'
           - runner: ubuntu-24.04
             arch: x86_64
             app: surveillance
+            container: '{"image": "debian:bookworm"}'
           - runner: ubuntu-24.04-arm
             arch: aarch64
             app: surveillance
+            container: '{"image": "debian:bookworm"}'
     steps:
       # Full history and tags so dist_suffix can name the files after this release tag
       - name: Check out the release tag
@@ -60,8 +67,37 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # install.sh looks for python3 and python3.13 -m venv; Ubuntu 24.04 only has 3.12
+      # the bookworm container has neither git nor Python 3.13 (actions/setup-python has no build for Debian 12),
+      # and runs as root without sudo. without git, actions/checkout only downloads the sources as an archive
+      # without .git, so git is installed and the checkout with its tags is recreated for dist_suffix
+      - name: Prepare the Debian container
+        if: matrix.app == 'surveillance'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          apt-get update
+          # sudo: install.sh installs missing build tools with sudo apt; gh: uploads the packages to the release
+          apt-get install -y --no-install-recommends \
+            sudo git gh ca-certificates curl python3 python3-venv \
+            unzip zip xz-utils file binutils \
+            build-essential clang cmake ninja-build pkg-config lld llvm \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+          # install.sh checks for python3.13 -m venv and creates the venv with python3; Debian 12 has Python 3.11,
+          # which flet 1.0.4 supports (it needs 3.10 or newer). the app bundles its own Python anyway
+          ln -sf /usr/bin/python3 /usr/local/bin/python3.13
+          if [ ! -e .git ]; then
+            git init -q
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git fetch -q --no-tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+            git fetch -q origin "$GITHUB_SHA" || true
+            git reset -q --mixed "$GITHUB_SHA"
+          fi
+
+      # install.sh looks for python3 and python3.13 -m venv; Ubuntu 24.04 only has 3.12.
+      # not in the Debian container, the step above prepares its Python
       - name: Set up Python 3.13
+        if: matrix.app != 'surveillance'
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
