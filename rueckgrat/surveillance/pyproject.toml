@@ -1,0 +1,43 @@
+# #277 the surveillance app's Linux packages (install.sh --linux-packages surveillance) and Windows installer
+# (scripts/windows_installer.ps1 surveillance), built with flet like chat's. shown in the Windows exe's properties
+[tool.flet]
+company = "Martin A. Loga"
+copyright = "Copyright (c) 2026 Martin A. Loga"
+
+[tool.flet.app]
+path = "."
+module = "main"
+exclude = [".venv", "build", "tests", "windows"]
+
+# requirements.txt without the flet CLI: flet ignores requirements.txt as soon as a dependency list exists here,
+# keep these in sync with it. flet-video plays the streams with libmpv (linked at build time, the Windows build brings
+# its own), sounddevice records the mic for push-to-talk (its Windows wheel brings PortAudio)
+[tool.flet.linux]
+# so the generated hicolor icons are named com.flet.surveillance.png, matching the desktop entry
+bundle_id = "com.flet.surveillance"
+dependencies = [
+    "flet==1.0.4",
+    "flet-video==1.0.4",
+    "flet-audio-recorder==1.0.4",
+    "sounddevice",
+    "requests",
+    "websockets",
+    "pydantic",
+    "tqdm",
+    "json-repair",
+]
+
+# artifact: the exe is rueckgrat-surveillance.exe, not surveillance.exe
+[tool.flet.windows]
+artifact = "rueckgrat-surveillance"
+dependencies = [
+    "flet==1.0.4",
+    "flet-video==1.0.4",
+    "flet-audio-recorder==1.0.4",
+    "sounddevice",
+    "requests",
+    "websockets",
+    "pydantic",
+    "tqdm",
+    "json-repair",
+]

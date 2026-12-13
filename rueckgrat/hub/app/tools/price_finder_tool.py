@@ -129,13 +129,20 @@ class PriceFinderTool(WebsearchTool):
             image = image.get("url") or image.get("contentUrl")
         return image if isinstance(image, str) else None
 
+    def _read_page(self, url: str) -> Optional[Dict[str, Any]]:
+        """the page (_extract_page reads it once), read once more when the first try got nothing"""
+        page = self._extract_page(url)
+        if page is None:
+            logger.debug(f"price finder reads {url} again")
+            page = self._extract_page(url)
+        return page
+
     @staticmethod
-    def _information(result: Dict[str, Any], page: Optional[Dict[str, Any]]) -> Tuple[str, str, Optional[str]]:
+    def _information(result: Dict[str, Any], page: Optional[Dict[str, Any]]) -> Optional[Tuple[str, str, Optional[str]]]:
         """(what FindOfferTask reads, the page's url, its product image) of one search result: the page's product data and
-        text, the engine's snippet when the page was not readable. "" when there is nothing"""
+        text. None when the page was not readable: the engine's snippet is not used, it can mix in other shops' prices"""
         if not page:
-            text = f"{result['title']}\n{result['snippet']}" if result.get("snippet") else ""
-            return text, result["url"], None
+            return None
         product = page.get("product") or {}
         data = [product["name"]] if product.get("name") else []
         if product.get("price"):
@@ -156,11 +163,15 @@ class PriceFinderTool(WebsearchTool):
         if not results:
             return []
         with ThreadPoolExecutor(max_workers=PAGE_WORKERS, thread_name_prefix="price") as pool:
-            pages = list(pool.map(self._extract_page, [result["url"] for result in results]))
+            pages = list(pool.map(self._read_page, [result["url"] for result in results]))
 
         reads, seen = [], set()
         for result, page in zip(results, pages):
-            information, url, image = self._information(result, page)
+            found = self._information(result, page)
+            if found is None:
+                logger.debug(f"price finder skips {result['url']}, the page was not readable")
+                continue
+            information, url, image = found
             if not information or url in seen:
                 continue
             seen.add(url)

@@ -1,4 +1,4 @@
-# Build the chat Linux packages, the Windows installer and the Android APK and attach them to a GitHub release.
+# Build the chat and surveillance Linux packages and Windows installers and the chat's Android APK and attach them to a GitHub release.
 # Triggered when a release is published, or by hand (Actions → Release): with an existing release tag to build it
 # again, or with a branch to try it out: untick "upload" and the files are kept as artifacts of the run instead.
 name: Release
@@ -29,20 +29,30 @@ env:
 
 jobs:
   linux-packages:
-    name: Linux packages (${{ matrix.arch }})
+    name: Linux packages (${{ matrix.app }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     # built on the oldest supported Ubuntu: the chat links against the build machine's GLib/glibc,
-    # so a newer build host (24.04) makes packages that fail on Debian 12 and other older distros
+    # so a newer build host (24.04) makes packages that fail on Debian 12 and other older distros.
+    # the surveillance links libmpv too: 22.04 only has libmpv.so.1, which Debian 12+ and Ubuntu 24.04+ no longer
+    # have, so it is built on 24.04 for libmpv.so.2 (Debian 13, Ubuntu 24.04 and newer)
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-22.04
             arch: x86_64
+            app: chat
           - runner: ubuntu-22.04-arm
             arch: aarch64
+            app: chat
+          - runner: ubuntu-24.04
+            arch: x86_64
+            app: surveillance
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            app: surveillance
     steps:
-      # Full history and tags so chat_dist_suffix can name the files after this release tag
+      # Full history and tags so dist_suffix can name the files after this release tag
       - name: Check out the release tag
         uses: actions/checkout@v5
         with:
@@ -56,24 +66,24 @@ jobs:
         with:
           python-version: "3.13"
 
-      # --yes lets the script apt-install GTK 3 and the build tools and lets flet install
-      # Flutter 3.44.8 (the version flet 1.0.4 needs; on aarch64 it clones that tag)
+      # --yes lets the script apt-install GTK 3 and the build tools (libmpv-dev for the surveillance) and lets flet
+      # install Flutter 3.44.8 (the version flet 1.0.4 needs; on aarch64 it clones that tag)
       - name: Build the Linux packages
-        run: ./install.sh --linux-packages --yes
+        run: ./install.sh --linux-packages ${{ matrix.app }} --yes
 
       - name: Attach the packages to the release
         if: env.UPLOAD == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" dist/rueckgrat-chat-*-${{ matrix.arch }}.* --clobber
+        run: gh release upload "$TAG" dist/rueckgrat-${{ matrix.app }}-*-${{ matrix.arch }}.* --clobber
 
       # a try-out run: the files to download from the run's page
       - name: Keep the packages as artifacts
         if: always()    # also when the upload failed, so a finished build is never lost
         uses: actions/upload-artifact@v4
         with:
-          name: linux-packages-${{ matrix.arch }}
-          path: dist/rueckgrat-chat-*-${{ matrix.arch }}.*
+          name: linux-packages-${{ matrix.app }}-${{ matrix.arch }}
+          path: dist/rueckgrat-${{ matrix.app }}-*-${{ matrix.arch }}.*
 
   apk:
     name: Android APK
@@ -113,11 +123,15 @@ jobs:
           path: dist/rueckgrat-chat-*.apk
 
   windows-installer:
-    name: Windows installer
+    name: Windows installer (${{ matrix.app }})
     # the image has Visual Studio 2022 with the C++ workload (flet's Flutter build needs it), Inno Setup 6 and the GitHub CLI
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [chat, surveillance]
     steps:
-      # Full history and tags so install.ps1 can name the files after this release tag
+      # Full history and tags so windows_installer.ps1 can name the files after this release tag
       - name: Check out the release tag
         uses: actions/checkout@v5
         with:
@@ -131,17 +145,17 @@ jobs:
           python-version: "3.13"
 
       # makes the venv, copies the assets like install.sh does, runs flet build windows (--yes lets flet install
-      # Flutter 3.44.8) and packs build\windows with Inno Setup and as a zip into dist\
+      # Flutter 3.44.8) and packs build\windows with Inno Setup and as a zip into dist\. the surveillance's symlinks
+      # into chat are checked out as small files here, the script builds with copies of their targets
       - name: Build the Windows installer
-        working-directory: rueckgrat/chat
-        run: ./install.ps1 -Installer
+        run: ./scripts/windows_installer.ps1 ${{ matrix.app }}
 
       - name: Attach the installer and the zip to the release
         if: env.UPLOAD == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $files = (Get-ChildItem dist/rueckgrat-chat-*-x64*).FullName
+          $files = (Get-ChildItem dist/rueckgrat-${{ matrix.app }}-*-x64*).FullName
           gh release upload $env:TAG $files --clobber
 
       # a try-out run: the files to download from the run's page
@@ -149,5 +163,5 @@ jobs:
         if: always()    # also when the upload failed, so a finished build is never lost
         uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: dist/rueckgrat-chat-*-x64*
+          name: windows-installer-${{ matrix.app }}
+          path: dist/rueckgrat-${{ matrix.app }}-*-x64*

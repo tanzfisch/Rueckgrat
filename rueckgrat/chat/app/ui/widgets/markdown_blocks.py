@@ -15,6 +15,8 @@ _TABLE_CELL_SPLIT = re.compile(r"(?<!\\)\|")     # a | that is not escaped (\|)
 # a fenced block may be indented, e.g. in a list item ("1. Install:\n   ```\n   pip ...\n   ```")
 _FENCE = r"(?P<code>^[ \t]*```(?:[\w+#.-]+)?[ \t]*\n.*?\n[ \t]*```)"
 _FENCED = re.compile(_FENCE, re.DOTALL | re.MULTILINE)
+_REMOTE_IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*<?((?:https?://)[^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)", re.IGNORECASE)
+_INLINE_CODE = re.compile(r"(`+)(.+?)\1", re.DOTALL)
 _TAGGED = re.compile(_FENCE + r"|(\[IMAGE:\s*(?P<image>.*?)\])|(\[MOOD:\s*(?P<mood>.*?)\])", re.DOTALL | re.MULTILINE)
 
 
@@ -95,7 +97,7 @@ class MarkdownBlocks(ft.Column):
 
     def _md(self, value: str, code: bool = False) -> ft.Markdown:
         return ft.Markdown(
-            value=value,
+            value=value if code else self._link_remote_images(value),
             selectable=True,
             extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,
             code_theme=theme.CODE_THEME,
@@ -103,6 +105,22 @@ class MarkdownBlocks(ft.Column):
             shrink_wrap=True,
             md_style_sheet=None if code else theme.MARKDOWN_STYLE,
         )
+
+    def _link_remote_images(self, value: str) -> str:
+        """remote images ![alt](https://...) as links [alt](url), the url as the text without an alt. Flutter loading an
+        https image crashes the Linux full desktop client. inline code keeps its text"""
+        parts = []
+        last = 0
+        for m in _INLINE_CODE.finditer(value):
+            parts.append(_REMOTE_IMAGE.sub(self._image_link, value[last:m.start()]))
+            parts.append(m.group(0))
+            last = m.end()
+        parts.append(_REMOTE_IMAGE.sub(self._image_link, value[last:]))
+        return "".join(parts)
+
+    def _image_link(self, m: re.Match) -> str:
+        alt, url = m.group(1).strip(), m.group(2)
+        return f"[{alt or url}]({url})"
 
     def _code_text(self, block: str) -> str:
         m = re.fullmatch(r"\s*```[^\n]*\n(.*?)\n?[ \t]*```\s*", textwrap.dedent(block), re.DOTALL)

@@ -37,6 +37,10 @@ config (./install.sh -c FILE) asks nothing. The relay switches the node to the h
 2.24 or newer. The client installs the player libraries for your distro (Fedora has libmpv in RPM Fusion), a .venv here
 and requirements.txt. The rest of this page is what the installer does, by hand.
 
+Packages (#277): `./install.sh --linux-packages surveillance` builds .deb, .rpm, Arch, .tar.gz and .AppImage (rueckgrat-surveillance,
+needs libmpv), `scripts\windows_installer.ps1 surveillance` the Windows installer and zip, both into dist/ like chat's. A published
+release builds and attaches them too. The packaged app keeps its settings in the same place and asks for the hub at its first start.
+
 ## Getting go2rtc (on the node)
 
 Add the module to the node's services in the infrastructure config, as {"type": "camera_relay"}, and deploy the

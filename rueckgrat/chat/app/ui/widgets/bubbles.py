@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 from app.ui import theme
 from app.ui.widgets.image_grid import ImageGrid
 from app.ui.widgets.markdown_blocks import MarkdownBlocks
+from app.common.remote_images import remote_images
 
 from app.common import get_logger
 logger = get_logger()
@@ -15,6 +16,18 @@ class BubbleActions(ft.Row):
     """the row of small buttons under a bubble, e.g. play and the sources of a web search"""
     def __init__(self):
         super().__init__(spacing=4, wrap=True, visible=False, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        self._mounted = False       # shown on the page (did_mount .. will_unmount): only then a loaded favicon is shown
+        self._loading = False       # a background thread is fetching the missing favicons
+        self._pending_favicons: list[tuple[str, ft.IconButton]] = []     # (favicon url, its button) still to load
+
+    def did_mount(self):
+        super().did_mount()
+        self._mounted = True
+        self._start_loading()
+
+    def will_unmount(self):
+        self._mounted = False
+        super().will_unmount()
 
     def add_button(self, button: ft.Control) -> ft.Control:
         self.controls.append(button)
@@ -22,8 +35,11 @@ class BubbleActions(ft.Row):
         return button
 
     def set_sources(self, sources: list[dict]):
-        """a link button per page the answer's web search used, with the site's favicon (a globe if it has none)"""
+        """a link button per page the answer's web search used, with the site's favicon (a globe if it has none). the
+        favicon is never given to Flutter as a url: on the Linux full desktop client loading an https image there crashes
+        it, so it is fetched in Python, the globe shows until then. called before or after the row is on the page"""
         self.controls = [c for c in self.controls if c.data != "source"]
+        self._pending_favicons = []
         for source in sources:
             url = source.get("url")
             if not url:
@@ -32,17 +48,55 @@ class BubbleActions(ft.Row):
             async def open_url(e, url=url):
                 await ft.UrlLauncher().launch_url(url)
 
-            parsed = urlparse(url)
-            self.add_button(ft.IconButton(
-                icon=ft.Image(
-                    src=f"{parsed.scheme}://{parsed.netloc}/favicon.ico",
-                    width=FAVICON_SIZE, height=FAVICON_SIZE,
-                    error_content=ft.Icon(ft.Icons.PUBLIC, size=FAVICON_SIZE),
-                ),
+            button = ft.IconButton(
+                icon=self._globe(),
                 tooltip=source.get("title") or url,
                 data="source",
                 on_click=open_url,
-            ))
+            )
+            favicon_url = self._favicon_url(url)
+            if favicon_url:
+                cached = remote_images.cached(favicon_url)
+                if cached:
+                    button.icon = self._favicon(cached)
+                else:
+                    self._pending_favicons.append((favicon_url, button))
+            self.add_button(button)
+        self._start_loading()
+
+    def _favicon_url(self, url: str) -> str | None:
+        """the site's favicon url of a web link, None for anything else"""
+        parsed = urlparse(url)
+        if parsed.scheme not in ("https", "http") or not parsed.netloc:
+            return None
+        return f"{parsed.scheme}://{parsed.netloc}/favicon.ico"
+
+    def _globe(self) -> ft.Icon:
+        return ft.Icon(ft.Icons.PUBLIC, size=FAVICON_SIZE)
+
+    def _favicon(self, icon: bytes) -> ft.Image:
+        return ft.Image(src=icon, width=FAVICON_SIZE, height=FAVICON_SIZE, error_content=self._globe())
+
+    def _start_loading(self):
+        """fetches the missing favicons on one background thread, once the row is on the page"""
+        if self._mounted and self._pending_favicons and not self._loading:
+            self._loading = True
+            self.page.run_thread(self._load_favicons)
+
+    def _load_favicons(self):
+        """the missing favicons, one after the other, each shown as it arrives. one that does not load leaves the globe"""
+        try:
+            while self._mounted and self._pending_favicons:
+                favicon_url, button = self._pending_favicons.pop(0)
+                icon = remote_images.get(favicon_url)
+                if icon and self._mounted:
+                    button.icon = self._favicon(icon)
+                    try:
+                        button.update()
+                    except Exception:
+                        return  # the chat was left meanwhile
+        finally:
+            self._loading = False
 
 
 class ChatBubble(ft.Container):
