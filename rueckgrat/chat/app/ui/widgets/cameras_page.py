@@ -83,7 +83,13 @@ class CamerasPage(ft.Container):
                      boxes + [self._info, ft.Container(expand=True)])
         if on_logout is not None:
             bar.controls.append(ft.IconButton(ft.Icons.LOGOUT, tooltip="Log out", on_click=self._logout_clicked))
-        super().__init__(expand=True, padding=8, content=ft.Column([bar, self._body], expand=True), **kwargs)
+        self._bar = bar
+        if not manage:
+            # chat's cameras tool: the page's header is above, the bar only holds the info text, so while it is empty it
+            # takes no room (and no spacing) and the cameras sit right under the header
+            bar.visible = bool(self._info.value)
+        super().__init__(expand=True, padding=8, content=ft.Column([bar, self._body], expand=True, spacing=10 if manage else 0),
+                         **kwargs)
 
     def is_managing(self) -> bool:
         return self._manage
@@ -159,6 +165,8 @@ class CamerasPage(ft.Container):
     def _show_info(self, text: str):
         """transient progress and results in the top bar (connecting to the camera ..., scanning ..., 3 cameras)"""
         self._info.value = text
+        if not self._manage:
+            self._bar.visible = bool(text)
         self._update()
 
     def _show_error(self, text: str):
