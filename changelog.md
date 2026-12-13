@@ -1,6 +1,12 @@
 Changelog
 =========
 
+0.44.0
+------
+
+- #277 surveillance package installer
+- fixed issue with images in price finder
+
 0.43.0
 ------
 
