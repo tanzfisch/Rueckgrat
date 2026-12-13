@@ -56,34 +56,45 @@ if ($LASTEXITCODE) { throw "could not install the flet build tools" }
 $product = "R$([char]0xFC)ckgrat"
 if ($App -eq "surveillance") { $product += " Surveillance" }
 
-# the surveillance shares files with chat by symlinks. without core.symlinks (the Windows default) git checks them out
-# as small files holding the link's target: for the build they become copies of their targets and afterwards the
-# same small files again, so git sees no change. real symlinks are left alone, flet follows them
+# the surveillance shares files with chat by symlinks. git on Windows checks them out either as small files holding
+# the link's target (core.symlinks off) or as real symlinks (e.g. GitHub Actions), and serious_python fails to copy
+# Windows symlinks into its temp dir. Replace both kinds with real copies for the build, then restore them via git
 $links = @()
 git -C $root ls-files -s -- "rueckgrat/$App" | Where-Object { $_ -like "120000 *" } | ForEach-Object {
-    $path = Join-Path $root ($_ -split "`t", 2)[1]
+    $meta, $rel = $_ -split "`t", 2
+    $sha = ($meta -split " ")[1]
+    $path = Join-Path $root $rel
     $item = Get-Item $path -Force -ErrorAction SilentlyContinue
-    if ($item -and -not $item.LinkType -and -not $item.PSIsContainer) {
-        $links += @{ Path = $path; Target = [IO.File]::ReadAllText($path) }
+    if ($item) {
+        $target = (git -C $root cat-file blob $sha).Trim()
+        $links += @{ Path = $path; Rel = $rel; Target = $target; IsDir = $item.PSIsContainer; IsLink = [bool]$item.LinkType }
     }
 }
 
 # flet prints emoji; the CI console (cp1252) cannot encode them, so Python writes UTF-8
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
+$replaced = @()
 try {
     foreach ($link in $links) {
         $source = [IO.Path]::GetFullPath((Join-Path (Split-Path $link.Path) $link.Target))
-        Remove-Item $link.Path -Force
+        if ($link.IsLink -and $link.IsDir) {
+            [IO.Directory]::Delete($link.Path)
+        } elseif ($link.IsLink) {
+            [IO.File]::Delete($link.Path)
+        } else {
+            Remove-Item $link.Path -Force
+        }
+        $replaced += $link
         Copy-Item $source $link.Path -Recurse -ErrorAction Stop
     }
     flet clean
     flet build windows --yes --product $product
     if ($LASTEXITCODE) { throw "flet build windows failed" }
 } finally {
-    foreach ($link in $links) {
+    foreach ($link in $replaced) {
         Remove-Item $link.Path -Recurse -Force -ErrorAction SilentlyContinue
-        [IO.File]::WriteAllText($link.Path, $link.Target)
+        git -C $root checkout -- $link.Rel
     }
 }
 if (-not (Test-Path "build\windows\$name.exe")) { throw "build finished but build\windows\$name.exe is missing" }
