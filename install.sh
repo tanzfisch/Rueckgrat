@@ -368,6 +368,7 @@ declare -A pkg_check=(
     ["python3.11-dev"]="python3.11-config --help &> /dev/null"    
     ["ninja-build"]="command -v ninja &> /dev/null"
     ["libgtk-3-dev"]="pkg-config --exists gtk+-3.0 &> /dev/null"
+    ["libmpv-dev"]="pkg-config --exists mpv &> /dev/null"
     ["libmpv2"]="lib_installed libmpv.so.2"
     ["mpv-libs"]="lib_installed libmpv.so.2"
     ["mpv"]="lib_installed libmpv.so.2"
@@ -2158,11 +2159,11 @@ deploy_surveillance_native() {
     echo "✅ Surveillance client installed, start it with: cd rueckgrat/surveillance && ./run.sh"
 }
 
-# chat_dist_suffix - Version part of the chat build file names in dist/ (APK and Linux packages)
-# Usage: chat_dist_suffix
+# dist_suffix - Version part of the build file names in dist/ (APK and Linux packages)
+# Usage: dist_suffix
 # Output: "-<tag>" when HEAD is exactly a tag (a release, or a detached checkout of one, as in CI),
 #         otherwise "-<hash>" (without a tag just -<hash>, outside a git checkout nothing)
-chat_dist_suffix() {
+dist_suffix() {
     local ref
     ref="$(git -C "$WORKING_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)"
     if [[ -z "$ref" ]]; then
@@ -2172,17 +2173,17 @@ chat_dist_suffix() {
     return 0
 }
 
-# prepare_chat_build - Everything a flet build of the chat client needs: the build tools, the caddy
-# certificate and the credit files in assets/ and the chat's venv with the flet CLI.
-# Usage: prepare_chat_build TITLE [PKG ...]
+# prepare_flet_build - Everything a flet build of the chat or surveillance client needs: the build tools, the caddy
+# certificate and the credit files in assets/ and the app's venv with the flet CLI.
+# Usage: prepare_flet_build APP TITLE [PKG ...]
 # Args:
-#   $1 - TITLE: the section title printed before the work starts
+#   $1 - APP: chat or surveillance, the folder in rueckgrat/
+#   $2 - TITLE: the section title printed before the work starts
 #   $@ - more packages the build needs, installed together with python
 # Returns: 1 if the flet build tools could not be installed
-prepare_chat_build() {
-    local title="$1"
-    shift
-    local chat_dir="$WORKING_DIR/rueckgrat/chat"
+prepare_flet_build() {
+    local app_dir="$WORKING_DIR/rueckgrat/$1" title="$2"
+    shift 2
     local cert="$WORKING_DIR/rueckgrat/caddy/rueckgrat-caddy.cert"
 
     # only check sudo if something has to be installed
@@ -2197,10 +2198,10 @@ prepare_chat_build() {
     echo "$title"
 
     # the app trusts the hub through the caddy cert bundled in assets/
-    mkdir -p "$chat_dir/assets"
+    mkdir -p "$app_dir/assets"
     if [[ -f "$cert" ]]; then
-        cp -f "$cert" "$chat_dir/assets/rueckgrat-caddy.cert"
-    elif [[ -f "$chat_dir/assets/rueckgrat-caddy.cert" ]]; then
+        cp -f "$cert" "$app_dir/assets/rueckgrat-caddy.cert"
+    elif [[ -f "$app_dir/assets/rueckgrat-caddy.cert" ]]; then
         echo "⚠️ Warning: $cert not found, using the older copy in assets/ (it may not match the hub)"
     else
         echo "⚠️ Warning: no caddy certificate yet ($cert is missing)."
@@ -2208,12 +2209,14 @@ prepare_chat_build() {
     fi
 
     # the Credits and Licenses settings pages read these, the build has no project root
-    cp -f "$WORKING_DIR/CREDITS.md" "$WORKING_DIR/THIRD_PARTY_LICENSES.md" "$WORKING_DIR/changelog.md" "$chat_dir/assets/" \
+    cp -f "$WORKING_DIR/CREDITS.md" "$WORKING_DIR/THIRD_PARTY_LICENSES.md" "$WORKING_DIR/changelog.md" "$app_dir/assets/" \
         || echo "⚠️ Warning: could not copy the credits/license files, the app will show them as not found"
 
-    # same venv as the native chat client; requirements_desktop.txt brings the flet CLI
-    [ -x "$chat_dir/.venv/bin/python" ] || { rm -rf "$chat_dir/.venv"; python3 -m venv "$chat_dir/.venv"; }
-    if ! "$chat_dir/.venv/bin/python" -m pip install -r "$chat_dir/requirements_desktop.txt"; then
+    # same venv as the native client; chat's requirements_desktop.txt and the surveillance's requirements.txt bring the flet CLI
+    local requirements="$app_dir/requirements_desktop.txt"
+    [[ -f "$requirements" ]] || requirements="$app_dir/requirements.txt"
+    [ -x "$app_dir/.venv/bin/python" ] || { rm -rf "$app_dir/.venv"; python3 -m venv "$app_dir/.venv"; }
+    if ! "$app_dir/.venv/bin/python" -m pip install -r "$requirements"; then
         echo "❌ Error: could not install the flet build tools"
         return 1
     fi
@@ -2226,7 +2229,7 @@ prepare_chat_build() {
 # Args:
 #   $1 - force: "true" builds without looking at the config at all (used by --apk)
 # Returns: 1 if the build failed (the normal install flow ignores that, the hosts are deployed already)
-# Output: $WORKING_DIR/dist/rueckgrat-chat<suffix>.apk, the suffix is chat_dist_suffix
+# Output: $WORKING_DIR/dist/rueckgrat-chat<suffix>.apk, the suffix is dist_suffix
 build_chat_apk() {
     local force="${1:-false}"
     if [[ "$force" != true ]]; then
@@ -2235,9 +2238,9 @@ build_chat_apk() {
 
     local chat_dir="$WORKING_DIR/rueckgrat/chat"
     local apk_src="$chat_dir/build/apk/chat.apk"
-    local apk_dest="$WORKING_DIR/dist/rueckgrat-chat$(chat_dist_suffix).apk"
+    local apk_dest="$WORKING_DIR/dist/rueckgrat-chat$(dist_suffix).apk"
 
-    prepare_chat_build "📱 chat apk..." || return 1
+    prepare_flet_build chat "📱 chat apk..." || return 1
 
     pushd "$chat_dir" > /dev/null
 
@@ -2263,7 +2266,7 @@ build_chat_apk() {
     echo "💡 install it on a phone with USB debugging: adb install -r $apk_dest"
 }
 
-# Pinned tools of build_chat_linux_packages (release assets, sha256 of the files)
+# Pinned tools of build_linux_packages (release assets, sha256 of the files)
 readonly NFPM_VERSION="2.49.0"
 readonly NFPM_SHA256_X86_64="2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
 readonly NFPM_SHA256_AARCH64="d4eee71839e92c68cbd3b101640bad32d2856fc551acae0635be9118e48c9d9c"
@@ -2285,17 +2288,30 @@ fetch_verified() {
     fi
 }
 
-# build_chat_linux_packages - Build the desktop chat client for Linux with flet and pack it as
+# build_linux_packages - Build the desktop chat or surveillance client for Linux with flet and pack it as
 # .deb (Debian, Ubuntu), .rpm (Fedora, RHEL, openSUSE), .pkg.tar.zst (Arch), .tar.gz (any distro) and
 # .AppImage (any distro, best effort). nfpm and appimagetool are downloaded once to ~/.cache/rueckgrat.
 # flet build only builds for the CPU of this machine, and it needs the GTK 3 development files.
-# Usage: build_chat_linux_packages
+# Usage: build_linux_packages APP
+# Args:
+#   $1 - APP: chat or surveillance
 # Returns: 1 if the build or a package failed
-# Output: $WORKING_DIR/dist/rueckgrat-chat<suffix>-<cpu>.<deb|rpm|pkg.tar.zst|tar.gz|AppImage>,
-#         the suffix is chat_dist_suffix, the package version is the newest one in changelog.md
-build_chat_linux_packages() {
-    local chat_dir="$WORKING_DIR/rueckgrat/chat"
-    local bundle="$chat_dir/build/linux"
+# Output: $WORKING_DIR/dist/rueckgrat-<app><suffix>-<cpu>.<deb|rpm|pkg.tar.zst|tar.gz|AppImage>,
+#         the suffix is dist_suffix, the package version is the newest one in changelog.md
+build_linux_packages() {
+    local app="$1"
+    local app_dir="$WORKING_DIR/rueckgrat/$app"
+    local bundle="$app_dir/build/linux"
+    local pkg="rueckgrat-$app" id="com.flet.$app"
+    # what differs: the menu name, the description, more build tools and the libraries the packages depend on (see
+    # the nfpm config below). the surveillance's video player (flet-video) links libmpv
+    local title description build_tools=()
+    case "$app" in
+        chat) title="Rückgrat"; description="Rückgrat chat, the desktop client of the self-hosted AI platform Rückgrat" ;;
+        surveillance) title="Rückgrat Surveillance"; description="Rückgrat surveillance, the camera app of the self-hosted AI platform Rückgrat"
+            build_tools=(libmpv-dev) ;;
+        *) echo "❌ Error: no Linux packages for $app"; return 1 ;;
+    esac
     local cpu nfpm_arch nfpm_asset nfpm_sha ai_sha
     cpu="$(uname -m)"
     case "$cpu" in
@@ -2303,17 +2319,17 @@ build_chat_linux_packages() {
         aarch64|arm64) cpu=aarch64; nfpm_arch=arm64; nfpm_asset=arm64; nfpm_sha="$NFPM_SHA256_AARCH64"; ai_sha="$APPIMAGETOOL_SHA256_AARCH64" ;;
         *) echo "❌ Error: no Linux packages for the CPU $cpu"; return 1 ;;
     esac
-    local dest="$WORKING_DIR/dist/rueckgrat-chat$(chat_dist_suffix)-$cpu"
+    local dest="$WORKING_DIR/dist/$pkg$(dist_suffix)-$cpu"
     mkdir -p "$(dirname "$dest")"    # a fresh checkout (CI) has no dist/ yet
     local version
     version="$(awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ {print; exit}' "$WORKING_DIR/changelog.md" 2>/dev/null)"
     version="${version:-0.0.0}"
     local cache="${XDG_CACHE_HOME:-$HOME/.cache}/rueckgrat"
 
-    prepare_chat_build "🐧 chat linux packages..." curl ninja-build libgtk-3-dev clang cmake pkg-config || return 1
+    prepare_flet_build "$app" "🐧 $app linux packages..." curl ninja-build libgtk-3-dev clang cmake pkg-config "${build_tools[@]}" || return 1
 
     # the packages are made from a fresh flet build, like the apk
-    pushd "$chat_dir" > /dev/null
+    pushd "$app_dir" > /dev/null
     local flet_args=(build linux)
     if $YES; then flet_args+=(--yes); fi
     if ! { .venv/bin/flet clean && .venv/bin/flet "${flet_args[@]}"; }; then
@@ -2322,8 +2338,8 @@ build_chat_linux_packages() {
         return 1
     fi
     popd > /dev/null
-    if [[ ! -x "$bundle/chat" ]]; then
-        echo "❌ Error: build finished but $bundle/chat is missing"
+    if [[ ! -x "$bundle/$app" ]]; then
+        echo "❌ Error: build finished but $bundle/$app is missing"
         return 1
     fi
 
@@ -2337,49 +2353,64 @@ build_chat_linux_packages() {
     fi
 
     # flet already ships the desktop entry and the icons in the bundle's share/; the entry points
-    # at the launcher (/usr/bin/rueckgrat-chat) and gets the app's name
-    local stage="$chat_dir/build/linux-pkg"
-    local desktop="$stage/com.flet.chat.desktop"
+    # at the launcher (/usr/bin/rueckgrat-<app>) and gets the app's name
+    local stage="$app_dir/build/linux-pkg"
+    local desktop="$stage/$id.desktop"
     rm -rf "$stage"
     mkdir -p "$stage"
-    sed 's/^Name=.*/Name=Rückgrat/; s/^Exec=.*/Exec=rueckgrat-chat %U/' "$bundle/share/applications/com.flet.chat.desktop" > "$desktop"
+    sed "s/^Name=.*/Name=$title/; s/^Exec=.*/Exec=$pkg %U/" "$bundle/share/applications/$id.desktop" > "$desktop"
 
-    # one nfpm config for deb, rpm and archlinux, the GTK 3 and PortAudio (sounddevice) names differ:
-    # rpm asks for the libraries themselves, as Fedora and openSUSE name the packages differently
+    # the dependencies per packager, the GTK 3 and PortAudio (sounddevice) names differ: rpm asks for the libraries
+    # themselves, as Fedora and openSUSE name the packages differently. chat plays sound with aplay and notifies with gdbus
+    local deb_deps='"libgtk-3-0t64 | libgtk-3-0", "libportaudio2"' rpm_deps='"libgtk-3.so.0()(64bit)", "libportaudio.so.2()(64bit)"'
+    local arch_deps='"gtk3", "portaudio"' deb_recommends="" rpm_recommends="" arch_recommends=""
+    if [[ $app == chat ]]; then
+        deb_recommends='"alsa-utils", "libglib2.0-bin"'; rpm_recommends='"alsa-utils", "/usr/bin/gdbus"'; arch_recommends='"alsa-utils", "glib2"'
+    else
+        # flet-video links the build machine's libmpv: libmpv.so.2 (Debian 12+, Ubuntu 24.04+), libmpv.so.1 on older ones
+        local mpv
+        mpv="$(readelf -d "$bundle"/lib/*.so 2>/dev/null | grep -o 'libmpv\.so\.[0-9]*' | head -n 1 || true)"
+        mpv="${mpv:-libmpv.so.2}"
+        deb_deps+=", \"libmpv${mpv##*.}\", \"libgstreamer-plugins-base1.0-0\""
+        rpm_deps+=", \"$mpv()(64bit)\", \"libgstapp-1.0.so.0()(64bit)\""
+        arch_deps+=', "mpv", "gst-plugins-base"'
+    fi
+
+    # one nfpm config for deb, rpm and archlinux
     {
         cat <<EOF
-name: rueckgrat-chat
+name: $pkg
 arch: $nfpm_arch
 platform: linux
 version: $version
 maintainer: Martin A. Loga
-description: Rückgrat chat, the desktop client of the self-hosted AI platform Rückgrat
+description: $description
 homepage: https://github.com/tanzfisch/Rueckgrat
 license: AGPL-3.0-or-later
 rpm:
   buildhost: localhost
 overrides:
   deb:
-    depends: ["libgtk-3-0t64 | libgtk-3-0", "libportaudio2"]
-    recommends: ["alsa-utils", "libglib2.0-bin"]
+    depends: [$deb_deps]
+    recommends: [$deb_recommends]
   rpm:
-    depends: ["libgtk-3.so.0()(64bit)", "libportaudio.so.2()(64bit)"]
-    recommends: ["alsa-utils", "/usr/bin/gdbus"]
+    depends: [$rpm_deps]
+    recommends: [$rpm_recommends]
   archlinux:
-    depends: ["gtk3", "portaudio"]
-    recommends: ["alsa-utils", "glib2"]
+    depends: [$arch_deps]
+    recommends: [$arch_recommends]
 contents:
   - src: $bundle
-    dst: /opt/rueckgrat-chat
+    dst: /opt/$pkg
     type: tree
-  - src: /opt/rueckgrat-chat/chat
-    dst: /usr/bin/rueckgrat-chat
+  - src: /opt/$pkg/$app
+    dst: /usr/bin/$pkg
     type: symlink
   - src: $desktop
-    dst: /usr/share/applications/com.flet.chat.desktop
+    dst: /usr/share/applications/$id.desktop
 EOF
         local icon
-        for icon in "$bundle"/share/icons/hicolor/*/apps/com.flet.chat.png; do
+        for icon in "$bundle"/share/icons/hicolor/*/apps/$id.png; do
             echo "  - src: $icon"
             echo "    dst: /usr/${icon#"$bundle"/}"
         done
@@ -2398,8 +2429,8 @@ EOF
         fi
     done
 
-    # for every other distro: unpack anywhere and run ./chat, share/ holds the desktop entry and icons
-    if tar --owner=0 --group=0 --transform 's,^linux,rueckgrat-chat,' -czf "$dest.tar.gz" -C "$chat_dir/build" linux; then
+    # for every other distro: unpack anywhere and run ./<app>, share/ holds the desktop entry and icons
+    if tar --owner=0 --group=0 --transform "s,^linux,$pkg," -czf "$dest.tar.gz" -C "$app_dir/build" linux; then
         echo "✅ tar.gz: $dest.tar.gz"
     else
         echo "❌ Error: could not build the tar.gz"
@@ -2412,10 +2443,10 @@ EOF
     if fetch_verified "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-$cpu.AppImage" "$ai_sha" "$ai"; then
         chmod +x "$ai"
         cp -al "$bundle" "$appdir"
-        printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/chat" "$@"\n' > "$appdir/AppRun"
+        printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/%s" "$@"\n' "$app" > "$appdir/AppRun"
         chmod +x "$appdir/AppRun"
-        sed 's/^Exec=.*/Exec=chat %U/' "$desktop" > "$appdir/com.flet.chat.desktop"
-        cp "$bundle/share/icons/hicolor/256x256/apps/com.flet.chat.png" "$appdir/"
+        sed "s/^Exec=.*/Exec=$app %U/" "$desktop" > "$appdir/$id.desktop"
+        cp "$bundle/share/icons/hicolor/256x256/apps/$id.png" "$appdir/"
         rm -f "$dest.AppImage"
         if ARCH="$cpu" APPIMAGE_EXTRACT_AND_RUN=1 "$ai" "$appdir" "$dest.AppImage" > "$stage/appimagetool.log" 2>&1; then
             echo "✅ AppImage: $dest.AppImage"
@@ -2970,7 +3001,8 @@ usage() {
     echo "  --in-place                          Install in the current directory when the target is this host"
     echo "  --no-scan                           Don't search the LAN for target hosts, only type them in"
     echo "  --apk | -a                          Only build the Android APK of the chat client, then exit"
-    echo "  --linux-packages | -l               Only build the Linux packages of the chat client (deb, rpm, Arch, tar.gz, AppImage), then exit"
+    echo "  --linux-packages | -l  [APP]        Only build the Linux packages of the chat (default) or surveillance client"
+    echo "                                      (deb, rpm, Arch, tar.gz, AppImage), then exit"
     echo "  --user | -u            USER         Sudo username"
     echo "  --info | -i                         Print system info"
     echo "  --help | -h                         Show this help"
@@ -3267,6 +3299,7 @@ main() {
     NO_SCAN=false
     APK_ONLY=false
     LINUX_PACKAGES_ONLY=false
+    LINUX_PACKAGES_APP=chat
     HOST_MODELS_DIR=$HOST_MODELS_DIR_DEFAULT
     NODE_PORT=$NODE_PORT_DEFAULT
     HUB_PORT=$HUB_PORT_DEFAULT
@@ -3334,7 +3367,11 @@ main() {
             --in-place) IN_PLACE=true; shift ;;
             --no-scan) NO_SCAN=true; shift ;;
             -a|--apk) APK_ONLY=true; shift ;;
-            -l|--linux-packages) LINUX_PACKAGES_ONLY=true; shift ;;
+            -l|--linux-packages)
+                LINUX_PACKAGES_ONLY=true
+                if [[ "${2:-}" == chat || "${2:-}" == surveillance ]]; then LINUX_PACKAGES_APP="$2"; shift; fi
+                shift
+                ;;
             -y|--yes) YES=true; shift ;;
             -h|--help) usage; exit 0 ;;
             -i|--info) info; exit 0 ;;
@@ -3354,10 +3391,10 @@ main() {
 
     # Linux packages only: same as the apk, no config and no jq
     if $LINUX_PACKAGES_ONLY; then
-        print_header "🐧 Rückgrat Chat Linux Packages"
+        print_header "🐧 Rückgrat ${LINUX_PACKAGES_APP^} Linux Packages"
         WORKING_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-        [[ -d "$WORKING_DIR/rueckgrat/chat" ]] || { echo "❌ Error: no rueckgrat/chat in $WORKING_DIR"; exit 1; }
-        build_chat_linux_packages || exit 1
+        [[ -d "$WORKING_DIR/rueckgrat/$LINUX_PACKAGES_APP" ]] || { echo "❌ Error: no rueckgrat/$LINUX_PACKAGES_APP in $WORKING_DIR"; exit 1; }
+        build_linux_packages "$LINUX_PACKAGES_APP" || exit 1
         print_section
         exit 0
     fi
