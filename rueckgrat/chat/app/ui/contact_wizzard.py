@@ -6,7 +6,7 @@ from app.utils import Hub, Capabilities
 from app.audio import Text_To_Speech
 from app.ui.wizzard_base import WizardPage, wizard_row, ASSETS_DIR
 from app.ui.widgets import RowSelector, VoiceSelector
-from app.common import get_logger, IMAGE_STYLE_OPTIONS, DEFAULT_IMAGE_STYLE, IMAGE_STYLE_ICONS
+from rueckgrat_client.common import get_logger, IMAGE_STYLE_OPTIONS, DEFAULT_IMAGE_STYLE, IMAGE_STYLE_ICONS
 
 logger = get_logger()
 
@@ -237,6 +237,21 @@ class ContactWizard(WizardPage):
         self.form = ContactWizardForm()
         Hub.register_incomming_message(self.on_incomming_message)
         self._show(self.form, "Create", "Create a new contact", "Describe roughly who they are, the rest is generated. Later you can fine tune the character by editing it.")
+
+    def did_mount(self):
+        # Escape leaves the form like the header's back button (the page's keys, as the chat page's ctrl+enter)
+        self._previous_keyboard = self.page.on_keyboard_event
+        self.page.on_keyboard_event = self._on_keyboard
+
+    def will_unmount(self):
+        if self.page.on_keyboard_event == self._on_keyboard:
+            self.page.on_keyboard_event = self._previous_keyboard
+
+    def _on_keyboard(self, e: ft.KeyboardEvent):
+        if e.key == "Escape":
+            self.on_go_back()
+        elif self._previous_keyboard is not None:
+            self._previous_keyboard(e)
 
     def on_leave(self):
         Hub.unregister_incomming_message(self.on_incomming_message)

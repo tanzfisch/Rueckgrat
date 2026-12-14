@@ -6,7 +6,7 @@ from app.ui import theme
 from app.ui.gallery_page import GalleryPage, broken_image_fallback
 from app.ui.widgets.image import Image
 from app.utils import Hub, Paths
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 
 logger = get_logger()
 

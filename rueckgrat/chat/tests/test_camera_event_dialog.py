@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import flet as ft
 import pytest
 
-from app.ui.widgets.camera_event_dialog import CameraEventDialog
+from rueckgrat_client.ui.camera_event_dialog import CameraEventDialog
 
 NOW = 1_800_000_000.0
 

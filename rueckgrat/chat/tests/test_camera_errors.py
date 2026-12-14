@@ -3,10 +3,10 @@ the top bar or a dialog. transient progress (connecting to the camera ..., scann
 no window, the hub is a stand-in"""
 import asyncio
 
-from app.ui.widgets.app_dialog import AppDialog
-from app.ui.widgets.camera_people_dialog import CameraPeopleDialog
-from app.ui.widgets.camera_timeline import CameraTimeline
-from app.ui.widgets.talk_button import TalkButton
+from rueckgrat_client.ui.app_dialog import AppDialog
+from rueckgrat_client.ui.camera_people_dialog import CameraPeopleDialog
+from rueckgrat_client.ui.camera_timeline import CameraTimeline
+from rueckgrat_client.ui.talk_button import TalkButton
 from app.utils import Hub
 from tests.test_camera_timeline import NOW, managed, page  # noqa: F401  (the page fixture)
 
@@ -120,7 +120,7 @@ def talk(monkeypatch, page):
 
         async def finish(self, timeout):
             stopped.append(1)
-    monkeypatch.setattr("app.ui.widgets.talk_button.AudioStreamer", FakeStreamer)
+    monkeypatch.setattr("rueckgrat_client.ui.talk_button.AudioStreamer", FakeStreamer)
     monkeypatch.setattr(TalkButton, "page", property(lambda self: page), raising=False)
     monkeypatch.setattr(TalkButton, "update", lambda self: None)
     monkeypatch.setattr(Hub, "camera_talk_uri", classmethod(lambda cls, camera_id: "wss://hub.invalid/talk"), raising=False)
@@ -151,3 +151,27 @@ def test_a_camera_that_answers_the_talk_in_time_keeps_talking(page, monkeypatch)
     asyncio.run(button._on_message({"type": "talk.ready"}))
     asyncio.run(button._connect_timeout(streamer))
     assert info[-1] == "talking" and errors == [] and button.is_talking()
+
+
+def test_a_custom_range_with_from_after_to_shows_a_message_box_and_keeps_the_range_dialog(page, monkeypatch):
+    monkeypatch.setattr(CameraTimeline, "page", property(lambda self: page), raising=False)
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    line = cameras.timeline()
+    before = line.time_range()
+    line.open_range_dialog()
+    dialog = page.dialogs[-1]
+    line._start_field.value, line._end_field.value = line._end_field.value, line._start_field.value   # From after To
+    asyncio.run(dialog.actions[1].on_click(None))                           # Apply
+    box = boxes(page)[-1]
+    assert box.open and box.content.value == "From must be before To"
+    assert dialog.open and line.range_dialog_open() and line.time_range() == before
+    assert line._start_field.error_text is None and line._end_field.error_text is None
+    box.actions[0].on_click(None)                                           # Close: the range dialog is still there
+    assert not box.open and dialog.open and line.range_dialog_open()
+    line._start_field.value, line._end_field.value = line._end_field.value, line._start_field.value
+    shown = tuple(line.parse_time(f.value) for f in (line._start_field, line._end_field))
+    asyncio.run(dialog.actions[1].on_click(None))                           # a valid range applies and closes it
+    assert not dialog.open and not line.range_dialog_open() and line.time_range() == shown
+    assert len(boxes(page)) == 1

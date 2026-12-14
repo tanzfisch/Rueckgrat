@@ -7,7 +7,7 @@ from app.ui import theme
 from app.ui import BasePage
 from app.ui.widgets import OneLineBubble, ContactCard, ContactInfo, Header, MessageBox, SideMenu, CenteredBody
 from app.utils import Hub, Contact, Paths
-from app.common import get_logger, Utils
+from rueckgrat_client.common import get_logger, Utils
 
 logger = get_logger()
 

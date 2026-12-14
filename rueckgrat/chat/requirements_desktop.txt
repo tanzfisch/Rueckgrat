@@ -21,3 +21,5 @@ truststore
 flet-audio==1.0.4
 # #273 the cameras tool plays the live streams with mpv (libmpv2), without it the tiles show stills
 flet-video==1.0.4
+# #274 the code chat and the surveillance share, editable: edits in ../client_common count without a reinstall
+-e ../client_common

@@ -2,7 +2,7 @@ import random
 from typing import Dict, Any, Union, List
 import flet as ft
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 from app.ui import theme
 
 logger = get_logger()

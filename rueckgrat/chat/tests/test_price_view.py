@@ -6,8 +6,8 @@ import pytest
 
 from app.ui.widgets import price_view
 from app.ui.widgets.price_view import PriceView
-from app.common import remote_images as remote_images_module
-from app.common.remote_images import RemoteImages, remote_images, MAX_BYTES, MAX_CACHED
+from rueckgrat_client.common import remote_images as remote_images_module
+from rueckgrat_client.common.remote_images import RemoteImages, remote_images, MAX_BYTES, MAX_CACHED
 
 PNG = bytes([0x89]) + b"PNG" + bytes([0x0D, 0x0A, 0x1A, 0x0A]) + b"rest"
 JPEG = bytes([0xFF, 0xD8, 0xFF]) + b"rest"

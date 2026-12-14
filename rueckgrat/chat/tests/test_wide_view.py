@@ -8,7 +8,7 @@ import flet as ft
 import pytest
 
 from app.utils import Hub, Capabilities, Contact
-import app.utils.hub as hub_module
+import rueckgrat_client.utils.hub as hub_module
 from app.ui.widgets import SideMenu, SideDock, FilesDock, ImageDetailsPanel, OneLineBubble, ContactCard, CenteredBody, CONTENT_MAX_WIDTH
 from app.ui.widgets.files_dock import WIDE_MIN_WIDTH, MENU_MIN_WIDTH, MENU_WIDTH, PANEL_MIN_WIDTH, side_width, SIDE_MAX_WIDTH
 from app.ui.widgets.files_panel import FilesPanel

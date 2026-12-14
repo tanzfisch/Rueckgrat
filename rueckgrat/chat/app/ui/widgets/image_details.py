@@ -10,7 +10,7 @@ from app.utils import Hub, Paths
 from .image import Image
 from .files_panel import FilesPanel
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 THUMB_EDGE = 160        # the image the details are about, at the top

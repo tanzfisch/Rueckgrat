@@ -7,13 +7,13 @@ import flet as ft
 import pytest
 
 from app.utils import Hub
-from app.common.camera.ui.camera_boxes import CameraBoxes
-from app.common.camera.ui.camera_tile import CameraTile
-from app.ui.widgets.camera_dialog import CameraDialog
-from app.ui.widgets.camera_event_cell import CameraEventCell
-from app.ui.widgets.camera_event_dialog import CameraEventDialog
-from app.ui.widgets.camera_timeline import CameraTimeline
-from app.ui.widgets.camera_zone_dialog import CameraZoneDialog
+from rueckgrat_client.common.camera.ui.camera_boxes import CameraBoxes
+from rueckgrat_client.common.camera.ui.camera_tile import CameraTile
+from rueckgrat_client.ui.camera_dialog import CameraDialog
+from rueckgrat_client.ui.camera_event_cell import CameraEventCell
+from rueckgrat_client.ui.camera_event_dialog import CameraEventDialog
+from rueckgrat_client.ui.camera_timeline import CameraTimeline
+from rueckgrat_client.ui.camera_zone_dialog import CameraZoneDialog
 from tests.test_camera_timeline import NOW, event, loaded, managed, body, page  # noqa: F401  (the page fixture)
 
 

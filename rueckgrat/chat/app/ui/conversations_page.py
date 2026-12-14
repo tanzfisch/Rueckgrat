@@ -5,7 +5,7 @@ from app.ui import BasePage
 from app.ui.contacts_page import ContactsPage
 from app.ui.widgets import OneLineBubble, Header, FilesDock, SideMenu, CenteredBody
 from app.utils import Hub, Contact, Paths, ContactFiles
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 
 logger = get_logger()
 

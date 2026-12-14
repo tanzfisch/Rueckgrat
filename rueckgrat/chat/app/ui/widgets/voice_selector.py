@@ -5,7 +5,7 @@ from app.ui import theme
 
 from app.ui.widgets.bubbles import OneLineBubble
 from app.ui.widgets.message_box import MessageBox
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 
 logger = get_logger()
 

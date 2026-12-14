@@ -31,7 +31,7 @@ from .image_details import ImageDetailsPanel
 from .alarm_box import AlarmBox
 from .backroom_job_card import BackroomJobCard
 from .protocol_view import ProtocolView, show_protocol
-from .cameras_page import CamerasPage
+from rueckgrat_client.ui import CamerasPage
 
 __all__ = [
     "MessageBox", 

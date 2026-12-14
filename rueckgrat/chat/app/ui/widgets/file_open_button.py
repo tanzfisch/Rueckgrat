@@ -13,7 +13,7 @@ from .audio_player import AudioPlayer, is_audio
 from .image_overlay import ImageOverlay, is_image
 from .text_preview import TextPreview
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 

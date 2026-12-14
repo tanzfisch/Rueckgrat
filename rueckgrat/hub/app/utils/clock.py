@@ -1,5 +1,7 @@
 import os
+from pathlib import Path
 import re
+import zoneinfo
 from datetime import datetime, date, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -43,6 +45,34 @@ def user_timezone(db, user_id: int) -> ZoneInfo:
     except Exception:
         logger.error(f"unknown timezone {name} of user {user_id}, using UTC")
         return ZoneInfo("UTC")
+
+def southern_hemisphere(tz: ZoneInfo) -> bool | None:
+    """whether the timezone's place is south of the equator, from the latitude in the tz database's zone1970.tab (a
+    backward name like NZ through the links in tzdata.zi). None if it has no place there (UTC, GMT, ...)"""
+    name = getattr(tz, "key", None)
+    for root in zoneinfo.TZPATH:
+        table, links = Path(root) / "zone1970.tab", Path(root) / "tzdata.zi"
+        if name is None or not table.is_file():
+            continue
+        places = {fields[2]: fields[1] for fields in (line.split("	") for line in table.read_text().splitlines()
+                                                     if line and not line.startswith("#"))}
+        aliases = {fields[2]: fields[1] for fields in (line.split() for line in links.read_text().splitlines()
+                                                     if line.startswith("L "))} if links.is_file() else {}
+        for _ in range(len(aliases) + 1):
+            if name in places or name not in aliases:
+                break
+            name = aliases[name]
+        if name in places:
+            latitude = places[name]
+            return latitude[0] == "-" and int(latitude[1:5]) > 0
+    return None
+
+
+def season(local: datetime, southern: bool) -> str:
+    """the meteorological season of local's month in the southern or northern hemisphere"""
+    north = ("winter", "spring", "summer", "autumn")[(local.month % 12) // 3]
+    return {"winter": "summer", "spring": "autumn", "summer": "winter", "autumn": "spring"}[north] if southern else north
+
 
 def local_day(local: datetime) -> tuple[str, str]:
     """the user's local day of local as UTC db bounds [start, end)"""

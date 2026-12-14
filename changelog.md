@@ -6,6 +6,7 @@ Changelog
 
 - fixed ui spacing for camera tool in chat app
 - fixed file type for camera_dialog and cameras_page so they get picked up by windows installer
+- #274 refactor common part
 
 0.44.0
 ------

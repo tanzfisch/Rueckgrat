@@ -2,7 +2,7 @@ import flet as ft
 
 from .message_box import MessageBox
 from app.utils import Alarm, Notifier
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 
 logger = get_logger()
 

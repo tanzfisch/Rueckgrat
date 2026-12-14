@@ -1,7 +1,7 @@
 import asyncio
 import flet as ft
 
-from app.common.languages import LANGUAGES
+from rueckgrat_client.common.languages import LANGUAGES
 
 
 def flag_text(code: str, size: int = 22) -> ft.Control:

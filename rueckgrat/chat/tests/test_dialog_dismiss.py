@@ -4,15 +4,15 @@ import inspect
 import app.ui.backroom_page as backroom_page
 import app.ui.conversations_page as conversations_page
 import app.ui.transcribe_page as transcribe_page
-import app.ui.widgets.cameras_page as cameras_page
+import rueckgrat_client.ui.cameras_page as cameras_page
 import app.ui.widgets.emoji_picker as emoji_picker
 import app.ui.widgets.protocol_view as protocol_view
-from app.ui.widgets.app_dialog import AppDialog
-from app.ui.widgets.camera_dialog import CameraDialog
-from app.ui.widgets.camera_event_dialog import CameraEventDialog
-from app.ui.widgets.camera_people_dialog import CameraPeopleDialog
-from app.ui.widgets.camera_timeline import CameraTimeline
-from app.ui.widgets.camera_zone_dialog import CameraZoneDialog
+from rueckgrat_client.ui.app_dialog import AppDialog
+from rueckgrat_client.ui.camera_dialog import CameraDialog
+from rueckgrat_client.ui.camera_event_dialog import CameraEventDialog
+from rueckgrat_client.ui.camera_people_dialog import CameraPeopleDialog
+from rueckgrat_client.ui.camera_timeline import CameraTimeline
+from rueckgrat_client.ui.camera_zone_dialog import CameraZoneDialog
 from app.ui.widgets.message_box import MessageBox
 
 

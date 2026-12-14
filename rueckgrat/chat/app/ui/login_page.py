@@ -3,7 +3,7 @@ import flet as ft
 from app.ui import BasePage
 from app.ui.widgets import OneLineBubble, Header
 from app.utils import Hub
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 from app.ui import theme
 
 logger = get_logger()

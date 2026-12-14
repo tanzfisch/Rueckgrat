@@ -1,7 +1,7 @@
 import flet as ft
 from app.ui import theme
 from app.utils import Contact, Hub
-from app.common import Utils
+from rueckgrat_client.common import Utils
 from app.ui.widgets.message_box import MessageBox
 
 

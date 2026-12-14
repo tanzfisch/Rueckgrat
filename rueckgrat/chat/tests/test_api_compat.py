@@ -7,7 +7,7 @@ import pytest
 import requests
 
 import app.main as chat_main
-from app.common import API_MIN, API_VERSION, Utils
+from rueckgrat_client.common import API_MIN, API_VERSION, Utils
 from app.utils import Hub
 
 
@@ -55,8 +55,8 @@ def test_a_missing_api_only_warns(hub):
 
 
 def test_an_api_outside_the_range_is_blocked(hub, monkeypatch):
-    monkeypatch.setattr("app.utils.hub.API_MIN", 2)
-    monkeypatch.setattr("app.utils.hub.API_VERSION", 3)
+    monkeypatch.setattr("rueckgrat_client.utils.hub.API_MIN", 2)
+    monkeypatch.setattr("rueckgrat_client.utils.hub.API_VERSION", 3)
     assert heartbeat(hub, api=1) == Hub.TOO_OLD and Hub.is_blocked()
     assert heartbeat(hub, api=2) == Hub.COMPATIBLE and not Hub.is_blocked()
     assert heartbeat(hub, api=3) == Hub.COMPATIBLE
@@ -130,7 +130,7 @@ def test_a_hub_too_new_gets_one_error_with_both_releases_and_the_connection_clos
 
 
 def test_a_hub_too_old_is_told_to_update_the_hub(chat, monkeypatch):
-    monkeypatch.setattr("app.utils.hub.API_MIN", 2)
+    monkeypatch.setattr("rueckgrat_client.utils.hub.API_MIN", 2)
     chat.check(api=1, version="0.38.0")
     assert "Update the hub" in chat.errors[0][1] and "release 0.38.0" in chat.errors[0][1]
 

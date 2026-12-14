@@ -1,8 +1,8 @@
 import flet as ft
 from app.ui import theme
 
-from app.common import get_logger
-from app.common.remote_images import remote_images
+from rueckgrat_client.common import get_logger
+from rueckgrat_client.common.remote_images import remote_images
 logger = get_logger()
 
 PODIUM = 3

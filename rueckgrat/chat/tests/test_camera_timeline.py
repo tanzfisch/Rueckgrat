@@ -3,7 +3,7 @@ event, previous / next) and CamerasPage in Timeline mode (each event in its came
 window, no camera: the controls are never put on a page, the hub is a stand-in"""
 import asyncio
 import time
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime, time as dtime, timedelta, timezone
 from types import SimpleNamespace
 
 import flet as ft
@@ -11,11 +11,11 @@ import pytest
 
 from app.utils import Hub
 from app.ui.widgets import CamerasPage
-from app.ui.widgets.camera_clip_cache import CameraClipCache
-from app.ui.widgets.camera_event_cell import CameraEventCell
-from app.ui.widgets.camera_event_dialog import CameraEventDialog
-from app.ui.widgets.camera_timeline import CameraTimeline
-from app.common.camera.ui.camera_tile import CameraTile
+from rueckgrat_client.ui.camera_clip_cache import CameraClipCache
+from rueckgrat_client.ui.camera_event_cell import CameraEventCell
+from rueckgrat_client.ui.camera_event_dialog import CameraEventDialog
+from rueckgrat_client.ui.camera_timeline import CameraTimeline
+from rueckgrat_client.common.camera.ui.camera_tile import CameraTile
 
 NOW = 1_800_000_000.0
 CAMERAS = [{"id": 1, "name": "Master", "status": "ok", "streams": [{"kind": "main", "codec": "h264"}, {"kind": "sub", "codec": "h264"}]},
@@ -87,7 +87,7 @@ def loaded(events=EVENTS):
 def test_the_last_24_hours_load_sorted_with_a_marker_each():
     line = loaded()
     assert line.time_range() == (NOW - 86400, NOW) and line.loader.asked == [(NOW - 86400, NOW)]
-    assert [e["id"] for e in line.events()] == [1, 2, 3] and line.position() == NOW - 86400
+    assert [e["id"] for e in line.events()] == [1, 2, 3] and line.position() == NOW      # at the latest end
     markers = [c for c in line._markers.controls if c.bottom == 0]
     assert len(markers) == 3 and line._info.value == ""
     line._track_resized(SimpleNamespace(width=1000))
@@ -177,6 +177,7 @@ def test_the_track_seeks_where_it_is_tapped_and_dragged():
 
 def test_next_and_previous_go_through_every_event_also_two_at_the_same_time():
     line = loaded()
+    line.seek(NOW - 86400)                          # from the oldest end
     assert line.next_event() and line.current()["id"] == 1 and line.position() == NOW - 3600
     assert line.next_event() and line.current()["id"] == 2 and line.position() == NOW - 3600
     assert [e["id"] for e in line.active_events() if e["camera_id"] == 2] == [2]
@@ -832,6 +833,33 @@ def test_clicking_from_or_to_picks_a_date_then_a_time_into_the_field(monkeypatch
     assert line._presets.selected == [] and line._custom_button.selected
 
 
+@pytest.fixture
+def nz_time(monkeypatch):
+    """the process in NZ time (UTC+13 in December) for one test, the old zone afterwards"""
+    monkeypatch.setenv("TZ", "Pacific/Auckland")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("field", ["_start_field", "_end_field"])
+def test_date_picker_utc_value_gives_the_local_day(monkeypatch, nz_time, field):
+    fake = FakePage()
+    monkeypatch.setattr(CameraTimeline, "page", property(lambda self: fake), raising=False)
+    line = loaded()
+    line.open_range_dialog()
+    target = getattr(line, field)
+    asyncio.run(target.on_click(SimpleNamespace(control=target)))
+    dates = fake.dialogs[-1]
+    dates.value = datetime(2026, 12, 23, 11, 0, tzinfo=timezone.utc)    # flet 1.0.4: 24.12.2026 picked in NZ, as UTC
+    asyncio.run(dates.on_change(SimpleNamespace(control=dates)))
+    times = fake.dialogs[-1]
+    times.value = dtime(23, 45)
+    asyncio.run(times.on_change(SimpleNamespace(control=times)))
+    assert target.value == "2026-12-24 23:45"
+
+
 def test_the_custom_range_dialog_validates_and_cancel_keeps_the_range(monkeypatch):
     fake = FakePage()
     monkeypatch.setattr(CameraTimeline, "page", property(lambda self: fake), raising=False)
@@ -846,7 +874,7 @@ def test_the_custom_range_dialog_validates_and_cancel_keeps_the_range(monkeypatc
 
     line._start_field.value, line._end_field.value = line._end_field.value, line._start_field.value   # From after To
     asyncio.run(line._start_field.on_submit(None))                          # Enter applies
-    assert line._start_field.error_text == "before To" and dialog.open and line.time_range() == before
+    assert len(fake.dialogs) == 1 and dialog.open and line.time_range() == before   # not on a page: no message box
 
     asyncio.run(dialog.actions[0].on_click(None))                           # Cancel
     assert not dialog.open and not line.range_dialog_open() and line.time_range() == before
@@ -887,3 +915,26 @@ def test_a_clip_keeps_its_controls_under_the_camera_on_its_own(page, monkeypatch
     bar = timeline_body(cameras)[1]
     bar.controls[0].on_click(None)
     assert cameras.timeline_camera() is None and not door.is_zoomable()
+
+
+########### the timeline opens at the latest end of the range
+def test_the_timeline_opens_at_the_latest_end_of_its_range():
+    line = timeline([])
+    assert line.position() == NOW                                   # before anything loaded
+    asyncio.run(line.load())
+    assert line.position() == NOW == line.time_range()[1]
+    assert asyncio.run(line.set_preset("1h")) and line.position() == NOW
+    assert asyncio.run(line.set_range(NOW - 7200, NOW - 3600))      # a historical range: its end
+    assert line.position() == NOW - 3600
+
+
+def test_playing_from_the_latest_end_starts_over_in_both_modes():
+    line = loaded([])
+    assert line.position() == NOW
+    line.play()                                                     # real time: from the oldest end
+    assert line.is_playing() and line.position() == NOW - 86400
+    line.pause()
+    line = loaded()
+    line.set_mode(CameraTimeline.EVENTS)
+    line.play()                                                     # events: straight to the first
+    assert line.is_playing() and line.current()["id"] == 1

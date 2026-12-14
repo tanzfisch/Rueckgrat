@@ -7,7 +7,7 @@ import flet as ft
 from .image_overlay import ImageOverlay
 from app.ui import theme
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 from app.utils import Paths
 logger = get_logger()
 

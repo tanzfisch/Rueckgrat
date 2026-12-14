@@ -1,4 +1,4 @@
-"""#273 the camera viewer in chat: the surveillance app's CamerasPage (shared by symlink) without managing, as the
+"""#273 the camera viewer in chat: the surveillance app's CamerasPage (shared, rueckgrat_client) without managing, as the
 cameras tool. small tests of the parts, no window and no camera: flet controls are made but never put on a page,
 the hub is a stand-in"""
 import asyncio
@@ -9,7 +9,7 @@ import pytest
 
 from app.utils import Hub, Capabilities
 from app.ui.widgets import CamerasPage, SideMenu
-from app.ui.widgets.talk_button import TalkButton
+from rueckgrat_client.ui.talk_button import TalkButton
 from app.ui.widgets.header import Header, TOOLS
 from app.ui.camera_viewer_page import CameraViewerPage
 import app.main as chat_main
@@ -318,7 +318,7 @@ def test_close_drops_the_zoomed_tile(hub, page):
 
 
 ########### the camera dialog
-from app.ui.widgets.camera_dialog import CameraDialog
+from rueckgrat_client.ui.camera_dialog import CameraDialog
 
 
 async def nothing(*a):
@@ -389,13 +389,36 @@ def test_the_dialog_reports_only_the_settings_that_changed_in_the_hubs_units():
                                                                 "feed_interrupted_enabled": False}}
 
 
-def test_the_settings_are_kept_within_their_range_and_typing_no_number_changes_nothing():
+def test_a_number_outside_its_range_or_no_number_is_shown_on_its_field_and_not_saved():
     dialog = CameraDialog(WITH_SETTINGS, nothing, on_delete=nothing)
     dialog._feed_black.value, dialog._feed_grace.value = "99", "-4"
-    assert dialog.changes()["settings"] == {"feed_interrupted_black_threshold": 50, "feed_interrupted_grace_seconds": 0}
-    dialog._feed_black.value = "high"
+    assert not dialog.valid()
+    assert dialog._feed_black.error_text == "0 to 50" and dialog._feed_grace.error_text == "0 to 10080"
+    assert "settings" not in dialog.changes()                  # nothing clamped: the settings stay as they were
+    dialog._feed_black.value, dialog._feed_grace.value = "high", "5"
+    assert not dialog.valid() and dialog._feed_black.error_text == "not a number" and dialog._feed_grace.error_text is None
     dialog._feed_black.value = ""
-    assert "feed_interrupted_black_threshold" not in dialog.changes()["settings"]
+    assert not dialog.valid() and dialog._feed_black.error_text == "not a number"
+    dialog._feed_black.value = "50"
+    assert dialog.valid() and dialog._feed_black.error_text is None
+    assert dialog.changes()["settings"] == {"feed_interrupted_black_threshold": 50}
+
+
+def test_save_with_a_bad_number_keeps_the_dialog_open_and_sends_nothing():
+    saved = []
+
+    async def on_save(changes):
+        saved.append(changes)
+
+    dialog = CameraDialog(WITH_SETTINGS, on_save, on_delete=nothing)
+    dialog.update = lambda: None
+    dialog.open = True
+    dialog._feed_grace.value = "abc"
+    asyncio.run(dialog._save(None))
+    assert saved == [] and dialog.open and dialog._feed_grace.error_text == "not a number"
+    dialog._feed_grace.value = "2"
+    asyncio.run(dialog._save(None))
+    assert saved == [{"label": "Master", "settings": {"feed_interrupted_grace_seconds": 120}}] and not dialog.open
 
 
 def test_save_hands_the_changed_settings_to_its_owner_and_close():
@@ -495,7 +518,7 @@ def test_the_session_keeps_the_camera_permissions_and_logout_forgets_them(monkey
 def test_a_tiles_still_image_fills_the_tile_instead_of_staying_its_pixel_size():
     """a Stack lays its children out loosely: every layer is positioned on all sides, so a still image (timeline
     snapshots, the fallback stills) scales up (CONTAIN) and is centred when the tile is larger than the image"""
-    from app.common.camera.ui.camera_tile import CameraTile
+    from rueckgrat_client.common.camera.ui.camera_tile import CameraTile
     tile = CameraTile("Master")
     layers = tile.content.controls
     assert all((layer.left, layer.top, layer.right, layer.bottom) == (0, 0, 0, 0) for layer in layers[:-1])   # not the name badge

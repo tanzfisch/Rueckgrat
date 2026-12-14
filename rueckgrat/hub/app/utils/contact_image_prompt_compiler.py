@@ -3,6 +3,7 @@ from typing import Dict, Any
 from enum import Enum
 
 from . import prompts
+from .contact_model import Profile
 
 from app.common import get_logger, Utils, IMAGE_STYLES, DEFAULT_IMAGE_STYLE
 logger = get_logger()
@@ -58,7 +59,7 @@ class ContactImagePromptCompiler:
             return lower
 
         # never on a safe-for-work contact (same check as prompt_compiler.py)
-        if str(self.profile.get("sfw", "")).lower() == "sfw":
+        if not Profile.is_nsfw(self.profile):
             return upper
 
         if not upper and not lower:
