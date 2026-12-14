@@ -7,10 +7,10 @@ from app.ui.widgets.files_dock import WIDE_MIN_WIDTH
 from app.ui.widgets import Header, LanguagePicker, MessageBox, SideMenu, flag_text
 from app.utils import Hub, Capabilities
 from app.utils.transcript import Transcript, Bookmark, Segment, Item, clock, local_time
-from app.common.transcript_command import TranscriptCommand
+from rueckgrat_client.common.transcript_command import TranscriptCommand
 from app.utils.transcript_recording import TranscriptRecording
-from app.common import get_logger
-from app.common.languages import language_name
+from rueckgrat_client.common import get_logger
+from rueckgrat_client.common.languages import language_name
 
 logger = get_logger()
 

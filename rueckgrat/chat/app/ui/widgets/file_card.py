@@ -7,7 +7,7 @@ from app.ui import theme
 from app.utils import Hub
 from .file_open_button import FileOpenButton
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 

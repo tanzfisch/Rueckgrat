@@ -3,7 +3,7 @@ tapped meanwhile, each with a label. all times are seconds of the recording: the
 and skip audio sent twice, the audio is not kept, so nothing shows them. the hub stores both (GET /transcripts/{id}),
 this is the copy the page shows and exports.
 
-the segments keep what was said. what is shown is interpreted here: the voice commands (app/common/transcript_command)
+the segments keep what was said. what is shown is interpreted here: the voice commands (rueckgrat_client/common/transcript_command)
 and the user's edits (Segment.edited, made after the recording). utterances run on in one paragraph until
 "new paragraph", a heading or a bookmark. a bookmark sits in the text where its time is: inside an utterance at the word
 boundary its time falls on (by the share of the utterance's time), so a bookmark set at the cursor stays there"""
@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from app.common.transcript_command import TranscriptCommand
+from rueckgrat_client.common.transcript_command import TranscriptCommand
 
 # a segment sent again after a reconnect overlaps the one already there (same as ChatDB.SEGMENT_OVERLAP on the hub)
 SEGMENT_OVERLAP = 0.25

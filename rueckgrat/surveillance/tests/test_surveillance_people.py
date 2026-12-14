@@ -1,18 +1,16 @@
-"""#273 the surveillance app manages the known people and their groups with chat's widgets, shared by symlink: CamerasPage's
+"""#273 the surveillance app manages the known people and their groups with chat's widgets (#274 rueckgrat_client): CamerasPage's
 People (CameraPeopleDialog) and the group fields of "Who is this?" (CameraGroupFields). no window"""
-from pathlib import Path
-
 from app.ui import CamerasPage
-from app.ui.camera_people_dialog import CameraPeopleDialog
-from app.ui.camera_group_fields import CameraGroupFields
-
-UI = Path(__file__).resolve().parents[1] / "app" / "ui"
+from rueckgrat_client.ui.camera_people_dialog import CameraPeopleDialog
+from rueckgrat_client.ui.camera_group_fields import CameraGroupFields
 
 
-def test_the_people_widgets_are_chats_by_symlink():
-    for name in ("camera_people_dialog.py", "camera_group_fields.py"):
-        link = UI / name
-        assert link.is_symlink() and link.resolve() == (UI / "../../../chat/app/ui/widgets" / name).resolve()
+def test_the_people_widgets_are_the_shared_ones():
+    """#274 from the rueckgrat_client package, the same code as chat's, no copy of their own"""
+    import app.ui
+    assert CameraPeopleDialog.__module__ == "rueckgrat_client.ui.camera_people_dialog"
+    assert CameraGroupFields.__module__ == "rueckgrat_client.ui.camera_group_fields"
+    assert app.ui.CamerasPage is CamerasPage and CamerasPage.__module__ == "rueckgrat_client.ui.cameras_page"
 
 
 def test_the_surveillance_app_has_the_people_button(monkeypatch):
@@ -27,9 +25,9 @@ def test_the_surveillance_app_has_the_people_button(monkeypatch):
 
 
 def test_a_cameras_edit_dialog_of_the_surveillance_app_holds_its_feed_settings(monkeypatch):
-    """#273 the feed interruption settings are in the camera's existing edit dialog (chat's CameraDialog by symlink), not a dialog of their own"""
+    """#273 the feed interruption settings are in the camera's existing edit dialog (chat's CameraDialog, rueckgrat_client), not a dialog of their own"""
     import flet as ft
-    from app.ui.camera_dialog import CameraDialog
+    from rueckgrat_client.ui.camera_dialog import CameraDialog
     shown = []
     cameras = CamerasPage(lambda: None)
     monkeypatch.setattr(CamerasPage, "page", property(lambda self: type("Page", (), {"show_dialog": lambda s, d: shown.append(d)})()),

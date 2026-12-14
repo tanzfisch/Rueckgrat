@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.common.logger import ColorFormatter, LockedStreamHandler, console_stream
+from rueckgrat_client.common.logger import ColorFormatter, LockedStreamHandler, console_stream
 
 
 FMT = "%(levelname)s %(user_prefix)s%(message)s\n          %(pathname)s"

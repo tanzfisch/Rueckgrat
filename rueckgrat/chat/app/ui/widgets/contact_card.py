@@ -2,7 +2,7 @@ import flet as ft
 from app.utils import Contact, Paths
 from app.ui.widgets.image import Image
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 

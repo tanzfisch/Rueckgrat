@@ -7,7 +7,7 @@ from app.ui import BasePage
 from app.ui.widgets import Header, VoiceSelector, ProfileImageSlot, MessageBox
 from app.utils import Contact, Hub, Capabilities
 from app.audio import Text_To_Speech
-from app.common import (
+from rueckgrat_client.common import (
     get_logger, Utils, IMAGE_STYLE_OPTIONS, IMAGE_STYLE_ICONS, CHATTINESS_OPTIONS, 
     QUIET_HOUR_OPTIONS, PHOTO_OPTIONS, REACH_WINDOW_OPTIONS, SURVEILLANCE_EVENT_OPTIONS
 )

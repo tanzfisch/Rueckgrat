@@ -4,8 +4,8 @@ the background thread runs inline"""
 import flet as ft
 import pytest
 
-from app.common import remote_images as remote_images_module
-from app.common.remote_images import RemoteImages, remote_images
+from rueckgrat_client.common import remote_images as remote_images_module
+from rueckgrat_client.common.remote_images import RemoteImages, remote_images
 from app.ui.widgets.bubbles import BubbleActions
 from app.ui.widgets.markdown_blocks import MarkdownBlocks
 
@@ -195,7 +195,7 @@ def test_browser_headers_are_sent(monkeypatch):
 
 
 def test_download_cap_is_10_mb(monkeypatch):
-    from app.common.remote_images import MAX_BYTES
+    from rueckgrat_client.common.remote_images import MAX_BYTES
     assert MAX_BYTES == 10 * 1024 * 1024
     big = Response(body=PNG, headers={"Content-Length": str(MAX_BYTES + 1)})
     monkeypatch.setattr(remote_images_module.requests, "get", lambda url, timeout, stream, headers=None: big)
@@ -204,7 +204,7 @@ def test_download_cap_is_10_mb(monkeypatch):
 
 @pytest.mark.parametrize("mode", ["RGB", "RGBA", "P"])
 def test_big_png_is_shrunk_to_a_small_jpeg(monkeypatch, mode):
-    from app.common.remote_images import MAX_CACHED_BYTES, THUMBNAIL_SIZE
+    from rueckgrat_client.common.remote_images import MAX_CACHED_BYTES, THUMBNAIL_SIZE
     import io
     from PIL import Image
     body = _png(mode)
@@ -218,7 +218,7 @@ def test_big_png_is_shrunk_to_a_small_jpeg(monkeypatch, mode):
 
 def test_big_picture_without_pillow_is_kept(monkeypatch):
     import builtins
-    from app.common.remote_images import MAX_CACHED_BYTES
+    from rueckgrat_client.common.remote_images import MAX_CACHED_BYTES
     body = _png("RGB")
     real_import = builtins.__import__
     def no_pil(name, *args, **kwargs):

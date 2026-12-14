@@ -9,7 +9,7 @@ from app.ui.widgets.files_dock import SideDock
 from app.ui.widgets.side_menu import SideMenu
 from app.ui.widgets.image_details import ImageDetailsPanel, local_time
 from app.utils import Hub, Paths
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 
 logger = get_logger()
 

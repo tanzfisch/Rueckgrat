@@ -11,6 +11,7 @@ placeholders, filled with str.format (literal json braces are doubled). the comp
   INTERACTION_STYLE_PART    tone, engagement, sfw (PERSONA_SFW_PART or PERSONA_UNRESTRICTED_PART), quirks (one "  - " line each)
   OBJECTIVES_PART           primary, secondary (one "  - " line each)
   LOCAL_TIME_PART           now: "Wednesday, 2026-10-28 07:30:00" in the user's timezone
+  SEASON_PART               season, hemisphere: the season there, from the timezone's latitude (clock.southern_hemisphere)
   SITUATION_CONTEXT_PART    location, topic, user_name, user_action, user_head, user_upper_body, user_body, assistant_action,
                             assistant_head, assistant_upper_body, assistant_body, conversation_so_far (CONVERSATION_SO_FAR_PART or "")
   CONVERSATION_SO_FAR_PART  summary: the nightly summary of the conversation
@@ -85,6 +86,7 @@ INSTRUCTIONS:
 # ---------------------------------------------------------------- the situation, sent apart from the system prompt (PromptCompiler.build_prompt, build_context)
 
 LOCAL_TIME_PART = "Local time right now: {now}"
+SEASON_PART = ", it is {season} in the {hemisphere} hemisphere"      # after LOCAL_TIME_PART when the timezone tells the hemisphere
 
 SITUATION_CONTEXT_PART = """
 SITUATION_CONTEXT:

@@ -10,7 +10,7 @@ from .message_box import MessageBox
 from .copy_button import CopyButton
 from .markdown_blocks import MarkdownBlocks
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 MAX_SIZE = 1024 * 1024      # bigger files are only shown after the user agreed

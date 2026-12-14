@@ -319,7 +319,7 @@ def main():
   user list       list all users and their NSFW and camera permissions
   user modify NAME [--nsfw [on|off]] [--cameras [on|off]] [--surveillance [on|off]] [--manage [on|off]]
                   allow (on) or forbid (off) NSFW, the cameras or the surveillance tool for a user, asks if on/off
-                  is left out (NSFW takes effect on their next login, the cameras at once)
+                  is left out (a change logs the user out of every app, they log in again with the new access)
 
   companion list [--user NAME]
                   the companions (and contacts with a companion log), or all contacts of a user
@@ -518,7 +518,7 @@ def main():
                                                 "cameras": lambda on: db.set_user_cameras(args.name, on),
                                                 "surveillance": lambda on: db.set_user_surveillance(args.name, on),
                                                 "manage": lambda on: db.set_user_surveillance_manage(args.name, on)})
-            print(f"{args.name}: {changes} (the apps see it on their next login)" if changes else "not found")
+            print(f"{args.name}: {changes} (the user is logged out of the apps and logs in again)" if changes else "not found")
 
 def print_protocols(db, args):
     """#174 protocol list / show / tools"""

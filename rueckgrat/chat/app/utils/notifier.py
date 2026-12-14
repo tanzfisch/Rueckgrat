@@ -5,7 +5,7 @@ from typing import Callable
 
 import flet as ft
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 try:  # only bundled into the Android build (see pyproject.toml), absent on desktop

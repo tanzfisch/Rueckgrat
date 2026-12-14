@@ -8,10 +8,10 @@ from flet.controls.object_patch import ObjectPatch
 from flet.messaging.protocol import configure_encode_object_for_msgpack
 
 from app.ui import CamerasPage
-from app.ui.camera_dialog import CameraDialog
-from app.ui.camera_people_dialog import CameraPeopleDialog
-from app.ui.camera_zone_dialog import CameraZoneDialog
-from app.utils.hub import Hub
+from rueckgrat_client.ui.camera_dialog import CameraDialog
+from rueckgrat_client.ui.camera_people_dialog import CameraPeopleDialog
+from rueckgrat_client.ui.camera_zone_dialog import CameraZoneDialog
+from rueckgrat_client.utils.hub import Hub
 
 SETTINGS = {"feed_interrupted_enabled": True, "feed_interrupted_grace_seconds": 300, "feed_interrupted_black_threshold": 16,
             "log_mode": "images", "motion_enabled": True, "person_enabled": True, "face_enabled": True, "animal_enabled": True,

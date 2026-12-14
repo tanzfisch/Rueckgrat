@@ -10,7 +10,7 @@ import flet as ft
 from app.ui import theme
 from .message_box import MessageBox
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 from app.utils import Paths
 logger = get_logger()
 

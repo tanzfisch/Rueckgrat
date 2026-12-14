@@ -5,9 +5,8 @@ from typing import Callable, Optional
 
 import flet as ft
 
-from app.common import get_logger
-from .audio_streamer import AudioStreamer
-from .hub import Hub
+from rueckgrat_client.common import get_logger
+from rueckgrat_client.utils import AudioStreamer, Hub
 from .transcript import Transcript, Bookmark
 logger = get_logger()
 

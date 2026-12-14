@@ -2,8 +2,8 @@ import threading
 import time
 from typing import Callable
 
-from .hub import Hub
-from app.common import get_logger
+from rueckgrat_client.utils import Hub
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 ACTIVE = "running"

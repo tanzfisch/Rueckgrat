@@ -68,6 +68,6 @@ on first use, like chat). It needs only the libraries below and requirements.txt
     .venv/bin/pip install -r requirements.txt
     ./run.sh
 
-app/common is a symlink to chat's, and app/utils holds symlinks to chat's hub.py (the hub client), hub_trust.py and
-audio_streamer.py (the mic, for push-to-talk) only,
-so the hub client and the camera views are the same code as chat's, without the rest of chat's utils.
+The code it shares with chat is the rueckgrat_client package in ../client_common (#274): common, the hub client
+(utils: hub.py, hub_trust.py and audio_streamer.py, the mic for push-to-talk) and the camera views (ui), without the rest
+of chat's utils. requirements.txt installs it editable (-e ../client_common), flet build through [tool.flet.dev_packages].

@@ -4,9 +4,9 @@ import time
 
 import flet as ft
 
-from app.common import get_logger, set_log_level
-from app.utils.hub import Hub
-from app.utils.hub_trust import HubTrust
+from rueckgrat_client.common import get_logger, set_log_level
+from rueckgrat_client.utils.hub import Hub
+from rueckgrat_client.utils.hub_trust import HubTrust
 from app.surveillance_config import SurveillanceConfig
 from app.ui import HubAddressView, LoginView, CamerasPage
 
@@ -124,7 +124,7 @@ class SurveillanceApp:
     async def _refresh_loop(self):
         while True:
             await asyncio.sleep(60)
-            if Hub.refresh_token and time.time() - Hub.token_time > TOKEN_REFRESH_SECONDS:
+            if Hub.refresh_token and (not Hub.access_token or time.time() - Hub.token_time > TOKEN_REFRESH_SECONDS):   # none: the hub refused it (401)
                 refreshed = await Hub.refresh_session()
                 if refreshed is False:
                     self._show(LoginView(self._login))

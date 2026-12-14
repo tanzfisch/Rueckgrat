@@ -7,9 +7,9 @@ import flet as ft
 
 from app.utils import Hub
 from app.ui.widgets import CamerasPage
-from app.ui.widgets.camera_group_fields import CameraGroupFields
-from app.ui.widgets.camera_people_dialog import CameraPeopleDialog
-from app.ui.widgets.camera_timeline import CameraTimeline
+from rueckgrat_client.ui.camera_group_fields import CameraGroupFields
+from rueckgrat_client.ui.camera_people_dialog import CameraPeopleDialog
+from rueckgrat_client.ui.camera_timeline import CameraTimeline
 from test_camera_timeline import page, managed, event, loaded, NOW      # noqa: F401  (the page fixture)
 
 
@@ -151,8 +151,15 @@ class FakeHub:
         return True
 
 
-def people_dialog():
+shown: list = []
+
+
+def people_dialog(monkeypatch=None):
     hub, changed = FakeHub(), []
+    shown.clear()
+    if monkeypatch is not None:
+        monkeypatch.setattr(CameraPeopleDialog, "page", property(lambda self: type("Page", (), {
+        "show_dialog": lambda s, d: shown.append(d), "update": lambda s, *a: None})()), raising=False)
 
     async def on_changed():
         changed.append(1)
@@ -170,8 +177,8 @@ def test_people_are_listed_under_their_groups_and_the_ungrouped_last():
     assert "No group" in nobody.controls[1].value and cy.controls[1].value == "Cy" and cy.controls[2].value == "0"
 
 
-def test_a_group_is_changed_added_and_deleted():
-    dialog, hub, changed = people_dialog()
+def test_a_group_is_changed_added_and_deleted(monkeypatch):
+    dialog, hub, changed = people_dialog(monkeypatch)
     fields = dialog.rows()[0].controls[0]
     asyncio.run(fields._changed(None))                          # nothing changed: no call
     assert hub.calls == []
@@ -185,7 +192,10 @@ def test_a_group_is_changed_added_and_deleted():
     asyncio.run(dialog._add_clicked(None))
     assert hub.calls[-1] == ("new", "guests", "images", "#66BB6A") and [g["name"] for g in dialog.groups()] == ["family", "guests"]
     assert dialog._new_group.controls[0].value == ""
-    asyncio.run(dialog.rows()[0].controls[1].on_click(None))
+    dialog.rows()[0].controls[1].on_click(None)                 # asks first (test_group_delete_confirm.py)
+    confirm = shown[-1]
+    assert hub.calls[-1] != ("delete group", 1)
+    asyncio.run(confirm.actions[1].on_click(None))
     assert hub.calls[-1] == ("delete group", 1)
 
 

@@ -1,12 +1,12 @@
-"""the node mounts rueckgrat/chat/app/common at app/common in the container (compose.yml); locally there is none, so
-tests load chat's package as app.common before anything imports it, like the hub's tests do"""
+"""the node mounts rueckgrat/client_common/rueckgrat_client/common at app/common in the container (compose.yml); locally
+there is none, so tests load the shared package as app.common before anything imports it, like the hub's tests do"""
 import importlib.util
 import sys
 from pathlib import Path
 
 import app
 
-COMMON = Path(__file__).resolve().parents[2] / "chat" / "app" / "common"
+COMMON = Path(__file__).resolve().parents[2] / "client_common" / "rueckgrat_client" / "common"
 
 
 def _load_common() -> None:

@@ -182,8 +182,8 @@ jobs:
           python-version: "3.13"
 
       # makes the venv, copies the assets like install.sh does, runs flet build windows (--yes lets flet install
-      # Flutter 3.44.8) and packs build\windows with Inno Setup and as a zip into dist\. the surveillance's symlinks
-      # into chat are checked out as small files here, the script builds with copies of their targets
+      # Flutter 3.44.8) and packs build\windows with Inno Setup and as a zip into dist\. the code both apps share is the
+      # rueckgrat_client package in rueckgrat/client_common, flet installs it ([tool.flet.dev_packages])
       - name: Build the Windows installer
         run: ./scripts/windows_installer.ps1 ${{ matrix.app }}
 

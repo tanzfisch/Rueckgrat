@@ -1,6 +1,6 @@
 import threading
 
-from .hub import Hub
+from rueckgrat_client.utils import Hub
 
 ENDED = ("done", "reset")   # the states that end a status: the widget hides it, there is nothing to show again
 

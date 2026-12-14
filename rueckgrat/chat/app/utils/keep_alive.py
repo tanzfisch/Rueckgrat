@@ -3,8 +3,8 @@ from typing import Optional
 
 import flet as ft
 
-from app.common import get_logger
-from .hub import Hub
+from rueckgrat_client.common import get_logger
+from rueckgrat_client.utils import Hub, AudioStreamer
 from .notifier import Notifier
 logger = get_logger()
 
@@ -40,6 +40,7 @@ class KeepAlive:
         cls._page = page
         Notifier.register_lifecycle(cls._on_lifecycle)
         Hub.register_session_change(cls._on_session)
+        AudioStreamer.register_microphone_change(cls.set_microphone)
         if ForegroundService is not None and page.platform == ft.PagePlatform.ANDROID:
             cls._service = ForegroundService()
             page.services.append(cls._service)

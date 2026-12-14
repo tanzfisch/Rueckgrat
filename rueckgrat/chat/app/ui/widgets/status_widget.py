@@ -1,7 +1,7 @@
 import os
 import flet as ft
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 ASSETS_DIR = os.getenv("FLET_ASSETS_DIR") or "assets"

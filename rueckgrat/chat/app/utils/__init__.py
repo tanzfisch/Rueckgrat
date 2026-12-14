@@ -1,8 +1,7 @@
-from .hub import Hub
+from rueckgrat_client.utils import Hub, AudioStreamer
 from .contact import Contact
 from .config import RueckgratConfig
 from .paths import Paths
-from .audio_streamer import AudioStreamer
 from .notifier import Notifier
 from .keep_alive import KeepAlive
 from .capabilities import Capabilities

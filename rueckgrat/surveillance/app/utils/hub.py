@@ -1,1 +1,0 @@
-../../../chat/app/utils/hub.py

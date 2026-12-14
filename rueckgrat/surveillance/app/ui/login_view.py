@@ -7,7 +7,7 @@ class LoginView(ft.Container):
 
     def __init__(self, login, message: str = "", **kwargs):
         self._login = login
-        self._name = ft.TextField(label="Name", autofocus=True, width=320)
+        self._name = ft.TextField(label="Name", autofocus=True, width=320, on_submit=self._submit)
         self._password = ft.TextField(label="Password", password=True, can_reveal_password=True, width=320,
                                       on_submit=self._submit)
         self._error = ft.Text(message, color=ft.Colors.ERROR, visible=bool(message))

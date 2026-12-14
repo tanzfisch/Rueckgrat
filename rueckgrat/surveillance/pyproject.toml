@@ -25,6 +25,7 @@ dependencies = [
     "pydantic",
     "tqdm",
     "json-repair",
+    "rueckgrat-client",
 ]
 
 # artifact: the exe is rueckgrat-surveillance.exe, not surveillance.exe
@@ -40,4 +41,10 @@ dependencies = [
     "pydantic",
     "tqdm",
     "json-repair",
+    "rueckgrat-client",
 ]
+
+# #274 the code shared with chat, the rueckgrat_client package: flet resolves the path from this folder and pip installs it
+# into the build (it packs only this folder, an import from outside it would be missing in the app)
+[tool.flet.dev_packages]
+rueckgrat-client = "../client_common"

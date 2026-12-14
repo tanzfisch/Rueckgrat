@@ -11,7 +11,7 @@ import tempfile
 import re
 import threading
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 from app.utils.quiet_stderr import quiet_stderr
 logger = get_logger()
 

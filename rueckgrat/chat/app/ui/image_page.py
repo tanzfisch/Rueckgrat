@@ -8,7 +8,7 @@ from app.ui import theme
 from app.ui import BasePage
 from app.ui.widgets import ChatBubble, Header, ImageGrid, ImageDetailsPanel, SideDock, SideMenu, SubmitKeys, CenteredBody
 from app.utils import Hub, Paths, Capabilities, RueckgratConfig
-from app.common import (get_logger, ImageRequest, IMAGE_RESOLUTIONS, DEFAULT_IMAGE_RESOLUTION, resolution_text, image_resolution,
+from rueckgrat_client.common import (get_logger, ImageRequest, IMAGE_RESOLUTIONS, DEFAULT_IMAGE_RESOLUTION, resolution_text, image_resolution,
                         IMAGE_QUALITIES, DEFAULT_IMAGE_QUALITY, exact_steps, MAX_IMAGE_BATCH, image_batch, image_seed)
 
 logger = get_logger()

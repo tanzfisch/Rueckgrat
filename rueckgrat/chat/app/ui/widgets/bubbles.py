@@ -4,9 +4,9 @@ from urllib.parse import urlparse
 from app.ui import theme
 from app.ui.widgets.image_grid import ImageGrid
 from app.ui.widgets.markdown_blocks import MarkdownBlocks
-from app.common.remote_images import remote_images
+from rueckgrat_client.common.remote_images import remote_images
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 

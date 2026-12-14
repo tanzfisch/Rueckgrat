@@ -601,6 +601,9 @@ class ChatDB:
         # surveillance_manage_allowed (changing the surveillance: cameras, settings, people, groups, deleting events), so
         # users who had the surveillance tool only look at it until the hub management tool lets them change it
         added = [(table, column, "INTEGER NOT NULL DEFAULT 0") for table in ("users", "invites") for column in self.CAMERA_PERMISSIONS]
+        # a user's session version: the hub management tool raises it when the user's access changes, tokens made before
+        # it are refused (the apps go back to the login). additive like the above
+        added += [("users", "session_version", "INTEGER NOT NULL DEFAULT 0")]
         added += [("camera_faces", "group_id", "INTEGER REFERENCES camera_face_groups(id) ON DELETE SET NULL"),
                   ("camera_events", "suppressed", "INTEGER NOT NULL DEFAULT 0"),
                   ("camera_events", "notified", "INTEGER NOT NULL DEFAULT 0"),
@@ -661,7 +664,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, created_at FROM users WHERE username = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, session_version, created_at FROM users WHERE username = ?",
                 (user_name,)
             )
             row = cursor.fetchone()
@@ -743,6 +746,12 @@ class ChatDB:
             conn.commit()
             return cursor.rowcount == 1
 
+    def session_version(self, user_name: str) -> int | None:
+        """the version access tokens of the user must carry (users.session_version), None for an unknown user"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT session_version FROM users WHERE username = ?", (user_name,)).fetchone()
+            return row["session_version"] if row else None
+
     def user_nsfw_allowed(self, user_id: int) -> bool:
         """
         True only if the user's account (copied from their invite) allows NSFW. Unknown user = False (SFW).
@@ -792,7 +801,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, created_at FROM users WHERE id = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, session_version, created_at FROM users WHERE id = ?",
                 (user_id,)
             )
             row = cursor.fetchone()
@@ -1276,7 +1285,9 @@ class ChatDB:
         return False
 
     def update_contact(self, user_id: int, contact_id: int, contact: Contact):
-        """the identity fields it gives and its whole profile (#232 Contact: only known fields)"""
+        """the identity fields it gives and its whole profile (#232 Contact: only known fields). a user without NSFW
+        access stores no NSFW contact (Contact.allow_nsfw)"""
+        contact.allow_nsfw(self.user_nsfw_allowed(user_id))
         columns = contact.columns()
         with self.get_connection() as conn:
             # the companion flag is only set by PUT /contacts/{id}/companion: a saved or imported profile keeps the stored one
@@ -1309,6 +1320,13 @@ class ChatDB:
                 logger.error(f"updating contact: {e}")
                 return False                
 
+    @staticmethod
+    def _profile_for_user(nsfw_allowed: bool, profile: dict) -> dict:
+        """the profile as its owner may have it: without NSFW access the contact is SFW, whatever is stored (the client
+        sets it, and an account's access can change later). every prompt (chat, agent jobs, companion, images) reads
+        contacts through get_contact_by_id, so this is the one place the user's access and the contact's sfw meet"""
+        return profile if nsfw_allowed else {**profile, "sfw": "SFW"}
+
     def get_contact_by_id(self, contact_id: int):
         """
         Retrieve contact by contact_id and return as JSON-like dictionary.
@@ -1339,7 +1357,7 @@ class ChatDB:
                         "role": contact["role"],
                         "personality": contact["personality"]
                     },
-                    "profile": json.loads(contact["profile"] or "{}")
+                    "profile": self._profile_for_user(self.user_nsfw_allowed(contact["user_id"]), json.loads(contact["profile"] or "{}"))
                 }
 
             except Exception as e:
@@ -1362,6 +1380,7 @@ class ChatDB:
                 rows = cursor.fetchall()
 
                 contacts = []
+                nsfw_allowed = self.user_nsfw_allowed(user_id)
 
                 for row in rows:
                     contact = dict(row)
@@ -1370,7 +1389,7 @@ class ChatDB:
                     if contact.get("profile"):
                         profile = json.loads(contact["profile"])
                         contact.pop("profile")
-                        contact["profile"] = profile
+                        contact["profile"] = self._profile_for_user(nsfw_allowed, profile)
                     else:
                         continue
 
@@ -3078,30 +3097,43 @@ class ChatDB:
             cursor = conn.execute("UPDATE invites SET nsfw_allowed = ? WHERE id = ?", (1 if nsfw_allowed else 0, invite_id))
             return cursor.rowcount > 0
 
-    def set_user_nsfw(self, username: str, nsfw_allowed: bool) -> bool:
-        """the user sees the change on their next login. False if the user doesn't exist."""
+    def _set_user_access(self, column: str, username: str, allowed: bool) -> bool:
+        """a user's nsfw_allowed or CAMERA_PERMISSIONS column. a change logs the user out everywhere: their session version
+        goes up (access tokens of the old one are refused, open websockets are closed by the hub) and their refresh tokens
+        go, so the apps return to the login and show the new access. no change (already that value) logs nobody out.
+        False if the user doesn't exist"""
+        assert column == "nsfw_allowed" or column in self.CAMERA_PERMISSIONS
         with self.get_connection() as conn:
-            cursor = conn.execute("UPDATE users SET nsfw_allowed = ? WHERE username = ?", (1 if nsfw_allowed else 0, username))
-            return cursor.rowcount > 0
+            row = conn.execute(f"SELECT id, {column} FROM users WHERE username = ?", (username,)).fetchone()
+            if not row:
+                return False
+            if bool(row[column]) != allowed:
+                conn.execute(f"UPDATE users SET {column} = ?, session_version = session_version + 1 WHERE id = ?", (1 if allowed else 0, row["id"]))
+                conn.execute("DELETE FROM refresh_tokens WHERE user_id = ?", (row["id"],))
+            return True
+
+    def set_user_nsfw(self, username: str, nsfw_allowed: bool) -> bool:
+        """a change logs the user out (_set_user_access). False if the user doesn't exist."""
+        return self._set_user_access("nsfw_allowed", username, nsfw_allowed)
 
     def _set_permission(self, table: str, key: str, value, column: str, allowed: bool) -> bool:
-        """a permission column (CAMERA_PERMISSIONS) of the user (by name) or invite (by id). False if it doesn't exist"""
+        """a permission column (CAMERA_PERMISSIONS) of an invite (by id, users: _set_user_access). False if it doesn't exist"""
         assert column in self.CAMERA_PERMISSIONS
         with self.get_connection() as conn:
             cursor = conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (1 if allowed else 0, value))
             return cursor.rowcount > 0
 
     def set_user_cameras(self, username: str, allowed: bool) -> bool:
-        """#273 the user may use the cameras. the hub checks it on every request, the apps see it on their next login"""
-        return self._set_permission("users", "username", username, "cameras_allowed", allowed)
+        """#273 the user may use the cameras. the hub checks it on every request, a change logs the user out (_set_user_access)"""
+        return self._set_user_access("cameras_allowed", username, allowed)
 
     def set_user_surveillance(self, username: str, allowed: bool) -> bool:
         """#273 the user may use the surveillance tool (and so the cameras)"""
-        return self._set_permission("users", "username", username, "surveillance_allowed", allowed)
+        return self._set_user_access("surveillance_allowed", username, allowed)
 
     def set_user_surveillance_manage(self, username: str, allowed: bool) -> bool:
         """COD-95 the user may change the surveillance (and so use the surveillance tool and the cameras)"""
-        return self._set_permission("users", "username", username, "surveillance_manage_allowed", allowed)
+        return self._set_user_access("surveillance_manage_allowed", username, allowed)
 
     def set_invite_cameras(self, invite_id: int, allowed: bool) -> bool:
         """#273 only affects users who sign up with this invite from now on"""

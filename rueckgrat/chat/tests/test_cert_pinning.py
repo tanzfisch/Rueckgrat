@@ -11,9 +11,9 @@ import certifi
 import pytest
 import requests
 
-import app.utils.hub_trust as hub_trust_module
+import rueckgrat_client.utils.hub_trust as hub_trust_module
 from app.utils import Hub
-from app.utils.hub_trust import HubTrust
+from rueckgrat_client.utils.hub_trust import HubTrust
 
 pytestmark = pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl to make the test certificates")
 

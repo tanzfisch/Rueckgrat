@@ -7,8 +7,8 @@ from app.ui import BasePage
 from app.ui.widgets import ChatBubble, Header, LanguagePicker, MessageBox, SideMenu, flag_text
 from app.audio import Text_To_Speech
 from app.utils import Hub, AudioStreamer, RueckgratConfig, Capabilities
-from app.common import get_logger
-from app.common.languages import LANGUAGES, language_name
+from rueckgrat_client.common import get_logger
+from rueckgrat_client.common.languages import LANGUAGES, language_name
 
 logger = get_logger()
 

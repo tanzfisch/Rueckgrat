@@ -9,7 +9,7 @@ from app.ui.conversations_page import ConversationsPage
 from app.ui.widgets import ChatBubble, CopyButton, Header, EmojiPicker, StatusWidget, PollView, MapView, PriceView, FileCards, FilesDock, SideMenu, CenteredBody, MessageBox, SubmitKeys, show_protocol
 from app.audio import Text_To_Speech
 from app.utils import Hub, Contact, Paths, AudioStreamer, Capabilities, ContactFiles, Backroom, ConversationStatus
-from app.common import get_logger, Utils
+from rueckgrat_client.common import get_logger, Utils
 
 logger = get_logger()
 

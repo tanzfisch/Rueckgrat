@@ -7,8 +7,8 @@ import platform
 import flet as ft
 
 from app.audio import Text_To_Speech
-from app.utils.hub import Hub
-from app.utils.hub_trust import HubTrust
+from rueckgrat_client.utils.hub import Hub
+from rueckgrat_client.utils.hub_trust import HubTrust
 from app.ui import (
     LoginPage,
     ContactsPage,
@@ -33,7 +33,7 @@ from app.ui.widgets import ImageOverlay, TextPreview, AudioPlayer, MessageBox, C
 from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom, ConversationStatus
 from app.utils.config import RueckgratConfig, WindowPlacement
 
-from app.common import get_logger, set_log_level, API_MIN, API_VERSION
+from rueckgrat_client.common import get_logger, set_log_level, API_MIN, API_VERSION
 logger = get_logger()
 
 TOKEN_REFRESH_SECONDS = 45 * 60
