@@ -153,15 +153,17 @@ def test_the_login_view_starts_with_the_message_it_is_given():
 
 def test_enter_in_name_or_password_logs_in(monkeypatch):
     from app.ui.login_view import LoginView
+    from rueckgrat_client.common import Debounce
     calls = []
 
     async def login(name, password):
         calls.append((name, password))
         return None
 
+    monkeypatch.setattr(Debounce, "COOLDOWN", 0)            # #282 the two enters here come faster than a person types
     view = LoginView(login)
     monkeypatch.setattr(view, "update", lambda: None)       # not on a page
-    assert view._name.on_submit == view._submit and view._password.on_submit == view._submit
+    assert isinstance(view._name.on_submit, Debounce) and view._password.on_submit is view._name.on_submit
     view._name.value = " user1 "
     asyncio.run(view._name.on_submit(None))                 # a user without a password: Enter in Name
     view._password.value = "secret"

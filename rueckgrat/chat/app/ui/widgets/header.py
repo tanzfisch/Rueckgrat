@@ -47,7 +47,7 @@ class Header(ft.Row):
         )
 
         self.profile_label = ft.Image(
-            src=theme.icon("profile"),
+            src=theme.profile_placeholder(None),
             width=40,
             height=40,
             fit=ft.BoxFit.COVER,
@@ -231,6 +231,8 @@ class Header(ft.Row):
         name = self.contact.get_latest_profile_image_name()
         if name:
             self.profile_label.src = Paths.image_src(Paths.get_image_path() / name, self.page.web)
+        else:
+            self.profile_label.src = theme.profile_placeholder(self.contact.get_gender())
         if self.page:
             self.update()
 

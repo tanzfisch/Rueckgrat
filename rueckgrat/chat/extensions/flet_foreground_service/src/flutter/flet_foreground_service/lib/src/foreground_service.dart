@@ -13,6 +13,10 @@ class ForegroundServiceControl extends FletService {
 
   List<String>? _types; // of the service started here, they are fixed while it runs
 
+  // #269 the white Rückgrat logo, the meta-data of android/src/main/AndroidManifest.xml (updateService keeps it)
+  static const NotificationIcon _icon = NotificationIcon(
+      metaDataName: 'com.rueckgrat.flet_foreground_service.NOTIFICATION_ICON');
+
   @override
   void init() {
     super.init();
@@ -72,6 +76,7 @@ class ForegroundServiceControl extends FletService {
       serviceTypes: [for (final t in types) _typesByName[t]!],
       notificationTitle: title,
       notificationText: text,
+      notificationIcon: _icon,
     );
     if (result is ServiceRequestFailure) {
       debugPrint("ForegroundService: start failed: ${result.error}");

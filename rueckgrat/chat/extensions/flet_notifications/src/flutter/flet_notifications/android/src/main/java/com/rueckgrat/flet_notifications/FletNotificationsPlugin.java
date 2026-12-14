@@ -97,7 +97,8 @@ public class FletNotificationsPlugin implements FlutterPlugin, ActivityAware, Me
         } else {
             builder = new Notification.Builder(context);
         }
-        builder.setSmallIcon(context.getApplicationInfo().icon)
+        // #269 the status bar draws the small icon by its alpha only: the white Rückgrat logo (res/drawable-*), not the app icon
+        builder.setSmallIcon(R.drawable.ic_stat_rueckgrat)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))

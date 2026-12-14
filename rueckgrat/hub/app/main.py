@@ -54,7 +54,7 @@ from argon2.exceptions import VerifyMismatchError, InvalidHashError
 from jose import jwt
 from datetime import datetime, timedelta, timezone
 
-from app.common import get_logger, logger_context, set_log_level, Utils, API_VERSION, ChatRequest, GetMessagesRequest, MessageQueue, GetModelURLResponse, HubTTSRequest
+from app.common import get_logger, logger_context, Utils, API_VERSION, ChatRequest, GetMessagesRequest, MessageQueue, GetModelURLResponse, HubTTSRequest
 from app.common.transcript_command import TranscriptCommand
 logger = get_logger()
 # the release of this hub: compose.yml mounts the project's changelog.md next to app/ (/hub/changelog.md)
@@ -611,17 +611,6 @@ def get_capabilities():
     expected: what the system is set up for (configured, the internet always), not available there means missing. no login, like /signup-mode"""
     return {**app.state.infrastructure.capabilities(), "expected": app.state.infrastructure.expected(),
             "internet_mode": app.state.infrastructure.internet_mode()}
-
-@app.put("/log-level/{level}")
-def _set_log_level(level: str, username: str = Depends(get_current_user)):
-    name = level.upper()
-    try:
-        set_log_level(name)
-        app.state.infrastructure.set_log_level(name)
-    except ValueError:
-        logger.error("failed to set log level %s", level)
-        raise HTTPException(status_code=400, detail=f"invalid log level: {level}")
-    return {"log_level": name}
 
 ########### contact handling
 @app.get("/contacts")

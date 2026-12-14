@@ -58,6 +58,8 @@ source .venv/bin/activate
 flet clean && flutter pub get && flet build apk
 ```
 
+The app icon is `assets/icon.png` (the Rückgrat logo, the same as `icon_linux.png` and `icon_windows.png`): flet build makes the launcher icons of it, the adaptive icon on the background `adaptive_icon_background` in pyproject.toml. The notifications (replies, images, and the foreground service's) use the white logo `ic_stat_rueckgrat.png` in `android/src/main/res/drawable-*` of the extensions flet_notifications and flet_foreground_service, the status bar draws a small icon by its alpha only.
+
 This may install flutter SDK, android SDK if not there already
 
 On your phone enable Developer options → USB debugging

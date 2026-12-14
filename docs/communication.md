@@ -173,7 +173,7 @@ The LLM websocket stays up for streaming replies. If it drops, in-flight streams
 | voice cache | `HEAD` / `PUT` / `DELETE /voices/{id}` | The hub pushes wavs to the TTS node; the node never calls back |
 | `download` | `GET /downloads/...` | The hub pulls generated images (and model files) off the node |
 | capabilities | `GET /capabilities` | When a node connects, after a reconnect, and every 30 s |
-| log level | `PUT /log-level/{level}` | Forwarded to every configured node |
+| log level | `PUT /log-level/{level}` | Sets that node's log level. The hub calls it for each connected node after `hub_management log-level <level>` (and when a node connects), it has no login and is meant for the local network |
 
 A longer `/decide` text is cut to the first and last parts (about 4000 characters, with `…` in the middle) before it is sent. If Laya is down, callers continue without it: tool detection still uses each tool's `text_score` (for example the URL regex on `fetch_url`).
 

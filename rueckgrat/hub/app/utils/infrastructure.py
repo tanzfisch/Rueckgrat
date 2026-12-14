@@ -18,7 +18,7 @@ from .tts_cache import TtsCache
 from .hub_settings import HubSettings
 from .nomad import Nomad
 
-from app.common import get_logger, ChatRequestLlama, DownloadQueue, WebSocketClient
+from app.common import get_logger, set_log_level, ChatRequestLlama, DownloadQueue, WebSocketClient
 logger = get_logger()
 
 INFRASTRUCTURE_CONFIG_PATH = Path("/hub/config/infrastructure.json")
@@ -45,6 +45,7 @@ INTERNET = "internet"               # the capability of the tools that fetch fro
 LIBRARY = "library"                 # the offline library (Project NOMAD's kiwix), the fallback of the web lookups
 OFFLINE_MAP = "offline_map"         # NOMAD's map files, the map bubble's tiles without the internet
 SIMULATE_OFFLINE = "simulate_offline"   # hub setting: "1" -> the internet counts as not there (testing the offline paths)
+LOG_LEVEL = "log_level"                 # #281 hub setting: the log level of the hub and its nodes, set by hub management
 CAPABILITY_TICK_SECONDS = 2         # how often the watcher looks at the node connections, a (re)connect asks the node right away
 CAPABILITY_REFRESH_SECONDS = 30     # a connected node is asked for its loaded modules this often
 CAPABILITY_TIMEOUT = 5              # seconds for a node's /capabilities
@@ -107,6 +108,8 @@ class Infrastructure:
     _settings: Optional[HubSettings] = None
     _nomad: Optional[Nomad] = None
     _simulated_offline = False          # the hub setting SIMULATE_OFFLINE, read by refresh_settings
+    _log_level = ""                     # #281 the hub setting LOG_LEVEL last applied to the hub, "" none yet
+    _log_level_nodes: set = set()       # the (addr, port) of the nodes that have _log_level, a node that comes (back) gets it when it connects
 
     @staticmethod
     def slot_context() -> Optional[int]:
@@ -222,6 +225,30 @@ class Infrastructure:
             if simulated != self._simulated_offline:
                 logger.info(f"simulated offline {'on: the internet counts as not there' if simulated else 'off'}")
             self._simulated_offline = simulated
+            level = (self._settings.stored(LOG_LEVEL) or "").upper()
+            if level and level != self._log_level:
+                try:
+                    set_log_level(level)
+                    logger.info(f"log level {level} (hub management)")
+                    self._log_level = level
+                    self._log_level_nodes = set()
+                except ValueError:
+                    logger.error(f"invalid log level in the hub settings: {level}")
+                    self._settings.reset(LOG_LEVEL)
+
+    def send_log_level(self, node) -> None:
+        """#281 a connected node gets the log level hub management set, once per level (the node's PUT /log-level/{level},
+        on the local network like its other routes). a node that fails gets it again on the next tick"""
+        level = self._log_level
+        if not level or (node.addr, node.port) in self._log_level_nodes:
+            return
+        try:
+            if requests.put(f"http://{node.addr}:{node.port}/log-level/{level}", timeout=5).status_code == 200:
+                self._log_level_nodes.add((node.addr, node.port))
+            else:
+                logger.error(f"failed to set the log level of the node {node.addr}:{node.port}")
+        except Exception as e:
+            logger.error(f"failed to set the log level of the node {node.addr}:{node.port}: {e!r}")
 
     def available(self, name: str) -> bool:
         """capability name (CAPABILITY_SERVICES, INTERNET, LIBRARY or OFFLINE_MAP) can be used now: its service is configured,
@@ -302,6 +329,10 @@ class Infrastructure:
                         node.fetch_services()
                         asked[node] = now
                     connected[node] = up
+                    if up and self._live:
+                        self.send_log_level(node)
+                    elif not up:
+                        self._log_level_nodes.discard((node.addr, node.port))
                 if probed is None or now - probed >= INTERNET_PROBE_SECONDS:
                     self.probe_internet()
                     self._nomad.probe()
@@ -326,23 +357,6 @@ class Infrastructure:
             for node in self.nodes
         ])
 
-    def set_log_level(self, level):
-        ok = True
-        for host in self.hosts:
-            if "node" not in host:
-                continue
-            node = host["node"]
-            url = f"http://{host['addr']}:{node['port']}/log-level/{level}"
-            try:
-                response = requests.put(url, timeout=5)
-                if response.status_code != 200:
-                    logger.error(f"failed to set log level - {response.status_code}")
-                    ok = False
-            except Exception as e:
-                logger.error(f"failed to set log level: {repr(e)}")
-                ok = False
-        return ok
-    
     def _download_file(self, url, filepath) -> int:
         if os.path.exists(filepath):
             return

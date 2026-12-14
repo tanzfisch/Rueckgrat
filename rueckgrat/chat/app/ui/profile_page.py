@@ -466,6 +466,7 @@ class ProfilePage(BasePage):
         if not gender:
             return
         self.gender_group.value = gender.lower()
+        self.profile_image.set_gender(self.gender_group.value)
 
     def get_data(self):
         gender = self.gender_group.value or "male"

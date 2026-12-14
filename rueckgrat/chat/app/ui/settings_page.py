@@ -149,7 +149,7 @@ class ProfileSettingsPage(ft.Column):
         backstory = (profile.get("backstory") or "").strip()
 
         image = ft.Row(
-            [ProfileImageView(file_key=data.get("profile_image_key"))],
+            [ProfileImageView(file_key=data.get("profile_image_key"), gender=profile.get("gender"))],
             alignment=ft.MainAxisAlignment.CENTER,
         )
         texts = [image]

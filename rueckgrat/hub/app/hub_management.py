@@ -31,6 +31,8 @@ Hub management tool (signup invites and users), run inside the hub container:
     docker exec -it rueckgrat_hub python -m app.hub_management offline nomad http://192.168.2.177:8080
     docker exec -it rueckgrat_hub python -m app.hub_management offline nomad --clear
     docker exec -it rueckgrat_hub python -m app.hub_management offline simulate on
+    docker exec -it rueckgrat_hub python -m app.hub_management log-level            (show the log level set here)
+    docker exec -it rueckgrat_hub python -m app.hub_management log-level debug
 
 Whoever can run docker on the host is trusted as admin.
 """
@@ -257,6 +259,23 @@ PERMISSIONS = (("nsfw", "NSFW"), ("cameras", "cameras"), ("surveillance", "surve
                ("manage", "surveillance manage"))    # the switches of modify (manage: COD-95)
 
 
+LOG_LEVELS = ("debug", "info", "warning", "error", "critical")
+
+
+def log_level_command(args, settings=None):
+    """#281 log-level [level]: the log level of the running hub and its nodes. stored as a hub setting (HubSettings), the
+    hub reads it every few seconds and passes it on to its nodes, no restart. without a level: the stored one"""
+    from app.utils.hub_settings import HubSettings
+    from app.utils.infrastructure import LOG_LEVEL
+    settings = settings or HubSettings()
+    if args.level:
+        settings.set(LOG_LEVEL, args.level.upper())
+        print(f"log level {args.level.upper()}: the hub and its nodes take it within a few seconds")
+        return
+    level = settings.stored(LOG_LEVEL)
+    print(f"log level: {level} (hub settings)" if level else "log level: not set by hub management")
+
+
 def add_permission_switches(cmd):
     # "--nsfw on" / "--nsfw off", or just "--nsfw" (value None) to be asked, left out: not in args. same for --cameras and --surveillance
     for name, label in PERMISSIONS:
@@ -443,11 +462,17 @@ def main():
     simulate = offline_actions.add_parser("simulate", help="act as if there were no internet")
     simulate.add_argument("state", choices=["on", "off"])
 
+    log_level = nouns.add_parser("log-level", help="the log level of the running hub and its nodes")
+    log_level.add_argument("level", nargs="?", default=None, choices=LOG_LEVELS, help="without it: show the stored level")
+
     args = parser.parse_args()
     if getattr(args, "action", None) == "modify" and args.noun in ("invite", "user") and not any(hasattr(args, name) for name, _ in PERMISSIONS):
         parser.error("modify needs at least one of --nsfw, --cameras, --surveillance, --manage")
     if args.noun == "offline":
         offline_command(args)
+        return
+    if args.noun == "log-level":
+        log_level_command(args)
         return
     if args.noun == "protocol":
         print_protocols(ChatDB.read_only(DB_PATH), args)
