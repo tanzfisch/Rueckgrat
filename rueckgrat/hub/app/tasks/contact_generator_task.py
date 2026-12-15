@@ -5,7 +5,7 @@ import random
 from typing import Dict, Any
 from .assistant_image_task import AssistantImageTask
 from ..utils.contact_image_prompt_compiler import ImageType
-from ..utils.contact_model import Contact
+from ..utils.contact_model import Contact, Profile
 
 from app.common import get_logger, Utils, IMAGE_STYLES, DEFAULT_IMAGE_STYLE
 logger = get_logger()
@@ -66,19 +66,21 @@ class ContactGeneratorTask(Task):
             name = profile_input["name"]
             gender = profile_input.get("gender", "")
             backstory = profile_input.get("backstory", "")
-            sfw_value = profile_input.get("sfw") or "SFW"
+            # server side: only a user with NSFW access gets an NSFW character, whatever the request says (missing = SFW)
+            nsfw = self.db.user_nsfw_allowed(self.get_user_id()) and Profile.is_nsfw(profile_input)
+            sfw_value = "NSFW" if nsfw else "SFW"
             image_style = str(profile_input.get("image_style") or "").strip().lower()
             if image_style not in IMAGE_STYLES:
                 logger.debug(f"unknown image style '{image_style}', using {DEFAULT_IMAGE_STYLE}")
                 image_style = DEFAULT_IMAGE_STYLE
-            if sfw_value.lower() == "sfw":
+            if nsfw:
+                image_gen = "nsfw-default"
+                cfg = 8.5
+                sfw = prompts.CONTACT_GENERATOR_UNRESTRICTED_PART
+            else:
                 image_gen = "default"
                 cfg = 5.0
                 sfw = prompts.CONTACT_GENERATOR_SFW_PART
-            else:
-                image_gen = "nsfw-default"
-                cfg = 8.5           
-                sfw = prompts.CONTACT_GENERATOR_UNRESTRICTED_PART
 
             user_lines = [f"Name: {name}"]
             if gender:

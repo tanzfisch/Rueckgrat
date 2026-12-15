@@ -10,12 +10,99 @@ trap 'echo "❌ Error: Error on line $LINENO"' ERR
 
 PARAMETERS=$@
 
+# ===============================================
+# gum style for every line the installer prints: echo is a function, so all echo output goes through ui_style_line.
+# Only output to the installer's own stdout is styled; pipes, files and $(...) get the plain text (UI_STDOUT is
+# that stdout). Without gum, or for lines that already move the cursor or carry colours, echo stays as it is
+# ===============================================
+exec {UI_STDOUT}>&1
+GUM_UI=false
+
+echo() {
+    local text
+    if [[ -z "${GUM:-}" || ! /dev/fd/1 -ef /dev/fd/${UI_STDOUT:-1} ]]; then
+        builtin echo "$@"
+        return
+    fi
+    text=$(builtin echo "$@")
+    if [[ "$text" == *$'\e'* || "$text" == *$'\r'* ]]; then
+        builtin echo "$@"
+        return
+    fi
+    ui_style_lines "$text" "$@"
+}
+
+# ui_dim_lines - other programs' messages (e.g. ssh's "Shared connection closed"): gray, as a step under a heading
+# Usage: <command> 2> >(ui_dim_lines >&2)
+ui_dim_lines() {
+    local line
+    while IFS= read -r line; do
+        if [[ -n "${GUM:-}" ]]; then printf '    \e[38;5;%sm%s\e[0m\n' "$UI_MUTED" "${line%$'\r'}"; else builtin echo "$line"; fi
+    done
+}
+
+# ui_style_lines - the text of one echo, line by line in the gum style. echo's options are kept for empty output
+ui_style_lines() {
+    local text="$1" line
+    shift
+    if [[ -z "$text" ]]; then
+        builtin echo "$@"
+        return
+    fi
+    while IFS= read -r line; do
+        ui_style_line "$line"
+    done <<< "$text"
+}
+
+# ui_style_line - one line in the gum style: errors and warnings coloured, "label   value" with a muted label,
+# a line ending in "..." as a section "── Title ───", the other status lines without their emoji
+ui_style_line() {
+    local line="$1" indent text label
+    if [[ -z "$line" ]]; then
+        builtin echo
+        return
+    fi
+    indent="${line%%[! ]*}"
+    text="${line#"$indent"}"
+    # everything starts at two spaces, an indented line (a step under a heading) at four
+    if [[ -n "$indent" ]]; then indent="    "; else indent="  "; fi
+    case "$text" in
+        "❌"*)
+            "$GUM" style --padding "0 0 0 ${#indent}" --foreground "$UI_WARN" --bold "$text" ;;
+        "⚠️"*)
+            "$GUM" style --padding "0 0 0 ${#indent}" --foreground "$UI_WARN" "$text" ;;
+        *...)
+            # only a line of its own is a section, an indented progress line stays a line
+            if [[ -n "${line%%[! ]*}" ]]; then
+                "$GUM" style --padding "0 0 0 ${#indent}" "$text"
+                return
+            fi
+            text="${text%...}"
+            builtin echo
+            "$GUM" style --padding "0 0 0 2" "$("$GUM" style --foreground "$UI_ACCENT" "──") $("$GUM" style --bold "$text") $(
+                ui_fade_rule $(( 80 - ${#text} > 24 ? 80 - ${#text} : 24 )))"
+            builtin echo ;;
+        *)
+            if [[ "$text" =~ ^([^[:space:]]+([[:space:]][^[:space:]]+)*)[[:space:]][[:space:]]+(.*)$ ]]; then
+                label="${BASH_REMATCH[1]}"
+                "$GUM" style --padding "0 0 0 ${#indent}" "$("$GUM" style --foreground "$UI_MUTED" "$label")  ${BASH_REMATCH[3]}"
+            else
+                "$GUM" style --padding "0 0 0 ${#indent}" "$text"
+            fi ;;
+    esac
+}
+
 # print_header - Print centered bold header with top/bottom lines
 # Usage: print_header "Title text"
 # Args:
 #   $1 - Header text
 print_header() {
     local text="$1"
+    echo ""
+    if [[ -n "${GUM:-}" ]]; then
+        ui_banner "$text" "" "$(print_info_block)"
+        return
+    fi
     local width=$(tput cols 2>/dev/null || echo 80)
     printf '\033[36m%*s\033[0m\n' "$width" '' | tr ' ' '_'
     echo ""
@@ -30,11 +117,19 @@ print_header() {
 # No arguments
 print_section() {
     local width=$(tput cols 2>/dev/null || echo 80)
+    if [[ -n "${GUM:-}" ]]; then
+        "$GUM" style --foreground "$UI_ACCENT" --margin "1 0 0 0" "$(printf '─%.0s' $(seq "$width"))"
+        return
+    fi
     printf '\033[36m%*s\033[0m\n' "$width" '' | tr ' ' '_'
     echo ""
 }
 
 print_config_file_hint() {
+    if [[ -n "${GUM:-}" ]]; then
+        "$GUM" style --padding "0 0 0 2" "$("$GUM" style --foreground "$UI_MUTED" "saved")          $CONFIG_FILE"
+        return
+    fi
     echo ""
     echo "💾 Saved config to $CONFIG_FILE"
     echo ""
@@ -244,35 +339,55 @@ get_info() {
     detect_gpu_backend
 }
 
+# status_line - a progress line that keeps its icon, or with heading=1 a fading section heading
+# Usage: status_line "<line>" [heading: 0|1]
+status_line() {
+    if (( ${2:-0} )); then
+        echo "$1..."    # echo turns a line ending in ... into a heading
+        return
+    fi
+    printf '%s%s\n' "${GUM:+  }" "$1"
+}
+
+# info_line - one line of the info block: "<label padded to 15><value>", with gum the label muted
+# Usage: info_line "<line>"
+info_line() {
+    if [[ -n "${GUM:-}" && "${#1}" -ge 15 ]]; then
+        echo "$("$GUM" style --foreground "$UI_MUTED" "${1:0:15}")${1:15}"
+    else
+        echo "$1"
+    fi
+}
+
 # print_info_block - printing info block
 # Usage: print_info_block
 # No arguments
 print_info_block() {
     # remote runs (--local-config) have no git checkout, so no version to show
     if [[ -z "${LOCAL_CONFIG:-}" ]]; then
-        echo "Rückgrat ver   ${RUECKGRAT_VERSION:----}"
+        info_line "Rückgrat ver   ${RUECKGRAT_VERSION:----}"
         echo ""
     fi
-    echo "Host           $HOSTNAME"
-    echo "IP             $HOST_ADDR"
-    echo "OS             $PRETTY_NAME"
-    echo "CPU            $CPU_INFO"
-    echo "GPU            $GPU_INFO"
-    echo "GPU Vendor     $GPU_VENDOR"
-    echo "Torch Backend  $TORCH_BACKEND"
+    info_line "Host           $HOSTNAME"
+    info_line "IP             $HOST_ADDR"
+    info_line "OS             $PRETTY_NAME"
+    info_line "CPU            $CPU_INFO"
+    info_line "GPU            $GPU_INFO"
+    info_line "GPU Vendor     $GPU_VENDOR"
+    info_line "Torch Backend  $TORCH_BACKEND"
     if [ "${GPU_VENDOR:-}" = "nvidia" ]; then
-        echo "NVIDIA driver  ${NVIDIA_DRIVER:----}"
-        echo "CUDA (driver)  ${NVIDIA_CUDA:----}"
-        echo "Torch CUDA     ${TORCH_CUDA_INDEX:----}"
+        info_line "NVIDIA driver  ${NVIDIA_DRIVER:----}"
+        info_line "CUDA (driver)  ${NVIDIA_CUDA:----}"
+        info_line "Torch CUDA     ${TORCH_CUDA_INDEX:----}"
     fi
 
     if [ "${GPU_VENDOR:-}" = "amd" ]; then
-        echo "Torch ROCM     ${TORCH_ROCM_INDEX:----}"
+        info_line "Torch ROCM     ${TORCH_ROCM_INDEX:----}"
     fi
 
     echo ""
-    echo "Current dir    $(pwd)"
-    echo "Launched with  \"$(echo "$PARAMETERS" | sed -E 's/-p [^ ]+/-p ******/g')\""
+    info_line "Current dir    $(pwd)"
+    info_line "Launched with  \"$(echo "$PARAMETERS" | sed -E 's/-p [^ ]+/-p ******/g')\""
 }
 
 # volume_cleanup - Check for and optionally remove existing Rueckgrat Docker resources
@@ -586,14 +701,14 @@ setup_repository() {
     print_section
 
     if [[ -d ".git" ]]; then
-        echo "✅ Using existing repo on branch '$(git branch --show-current)'."
+        status_line "✅ Using existing repo on branch '$(git branch --show-current)'."
         git pull &> /dev/null || true
     elif [[ -d "Rueckgrat-install" ]]; then
         cd Rueckgrat-install
-        echo "✅ Using existing repo on branch '$(git branch --show-current)'."
+        status_line "✅ Using existing repo on branch '$(git branch --show-current)'."
         git pull &> /dev/null || true
     else
-        echo "📥 Cloning fresh copy..."
+        status_line "📥 Cloning fresh copy" 1
         git clone https://github.com/tanzfisch/Rueckgrat.git Rueckgrat-install
         cd Rueckgrat-install
     fi
@@ -629,7 +744,7 @@ module_json() {
 # Usage: validate_ip 1.1.1.1
 validate_ip() {
     local ip="$1"
-    if [[ ! $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    if [[ ! $ip =~ $IP_PATTERN ]]; then
         echo "❌ Error: invalid IP"
         exit 1
     fi
@@ -758,7 +873,7 @@ lan_unusable() {
 # this machine: install --in-place and uninstall need no ssh to it, so it is checked directly
 # Usage: lan_discover install|uninstall
 lan_discover() {
-    local mode="$1" direct=false subnets=() addrs=() addr tmp i=0 k v reason
+    local mode="$1" direct=false subnets=() addrs=() addr tmp i=0 k v reason pids=()
     local -A info
     LAN_ADDRS=() LAN_NAMES=() LAN_SUDO=() LAN_INSTALLED=() LAN_CONTAINERS_RUNNING=()
     [[ "$mode" == uninstall ]] || $IN_PLACE && direct=true
@@ -780,9 +895,11 @@ lan_discover() {
     tmp=$(mktemp -d)
     for addr in "${addrs[@]}"; do
         lan_probe_host "$addr" "$tmp/known_hosts" "$direct" > "$tmp/host-$addr" &
-        (( ++i % LAN_SCAN_JOBS == 0 )) && wait
+        pids+=($!)
+        (( ++i % LAN_SCAN_JOBS == 0 )) && { wait "${pids[@]}"; pids=(); }
     done
-    wait
+    # only the probes: a bare wait would also wait for the gum spinner running in the background
+    (( ${#pids[@]} )) && wait "${pids[@]}"
 
     for addr in "${addrs[@]}"; do
         info=()
@@ -856,31 +973,51 @@ setup() {
 
     if [[ -n "${CONFIG_FILE:-}" ]]; then
         if jq . "$CONFIG_FILE" >/dev/null 2>&1; then
-            echo "📂 found valid config at $CONFIG_FILE"
+            status_line "✅ Setup configuration"
+            echo ""
+
+            if [[ -n "$GUM" ]]; then
+                "$GUM" style --padding "0 2" "$("$GUM" style --foreground "$UI_MUTED" "config")         $CONFIG_FILE"
+            else
+                echo "📂 found valid config at $CONFIG_FILE"
+            fi
 
             mkdir -p "$WORKING_DIR/rueckgrat/config"
             cp -f "$CONFIG_FILE" "$WORKING_DIR/rueckgrat/config/infrastructure.json"
             CONFIG_FILE="$WORKING_DIR/rueckgrat/config/infrastructure.json"
 
             print_config_file_hint
+            return
         else
             echo "❌ Error: Failed to load config from $CONFIG_FILE"
             exit 1
         fi
-        return
     fi
 
-    echo "Select hosts and their configuration"
-
-    local hosts_json='[]'
-    local host_addr host_json services_json chosen=()
+    REGISTRY_JSON="${REGISTRY_JSON:-$WORKING_DIR/rueckgrat/node/data/registry.json}"
+    $GUM_UI || echo "Select hosts and their configuration"
 
     LAN_ADDRS=()
-    $NO_SCAN || lan_discover install
+    $NO_SCAN || ui_spin "Looking for machines on the LAN" lan_discover install
+
+    if $GUM_UI; then
+        ui_setup
+    else
+        select_plan
+    fi
+    write_plan_config
+}
+
+# select_plan - the plain prompts: the target hosts one after another with their components, then the
+# optional Hugging Face token, Cloudflare node, default users and the Android APK (asked once, after all hosts)
+# Sets: HOSTS_JSON, CLOUDFLARE_JSON, USERS_JSON, CHAT_APK
+select_plan() {
+    local host_addr chosen=()
+    HOSTS_JSON='[]'
 
     while true; do
         echo ""
-        mapfile -t chosen < <(jq -r '.[].addr' <<< "$hosts_json")
+        mapfile -t chosen < <(jq -r '.[].addr' <<< "$HOSTS_JSON")
         select_target_host "${chosen[@]}"
         host_addr=$REPLY
         [[ -z "$host_addr" ]] && break
@@ -889,146 +1026,161 @@ setup() {
 
         select_components
 
-        host_json=$(jq -n \
-            --arg addr "$host_addr" \
-            --arg models_dir "$HOST_MODELS_DIR" \
-            '{addr: $addr, models_dir: $models_dir}')
-
-        if $INSTALL_NODE; then
-            services_json='[]'
-
-            if $INSTALL_LLAMA; then
-                services_json=$(jq \
-                    --arg port       "$LLAMA_SERVER_PORT" \
-                    --arg model      "$INSTALL_LLAMA_MODEL" \
-                    --arg ctx        "$LLAMA_SERVER_MAX_CONTEXT" \
-                    --arg gpu_layers "$LLAMA_SERVER_GPU_LAYERS" \
-                    --arg flash_attn "$LLAMA_SERVER_FLASH_ATTN" \
-                    --arg temp       "$LLAMA_SERVER_TEMP" \
-                    --arg n_parallel "$LLAMA_SERVER_N_PARALLEL" \
-                    --arg extra_args "$LLAMA_SERVER_EXTRA_ARGS" \
-                    '. + [{
-                        type: "text_to_text",
-                        name: "llama_server",
-                        port:        ($port       | tonumber),
-                        model:       $model,
-                        max_context: ($ctx        | tonumber),
-                        gpu_layers:  ($gpu_layers | tonumber),
-                        flash_attn:  $flash_attn,
-                        temp:        ($temp       | tonumber),
-                        n_parallel:  ($n_parallel | tonumber),
-                        extra_args:  $extra_args
-                    }]' <<< "$services_json")
-            fi
-
-            if $INSTALL_INSTRUCT; then
-                services_json=$(jq \
-                    --arg port       "$INSTRUCT_SERVER_PORT" \
-                    --arg model      "$INSTALL_INSTRUCT_MODEL" \
-                    --arg ctx        "$INSTRUCT_SERVER_MAX_CONTEXT" \
-                    --arg gpu_layers "$INSTRUCT_SERVER_GPU_LAYERS" \
-                    --arg flash_attn "$INSTRUCT_SERVER_FLASH_ATTN" \
-                    --arg temp       "$INSTRUCT_SERVER_TEMP" \
-                    --arg n_parallel "$INSTRUCT_SERVER_N_PARALLEL" \
-                    --arg extra_args "$INSTRUCT_SERVER_EXTRA_ARGS" \
-                    '. + [{
-                        type: "text_to_instruct",
-                        name: "instruct_server",
-                        port:        ($port       | tonumber),
-                        model:       $model,
-                        max_context: ($ctx        | tonumber),
-                        gpu_layers:  ($gpu_layers | tonumber),
-                        flash_attn:  $flash_attn,
-                        temp:        ($temp       | tonumber),
-                        n_parallel:  ($n_parallel | tonumber),
-                        extra_args:  $extra_args
-                    }]' <<< "$services_json")
-            fi
-
-            if $INSTALL_IMAGE_GEN; then
-                services_json=$(jq '. + [{type: "text_to_image", name: "image_gen"}]' <<< "$services_json")
-            fi
-
-            if $INSTALL_TTS; then
-                services_json=$(jq --arg model "$TTS_MODEL" \
-                    '. + [{type: "text_to_speech", name: "tts", model: $model}]' <<< "$services_json")
-            fi
-
-            if $INSTALL_STT; then
-                services_json=$(jq --arg workers "$STT_WORKERS" \
-                    '. + [{type: "speech_to_text", name: "stt", workers: ($workers | tonumber)}]' <<< "$services_json")
-            fi
-
-            if $INSTALL_EMBEDDING; then
-                services_json=$(jq '. + [{type: "text_to_embedding", name: "embedding"}]' <<< "$services_json")
-            fi
-
-            if $INSTALL_DECISION; then
-                services_json=$(jq '. + [{type: "text_to_decision", name: "decision"}]' <<< "$services_json")
-            fi
-
-            if $INSTALL_CAMERAS; then
-                services_json=$(jq '. + [{type: "camera_relay", name: "camera_relay"}]' <<< "$services_json")
-            fi
-
-            host_json=$(jq \
-                --arg port "$NODE_PORT" --arg hf_token "${HF_TOKEN:-}" \
-                --argjson services "$services_json" \
-                '. + {node: ({port: ($port | tonumber), services: $services}
-                             + (if $hf_token == "" then {} else {hf_token: $hf_token} end))}' <<< "$host_json")
-        fi
-
-        if $INSTALL_HUB; then
-            # hub.secret_key signs the hub's login tokens, saved here like cloudflare.token (empty = not saved)
-            host_json=$(jq --arg port "$HUB_PORT" --arg signup_mode "$SIGNUP_MODE" --arg secret_key "$HUB_SECRET_KEY" \
-                --arg fetch_allow "${HUB_FETCH_ALLOW:-}" --arg nomad_url "${HUB_NOMAD_URL:-}" \
-                --arg file_share "${HUB_FILE_SHARE:-$HUB_FILE_SHARE_DEFAULT}" --arg share_exclude "${HUB_FILE_SHARE_EXCLUDE:-}" \
-                --arg smb_port "${HUB_SMB_PORT:-}" \
-                --arg m_start "$HUB_MAINTENANCE_START" --arg m_end "$HUB_MAINTENANCE_END" --arg m_batch "$HUB_MAINTENANCE_BATCH" \
-                --arg m_interval "$HUB_MAINTENANCE_INTERVAL" --arg m_small "$HUB_MAINTENANCE_SMALL_BATCH" \
-                --arg t_max "$HUB_TASKS_MAX" --arg t_interval "$HUB_TASKS_MIN_INTERVAL" \
-                '. + {hub: ({port: ($port | tonumber), signup_mode: $signup_mode,
-                             maintenance: {start: $m_start, end: $m_end, batch: ($m_batch | tonumber),
-                                           interval: ($m_interval | tonumber), small_batch: ($m_small | tonumber)},
-                             tasks: {max: ($t_max | tonumber), min_interval: ($t_interval | tonumber)},
-                             file_share: ({kind: $file_share}
-                                          + (if $share_exclude == "" then {} else {exclude: $share_exclude} end)
-                                          + (if $file_share != "smb" or $smb_port == "" then {} else {port: ($smb_port | tonumber)} end))}
-                            + (if $secret_key == "" then {} else {secret_key: $secret_key} end)
-                            + (if $fetch_allow == "" then {} else {fetch_allow: $fetch_allow} end)
-                            + (if $nomad_url == "" then {} else {nomad_url: $nomad_url} end))}' <<< "$host_json")
-        fi
-
-        if $INSTALL_CHAT; then
-            host_json=$(jq '. + {chat: {}}' <<< "$host_json")
-        fi
-
-        if $INSTALL_SURVEILLANCE; then
-            host_json=$(jq --arg host "$SURVEILLANCE_HUB_HOST" --arg port "$SURVEILLANCE_HUB_PORT" \
-                '. + {surveillance: {hub_host: $host, hub_port: ($port | tonumber)}}' <<< "$host_json")
-        fi
-
-        hosts_json=$(jq --argjson host "$host_json" '. + [$host]' <<< "$hosts_json")
+        HOSTS_JSON=$(jq --argjson host "$(host_json_from_selection "$host_addr")" '. + [$host]' <<< "$HOSTS_JSON")
     done
 
-    if ! jq -e 'any(.[]; any(.node.services[]?; .type == "text_to_text"))' <<< "$hosts_json" >/dev/null; then
+    if [[ -n "$(llm_warning "$HOSTS_JSON")" ]]; then
         echo ""
-        echo "⚠️ Warning: no host runs llama-server, Rückgrat needs an LLM to answer"
+        llm_warning "$HOSTS_JSON"
     fi
 
-    local cloudflare_json users_json
-    select_cloudflare "$hosts_json"
-    cloudflare_json="$CLOUDFLARE_JSON"
-
+    select_hf_token
+    select_cloudflare "$HOSTS_JSON"
     select_default_users
-    users_json="$USERS_JSON"
-
     select_chat_apk
+}
 
+# llm_warning - the warning when no host of the plan runs llama-server, nothing otherwise
+# Usage: llm_warning '<hosts json>'
+llm_warning() {
+    jq -e 'any(.[]; any(.node.services[]?; .type == "text_to_text"))' <<< "$1" >/dev/null ||
+        echo "⚠️ Warning: no host runs llama-server, Rückgrat needs an LLM to answer"
+}
+
+# host_json_from_selection - one host of the config file from the INSTALL_* flags and settings that
+# select_components (plain prompts) or the gum screens set
+# Usage: host_json_from_selection <addr>   (prints the host json)
+host_json_from_selection() {
+    local host_addr="$1" host_json services_json
+
+    host_json=$(jq -n \
+        --arg addr "$host_addr" \
+        --arg models_dir "$HOST_MODELS_DIR" \
+        '{addr: $addr, models_dir: $models_dir}')
+
+    if $INSTALL_NODE; then
+        services_json='[]'
+
+        if $INSTALL_LLAMA; then
+            services_json=$(jq \
+                --arg port       "$LLAMA_SERVER_PORT" \
+                --arg model      "$INSTALL_LLAMA_MODEL" \
+                --arg ctx        "$LLAMA_SERVER_MAX_CONTEXT" \
+                --arg gpu_layers "$LLAMA_SERVER_GPU_LAYERS" \
+                --arg flash_attn "$LLAMA_SERVER_FLASH_ATTN" \
+                --arg temp       "$LLAMA_SERVER_TEMP" \
+                --arg n_parallel "$LLAMA_SERVER_N_PARALLEL" \
+                --arg extra_args "$LLAMA_SERVER_EXTRA_ARGS" \
+                '. + [{
+                    type: "text_to_text",
+                    name: "llama_server",
+                    port:        ($port       | tonumber),
+                    model:       $model,
+                    max_context: ($ctx        | tonumber),
+                    gpu_layers:  ($gpu_layers | tonumber),
+                    flash_attn:  $flash_attn,
+                    temp:        ($temp       | tonumber),
+                    n_parallel:  ($n_parallel | tonumber),
+                    extra_args:  $extra_args
+                }]' <<< "$services_json")
+        fi
+
+        if $INSTALL_INSTRUCT; then
+            services_json=$(jq \
+                --arg port       "$INSTRUCT_SERVER_PORT" \
+                --arg model      "$INSTALL_INSTRUCT_MODEL" \
+                --arg ctx        "$INSTRUCT_SERVER_MAX_CONTEXT" \
+                --arg gpu_layers "$INSTRUCT_SERVER_GPU_LAYERS" \
+                --arg flash_attn "$INSTRUCT_SERVER_FLASH_ATTN" \
+                --arg temp       "$INSTRUCT_SERVER_TEMP" \
+                --arg n_parallel "$INSTRUCT_SERVER_N_PARALLEL" \
+                --arg extra_args "$INSTRUCT_SERVER_EXTRA_ARGS" \
+                '. + [{
+                    type: "text_to_instruct",
+                    name: "instruct_server",
+                    port:        ($port       | tonumber),
+                    model:       $model,
+                    max_context: ($ctx        | tonumber),
+                    gpu_layers:  ($gpu_layers | tonumber),
+                    flash_attn:  $flash_attn,
+                    temp:        ($temp       | tonumber),
+                    n_parallel:  ($n_parallel | tonumber),
+                    extra_args:  $extra_args
+                }]' <<< "$services_json")
+        fi
+
+        if $INSTALL_IMAGE_GEN; then
+            services_json=$(jq '. + [{type: "text_to_image", name: "image_gen"}]' <<< "$services_json")
+        fi
+
+        if $INSTALL_TTS; then
+            services_json=$(jq --arg model "$TTS_MODEL" \
+                '. + [{type: "text_to_speech", name: "tts", model: $model}]' <<< "$services_json")
+        fi
+
+        if $INSTALL_STT; then
+            services_json=$(jq --arg workers "$STT_WORKERS" \
+                '. + [{type: "speech_to_text", name: "stt", workers: ($workers | tonumber)}]' <<< "$services_json")
+        fi
+
+        if $INSTALL_EMBEDDING; then
+            services_json=$(jq '. + [{type: "text_to_embedding", name: "embedding"}]' <<< "$services_json")
+        fi
+
+        if $INSTALL_DECISION; then
+            services_json=$(jq '. + [{type: "text_to_decision", name: "decision"}]' <<< "$services_json")
+        fi
+
+        if $INSTALL_CAMERAS; then
+            services_json=$(jq '. + [{type: "camera_relay", name: "camera_relay"}]' <<< "$services_json")
+        fi
+
+        host_json=$(jq --arg port "$NODE_PORT" --argjson services "$services_json" \
+            '. + {node: {port: ($port | tonumber), services: $services}}' <<< "$host_json")
+    fi
+
+    if $INSTALL_HUB; then
+        # hub.secret_key signs the hub's login tokens, saved here like cloudflare.token (empty = not saved)
+        host_json=$(jq --arg port "$HUB_PORT" --arg signup_mode "$SIGNUP_MODE" --arg secret_key "$HUB_SECRET_KEY" \
+            --arg fetch_allow "${HUB_FETCH_ALLOW:-}" --arg nomad_url "${HUB_NOMAD_URL:-}" \
+            --arg file_share "${HUB_FILE_SHARE:-$HUB_FILE_SHARE_DEFAULT}" --arg share_exclude "${HUB_FILE_SHARE_EXCLUDE:-}" \
+            --arg smb_port "${HUB_SMB_PORT:-}" \
+            --arg m_start "$HUB_MAINTENANCE_START" --arg m_end "$HUB_MAINTENANCE_END" --arg m_batch "$HUB_MAINTENANCE_BATCH" \
+            --arg m_interval "$HUB_MAINTENANCE_INTERVAL" --arg m_small "$HUB_MAINTENANCE_SMALL_BATCH" \
+            --arg t_max "$HUB_TASKS_MAX" --arg t_interval "$HUB_TASKS_MIN_INTERVAL" \
+            '. + {hub: ({port: ($port | tonumber), signup_mode: $signup_mode,
+                         maintenance: {start: $m_start, end: $m_end, batch: ($m_batch | tonumber),
+                                       interval: ($m_interval | tonumber), small_batch: ($m_small | tonumber)},
+                         tasks: {max: ($t_max | tonumber), min_interval: ($t_interval | tonumber)},
+                         file_share: ({kind: $file_share}
+                                      + (if $share_exclude == "" then {} else {exclude: $share_exclude} end)
+                                      + (if $file_share != "smb" or $smb_port == "" then {} else {port: ($smb_port | tonumber)} end))}
+                        + (if $secret_key == "" then {} else {secret_key: $secret_key} end)
+                        + (if $fetch_allow == "" then {} else {fetch_allow: $fetch_allow} end)
+                        + (if $nomad_url == "" then {} else {nomad_url: $nomad_url} end))}' <<< "$host_json")
+    fi
+
+    if $INSTALL_CHAT; then
+        host_json=$(jq '. + {chat: {}}' <<< "$host_json")
+    fi
+
+    if $INSTALL_SURVEILLANCE; then
+        host_json=$(jq --arg host "$SURVEILLANCE_HUB_HOST" --arg port "$SURVEILLANCE_HUB_PORT" \
+            '. + {surveillance: {hub_host: $host, hub_port: ($port | tonumber)}}' <<< "$host_json")
+    fi
+
+    echo "$host_json"
+}
+
+# write_plan_config - write HOSTS_JSON, CLOUDFLARE_JSON, USERS_JSON, HF_TOKEN and CHAT_APK to the config file.
+# The Hugging Face token is one for all nodes, saved top-level as "hf_token" (like cloudflare.token, empty = not saved)
+write_plan_config() {
     CONFIG_FILE="$WORKING_DIR/rueckgrat/config/infrastructure.json"
-    jq --argjson cloudflare "$cloudflare_json" --argjson users "$users_json" --argjson chat_apk "$CHAT_APK" \
-        '{hosts: ., cloudflare: $cloudflare, users: $users, chat_apk: $chat_apk}' <<< "$hosts_json" > "$CONFIG_FILE"
-    print_config_file_hint
+    jq --argjson cloudflare "$CLOUDFLARE_JSON" --argjson users "$USERS_JSON" --arg hf_token "${HF_TOKEN:-}" \
+        --argjson chat_apk "$CHAT_APK" \
+        '{hosts: ., cloudflare: $cloudflare, users: $users}
+         + (if $hf_token == "" then {} else {hf_token: $hf_token} end) + {chat_apk: $chat_apk}' <<< "$HOSTS_JSON" > "$CONFIG_FILE"
+    [[ -n "${GUM:-}" ]] || print_config_file_hint
 }
 
 # select_default_users - Ask once whether default users should be created on the hub.
@@ -1051,10 +1203,15 @@ select_default_users() {
         [[ -z "$name" ]] && break
         read_tty "     Email for $name (optional): " ""
         email="$REPLY"
-        # empty email -> null in the JSON
-        USERS_JSON=$(jq -c --arg name "$name" --arg email "$email" \
-            '. + [{name: $name, email: (if $email == "" then null else $email end)}]' <<< "$USERS_JSON")
+        USERS_JSON=$(users_add "$USERS_JSON" "$name" "$email")
     done
+}
+
+# users_add - the "users" list with one more user, an empty email is null
+# Usage: users_add '<users json>' <name> [email]
+users_add() {
+    jq -c --arg name "$2" --arg email "${3:-}" \
+        '. + [{name: $name, email: (if $email == "" then null else $email end)}]' <<< "$1"
 }
 
 # select_chat_apk - Ask once whether an Android APK of the chat client should be built.
@@ -1077,12 +1234,8 @@ select_chat_apk() {
 # Sets: CLOUDFLARE_JSON (the "cloudflare" block for the config file)
 select_cloudflare() {
     local hosts_json="$1"
-    local hub_addr hub_port cf_addr token
+    local cf_addr token
     CLOUDFLARE_JSON='{"enabled": false}'
-
-    hub_addr=$(jq -r '[.[] | select(.hub)][0].addr // empty' <<< "$hosts_json")
-    hub_port=$(jq -r '[.[] | select(.hub)][0].hub.port // empty' <<< "$hosts_json")
-    hub_port="${hub_port:-$HUB_PORT_DEFAULT}"
 
     echo ""
     service_hint " " cloudflare
@@ -1091,7 +1244,7 @@ select_cloudflare() {
         echo -e "\e[1A\e[K [⚫] Cloudflare"
         return
     fi
-    if [[ -z "$hub_addr" ]]; then
+    if ! jq -e 'any(.[]; .hub)' <<< "$hosts_json" >/dev/null; then
         echo "⚠️ Warning: no hub selected, Cloudflare node skipped"
         return
     fi
@@ -1116,8 +1269,18 @@ select_cloudflare() {
     # the input is hidden, so confirm that something arrived without showing it
     echo -e "\e[1A\e[K     Cloudflare tunnel token: ******** (${#token} characters)"
 
-    CLOUDFLARE_JSON=$(jq -nc --arg addr "$cf_addr" --arg hub_addr "$hub_addr" --arg hub_port "$hub_port" --arg token "$token" \
-        '{enabled: true, addr: $addr, hub_addr: $hub_addr, hub_port: ($hub_port | tonumber), token: $token}')
+    CLOUDFLARE_JSON=$(cloudflare_json "$hosts_json" "$cf_addr" "$token")
+}
+
+# cloudflare_json - the "cloudflare" block of the config: cloudflared on <addr>, tunnel to the first hub of the hosts.
+# off without a hub, an address or a token
+# Usage: cloudflare_json '<hosts json>' <addr> <token>
+cloudflare_json() {
+    jq -c --arg addr "$2" --arg token "$3" --arg default_port "$HUB_PORT_DEFAULT" '
+        [.[] | select(.hub)][0] as $hub
+        | if $hub == null or $addr == "" or $token == "" then {enabled: false}
+          else {enabled: true, addr: $addr, hub_addr: $hub.addr, hub_port: ($hub.hub.port // ($default_port | tonumber)),
+                token: $token} end' <<< "$1"
 }
 
 # select_hub_secret - Ask for the key that signs the hub's login tokens (HUB_SECRET_KEY).
@@ -1133,7 +1296,7 @@ select_hub_secret() {
             read_tty_s "Hub secret key (empty = generate, none = no key): "
             [[ -z "$REPLY" || "$REPLY" == "none" ]] && break
             # .env and sed safe characters only, and long enough to not be guessable
-            [[ "$REPLY" =~ ^[A-Za-z0-9._~+/=-]{32,}$ ]] && break
+            [[ "$REPLY" =~ $SECRET_KEY_PATTERN ]] && break
             echo -e "\e[1A\e[K     ⚠️ at least 32 characters of A-Z a-z 0-9 . _ ~ + / = -"
         done
         if [[ "$REPLY" == "none" ]]; then
@@ -1143,12 +1306,17 @@ select_hub_secret() {
         HUB_SECRET_KEY="$REPLY"
     fi
     if [[ -z "$HUB_SECRET_KEY" ]]; then
-        HUB_SECRET_KEY=$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+        HUB_SECRET_KEY=$(new_secret_key)
         echo -e "\e[1A\e[K     Secret key: generated (${#HUB_SECRET_KEY} characters)"
     else
         # the input is hidden, so confirm that something arrived without showing it
         echo -e "\e[1A\e[K     Secret key: ******** (${#HUB_SECRET_KEY} characters)"
     fi
+}
+
+# new_secret_key - a random key for the hub's login tokens (HUB_SECRET_KEY)
+new_secret_key() {
+    openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
 }
 
 # select_nomad - Ask where Project NOMAD runs in the network (optional): its offline library and map are the
@@ -1161,19 +1329,27 @@ select_nomad() {
     [[ "${YES:-false}" == true ]] && return 0
     service_hint "     " nomad
     read_tty "NOMAD url (e.g. http://[IP]:8080, empty=none): " ""
-    local url="${REPLY// /}"
+    local url
+    url=$(nomad_base_url "$REPLY")
     if [[ -z "$url" ]]; then
         echo -e "\e[1A\e[K     NOMAD: none"
         return 0
     fi
-    [[ "$url" =~ ^https?:// ]] || url="http://$url"
-    url=$(sed -E 's#^(https?://[^/]+).*#\1#' <<< "$url")
     HUB_NOMAD_URL="$url"
     if curl -fsS -m 5 "$url/api/health" >/dev/null 2>&1; then
         echo -e "\e[1A\e[K     NOMAD: $url ✅"
     else
         echo -e "\e[1A\e[K     NOMAD: $url (⚠️ not reachable right now, kept anyway)"
     fi
+}
+
+# nomad_base_url - NOMAD's address as http(s)://host[:port], without a path ("" stays "")
+# Usage: nomad_base_url <url as typed>
+nomad_base_url() {
+    local url="${1// /}"
+    [[ -n "$url" ]] || return 0
+    [[ "$url" =~ ^https?:// ]] || url="http://$url"
+    sed -E 's#^(https?://[^/]+).*#\1#' <<< "$url"
 }
 
 # select_file_share - Ask whether and how the hub shares the AI's files as a network drive: none (the default), webdav
@@ -1197,20 +1373,25 @@ select_file_share() {
     echo -e "\e[1A\e[K     Network drive: $HUB_FILE_SHARE"
     [[ "$HUB_FILE_SHARE" != none ]] || return 0
     # .env and sed safe names, no paths, separated by commas
-    read_setting "Names not shared (comma separated)?" "$HUB_FILE_SHARE_EXCLUDE_DEFAULT" '^ *[A-Za-z0-9._~+-]+( *, *[A-Za-z0-9._~+-]+)* *,? *$'
-    HUB_FILE_SHARE_EXCLUDE=$(sed -E 's/ *, */,/g; s/^ +//; s/[ ,]+$//' <<< "$REPLY")
+    read_setting "Names not shared (comma separated)?" "$HUB_FILE_SHARE_EXCLUDE_DEFAULT" "$NAMES_PATTERN"
+    HUB_FILE_SHARE_EXCLUDE=$(names_list "$REPLY")
     echo -e "\e[1A\e[K     Not shared: $HUB_FILE_SHARE_EXCLUDE"
     [[ "$HUB_FILE_SHARE" == smb ]] || return 0
-    read_setting "SMB port?" "$HUB_SMB_PORT_DEFAULT" '^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$'
+    read_setting "SMB port?" "$HUB_SMB_PORT_DEFAULT" "$PORT_PATTERN"
     HUB_SMB_PORT=$REPLY
     echo -e "\e[1A\e[K     SMB port: $HUB_SMB_PORT"
+}
+
+# names_list - comma separated names without the spaces around them
+names_list() {
+    sed -E 's/ *, */,/g; s/^ +//; s/[ ,]+$//' <<< "$1"
 }
 
 # select_maintenance - the hub's maintenance (conversation summaries): a nightly window with a big batch,
 # and small batches during the day. times are each user's local time
 # Sets: HUB_MAINTENANCE_START, HUB_MAINTENANCE_END, HUB_MAINTENANCE_BATCH, HUB_MAINTENANCE_INTERVAL, HUB_MAINTENANCE_SMALL_BATCH
 select_maintenance() {
-    local hhmm='^([01][0-9]|2[0-3]):[0-5][0-9]$' number='^[0-9]+$'
+    local hhmm="$HHMM_PATTERN" number="$NUMBER_PATTERN"
     read_setting "Nightly maintenance from?" "$HUB_MAINTENANCE_START_DEFAULT" "$hhmm"
     HUB_MAINTENANCE_START=$REPLY
     echo -e "\e[1A\e[K     Maintenance from: $HUB_MAINTENANCE_START"
@@ -1231,7 +1412,7 @@ select_maintenance() {
 # select_tasks - the limits of the users' tasks (#170, the task tool and the tasks page of the app), per user
 # Sets: HUB_TASKS_MAX, HUB_TASKS_MIN_INTERVAL
 select_tasks() {
-    local number='^[0-9]+$' positive='^[1-9][0-9]*$'
+    local number="$NUMBER_PATTERN" positive="$POSITIVE_PATTERN"
     read_setting "Open tasks per user, at most?" "$HUB_TASKS_MAX_DEFAULT" "$number"
     HUB_TASKS_MAX=$REPLY
     echo -e "\e[1A\e[K     Tasks per user: $HUB_TASKS_MAX"
@@ -1244,42 +1425,41 @@ select_tasks() {
 # Usage: service_hint <indent> <key>   (chat, hub, node, llm, image, tts, stt, embedding, decision, cloudflare, nomad, file_share)
 SERVICE_HINTS_SHOWN=" "
 service_hint() {
-    local indent="$1" key="$2" line lead="💡" lines=()
+    local indent="$1" key="$2" line lead="💡"
     [[ "$SERVICE_HINTS_SHOWN" == *" $key "* ]] && return 0
     SERVICE_HINTS_SHOWN+="$key "
-    case "$key" in
-        chat)       lines=("The Rückgrat chat app: chat, voice and the transcribe app. An Android build is offered at the end of the install.") ;;
-        hub)        lines=("Exactly one is required: this is the server the apps log in to.") ;;
-        node)       lines=("Runs the AI services. One or more machines can be nodes.") ;;
-        llm)        lines=("At least one is required: the LLM writes every reply, plans background jobs and calls the tools. Nothing works without it.") ;;
-        instruct)   lines=("A small, fast instruct LLM that improves tool detection next to Laya, and takes over when Laya is not available."
-                           "Without: Laya alone, and the main LLM when there is no Laya.") ;;
-        hf_token)   lines=("Some models on Hugging Face (gated ones) can only be downloaded with your access token, from huggingface.co/settings/tokens."
-                           "Without: only the open models.") ;;
-        image)      lines=("Image tools (pictures on request, contact photos), contact profile pictures and the gallery. Without: no image generation.") ;;
-        tts)        lines=("Replies read aloud, text into audio files. Without: text only.") ;;
-        stt)        lines=("Speak into the chat with the mic, record in the transcribe app. Without: typing only.") ;;
-        embedding)  lines=("Long-term memory: contacts remember facts and find them and earlier conversations again. Without: no memories.") ;;
-        cameras)    lines=("Finds the IP cameras (ONVIF, mDNS, RTSP) in this machine's network and relays their live streams (go2rtc) through the hub to the surveillance app."
-                           "Switches this node to host networking, so the node's container shares this machine's network (needed to find cameras)."
-                           "Without: no cameras.") ;;
-        surveillance) lines=("A desktop app to scan for cameras and watch them live, a remote view of the hub's camera relay. Needs libmpv for the video."
-                           "Runs on its own, the chat client is not needed: it has its own settings and trusts the hub's certificate itself."
-                           "Without: no camera view (the relay is not useful on its own).") ;;
-        decision)   lines=("Laya spots the tools each message needs, fast and accurate, and filters earlier conversations for memory search."
-                           "Without: the LLM has to judge every message, this will be significantly slower.") ;;
-        cloudflare) lines=("Reach the hub from outside your network through a Cloudflare tunnel, requires no open ports.") ;;
-        file_share) lines=("Mount the AI's files (one folder per contact) as a network drive on your computers, log in with your hub user."
-                           "webdav: through the hub's address, also from outside. smb: faster, your computers' own network drive, this network only (port 445 unless changed)."
-                           "Without: the files only through the chat.") ;;
-        nomad)      lines=("Use project NOMAD if it is available in your network: offline library and map so Web search, Wikipedia and the map keep working without internet."
-                           "Without: those need the internet.") ;;
-        *)          return 0 ;;
-    esac
-    for line in "${lines[@]}"; do
+    while IFS= read -r line; do
         echo "${indent}${lead} $line"
         lead="  "     # a second line goes under the first one's text
-    done
+    done < <(service_hint_text "$key")
+}
+
+# service_hint_text - what a component brings and what is missing without it, one or two lines
+# Usage: service_hint_text <key>   (see service_hint, also apk and users)
+service_hint_text() {
+    local lines=()
+    case "$1" in
+        chat)       lines=("The Rückgrat chat app. Chat, voice and the transcribe app. An Android build is offered at the end of the install as well.") ;;
+        hub)        lines=("This is the server the apps log in to. Exactly one is required.") ;;
+        node)       lines=("Runs the AI services. One or more machines can be nodes.") ;;
+        llm)        lines=("The LLM writes every reply, plans background jobs and calls the tools. At least one is required") ;;
+        instruct)   lines=("A small, fast instruct LLM that improves tool detection next to Laya.") ;;
+        hf_token)   lines=("Some models on Hugging Face (gated ones) can only be downloaded with your access token") ;;
+        image)      lines=("Image tools (pictures on request, contact photos) and contact profile pictures.") ;;
+        tts)        lines=("Replies read aloud, text into audio files.") ;;
+        stt)        lines=("Speak into the chat with the mic, record in the transcribe app") ;;
+        embedding)  lines=("This is the long-term memory of your contacts.") ;;
+        cameras)    lines=("Finds the IP cameras (ONVIF, mDNS, RTSP) in this machine's network and relays their live streams (go2rtc) through the hub to the surveillance app.") ;;
+        surveillance) lines=("A desktop app to watch your camera feeds live and look back through their timelines.") ;;
+        decision)   lines=("Tool detection using Laya. Laya is less resource hungry but also less accurate.") ;;
+        cloudflare) lines=("Reach the hub from outside your network through a Cloudflare tunnel, requires no open ports.") ;;
+        file_share) lines=("Mount your contacts files (one folder per contact) as a network drive on your computers, log in with your hub user.") ;;
+        nomad)      lines=("Use project NOMAD as your offline internet. Rückgrat will use it just like the internet but offline" ) ;;
+        apk)        lines=("The chat app for Android phones, built on this machine at the end of the install.") ;;
+        users)      lines=("Create some default users right with the installation.") ;;
+        *)          return 0 ;;
+    esac
+    printf '%s\n' "${lines[@]}"
 }
 
 # select_tts_model - Ask which Chatterbox model the TTS node of this host uses.
@@ -1316,18 +1496,27 @@ reset_instruct() {
     INSTRUCT_SERVER_EXTRA_ARGS="$INSTRUCT_SERVER_EXTRA_ARGS_DEFAULT"
 }
 
+# config_hf_token - the Hugging Face token of a config: its top-level "hf_token", else the first node's (configs before #278)
+# Usage: config_hf_token <config json>
+config_hf_token() {
+    jq -r '.hf_token // first(.hosts[]?.node.hf_token // empty) // .node.hf_token // empty' <<< "$1"
+}
+
 # select_hf_token - Ask for a Hugging Face access token (optional), for the gated models the node downloads. The input is
-# hidden and never printed. Saved in the node's host config as "node.hf_token" (like hub.secret_key) -> HF_TOKEN in .env.
-# Empty: not saved, a token already in .env stays
+# hidden and never printed. Asked once, after all hosts, when a node downloads an LLM. Saved top-level in the config as
+# "hf_token" -> HF_TOKEN in the .env of every node. Empty: not saved, a token already in .env stays
 # Usage: select_hf_token
 # Sets: HF_TOKEN ("" = none)
 select_hf_token() {
     HF_TOKEN=""
+    jq -e 'any(.[].node.services[]?; .type == "text_to_text" or .type == "text_to_instruct")' <<< "$HOSTS_JSON" >/dev/null \
+        || return 0
     [[ "${YES:-false}" == true ]] && return 0
+    echo ""
     service_hint "     " hf_token
     while true; do
         read_tty_s "     Hugging Face token (empty = none, a saved one stays): "
-        [[ -z "$REPLY" || "$REPLY" =~ ^[A-Za-z0-9_-]+$ ]] && break     # .env and sed safe characters only
+        [[ -z "$REPLY" || "$REPLY" =~ $HF_TOKEN_PATTERN ]] && break     # .env and sed safe characters only
         echo -e "\e[1A\e[K     ⚠️ a token has only A-Z a-z 0-9 _ -"
     done
     HF_TOKEN="$REPLY"
@@ -1379,7 +1568,7 @@ select_components() {
     [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_SURVEILLANCE=true
     echo -e "\e[1A\e[K [$( [[ $INSTALL_SURVEILLANCE == true ]] && echo '✅' || echo '⚫' )] Native Surveillance Client"
     if $INSTALL_SURVEILLANCE; then
-        read_setting "     Hub host name (or IP address, then $SURVEILLANCE_HUB_HOST_DEFAULT is added to /etc/hosts)" "$SURVEILLANCE_HUB_HOST_DEFAULT" '^[A-Za-z0-9._-]+$'
+        read_setting "     Hub host name (or IP address, then $SURVEILLANCE_HUB_HOST_DEFAULT is added to /etc/hosts)" "$SURVEILLANCE_HUB_HOST_DEFAULT" "$HOST_NAME_PATTERN"
         SURVEILLANCE_HUB_HOST=$REPLY
         read_setting "     Hub port" "$SURVEILLANCE_HUB_PORT_DEFAULT" '^[0-9]+$'
         SURVEILLANCE_HUB_PORT=$REPLY
@@ -1424,13 +1613,10 @@ select_components() {
             read_tty "llama-server port? [$LLAMA_SERVER_PORT_DEFAULT]: " "$LLAMA_SERVER_PORT_DEFAULT" $YES
             LLAMA_SERVER_PORT=$REPLY
             echo -e "\e[1A\e[K         Port: $LLAMA_SERVER_PORT"
-            # your model selection code here (multi-line, no overwrite)
-            DEFAULT_LLM="cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L"            
-            TYPE="llm"
-            mapfile -t models < <(jq -r --arg t "$TYPE" 'to_entries[] | select(.value.type == $t) | .key' "$REGISTRY_JSON")
+            mapfile -t models < <(llm_models)
             DEFAULT_IDX=0
             for i in "${!models[@]}"; do
-                if [[ "${models[i]}" == "$DEFAULT_LLM" ]]; then DEFAULT_IDX=$((i+1)); break; fi
+                if [[ "${models[i]}" == "$LLAMA_SERVER_MODEL_DEFAULT" ]]; then DEFAULT_IDX=$((i+1)); break; fi
             done
             for i in "${!models[@]}"; do
                 if [ "$i" -eq "$((DEFAULT_IDX - 1))" ]; then echo "         $((i+1))) ⭐ ${models[i]}"; else echo "         $((i+1))) ${models[i]}"; fi
@@ -1438,17 +1624,7 @@ select_components() {
             read_tty "         📋 Select model by index [$DEFAULT_IDX]: " "$DEFAULT_IDX"
             idx=$REPLY
             INSTALL_LLAMA_MODEL="${models[idx-1]}"
-
-            eval "$(jq -r --arg k "$INSTALL_LLAMA_MODEL" --arg np "$LLAMA_SERVER_N_PARALLEL_DEFAULT" --arg mc "$LLAMA_SERVER_MAX_CONTEXT_DEFAULT" --arg gl "$LLAMA_SERVER_GPU_LAYERS_DEFAULT" --arg fa "$LLAMA_SERVER_FLASH_ATTN_DEFAULT" --arg tp "$LLAMA_SERVER_TEMP_DEFAULT" '
-            .[$k].llama // {} | [
-                "LLAMA_SERVER_MAX_CONTEXT=\(.max_context // $mc | @sh)",
-                "LLAMA_SERVER_GPU_LAYERS=\(.gpu_layers // $gl | @sh)",
-                "LLAMA_SERVER_FLASH_ATTN=\(.flash_attn // $fa | @sh)",
-                "LLAMA_SERVER_TEMP=\(.temp // $tp | @sh)",
-                "LLAMA_SERVER_N_PARALLEL=\(.n_parallel // $np | @sh)",
-                "LLAMA_SERVER_EXTRA_ARGS=\(.extra_args // "" | @sh)"
-            ] | join("\n")
-            ' "$REGISTRY_JSON")"
+            llama_server_defaults "$INSTALL_LLAMA_MODEL"
 
             echo -e "         Selected model: $INSTALL_LLAMA_MODEL"
         fi
@@ -1471,7 +1647,7 @@ select_components() {
         [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_STT=true
         echo -e "\e[1A\e[K     [$( [[ $INSTALL_STT == true ]] && echo '✅' || echo '⚫' )] STT"
         if $INSTALL_STT; then
-            read_setting "STT workers (parallel transcriptions)?" "$STT_WORKERS_DEFAULT" '^[1-9][0-9]*$'
+            read_setting "STT workers (parallel transcriptions)?" "$STT_WORKERS_DEFAULT" "$POSITIVE_PATTERN"
             STT_WORKERS=$REPLY
             echo -e "\e[1A\e[K         Workers: $STT_WORKERS"
         fi
@@ -1494,7 +1670,7 @@ select_components() {
             read_tty "instruct llama-server port? [$INSTRUCT_SERVER_PORT_DEFAULT]: " "$INSTRUCT_SERVER_PORT_DEFAULT" $YES
             INSTRUCT_SERVER_PORT=$REPLY
             echo -e "\e[1A\e[K         Port: $INSTRUCT_SERVER_PORT"
-            mapfile -t models < <(jq -r 'to_entries[] | select(.value.type == "llm") | .key' "$REGISTRY_JSON")
+            mapfile -t models < <(llm_models)
             DEFAULT_IDX=0
             for i in "${!models[@]}"; do
                 [[ "${models[i]}" == "$INSTRUCT_SERVER_MODEL_DEFAULT" ]] && DEFAULT_IDX=$((i+1))
@@ -1509,15 +1685,33 @@ select_components() {
         read_tty "Install camera relay on Node? Switches the node to host networking (y/N): " "N"
         [[ "$REPLY" =~ ^[Yy]$ ]] && INSTALL_CAMERAS=true
         echo -e "\e[1A\e[K     [$( [[ $INSTALL_CAMERAS == true ]] && echo '✅' || echo '⚫' )] Camera relay"
-
-        if $INSTALL_LLAMA || $INSTALL_INSTRUCT; then
-            select_hf_token
-        fi
     fi
 
     read_tty "Models folder? [$HOST_MODELS_DIR_DEFAULT]: " "$HOST_MODELS_DIR_DEFAULT" $YES
     HOST_MODELS_DIR="$REPLY"
     echo -e "\e[1A\e[K     Models: $HOST_MODELS_DIR"
+}
+
+# llm_models - the LLMs of the model registry, one per line
+llm_models() {
+    jq -r 'to_entries[] | select(.value.type == "llm") | .key' "$REGISTRY_JSON"
+}
+
+# llama_server_defaults - the llama-server settings of an LLM: its registry "llama" block, else the defaults
+# Usage: llama_server_defaults <model>
+# Sets: LLAMA_SERVER_MAX_CONTEXT, LLAMA_SERVER_GPU_LAYERS, LLAMA_SERVER_FLASH_ATTN, LLAMA_SERVER_TEMP,
+#       LLAMA_SERVER_N_PARALLEL, LLAMA_SERVER_EXTRA_ARGS
+llama_server_defaults() {
+    eval "$(jq -r --arg k "$1" --arg np "$LLAMA_SERVER_N_PARALLEL_DEFAULT" --arg mc "$LLAMA_SERVER_MAX_CONTEXT_DEFAULT" --arg gl "$LLAMA_SERVER_GPU_LAYERS_DEFAULT" --arg fa "$LLAMA_SERVER_FLASH_ATTN_DEFAULT" --arg tp "$LLAMA_SERVER_TEMP_DEFAULT" '
+    .[$k].llama // {} | [
+        "LLAMA_SERVER_MAX_CONTEXT=\(.max_context // $mc | @sh)",
+        "LLAMA_SERVER_GPU_LAYERS=\(.gpu_layers // $gl | @sh)",
+        "LLAMA_SERVER_FLASH_ATTN=\(.flash_attn // $fa | @sh)",
+        "LLAMA_SERVER_TEMP=\(.temp // $tp | @sh)",
+        "LLAMA_SERVER_N_PARALLEL=\(.n_parallel // $np | @sh)",
+        "LLAMA_SERVER_EXTRA_ARGS=\(.extra_args // "" | @sh)"
+    ] | join("\n")
+    ' "$REGISTRY_JSON")"
 }
 
 _format_host_jq='
@@ -1561,24 +1755,711 @@ format_host() {
 # Usage: confirm_install_configuration
 # Exits if no components selected or user aborts
 confirm_install_configuration() {
-    print_section
-    echo "Installation plan:"
+    if $GUM_UI; then
+        ui_confirm
+        return
+    fi
+    if [[ -n "${GUM:-}" ]]; then
+        # the gum summary, without its question with -y
+        LAN_ADDRS=() LAN_NAMES=()
+        ui_summary
+    else
+        print_section
+        echo "Installation plan:"
 
-    format_hosts
-    jq -r 'if .cloudflare.enabled == true
-           then "\nCloudflare: [✅] cloudflared on \(.cloudflare.addr) -> hub \(.cloudflare.hub_addr):\(.cloudflare.hub_port)"
-           else "\nCloudflare: [⚫]" end' "$CONFIG_FILE"
-    # configs from before this option have no "chat_apk" key -> false
-    jq -r 'if (.chat_apk // false) == true
-           then "Android APK: [✅] chat client, built on this machine"
-           else "Android APK: [⚫]" end' "$CONFIG_FILE"
+        format_hosts
+        echo ""
+        format_extras
 
-    echo ""
+        echo ""
+    fi
+    [[ -n "${GUM:-}" && "$YES" == true ]] && return 0
     read_tty "Execute this plan? (Y/n): " "Y" $YES
     if ! [[ $REPLY =~ ^[Yy]$ ]]; then
         echo "⚠️ Warning: Aborted by user"
         exit 0
     fi
+}
+
+# format_extras - the Cloudflare node and the Android APK of the plan, one line each
+format_extras() {
+    jq -r 'if .cloudflare.enabled == true
+           then "Cloudflare: [✅] cloudflared on \(.cloudflare.addr) -> hub \(.cloudflare.hub_addr):\(.cloudflare.hub_port)"
+           else "Cloudflare: [⚫]" end' "$CONFIG_FILE"
+    # configs from before this option have no "chat_apk" key -> false
+    jq -r 'if (.chat_apk // false) == true
+           then "Android APK: [✅] chat client, built on this machine"
+           else "Android APK: [⚫]" end' "$CONFIG_FILE"
+}
+
+# ===============================================
+# Terminal UI - the interactive setup as a tree of gum screens (github.com/charmbracelet/gum):
+#   hosts › features of each host › a settings form per feature › extras › summary
+# every screen shows where you are in its title bar, esc goes one screen back. gum is downloaded on the first
+# run (pinned, sha256 checked like nfpm) to ~/.cache/rueckgrat. -c, -y, --plain, no terminal or no gum (offline):
+# the plain prompts above. both set the same variables and write the config with host_json_from_selection
+# ===============================================
+
+readonly GUM_VERSION="2.0.2"
+readonly GUM_SHA256_X86_64="d842e06d93dbed90af48cb8dd10698db6f22e331fc40346bb37bbc753109edc2"
+readonly GUM_SHA256_ARM64="8ebf8b54ec1e8c81f2bb58b59ff9b70998186a4d11375f0cf357b80e0ccfa1d5"
+
+readonly UI_ACCENT=45      # cyan, like the plain section lines
+readonly UI_OK=114         # green
+readonly UI_MUTED=245      # grey
+readonly UI_WARN=214       # orange
+
+# the services of a node: flag|label|service_hint key
+readonly UI_NODE_SERVICES=(
+    "INSTALL_LLAMA|LLM (llama-server)|llm"
+    "INSTALL_IMAGE_GEN|Image generation|image"
+    "INSTALL_TTS|Text to speech (Chatterbox)|tts"
+    "INSTALL_STT|Speech to text (faster-whisper)|stt"
+    "INSTALL_EMBEDDING|Text embeddings (memory)|embedding"
+    "INSTALL_DECISION|Decisions (Laya)|decision"
+    "INSTALL_INSTRUCT|Instruct LLM|instruct"
+    "INSTALL_CAMERAS|Camera relay|cameras"
+)
+
+# gum_asset - the gum release file for a cpu and its sha256
+# Usage: gum_asset [cpu]   (default: uname -m)   -> "<file> <sha256>"
+# Returns: 1 for a cpu without a gum release here
+gum_asset() {
+    case "${1:-$(uname -m)}" in
+        x86_64|amd64) echo "gum_${GUM_VERSION}_Linux_x86_64.tar.gz $GUM_SHA256_X86_64" ;;
+        aarch64|arm64) echo "gum_${GUM_VERSION}_Linux_arm64.tar.gz $GUM_SHA256_ARM64" ;;
+        *) return 1 ;;
+    esac
+}
+
+# gum_fetch - the path of the pinned gum, downloaded once to ~/.cache/rueckgrat (fetch_verified checks the sha256)
+# Returns: 1 without a gum for this cpu, or when the download failed (offline), nothing is left behind then
+gum_fetch() {
+    local spec asset sha dir
+    spec=$(gum_asset) || return 1
+    read -r asset sha <<< "$spec"
+    dir="${XDG_CACHE_HOME:-$HOME/.cache}/rueckgrat/gum-$GUM_VERSION"
+    if [[ ! -x "$dir/gum" ]]; then
+        fetch_verified "https://github.com/charmbracelet/gum/releases/download/v$GUM_VERSION/$asset" "$sha" "$dir.tar.gz" >/dev/null || return 1
+        mkdir -p "$dir"
+        if ! tar -xzf "$dir.tar.gz" -C "$dir" --strip-components=1 "${asset%.tar.gz}/gum"; then
+            rm -rf "$dir" "$dir.tar.gz"
+            return 1
+        fi
+        rm -f "$dir.tar.gz"
+    fi
+    echo "$dir/gum"
+}
+
+# ui_init - gum for the style of all output, in every mode: fetched or from the cache, also with -y or no terminal.
+# The gum screens and questions only on a terminal without -y (GUM_UI). --plain keeps the plain output
+# Sets: GUM (the path of gum, "" = plain output), GUM_UI (true = the gum screens)
+ui_init() {
+    GUM=""
+    GUM_UI=false
+    [[ "$PLAIN" != true ]] || return 0
+    if ! GUM=$(gum_fetch); then
+        GUM=""
+        [[ "$YES" == true || ! -t 1 ]] || echo "⚠️ Warning: could not get gum (offline?), using the plain questions"
+        return 0
+    fi
+    export GUM_CHOOSE_CURSOR="› " GUM_CHOOSE_CURSOR_PREFIX="○ " GUM_CHOOSE_UNSELECTED_PREFIX="○ " GUM_CHOOSE_SELECTED_PREFIX="● "
+    export GUM_CHOOSE_CURSOR_FOREGROUND=$UI_ACCENT GUM_CHOOSE_SELECTED_FOREGROUND=$UI_OK GUM_CHOOSE_HEADER_FOREGROUND=$UI_ACCENT
+    export GUM_INPUT_PROMPT="› " GUM_INPUT_PROMPT_FOREGROUND=$UI_ACCENT GUM_INPUT_CURSOR_FOREGROUND=$UI_ACCENT GUM_INPUT_HEADER_FOREGROUND=$UI_ACCENT
+    export GUM_SPIN_SPINNER_FOREGROUND=$UI_ACCENT
+    # styled parts are made in $(...), not on the terminal: without this gum leaves out their colours
+    export CLICOLOR_FORCE=1
+    [[ "$YES" != true && -t 1 ]] || return 0
+    { : </dev/tty; } 2>/dev/null || return 0
+    GUM_UI=true
+}
+
+# ui_gum - gum on the terminal. Ctrl-C ends the installer like everywhere else (its INT trap), other exit codes
+# are returned: 1 = esc
+ui_gum() {
+    local rc=0
+    "$GUM" "$@" </dev/tty || rc=$?
+    if (( rc == 130 )); then kill -INT $$; fi
+    return $rc
+}
+
+# ui_width - the width of the screens: the terminal, at most 100
+ui_width() {
+    local cols
+    cols=$(tput cols 2>/dev/null || echo 80)
+    echo $(( cols > 102 ? 100 : cols - 2 ))
+}
+
+# ui_rule - a full width horizontal line in the accent colour, like print_section
+# Usage: ui_rule
+ui_rule() {
+    "$GUM" style --foreground "$UI_ACCENT" "$(printf '─%.0s' $(seq "$(tput cols 2>/dev/null || echo 80)"))"
+}
+
+# ui_banner - lines between two horizontal lines, the first line bold (header and end of the install)
+# Usage: ui_banner <title> [line]...
+ui_banner() {
+    local title="$1"
+    shift
+    ui_rule
+    "$GUM" style --padding "0 2" --width "$(ui_width)" "$("$GUM" style --bold --foreground "$UI_ACCENT" "$title")" "$@"
+}
+
+# ui_screen - a fresh screen: the title bar with where you are, then hint lines
+# Usage: ui_screen <where> [hint]...   (where: sections joined by " › ", shown capitalised with a cyan /)
+ui_screen() {
+    local where="" sep section rest="$1›"
+    shift
+    sep=$("$GUM" style --foreground "$UI_ACCENT" " / ")
+    while [[ -n "$rest" ]]; do
+        section="${rest%%›*}" rest="${rest#*›}"
+        section="${section# }" section="${section% }"
+        [[ "$section" == "host "* ]] || section="${section^}"
+        where+="${where:+$sep}$("$GUM" style --bold "$section")"
+    done
+    [[ ! -t 1 ]] || printf '\033[H\033[2J'    # not when the output is piped
+    ui_rule
+    if [[ -t 1 ]]; then
+        # a fresh screen gets the installer title, piped output keeps the header from the start
+        "$GUM" style --padding "0 2" --width "$(ui_width)" \
+            "$("$GUM" style --bold --foreground "$UI_ACCENT" "Rückgrat installer")$($GUM_UI && [[ -z "$CONFIG_ARG" ]] && "$GUM" style --foreground "$UI_MUTED" "                                 [esc] back")" \
+            ""
+    fi
+    "$GUM" style --padding "0 2" --width "$(ui_width)" "$where"
+    ui_rule
+    if (( $# )); then
+        "$GUM" style --foreground "$UI_MUTED" --padding "0 3" --width "$(ui_width)" "$@"
+    fi
+    echo ""
+}
+
+# ui_spin - run a command with a spinner, its output is kept in UI_SPIN_OUTPUT. without gum: the command as it is
+# Usage: ui_spin <title> <command> [args]...
+ui_spin() {
+    local title="$1" out spinner rc=0
+    shift
+    UI_SPIN_OUTPUT=""
+    if ! $GUM_UI; then
+        "$@"
+        return
+    fi
+    out=$(mktemp)
+    "$GUM" spin --padding "0 2" --title "$title" -- sleep 86400 </dev/tty &
+    spinner=$!
+    "$@" > "$out" 2>&1 || rc=$?
+    kill "$spinner" 2>/dev/null || true
+    wait "$spinner" 2>/dev/null || true
+    UI_SPIN_OUTPUT=$(<"$out")
+    rm -f "$out"
+    return $rc
+}
+
+# ui_hint - a label with what it brings (service_hint_text) in one paragraph, for the hints of a screen.
+# nothing without a hint
+# Usage: ui_hint <label> <hint key>
+ui_hint() {
+    local text
+    text=$(service_hint_text "$2")
+    [[ -n "$text" ]] || return 0
+    # the text coloured itself: after the label's colour reset it would lose the hint colour until the line wraps
+    echo "$("$GUM" style --foreground "$UI_ACCENT" "$1")  $("$GUM" style --foreground "$UI_MUTED" "${text//$'\n'/ }")"
+}
+
+# ui_host_title - an address with the machine's name if the LAN search found it
+ui_host_title() {
+    local addr="$1" i
+    for i in "${!LAN_ADDRS[@]}"; do
+        if [[ "${LAN_ADDRS[i]}" == "$addr" ]]; then
+            echo "$addr (${LAN_NAMES[i]})"
+            return
+        fi
+    done
+    echo "$addr"
+}
+
+# ui_pick_flags - a multi-select of on/off settings, the ones that are on now are selected. hints: what each brings
+# Usage: ui_pick_flags <where> "<flag variable>|<label>|<hint key>"...   Returns: 1 = back
+ui_pick_flags() {
+    local where="$1" spec var label key labels=() selected=() hints=() hint picked
+    shift
+    for spec in "$@"; do
+        IFS='|' read -r var label key <<< "$spec"
+        labels+=("$label")
+        [[ "${!var}" == true ]] && selected+=("$label")
+        hint=$(ui_hint "$label" "$key")
+        [[ -z "$hint" ]] || hints+=("$hint")
+    done
+    ui_screen "$where" "${hints[@]}"
+    picked=$(ui_gum choose --no-limit --header "" \
+        --selected "$(IFS=,; echo "${selected[*]}")" "${labels[@]}") || return
+    for spec in "$@"; do
+        IFS='|' read -r var label key <<< "$spec"
+        if grep -qxF "$label" <<< "$picked"; then printf -v "$var" true; else printf -v "$var" false; fi
+    done
+}
+
+# ui_value - how a form shows a field's value, secrets only by their length
+# Usage: ui_value <variable> <kind>
+ui_value() {
+    local value="${!1}"
+    if [[ "$2" == secret || "$2" == key ]] && [[ -n "$value" && "$value" != none ]]; then
+        echo "●●●●●●●● (${#value} characters)"
+    else
+        echo "${value:-none}"
+    fi
+}
+
+# ui_fade_rule - a ─ line that fades from the accent colour into the background, towards the right
+# Usage: ui_fade_rule <length>
+ui_fade_rule() {
+    local colours=("$UI_ACCENT" 44 38 37 31 30 24 23 237 236) n="$1" k
+    for (( k = 0; k < n; k++ )); do
+        printf '\e[38;5;%sm─' "${colours[k * ${#colours[@]} / n]}"
+    done
+    printf '\e[0m'
+}
+
+# ui_form - a settings form: every field with its value, prefilled. the cursor starts on "continue", so enter keeps
+# them all, a field opens its own question. the fields come from a function, so a field can depend on another's value
+# field: "<variable>|<label>|<kind>|<pattern variable or the choices>|<hint key>|<what an answer looks like>"
+# a choice field shows its choices next to the value, like [invite|open]
+# "-|<title>" starts a section: a "── <title> ───" row, its fields one further in (gum can't skip rows: enter there does nothing)
+#   kind: text, secret (hidden, "none" = none), key (a secret that can also be generated), choice, model (an LLM of the registry)
+# Usage: ui_form <where> <fields function> [hint]...   Returns: 1 = back
+ui_form() {
+    local where="$1" fields_fn="$2" rows i pick var label kind arg options value section indent
+    shift 2
+    local fields=() sections=()
+    while true; do
+        mapfile -t fields < <("$fields_fn")
+        rows=("✔ continue"$'\t'"0")
+        section=""
+        for i in "${!fields[@]}"; do
+            IFS='|' read -r var label kind arg _ <<< "${fields[i]}"
+            sections[i]="$section"
+            if [[ "$var" == - ]]; then
+                section="$label"
+                rows+=("  $("$GUM" style --foreground "$UI_ACCENT" "──") $("$GUM" style --foreground 15 "$label") $(
+                    ui_fade_rule $(( 60 - ${#label} )))"$'\t'"-")
+                continue
+            fi
+            options=""
+            [[ "$kind" != choice ]] || options="[${arg// /|}]"
+            value=$(ui_value "$var" "$kind")
+            # padded by characters, not bytes (●), and a tab between label and pick: the choices have a |
+            # a section's fields one further in, the values stay in one column
+            indent="${section:+ }"
+            rows+=("$(printf '  %s%-*s %s%*s %s' "$indent" $(( 34 - ${#indent} )) "$label" "$value" $(( 26 - ${#value} )) "" "$options")"$'\t'"$(( i + 1 ))")
+        done
+        ui_screen "$where" "$@"
+        pick=$(ui_gum choose --label-delimiter $'\t' --height 20 --header "enter changes a setting" "${rows[@]}") || return
+        [[ "$pick" != - ]] || continue
+        (( pick == 0 )) && return 0
+        ui_edit "$where${sections[pick - 1]:+ › ${sections[pick - 1]}}" "${fields[pick - 1]}"
+    done
+}
+
+# ui_edit - the question of one form field, asked until the answer fits. esc keeps the value
+# Usage: ui_edit <where> <field>
+ui_edit() {
+    local where="$1" var label kind arg key rule value pick hints=()
+    IFS='|' read -r var label kind arg key rule <<< "$2"
+    where+=" › $label"
+    if [[ "$kind" == key ]]; then
+        ui_screen "$where"
+        pick=$(ui_gum choose --header "$label" "✔ keep it" "↻ generate a new one" "✎ type one") || return 0
+        case "$pick" in
+            ↻*) printf -v "$var" '%s' "$(new_secret_key)" ;;
+            ✎*) ui_edit "$1" "$var|$label|secret|$arg|$key|$rule" ;;
+        esac
+        return 0
+    fi
+    [[ -z "$key" ]] || hints+=("$(service_hint_text "$key")")
+    case "$kind" in
+        choice)
+            ui_screen "$where" "${hints[@]}"
+            # shellcheck disable=SC2086 # the choices are words
+            value=$(ui_gum choose --header "$label" --selected "${!var}" $arg) || return 0
+            ;;
+        model)
+            local models=()
+            mapfile -t models < <(llm_models)
+            ui_screen "$where" "${hints[@]}"
+            value=$(ui_gum choose --height 15 --header "$label" --selected "${!var}" "${models[@]}") || return 0
+            ;;
+        *)
+            while true; do
+                ui_screen "$where" "${hints[@]}"
+                if [[ "$kind" == secret ]]; then
+                    value=$(ui_gum input --password --header "$label" --placeholder "empty keeps it, none = no $label") || return 0
+                    [[ -n "$value" ]] || return 0
+                    [[ "$value" == none ]] && break
+                else
+                    value=$(ui_gum input --header "$label" --value "${!var}" \
+                        --placeholder "${rule:-type the ${label,,}}") || return 0
+                fi
+                [[ "$value" =~ ${!arg} ]] && break
+                hints=("$("$GUM" style --foreground "$UI_WARN" "⚠️ ${rule:-please answer like ${!var:-the example}}")")
+            done
+            ;;
+    esac
+    printf -v "$var" '%s' "$value"
+}
+
+# ui_select_hosts - the first screen: the machines found on the LAN and the typed addresses, then ui_more_hosts
+# Sets: UI_HOSTS (the selected addresses), UI_TYPED (the typed ones)   Returns: 1 = esc
+ui_select_hosts() {
+    local addrs labels selected picked i label intro=()
+    intro=("Pick the machines to install Rückgrat on, then what each of them runs.")
+    if grep -q '⏭️' <<< "${UI_SPIN_OUTPUT:-}"; then
+        intro+=("" "Found but not usable:" "$(grep '⏭️' <<< "$UI_SPIN_OUTPUT")")
+    fi
+    while true; do
+        addrs=("${LAN_ADDRS[@]}" "${UI_TYPED[@]}")
+        if (( ${#addrs[@]} )); then
+            labels=()
+            selected=()
+            for i in "${!addrs[@]}"; do
+                if (( i < ${#LAN_ADDRS[@]} )); then label=$(lan_host_label "$i"); else label="${addrs[i]}"; fi
+                labels+=("$label|${addrs[i]}")
+                [[ " ${UI_HOSTS[*]} " == *" ${addrs[i]} "* ]] && selected+=("$label")
+            done
+            ui_screen "hosts" "${intro[@]}"
+            picked=$(ui_gum choose --no-limit --label-delimiter "|" --header "" \
+                --selected "$(IFS=,; echo "${selected[*]}")" "${labels[@]}") || return
+            mapfile -t UI_HOSTS < <(grep -vx '' <<< "$picked")
+        fi
+        ui_more_hosts && return 0
+        # esc on "more": back to the picker, or out when there is nothing to pick from
+        (( ${#addrs[@]} )) || return 1
+    done
+}
+
+# ui_more_hosts - the second screen: add machines that were not found, by their address
+# Returns: 0 = continue with at least one machine, 1 = esc
+ui_more_hosts() {
+    local add="＋ add a machine by its address" pick hint="Machines that were not found can be added by their address."
+    while true; do
+        ui_screen "hosts › more" "Installing on: ${UI_HOSTS[*]:-no machine yet}" "" "$hint"
+        pick=$(ui_gum choose --header "add more machines?" "✔ continue" "$add") || return 1
+        if [[ "$pick" == "$add" ]]; then
+            ui_add_host
+            hint="Machines that were not found can be added by their address."
+        elif (( ${#UI_HOSTS[@]} )); then
+            return 0
+        else
+            hint=$("$GUM" style --foreground "$UI_WARN" "⚠️ add or pick at least one machine")
+        fi
+    done
+}
+
+# ui_add_host - type the address of one more machine, it is selected then
+ui_add_host() {
+    local addr hint="The IPv4 address of the machine, e.g. 192.168.1.20"
+    while true; do
+        ui_screen "hosts › add" "$hint"
+        addr=$(ui_gum input --header "address" --placeholder "192.168.1.20") || return 0
+        addr="${addr// /}"
+        [[ -n "$addr" ]] || return 0
+        if [[ "$addr" =~ $IP_PATTERN ]]; then
+            [[ " ${LAN_ADDRS[*]} ${UI_TYPED[*]} " == *" $addr "* ]] || UI_TYPED+=("$addr")
+            [[ " ${UI_HOSTS[*]} " == *" $addr "* ]] || UI_HOSTS+=("$addr")
+            return 0
+        fi
+        hint=$("$GUM" style --foreground "$UI_WARN" "⚠️ $addr is not an IPv4 address")
+    done
+}
+
+# ui_load_host - the answers of a host: from the plan when it was set up before (back), nothing selected otherwise
+ui_load_host() {
+    local addr="$1" host
+    host=$(jq -c --arg a "$addr" '.[] | select(.addr == $a)' <<< "$UI_PLAN_JSON")
+    parse_host_config "${host:-$(jq -nc --arg a "$addr" '{addr: $a}')}"
+}
+
+# ui_fill_defaults - every empty setting gets its default (a host from the plan only has the ones it uses)
+ui_fill_defaults() {
+    : "${HUB_PORT:=$HUB_PORT_DEFAULT}" "${SIGNUP_MODE:=$SIGNUP_MODE_DEFAULT}"
+    : "${HUB_MAINTENANCE_START:=$HUB_MAINTENANCE_START_DEFAULT}" "${HUB_MAINTENANCE_END:=$HUB_MAINTENANCE_END_DEFAULT}"
+    : "${HUB_MAINTENANCE_BATCH:=$HUB_MAINTENANCE_BATCH_DEFAULT}" "${HUB_MAINTENANCE_INTERVAL:=$HUB_MAINTENANCE_INTERVAL_DEFAULT}"
+    : "${HUB_MAINTENANCE_SMALL_BATCH:=$HUB_MAINTENANCE_SMALL_BATCH_DEFAULT}"
+    : "${HUB_TASKS_MAX:=$HUB_TASKS_MAX_DEFAULT}" "${HUB_TASKS_MIN_INTERVAL:=$HUB_TASKS_MIN_INTERVAL_DEFAULT}"
+    : "${HUB_SECRET_KEY:=$(new_secret_key)}" "${HUB_FILE_SHARE:=$HUB_FILE_SHARE_DEFAULT}"
+    : "${HUB_FILE_SHARE_EXCLUDE:=$HUB_FILE_SHARE_EXCLUDE_DEFAULT}" "${HUB_SMB_PORT:=$HUB_SMB_PORT_DEFAULT}"
+    : "${NODE_PORT:=$NODE_PORT_DEFAULT}" "${HOST_MODELS_DIR:=$HOST_MODELS_DIR_DEFAULT}"
+    : "${INSTALL_LLAMA_MODEL:=$LLAMA_SERVER_MODEL_DEFAULT}" "${LLAMA_SERVER_PORT:=$LLAMA_SERVER_PORT_DEFAULT}"
+    : "${STT_WORKERS:=$STT_WORKERS_DEFAULT}"
+    : "${SURVEILLANCE_HUB_HOST:=$SURVEILLANCE_HUB_HOST_DEFAULT}" "${SURVEILLANCE_HUB_PORT:=$SURVEILLANCE_HUB_PORT_DEFAULT}"
+}
+
+ui_hub_fields() {
+    echo "HUB_PORT|Port|text|PORT_PATTERN"
+    echo "SIGNUP_MODE|Signup|choice|invite open"
+    echo "HUB_SECRET_KEY|Secret key|key|SECRET_KEY_PATTERN||at least 32 characters of A-Z a-z 0-9 . _ ~ + / = -"
+    echo "HUB_NOMAD_URL|NOMAD|text|URL_PATTERN|nomad|an address like http://192.168.1.20:8080"
+    echo "HUB_FILE_SHARE|Network drive|choice|none webdav smb|file_share"
+    if [[ "$HUB_FILE_SHARE" != none ]]; then
+        echo "HUB_FILE_SHARE_EXCLUDE|Not shared|text|NAMES_PATTERN||names separated by commas"
+    fi
+    if [[ "$HUB_FILE_SHARE" == smb ]]; then
+        echo "HUB_SMB_PORT|SMB port|text|PORT_PATTERN"
+    fi
+    echo "HUB_MAINTENANCE_START|Nightly maintenance from|text|HHMM_PATTERN"
+    echo "HUB_MAINTENANCE_END|Nightly maintenance until|text|HHMM_PATTERN"
+    echo "HUB_MAINTENANCE_BATCH|Maintenance items per night|text|NUMBER_PATTERN"
+    echo "HUB_MAINTENANCE_INTERVAL|Daytime maintenance every (min)|text|NUMBER_PATTERN"
+    echo "HUB_MAINTENANCE_SMALL_BATCH|Items per daytime run|text|NUMBER_PATTERN"
+    echo "HUB_TASKS_MAX|Open tasks per user|text|NUMBER_PATTERN"
+    echo "HUB_TASKS_MIN_INTERVAL|Tasks repeat at most every (min)|text|POSITIVE_PATTERN"
+}
+
+ui_node_fields() {
+    echo "NODE_PORT|Port|text|PORT_PATTERN"
+    echo "HOST_MODELS_DIR|Models folder|text|PATH_PATTERN||a folder like $HOST_MODELS_DIR_DEFAULT"
+    if $INSTALL_LLAMA; then
+        echo "-|LLM"
+        echo "INSTALL_LLAMA_MODEL|Model|model||llm"
+        echo "LLAMA_SERVER_PORT|Port|text|PORT_PATTERN"
+    fi
+    if $INSTALL_TTS; then
+        echo "-|TTS"
+        echo "TTS_MODEL|Model|choice|chatterbox_multilingual chatterbox"
+    fi
+    if $INSTALL_STT; then
+        echo "-|STT"
+        echo "STT_WORKERS|Parallel workers|text|POSITIVE_PATTERN"
+    fi
+    if $INSTALL_INSTRUCT; then
+        echo "-|Instruct LLM"
+        echo "INSTALL_INSTRUCT_MODEL|Model|model||instruct"
+        echo "INSTRUCT_SERVER_PORT|Port|text|PORT_PATTERN"
+    fi
+}
+
+ui_hf_token_fields() {
+    echo "HF_TOKEN|Hugging Face token|secret|HF_TOKEN_PATTERN|hf_token|a token has only A-Z a-z 0-9 _ -"
+}
+
+ui_surveillance_fields() {
+    echo "SURVEILLANCE_HUB_HOST|Hub host name or IP|text|HOST_NAME_PATTERN"
+    echo "SURVEILLANCE_HUB_PORT|Hub port|text|PORT_PATTERN"
+}
+
+ui_cloudflare_fields() {
+    echo "UI_CLOUDFLARE_ADDR|Cloudflare node IP|text|IP_PATTERN||an IPv4 address like 192.168.1.20"
+    echo "UI_CLOUDFLARE_TOKEN|Tunnel token|secret|TOKEN_PATTERN"
+}
+
+# ui_host_step - one screen of a host. Returns: 0 = next, 1 = back, 2 = not selected (skipped)
+# Usage: ui_host_step features|hub|services|node|surveillance   (UI_WHERE: the host's title bar)
+ui_host_step() {
+    ui_fill_defaults
+    case "$1" in
+        features)
+            ui_pick_flags "$UI_WHERE › features" "INSTALL_HUB|Hub|hub" "INSTALL_NODE|Node|node" \
+                "INSTALL_CHAT|Chat client|chat" "INSTALL_SURVEILLANCE|Surveillance client|surveillance" ;;
+        hub)
+            $INSTALL_HUB || return 2
+            ui_form "$UI_WHERE › hub" ui_hub_fields "$(service_hint_text hub)" "" \
+                "$(ui_hint NOMAD nomad)" "$(ui_hint "Network drive" file_share)" ;;
+        services)
+            $INSTALL_NODE || return 2
+            ui_pick_flags "$UI_WHERE › node › services" "${UI_NODE_SERVICES[@]}" ;;
+        node)
+            $INSTALL_NODE || return 2
+            ui_form "$UI_WHERE › node › settings" ui_node_fields ;;
+        surveillance)
+            $INSTALL_SURVEILLANCE || return 2
+            ui_form "$UI_WHERE › surveillance" ui_surveillance_fields "$(service_hint_text surveillance)" ;;
+    esac
+}
+
+# ui_steps - screens one after another: a step returns 0 = next, 1 = back, 2 = skipped (goes on in the same direction)
+# Usage: ui_steps <step function> <step>...   Returns: 1 = back from the first screen
+ui_steps() {
+    local fn="$1" k=0 dir=1 rc
+    shift
+    local steps=("$@")
+    while (( k < ${#steps[@]} )); do
+        if (( k < 0 )); then return 1; fi
+        rc=0
+        "$fn" "${steps[k]}" || rc=$?
+        case $rc in
+            0) dir=1 ;;
+            1) dir=-1 ;;
+        esac
+        k=$(( k + dir ))
+    done
+}
+
+# ui_host - the screens of one host: its features, then the settings of each, saved in the plan
+# Usage: ui_host <addr>   Returns: 1 = back from its first screen
+ui_host() {
+    local addr="$1" host_json
+    UI_WHERE="host $(ui_host_title "$addr")"
+    ui_load_host "$addr"
+    ui_steps ui_host_step features hub services node surveillance || return 1
+
+    # the form values the config writes differently
+    [[ "$HUB_SECRET_KEY" != none ]] || HUB_SECRET_KEY=""
+    HUB_NOMAD_URL=$(nomad_base_url "$HUB_NOMAD_URL")
+    if [[ "$HUB_FILE_SHARE" == none ]]; then HUB_FILE_SHARE_EXCLUDE=""; else HUB_FILE_SHARE_EXCLUDE=$(names_list "$HUB_FILE_SHARE_EXCLUDE"); fi
+    [[ "$HUB_FILE_SHARE" == smb ]] || HUB_SMB_PORT=""
+    if $INSTALL_LLAMA; then llama_server_defaults "$INSTALL_LLAMA_MODEL"; fi
+
+    host_json=$(host_json_from_selection "$addr")
+    UI_PLAN_JSON=$(jq -c --argjson h "$host_json" '[.[] | select(.addr != $h.addr)] + [$h]' <<< "$UI_PLAN_JSON")
+}
+
+# ui_hf_token - its own screen after the hosts, when a node downloads an LLM: one Hugging Face token for all nodes (HF_TOKEN)
+# Returns: 1 = back, 2 = no node with an LLM (skipped)
+ui_hf_token() {
+    jq -e 'any(.[].node.services[]?; .type == "text_to_text" or .type == "text_to_instruct")' <<< "$HOSTS_JSON" >/dev/null \
+        || return 2
+    HF_TOKEN="$UI_HF_TOKEN"
+    ui_form "Hugging Face" ui_hf_token_fields "$(service_hint_text hf_token)" || return 1
+    [[ "$HF_TOKEN" != none ]] || HF_TOKEN=""
+    UI_HF_TOKEN="$HF_TOKEN"
+}
+
+# ui_extras_step - one screen of the extras after the hosts, like ui_host_step
+ui_extras_step() {
+    case "$1" in
+        hf_token)
+            ui_hf_token ;;
+        pick)
+            ui_pick_flags "extras" "UI_CLOUDFLARE|Cloudflare tunnel|cloudflare" "UI_USERS|Default users|users" \
+                "CHAT_APK|Android APK|apk" ;;
+        cloudflare)
+            $UI_CLOUDFLARE || return 2
+            ui_form "extras › cloudflare" ui_cloudflare_fields "$(service_hint_text cloudflare)" ;;
+        users)
+            $UI_USERS || return 2
+            ui_users ;;
+    esac
+}
+
+# ui_users - the default users: the list, add one or start over
+ui_users() {
+    local list pick name email
+    while true; do
+        list=$(jq -r '.[] | .name + (if .email then "  <" + .email + ">" else "" end)' <<< "$UI_USER_LIST")
+        ui_screen "extras › default users" "${list:-no users yet}"
+        pick=$(ui_gum choose --header "default users" "✔ continue" "＋ add a user" "✕ remove all") || return
+        case "$pick" in
+            "✔ continue") return 0 ;;
+            "✕ remove all") UI_USER_LIST='[]' ;;
+            *)
+                ui_screen "extras › default users › add"
+                name=$(ui_gum input --header "user name" --placeholder "e.g. martin") || continue
+                [[ -n "$name" ]] || continue
+                email=$(ui_gum input --header "email of $name (optional)") || continue
+                UI_USER_LIST=$(users_add "$UI_USER_LIST" "$name" "$email") ;;
+        esac
+    done
+}
+
+# ui_setup - the gum screens: hosts, the screens of every host, the extras. esc goes back through all of them,
+# the answers stay (UI_PLAN_JSON), so the summary's "back" starts at the extras again
+# Usage: ui_setup [hosts|extras]   (the first screen)
+# Sets: HOSTS_JSON, CLOUDFLARE_JSON, USERS_JSON, CHAT_APK
+ui_setup() {
+    local step="${1:-hosts}" i
+    : "${UI_PLAN_JSON:=[]}" "${UI_USER_LIST:=[]}" "${UI_CLOUDFLARE:=false}" "${UI_USERS:=false}" "${CHAT_APK:=false}"
+    if [[ ! -v UI_HF_TOKEN ]]; then
+        # the first time: the token of the config of the last install
+        local config="$WORKING_DIR/rueckgrat/config/infrastructure.json"
+        UI_HF_TOKEN=""
+        [[ ! -f "$config" ]] || UI_HF_TOKEN=$(config_hf_token "$(cat "$config")")
+    fi
+    : "${UI_CLOUDFLARE_ADDR:=}" "${UI_CLOUDFLARE_TOKEN:=}"
+    [[ -v UI_HOSTS ]] || UI_HOSTS=()
+    [[ -v UI_TYPED ]] || UI_TYPED=()
+    i=$(( ${#UI_HOSTS[@]} - 1 ))
+    while [[ "$step" != finished ]]; do
+        case "$step" in
+            hosts)
+                if ui_select_hosts; then step=host; i=0; fi ;;
+            host)
+                if (( i < 0 )); then step=hosts
+                elif (( i >= ${#UI_HOSTS[@]} )); then step=extras
+                elif ui_host "${UI_HOSTS[i]}"; then i=$(( i + 1 ))
+                else i=$(( i - 1 )); fi ;;
+            extras)
+                HOSTS_JSON=$(jq -c '. as $plan | [$ARGS.positional[] as $a | $plan[] | select(.addr == $a)]' \
+                    --args "${UI_HOSTS[@]}" <<< "$UI_PLAN_JSON")
+                if ui_steps ui_extras_step hf_token pick cloudflare users; then step=finished
+                else step=host; i=$(( ${#UI_HOSTS[@]} - 1 )); fi ;;
+        esac
+    done
+
+    CLOUDFLARE_JSON='{"enabled": false}'
+    if $UI_CLOUDFLARE; then
+        [[ "$UI_CLOUDFLARE_TOKEN" != none ]] || UI_CLOUDFLARE_TOKEN=""
+        CLOUDFLARE_JSON=$(cloudflare_json "$HOSTS_JSON" "$UI_CLOUDFLARE_ADDR" "$UI_CLOUDFLARE_TOKEN")
+    fi
+    USERS_JSON='[]'
+    if $UI_USERS; then USERS_JSON="$UI_USER_LIST"; fi
+    HF_TOKEN="$UI_HF_TOKEN"
+    jq -e 'any(.[].node.services[]?; .type == "text_to_text" or .type == "text_to_instruct")' <<< "$HOSTS_JSON" >/dev/null \
+        || HF_TOKEN=""
+}
+
+# ui_summary - the plan of the config file: a box per host, the extras and warnings
+ui_summary() {
+    local addr contents=() content width=0 boxes=() joined users warning
+    # after the forms a fresh screen, with -c or -y the boxes follow the setup configuration section
+    if $GUM_UI && [[ -z "$CONFIG_ARG" ]]; then ui_screen "summary"; else echo ""; fi
+    while IFS= read -r addr; do
+        contents+=("$("$GUM" style --bold --foreground "$UI_ACCENT" "$(ui_host_title "$addr")")"$'\n'"$(format_host "$addr" | tail -n +3)")
+    done < <(jq -r '.hosts[].addr' "$CONFIG_FILE")
+    # all boxes as wide as the widest, so their right edges line up
+    for content in "${contents[@]}"; do
+        (( $(sed 's/\x1b\[[0-9;]*m//g' <<< "$content" | wc -L) > width )) && width=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$content" | wc -L)
+    done
+    for content in "${contents[@]}"; do
+        boxes+=("$("$GUM" style --border rounded --border-foreground "$UI_MUTED" --padding "0 1" --margin "0 1 0 0" \
+            --width $(( width + 4 )) "$content")")
+    done
+    if (( ${#boxes[@]} )); then
+        joined=$("$GUM" join --horizontal "${boxes[@]}")
+        if (( $(sed 's/\x1b\[[0-9;]*m//g' <<< "$joined" | wc -L) + 2 > $(tput cols 2>/dev/null || echo 80) )); then
+            joined=$("$GUM" join --vertical "${boxes[@]}")
+        fi
+        "$GUM" style --padding "0 0 0 2" "$joined"
+    fi
+    users=$(jq -r '[.users[].name] | join(", ")' "$CONFIG_FILE")
+    "$GUM" style --padding "1 2 0 2" "$(format_extras)" "Default users: ${users:-[⚫]}"
+    warning=$(llm_warning "$(jq -c '.hosts' "$CONFIG_FILE")")
+    if [[ -n "$warning" ]]; then "$GUM" style --foreground "$UI_WARN" --padding "0 2" "$warning"; fi
+    if jq -e '.cloudflare.enabled != true' "$CONFIG_FILE" >/dev/null && [[ "${UI_CLOUDFLARE:-false}" == true ]]; then
+        "$GUM" style --foreground "$UI_WARN" --padding "0 2" "⚠️ Cloudflare needs a hub, the node's IP and a tunnel token"
+    fi
+    # a config from -c was already shown as saved under Setup configuration, a new one only here
+    [[ -n "$CONFIG_ARG" ]] || print_config_file_hint
+    echo ""
+}
+
+# ui_confirm - the summary: install, back to the extras (the answers stay) or cancel
+ui_confirm() {
+    local choice back=Back
+    local choices=(Install Back Cancel)
+    # a plan from -c has no screens to go back to: Install or Cancel, esc cancels
+    if [[ -n "$CONFIG_ARG" ]]; then choices=(Install Cancel); back=Cancel; fi
+    while true; do
+        ui_summary
+        choice=$(ui_gum choose --header "install this plan?" "${choices[@]}") || choice=$back
+        case "$choice" in
+            Install)
+                return 0 ;;
+            Cancel)
+                echo "⚠️ Warning: Aborted by user"
+                exit 0 ;;
+            Back)
+                ui_setup extras
+                write_plan_config ;;
+        esac
+    done
 }
 
 # deploy_hub - Build and start Hub + Caddy containers
@@ -1699,8 +2580,8 @@ seed_default_users() {
 # No arguments
 gen_caddy_cert() {
     print_section
-    echo "🔑 handling caddy certificate..."
-    echo ""
+    [[ -n "${GUM:-}" ]] || echo "🔑 handling caddy certificate..."
+    [[ -n "${GUM:-}" ]] || echo ""
     CADDY_DIR="$WORKING_DIR/rueckgrat/caddy"
     mkdir -p "$CADDY_DIR"
 
@@ -1710,19 +2591,25 @@ gen_caddy_cert() {
     if [ -n "$KEY_FILE" ] && [ -n "$CERT_FILE" ]; then
         cp $KEY_FILE $CADDY_KEY
         cp $CERT_FILE $CADDY_CERT
-        echo "using provided key/cert pair"
+        status_line "🔑 Using provided caddy key/cert pair"
     else
         if [ ! -f "$CADDY_KEY" ] || [ ! -f "$CADDY_CERT" ]; then
             openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
             -keyout "$CADDY_KEY" -out "$CADDY_CERT" -subj "/CN=rueckgrat.hub" \
             -addext "subjectAltName = DNS:rueckgrat.hub,DNS:localhost,IP:192.168.2.39"
-            echo "generated new key/cert pair"
+            status_line "🔑 Generated new caddy key/cert pair"
         else
-            echo "use existing key/cert pair"
+            status_line "🔑 Using existing caddy key/cert pair"
         fi
     fi
-    echo "key: $CADDY_KEY"
-    echo "crt: $CADDY_CERT"
+
+    echo ""
+    if [[ -n "${GUM:-}" ]]; then
+        "$GUM" style --padding "0 0 0 2" "$(info_line "key            $CADDY_KEY")" "$(info_line "crt            $CADDY_CERT")"
+    else
+        echo "key: $CADDY_KEY"
+        echo "crt: $CADDY_CERT"
+    fi
 }
 
 
@@ -2216,7 +3103,8 @@ prepare_flet_build() {
     local requirements="$app_dir/requirements_desktop.txt"
     [[ -f "$requirements" ]] || requirements="$app_dir/requirements.txt"
     [ -x "$app_dir/.venv/bin/python" ] || { rm -rf "$app_dir/.venv"; python3 -m venv "$app_dir/.venv"; }
-    if ! "$app_dir/.venv/bin/python" -m pip install -r "$requirements"; then
+    # pip resolves "-e ../client_common" against the working directory, not the requirements file
+    if ! (cd "$app_dir" && .venv/bin/python -m pip install -r "$requirements"); then
         echo "❌ Error: could not install the flet build tools"
         return 1
     fi
@@ -2603,7 +3491,6 @@ parse_host_config() {
     if echo "$host_config" | jq -e '.node' >/dev/null; then
         INSTALL_NODE=true
         NODE_PORT=$(echo "$host_config" | jq -r '.node.port // empty')
-        HF_TOKEN=$(echo "$host_config" | jq -r '.node.hf_token // empty')
 
         local item type name reg
         while IFS= read -r item; do
@@ -2735,11 +3622,16 @@ deploy_components() {
     
     echo "reading config $(echo "$host_config" | jq -c 'if .cloudflared.token then .cloudflared.token = "******" else . end
                                                      | if .hub.secret_key then .hub.secret_key = "******" else . end
-                                                     | if .node.hf_token then .node.hf_token = "******" else . end')"
+                                                     | if .node.hf_token then .node.hf_token = "******" else . end
+                                                     | if .hf_token then .hf_token = "******" else . end')"
     REGISTRY_JSON="$(pwd)/rueckgrat/node/data/registry.json"
     [[ -f "$REGISTRY_JSON" ]] || { echo "❌ Error: registry file missing at $REGISTRY_JSON"; exit 1; }
 
     parse_host_config "$host_config"
+    # the Hugging Face token of the plan: top-level in the config, which is copied to every host (old configs: the node's)
+    local config="$(pwd)/rueckgrat/config/infrastructure.json"
+    [[ ! -f "$config" ]] || HF_TOKEN=$(config_hf_token "$(cat "$config")")
+    [[ -n "$HF_TOKEN" ]] || HF_TOKEN=$(config_hf_token "$host_config")
 
     # pretend to be in build dir
     CURRENT_DIR=$(pwd)
@@ -2826,14 +3718,13 @@ sync_host() {
     host_addr=$(echo "$host_config" | jq -r '.addr')
 
     if $IN_PLACE && is_local_host "$host_addr"; then
-        [[ -n "$progress" ]] && echo "🏠 $host_addr installs in place, nothing to copy $progress"
+        [[ -n "$progress" ]] && echo "🏠 Preparing $host_addr $progress..." && echo "nothing to do"
         return 0
     fi
 
     install_dependencies rsync
 
-    print_section
-    echo "🌐 Preparing installation on $host_addr $progress"
+    echo "🌐 Preparing $host_addr $progress..."
 
     ssh_open_master "$host_addr" || { echo "❌ Error: failed to connect with $host_addr"; return 1; }
 
@@ -2845,13 +3736,14 @@ sync_host() {
     fi
 
     if $CLEAN_BUILD; then
-        echo "Clean destination..."
         # -t: sudo on the host asks for the password itself, if it needs one
-        ssh "${SSH_OPTS[@]}" -t "$host_addr" "sudo rm -rf $REMOTE_DIR/*"
+        # ssh's own messages gray. the host counts the removed files on one line, like rsync's progress
+        local clean
+        clean=$(printf %q 'total=$(sudo find "$0" -mindepth 1 2>/dev/null | wc -l); sudo rm -rfv "$0"/* | awk -v t="$total" '\''{ if (++n % 500 == 0) { printf "\r  removing %d of %d files", n, t; fflush() } } END { printf "\r  removed %d files                    \n", n }'\''')
+        ssh "${SSH_OPTS[@]}" -t "$host_addr" "bash -c $clean $REMOTE_DIR" 2> >(ui_dim_lines >&2)
     fi
 
-    echo "Copy data..."
-    rsync -az --checksum -e "ssh ${SSH_OPTS[*]}" --exclude='.git' --exclude='logs' --exclude='.venv' ./ "$host_addr:$REMOTE_DIR/" || {
+    rsync -az --checksum --info=progress2 --no-inc-recursive -e "ssh ${SSH_OPTS[*]}" --exclude='.git' --exclude='logs' --exclude='.venv' ./ "$host_addr:$REMOTE_DIR/" || {
         echo "❌ Error: rsync failed for $host_addr"
         return 1
     }
@@ -2875,7 +3767,7 @@ install_host() {
 
     echo "🌐 Installing $host_addr"
     ssh_opts "$host_addr"
-    ssh "${SSH_OPTS[@]}" $tty "$host_addr" "
+    ssh "${SSH_OPTS[@]}" -q $tty "$host_addr" "
         set -euo pipefail
         cd $REMOTE_DIR
         chmod +x install.sh
@@ -2899,6 +3791,10 @@ deploy_components_remote() {
 # during the install, the hub and the nodes only get each other's addresses from the config.
 # Usage: deploy_on_hosts
 deploy_on_hosts() {
+    print_section
+    echo "📦 Deploy"
+    echo ""
+
     local configs=() addrs=() logs=() failed=() i n total pid rc
     local -A index=()   # background job pid -> host
     local start=$SECONDS
@@ -2991,15 +3887,11 @@ usage() {
     echo "Usage: $0 [OPTIONS]"
     echo "Options:"
     echo "  --config | -c          FILE         Load hosts & components from config file"
-    echo "  --key                  FILE         Path to caddy private key file"
-    echo "  --cert                 FILE         Path to caddy certificate file"
     echo "  --fresh | -f                        Perform clean build/install (remove previous)"
     echo "  --verbose | -v                      Enable verbose output"
     echo "  --yes | -y                          Non interactive where possible"
-    echo "  --host-config | -hc    STRING       partial config for just one host"    
-    echo "  --sync | -s                         Dev mode: rsync local tree to remote hosts only"
-    echo "  --in-place                          Install in the current directory when the target is this host"
     echo "  --no-scan                           Don't search the LAN for target hosts, only type them in"
+    echo "  --plain                             Plain questions instead of the gum screens"
     echo "  --apk | -a                          Only build the Android APK of the chat client, then exit"
     echo "  --linux-packages | -l  [APP]        Only build the Linux packages of the chat (default) or surveillance client"
     echo "                                      (deb, rpm, Arch, tar.gz, AppImage), then exit"
@@ -3007,7 +3899,14 @@ usage() {
     echo "  --info | -i                         Print system info"
     echo "  --help | -h                         Show this help"
     echo ""
+    echo "Caddy:"
+    echo "  --caddy_key            FILE         Path to caddy private key file"
+    echo "  --caddy_cert           FILE         Path to caddy certificate file"
+    echo ""
     echo "Expert:"
+    echo "  --sync | -s                         Dev mode: rsync local tree to remote hosts only"
+    echo "  --in-place                          Install in the current directory when the target is this host"
+    echo "  --host-config | -hc    STRING       partial config for just one host"    
     echo "  --local-config | -lc   STRING       works like host-config but it assumes that the script"
     echo "                                      was executed already on the correct machine"
     echo ""    
@@ -3044,7 +3943,10 @@ readonly SUDO_DROPIN=/etc/sudoers.d/rueckgrat-install
 read -r -d '' SUDO_PREPARE_CMD <<'EOF' || true
 f=/etc/sudoers.d/rueckgrat-install
 if sudo -n true 2>/dev/null; then
-    sudo -n test -f "$f" || exit 3
+    # sudo's own warnings (e.g. "unable to resolve host") gray, as a step under a heading
+    err=$(sudo -n test -f "$f" 2>&1) && left=true || left=false
+    [ -z "$err" ] || printf '%s\n' "$err" | sed 's/^/    \x1b[38;5;245m/; s/$/\x1b[0m/'
+    $left || exit 3
     echo "🔐 $(uname -n): $f is left over from an earlier run, it gets removed at the end"
     exit 0
 fi
@@ -3068,7 +3970,7 @@ sudo_prepare() {
     if [[ "$host" == local ]]; then
         sh -c "$SUDO_PREPARE_CMD" || rc=$?
     else
-        ssh "${SSH_OPTS[@]}" -t "$host" "$SUDO_PREPARE_CMD" || rc=$?
+        ssh "${SSH_OPTS[@]}" -t "$host" "$SUDO_PREPARE_CMD" 2> >(ui_dim_lines >&2) || rc=$?
     fi
     case $rc in
         0) SUDO_GRANTED+=("$host") ;;
@@ -3215,7 +4117,7 @@ rsync_to_host() {
     ssh_open_master "$host_addr" || { echo "❌ Error: failed to connect with $host_addr"; return 1; }
 
     echo "Copying files to $host_addr..."
-    rsync -az --checksum -e "ssh ${SSH_OPTS[*]}" \
+    rsync -az --checksum --info=progress2 --no-inc-recursive -e "ssh ${SSH_OPTS[*]}" \
         --exclude='.git' --exclude='logs' --exclude='build/' \
         ./ "$host_addr:$remote_dir/" || {
         echo "❌ Error: rsync failed for $host_addr"
@@ -3255,6 +4157,7 @@ readonly STT_WORKERS_DEFAULT=4                   # parallel speech to text trans
 readonly HOST_MODELS_DIR_DEFAULT="/var/lib/Rueckgrat/models"
 readonly HUB_FILE_SHARE_DEFAULT="none"            # the AI's files as a network drive: none, webdav or smb
 readonly HUB_SMB_PORT_DEFAULT=445                  # the smb service's port on the hub's machine (in its container always 445)
+readonly LLAMA_SERVER_MODEL_DEFAULT="cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L"
 readonly HUB_FILE_SHARE_EXCLUDE_DEFAULT=".venv,venv,__pycache__,node_modules,.mypy_cache,.pytest_cache,.ruff_cache,.tox,.nox,.gradle,.cache"   # names (any depth) the file share leaves out: machine-local
 
 readonly LLAMA_SERVER_MAX_CONTEXT_DEFAULT=4096
@@ -3274,6 +4177,20 @@ readonly INSTRUCT_SERVER_TEMP_DEFAULT=0.0
 readonly INSTRUCT_SERVER_N_PARALLEL_DEFAULT=2
 readonly INSTRUCT_SERVER_EXTRA_ARGS_DEFAULT="--cache-type-k q8_0 --cache-type-v q8_0"
 
+# what the answers may look like (plain prompts and gum forms)
+readonly PORT_PATTERN='^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$'
+readonly HHMM_PATTERN='^([01][0-9]|2[0-3]):[0-5][0-9]$'
+readonly NUMBER_PATTERN='^[0-9]+$'
+readonly POSITIVE_PATTERN='^[1-9][0-9]*$'
+readonly NAMES_PATTERN='^ *[A-Za-z0-9._~+-]+( *, *[A-Za-z0-9._~+-]+)* *,? *$'     # .env and sed safe, no paths
+readonly IP_PATTERN='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+readonly HOST_NAME_PATTERN='^[A-Za-z0-9._-]+$'
+readonly SECRET_KEY_PATTERN='^[A-Za-z0-9._~+/=-]{32,}$'     # .env and sed safe, long enough to not be guessable
+readonly HF_TOKEN_PATTERN='^[A-Za-z0-9_-]+$'
+readonly TOKEN_PATTERN='^[^ ]+$'
+readonly URL_PATTERN='^[^ ]*$'
+readonly PATH_PATTERN='^/[^ ]*$'
+
 main() {   
     export DOCKER_BUILDKIT=1
     export COMPOSE_DOCKER_CLI_BUILD=1
@@ -3281,6 +4198,7 @@ main() {
     get_info
     
     CONFIG_FILE=""
+    CONFIG_ARG=""      # the config given with -c
     VERBOSE=false
     DOCKER_QUIET_BUILD="--quiet"
     CLEAN_BUILD=false
@@ -3297,6 +4215,8 @@ main() {
     SYNC_ONLY=false
     IN_PLACE=false
     NO_SCAN=false
+    PLAIN=false
+    GUM=""
     APK_ONLY=false
     LINUX_PACKAGES_ONLY=false
     LINUX_PACKAGES_APP=chat
@@ -3317,6 +4237,7 @@ main() {
                     exit 1
                 fi
                 CONFIG_FILE="$2"
+                CONFIG_ARG="$2"
                 shift 2
                 ;;
             --host-config|-hc)
@@ -3337,17 +4258,17 @@ main() {
                 YES=true
                 shift 2
                 ;;                
-            --key)
+            --caddy_key)
                 if [[ -z "${2:-}" ]]; then
-                    echo "❌ Error: --key requires a filename"
+                    echo "❌ Error: --caddy_key requires a filename"
                     exit 1
                 fi
                 KEY_FILE="$2"
                 shift 2
                 ;;
-            --cert)
+            --caddy_cert)
                 if [[ -z "${2:-}" ]]; then
-                    echo "❌ Error: --cert requires a filename"
+                    echo "❌ Error: --caddy_cert requires a filename"
                     exit 1
                 fi
                 CERT_FILE="$2"
@@ -3366,6 +4287,7 @@ main() {
             -s|--sync) SYNC_ONLY=true; shift ;;
             --in-place) IN_PLACE=true; shift ;;
             --no-scan) NO_SCAN=true; shift ;;
+            --plain) PLAIN=true; shift ;;
             -a|--apk) APK_ONLY=true; shift ;;
             -l|--linux-packages)
                 LINUX_PACKAGES_ONLY=true
@@ -3378,6 +4300,8 @@ main() {
             *) echo "Unknown option: $1"; exit 1 ;;
         esac
     done
+
+    ui_init
 
     # APK only: needs no config and no jq, so it runs before the jq install
     if $APK_ONLY; then
@@ -3457,9 +4381,13 @@ main() {
 
         build_chat_apk || true
 
-        echo "All done! Enjoy Rueckgrat ✨"
-        echo "follow live logs of all services in this compose project: cd rueckgrat && docker compose logs -f"
-        print_section
+        if [[ -n "$GUM" ]]; then
+            ui_banner "All done! Enjoy Rückgrat ✨" "" "live logs of all services: cd rueckgrat && docker compose logs -f"
+        else
+            echo "All done! Enjoy Rueckgrat ✨"
+            echo "follow live logs of all services in this compose project: cd rueckgrat && docker compose logs -f"
+            print_section
+        fi
     fi
 }
 

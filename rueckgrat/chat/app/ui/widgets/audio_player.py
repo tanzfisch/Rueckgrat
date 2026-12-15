@@ -9,7 +9,7 @@ from app.ui import theme
 from .message_box import MessageBox
 from .audio_playback import Playback
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 AUDIO_EXTENSIONS = (".wav", ".mp3", ".ogg", ".opus", ".oga", ".m4a", ".aac", ".flac")

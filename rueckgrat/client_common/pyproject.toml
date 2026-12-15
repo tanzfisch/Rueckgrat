@@ -1,0 +1,17 @@
+# #274 the code the chat and the surveillance app share, a package of its own instead of symlinks into chat:
+# common (also mounted as app.common into the hub and the node, compose.yml), the hub client (utils) and the camera
+# widgets (ui). flet build installs it through [tool.flet.dev_packages] in ../chat and ../surveillance/pyproject.toml,
+# the venvs for run.sh / run.ps1 through -e ../client_common in the requirements. its dependencies are the apps' (pinned
+# there per platform)
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rueckgrat-client"
+version = "1.0.0"
+description = "The code the Rückgrat chat and surveillance clients share"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+include = ["rueckgrat_client*"]

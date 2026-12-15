@@ -9,8 +9,8 @@ import pytest
 
 from app.utils import Hub
 from app.ui.widgets import CamerasPage
-from app.ui.widgets.camera_group_fields import CameraGroupFields
-from app.ui.widgets.camera_people_dialog import CameraPeopleDialog
+from rueckgrat_client.ui.camera_group_fields import CameraGroupFields
+from rueckgrat_client.ui.camera_people_dialog import CameraPeopleDialog
 from tests.test_camera_timeline import CAMERAS, managed, body, page  # noqa: F401  (the page fixture)
 
 

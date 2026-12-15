@@ -1,4 +1,4 @@
-from app.common import get_logger, Utils
+from rueckgrat_client.common import get_logger, Utils
 logger = get_logger()
 
 class Contact:

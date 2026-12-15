@@ -19,8 +19,9 @@ from fastapi.responses import StreamingResponse, Response, FileResponse
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, WebSocketException, HTTPException, Depends, Request
 from fastapi.security import HTTPBearer
 from fastapi.concurrency import run_in_threadpool
+from starlette.websockets import WebSocketState
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Annotated, Literal
 from contextlib import asynccontextmanager
 from app.utils import ChatDB, Infrastructure, ImageType, ImageStore, fence_code
@@ -53,7 +54,7 @@ from argon2.exceptions import VerifyMismatchError, InvalidHashError
 from jose import jwt
 from datetime import datetime, timedelta, timezone
 
-from app.common import get_logger, logger_context, set_log_level, Utils, API_VERSION, ChatRequest, GetMessagesRequest, MessageQueue, GetModelURLResponse, HubTTSRequest
+from app.common import get_logger, logger_context, Utils, API_VERSION, ChatRequest, GetMessagesRequest, MessageQueue, GetModelURLResponse, HubTTSRequest
 from app.common.transcript_command import TranscriptCommand
 logger = get_logger()
 # the release of this hub: compose.yml mounts the project's changelog.md next to app/ (/hub/changelog.md)
@@ -180,6 +181,7 @@ if SECRET_KEY == "change_this_later":
     logger.warning("HUB_SECRET_KEY is not set, tokens are signed with the public default key. set it in rueckgrat/.env")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
+SESSION_WATCH_SECONDS = 2       # how often an open websocket checks that its user's access has not changed
 # the app keeps the refresh token (stay logged in after a restart), POST /refresh swaps it for a new pair.
 # a random token, the db keeps its sha256 (refresh_tokens): every refresh rotates it (30 days from the last
 # use), POST /logout and a password change revoke it, a rotated token used again revokes all of the user's
@@ -187,7 +189,9 @@ REFRESH_TOKEN_EXPIRE_DAYS = 30
 
 ph = PasswordHasher()
 
-def decode_token(token: str):
+def token_payload(token: str) -> dict:
+    """the claims of a valid access token. 401 when it is bad, expired, or from before the user's access changed
+    (its "ver" is not the user's session_version: ChatDB._set_user_access), so the app logs in again"""
     try:
         payload = jwt.decode(
             token,
@@ -196,10 +200,15 @@ def decode_token(token: str):
         )
         if payload.get("type") == "refresh":
             raise ValueError("a refresh token is no access token")
-        return payload["sub"]
+        if payload.get("ver", 0) != app.state.db.session_version(payload["sub"]):   # tokens from before the column have none: 0
+            raise ValueError("the user's access changed")
+        return payload
 
     except Exception:        
         raise HTTPException(status_code=401, detail="Invalid token")
+
+def decode_token(token: str):
+    return token_payload(token)["sub"]
 
 def hash_password(password: str) -> str:
     return ph.hash(password)
@@ -227,10 +236,11 @@ def password_given(username: str, password: str):
         if user:
             file_share.remember(user, password)
 
-def create_access_token(username: str):
+def create_access_token(username: str, session_version: int = 0):
     expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": username,
+        "ver": session_version,
         "exp": expire
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
@@ -256,10 +266,24 @@ async def get_current_user_ws(websocket: WebSocket):
         scheme, token = auth_header.split()
         if scheme.lower() != "bearer":
             raise ValueError
-        return decode_token(token)
+        payload = token_payload(token)
     except Exception:
         await websocket.close(code=4001, reason="Invalid token")
         raise
+    websocket.state.session_watch = asyncio.create_task(close_when_access_changes(websocket, payload["sub"], payload.get("ver", 0)))
+    return payload["sub"]
+
+async def close_when_access_changes(websocket: WebSocket, username: str, version: int):
+    """the user's access changed (hub management: their session version went up) or the user is gone: the open websocket is
+    closed, so the app reconnects, is refused and goes back to the login. ends with the websocket"""
+    while websocket.application_state != WebSocketState.DISCONNECTED:
+        await asyncio.sleep(SESSION_WATCH_SECONDS)
+        if websocket.application_state == WebSocketState.CONNECTED and await run_in_threadpool(app.state.db.session_version, username) != version:
+            logger.info(f"closing the websocket of {username}: their access changed")
+            try:
+                await websocket.close(code=4001, reason="Access changed")
+            except RuntimeError:
+                pass    # closed by the handler meanwhile
 
 def get_camera_user(username: str = Depends(get_current_user)):
     """#273 the logged in user, who may use the cameras (cameras_allowed or surveillance_allowed): 403 for the others. the
@@ -430,7 +454,7 @@ def session_response(user: dict, refresh_token: str | None = None) -> dict:
         refresh_token = create_refresh_token()
         app.state.db.add_refresh_token(user["id"], refresh_token, REFRESH_TOKEN_EXPIRE_DAYS)
     return {
-        "access_token": create_access_token(user["username"]),
+        "access_token": create_access_token(user["username"], user["session_version"]),
         "refresh_token": refresh_token,
         "user_id": user["id"],
         "user_name": user["username"],
@@ -587,17 +611,6 @@ def get_capabilities():
     expected: what the system is set up for (configured, the internet always), not available there means missing. no login, like /signup-mode"""
     return {**app.state.infrastructure.capabilities(), "expected": app.state.infrastructure.expected(),
             "internet_mode": app.state.infrastructure.internet_mode()}
-
-@app.put("/log-level/{level}")
-def _set_log_level(level: str, username: str = Depends(get_current_user)):
-    name = level.upper()
-    try:
-        set_log_level(name)
-        app.state.infrastructure.set_log_level(name)
-    except ValueError:
-        logger.error("failed to set log level %s", level)
-        raise HTTPException(status_code=400, detail=f"invalid log level: {level}")
-    return {"log_level": name}
 
 ########### contact handling
 @app.get("/contacts")
@@ -1406,13 +1419,14 @@ def delete_transcript_bookmark(transcript_id: int, bookmark_id: int, username: s
 ########### gallery
 GALLERY_MAX_LIMIT = 200
 
-class UpdateCameraRequest(BaseModel):
-    label: str | None = None
-    username: str | None = None
-    password: str | None = None
-
 CAMERA_LABEL_MAX = 100
 CAMERA_LOGIN_MAX = 200
+
+class UpdateCameraRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str | None = Field(default=None, max_length=CAMERA_LABEL_MAX)
+    username: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
+    password: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
 CAMERA_EVENTS_DEFAULT_SECONDS = 24 * 3600
 
 CameraLogMode = Literal["images", "text", "none"]
@@ -1445,6 +1459,7 @@ class CameraIgnoreZone(BaseModel):
 class CameraSettingsRequest(BaseModel):
     """#273 a camera's settings (ChatDB.CAMERA_SETTINGS), the ones given: its feed interruption, what its events keep
     (log_mode), its detectors, its sound and its ignore zones"""
+    model_config = ConfigDict(extra="forbid")
     feed_interrupted_enabled: bool | None = None
     feed_interrupted_grace_seconds: int | None = Field(default=None, ge=0, le=7 * 24 * 3600)
     feed_interrupted_black_threshold: int | None = Field(default=None, ge=0, le=50)     # FeedCheck.MAX_THRESHOLD

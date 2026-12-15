@@ -10,7 +10,7 @@ from app.ui import theme
 from app.ui.widgets.file_card import size_text
 from .file_open_button import FileOpenButton
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 ICONS = {"dir": ft.Icons.FOLDER_OUTLINED, "file": ft.Icons.DESCRIPTION_OUTLINED, "link": ft.Icons.LINK}

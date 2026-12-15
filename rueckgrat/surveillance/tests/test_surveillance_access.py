@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.utils.hub import Hub
+from rueckgrat_client.utils.hub import Hub
 import app.main as surveillance
 from app.main import SurveillanceApp, NO_ACCESS
 
@@ -149,3 +149,23 @@ def test_the_login_view_starts_with_the_message_it_is_given():
     from app.ui.login_view import LoginView
     assert LoginView(None, NO_ACCESS)._error.value == NO_ACCESS and LoginView(None, NO_ACCESS)._error.visible
     assert not LoginView(None)._error.visible
+
+
+def test_enter_in_name_or_password_logs_in(monkeypatch):
+    from app.ui.login_view import LoginView
+    from rueckgrat_client.common import Debounce
+    calls = []
+
+    async def login(name, password):
+        calls.append((name, password))
+        return None
+
+    monkeypatch.setattr(Debounce, "COOLDOWN", 0)            # #282 the two enters here come faster than a person types
+    view = LoginView(login)
+    monkeypatch.setattr(view, "update", lambda: None)       # not on a page
+    assert isinstance(view._name.on_submit, Debounce) and view._password.on_submit is view._name.on_submit
+    view._name.value = " user1 "
+    asyncio.run(view._name.on_submit(None))                 # a user without a password: Enter in Name
+    view._password.value = "secret"
+    asyncio.run(view._password.on_submit(None))
+    assert calls == [("user1", ""), ("user1", "secret")]

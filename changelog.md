@@ -1,6 +1,19 @@
 Changelog
 =========
 
+0.45.0
+------
+
+- fixed ui spacing for camera tool in chat app
+- fixed file type for camera_dialog and cameras_page so they get picked up by windows installer
+- #274 refactor common part
+- #282 debounce buttons that fired multiple times on fast clicks (login, send, image gen)
+- #281 a chat user can no longer set the log level of the whole system (removed the hub's /log-level route)
+  - hub management sets the log level of the running hub and its nodes (hub_management log-level)
+- #283 placeholder profile picture for contacts and users without an image (none made yet or no image gen installed)
+- #269 the Rückgrat logo as the Android app icon and as the small icon of the Android notifications
+- #278 pimping the installer with gum
+
 0.44.0
 ------
 

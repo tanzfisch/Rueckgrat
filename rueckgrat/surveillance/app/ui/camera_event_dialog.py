@@ -1,1 +1,0 @@
-../../../chat/app/ui/widgets/camera_event_dialog.py

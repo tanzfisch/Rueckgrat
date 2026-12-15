@@ -7,7 +7,7 @@ from app.ui import BasePage
 from app.ui.widgets import RowSelector, Header, MessageBox, ProfileImageView, VoiceSelector, CopyButton
 from app.utils import RueckgratConfig, Hub, Capabilities
 from app.audio import Text_To_Speech
-from app.common import Utils
+from rueckgrat_client.common import Utils
 
 # common IANA zones, east to west. the hub accepts any IANA name, one not listed here is added when it is the stored one
 TIMEZONES = [
@@ -149,7 +149,7 @@ class ProfileSettingsPage(ft.Column):
         backstory = (profile.get("backstory") or "").strip()
 
         image = ft.Row(
-            [ProfileImageView(file_key=data.get("profile_image_key"))],
+            [ProfileImageView(file_key=data.get("profile_image_key"), gender=profile.get("gender"))],
             alignment=ft.MainAxisAlignment.CENTER,
         )
         texts = [image]

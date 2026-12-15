@@ -142,6 +142,12 @@ class Profile(Part):
     companion_settings: Optional[CompanionSettings] = None
     circumstances: Annotated[Optional[Dict[str, Circumstance]], BeforeValidator(circumstance_map)] = None     # #253 key -> it
 
+    @staticmethod
+    def is_nsfw(profile: dict) -> bool:
+        """the one rule for a stored or given profile: unrestricted only when its sfw says NSFW. a missing, empty or
+        any other value is safe for work. whether the user may have it is the db's call (ChatDB.get_contact_by_id)"""
+        return str((profile or {}).get("sfw") or "").strip().lower() == "nsfw"
+
     @classmethod
     def stored(cls, profile) -> "Profile":
         """#253 a profile as the db gives it (a dict), an empty one when it does not validate: the circumstances are an
@@ -190,6 +196,12 @@ class Contact(Part):
     def columns(self) -> dict:
         """the identity fields given, as the contacts table's columns"""
         return self.identity.model_dump(exclude_none=True)
+
+    def allow_nsfw(self, allowed: bool) -> "Contact":
+        """a user without NSFW access cannot store an NSFW (or unset) contact: its sfw becomes "SFW". returns itself"""
+        if not allowed:
+            self.profile.sfw = "SFW"
+        return self
 
     def profile_json(self) -> dict:
         """the profile as stored, unset fields left out"""

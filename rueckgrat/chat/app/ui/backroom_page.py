@@ -6,7 +6,7 @@ from app.ui import theme
 from app.ui import BasePage
 from app.ui.widgets import Header, MessageBox, OneLineBubble, BackroomJobCard, SideMenu, show_protocol
 from app.utils import Hub, Backroom
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 
 logger = get_logger()
 

@@ -13,3 +13,5 @@ tqdm
 pydantic
 flet-audio-recorder
 flet-audio==1.0.4
+# #274 the code chat and the surveillance share, editable: edits in ../client_common count without a reinstall
+-e ../client_common

@@ -32,7 +32,7 @@ services:
       - ../characters:/hub/characters:ro
       - ../changelog.md:/hub/changelog.md:ro     # the release the hub reports in /health
       - ./config:/hub/config
-      - ./chat/app/common:/hub/app/common
+      - ./client_common/rueckgrat_client/common:/hub/app/common
       - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models
       - /var/run/docker.sock:/var/run/docker.sock
       - ../logs:/hub/logs
@@ -134,7 +134,7 @@ services:
       - ./config:/node/config
       - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/node/models
       - node_voices:/node/voices
-      - ./chat/app/common:/node/app/common
+      - ./client_common/rueckgrat_client/common:/node/app/common
     environment:
       NODE_PORT: ${NODE_PORT}
       LLAMA_SERVER_PORT: ${LLAMA_SERVER_PORT}

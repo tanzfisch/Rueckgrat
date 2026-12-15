@@ -1,12 +1,12 @@
-"""the hub mounts rueckgrat/chat/app/common at app/common in the container; locally that folder is empty, so tests
-load the chat package as app.common before anything imports it."""
+"""the hub mounts rueckgrat/client_common/rueckgrat_client/common at app/common in the container; locally that folder is
+empty, so tests load the shared package as app.common before anything imports it."""
 import importlib.util
 import sys
 from pathlib import Path
 
 import app
 
-COMMON = Path(__file__).resolve().parents[2] / "chat" / "app" / "common"
+COMMON = Path(__file__).resolve().parents[2] / "client_common" / "rueckgrat_client" / "common"
 
 
 def _load_common() -> None:

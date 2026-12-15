@@ -1,8 +1,9 @@
 import flet as ft
+from app.ui import theme
 from app.utils import Contact, Paths
 from app.ui.widgets.image import Image
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 
@@ -30,9 +31,10 @@ class ContactCard(ft.Container):
 
         image_size = self.IMAGE_WRAP if wrap else self.IMAGE
         profile_image = Image(
-            image_path=profile_image_path or None,
+            image_path=profile_image_path,
             size=[image_size, image_size]
-        )
+        ) if profile_image_path else ft.Image(src=theme.profile_placeholder(self.contact.get_gender()),
+                                              width=image_size, height=image_size, fit=ft.BoxFit.CONTAIN)
 
         name = ft.Text(self.contact.get_name())
         role = ft.Text(self.contact.get_role())

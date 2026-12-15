@@ -1,4 +1,4 @@
-# #273 the surveillance client on its own: what its code and the shared app.common / hub client import (no chat UI).
+# #273 the surveillance client on its own: what its code and the shared rueckgrat_client (common, the hub client) import (no chat UI).
 # push-to-talk records with chat's AudioStreamer: sounddevice on the desktop (PortAudio), flet-audio-recorder on mobile.
 # #277 the flet CLI builds the Linux packages and the Windows installer (the packaged app's list is in pyproject.toml)
 flet[desktop,cli]==1.0.4
@@ -10,3 +10,5 @@ websockets
 pydantic
 tqdm
 json-repair
+# #274 the code chat and the surveillance share, editable: edits in ../client_common count without a reinstall
+-e ../client_common

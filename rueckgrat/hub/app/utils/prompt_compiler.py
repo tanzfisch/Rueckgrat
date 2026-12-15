@@ -1,8 +1,10 @@
 import re
 from typing import Dict, Any, List, Optional
 from datetime import datetime, tzinfo
+from zoneinfo import ZoneInfo
 
-from . import prompts
+from . import clock, prompts
+from .contact_model import Profile
 
 from app.common import get_logger, Utils
 logger = get_logger()
@@ -78,10 +80,10 @@ class PromptCompiler:
         style = self.profile.get("interaction_style", {})
         quirks = self._clean_list(style.get("quirks", []))
         
-        if str(self.profile.get("sfw", "")).lower() == "sfw":
-            sfw = prompts.PERSONA_SFW_PART
+        if Profile.is_nsfw(self.profile):
+            sfw = prompts.PERSONA_UNRESTRICTED_PART
         else:
-            sfw = prompts.PERSONA_UNRESTRICTED_PART 
+            sfw = prompts.PERSONA_SFW_PART
 
         return prompts.INTERACTION_STYLE_PART.format(
             tone=self._clean_text(style.get('tone', '')), engagement=self._clean_text(style.get('engagement', '')), sfw=sfw,
@@ -99,7 +101,13 @@ class PromptCompiler:
 
     @staticmethod
     def date_time(timezone: Optional[tzinfo] = None) -> str:
-        return prompts.LOCAL_TIME_PART.format(now=datetime.now(timezone).strftime('%A, %Y-%m-%d %H:%M:%S'))
+        now = datetime.now(timezone)
+        text = prompts.LOCAL_TIME_PART.format(now=now.strftime('%A, %Y-%m-%d %H:%M:%S'))
+        southern = clock.southern_hemisphere(now.tzinfo) if isinstance(now.tzinfo, ZoneInfo) else None
+        if southern is not None:        # the season where the user is, so e.g. December is summer in New Zealand
+            text += prompts.SEASON_PART.format(season=clock.season(now, southern),
+                                               hemisphere="southern" if southern else "northern")
+        return text
 
     def build_prompt(self) -> tuple[str, str]:
         sections = []

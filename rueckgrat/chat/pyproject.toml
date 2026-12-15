@@ -20,10 +20,14 @@ exclude = [".venv", "build", ".vscode", "app/build", "extensions", "tests"]
 # call audio mode + speakerphone for the echo canceller (recorder and speech playback)
 "android.permission.MODIFY_AUDIO_SETTINGS" = true
 
-# The local extension is pip installed from ./extensions. flet ignores requirements.txt as soon as
+# The local extension is pip installed from ./extensions, the shared code (rueckgrat-client, #274) from
+# ../client_common, both through [tool.flet.dev_packages]. flet ignores requirements.txt as soon as
 # a dependency list exists in pyproject.toml, so the Android build lists them all here:
 # keep this in sync with requirements.txt.
 [tool.flet.android]
+# #269 the app icon is assets/icon.png (the Rückgrat logo, the same as icon_linux.png / icon_windows.png): flet build makes
+# the launcher icons of it, the adaptive icon's foreground framed in its safe zone on this background
+adaptive_icon_background = "#ffffff"
 dependencies = [
     "flet==1.0.4",
     "pathvalidate",
@@ -42,6 +46,7 @@ dependencies = [
     "flet-audio==1.0.4",
     "flet-foreground-service",
     "flet-notifications",
+    "rueckgrat-client",
 ]
 
 # The Linux packages (install.sh --linux-packages) list theirs here as well: no Android extensions,
@@ -66,6 +71,7 @@ dependencies = [
     "flet-audio-recorder",
     "sounddevice",
     "soundfile",
+    "rueckgrat-client",
 ]
 
 # The Windows installer (install.ps1 -Installer) lists the same as Linux: no Android extensions, no flet-audio.
@@ -90,6 +96,7 @@ dependencies = [
     "flet-audio-recorder",
     "sounddevice",
     "soundfile",
+    "rueckgrat-client",
 ]
 
 [tool.flet.dev_packages]
@@ -97,3 +104,4 @@ flet-foreground-service = "extensions/flet_foreground_service"
 flet-notifications = "extensions/flet_notifications"
 flet-audio-recorder = "extensions/flet_audio_recorder"
 flet-audio = "extensions/flet_audio"
+rueckgrat-client = "../client_common"

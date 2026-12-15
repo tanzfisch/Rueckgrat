@@ -1,1 +1,0 @@
-../../../chat/app/ui/widgets/camera_zone_dialog.py

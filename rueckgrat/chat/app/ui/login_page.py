@@ -3,7 +3,7 @@ import flet as ft
 from app.ui import BasePage
 from app.ui.widgets import OneLineBubble, Header
 from app.utils import Hub
-from app.common import get_logger
+from rueckgrat_client.common import get_logger, Debounce
 from app.ui import theme
 
 logger = get_logger()
@@ -152,12 +152,13 @@ class LoginPage(BasePage):
         self.user_name = None
 
         self.user_page = UserSelectionPage(self.users, self.user_chosen, self.goto_create_user)
+        # #282 a fast double click or enter logs in or signs up once
         self.pass_page = PasswordPage(
             self.goto_create_user if self.invite_required else self.goto_select_user,
-            self.check_login,
+            Debounce(self.check_login),
             ask_name=self.invite_required,
         )
-        self.add_page = AddUserPage(self.create_user, self.goto_select_user, self.invite_required)
+        self.add_page = AddUserPage(Debounce(self.create_user), self.goto_select_user, self.invite_required)
 
         if self.invite_required:
             start = self.pass_page

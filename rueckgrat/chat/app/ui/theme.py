@@ -140,6 +140,12 @@ def icon(name: str) -> str:
     return f"{ASSETS_DIR}/icons/{name}{ICON_SUFFIX}.png"
 
 
+def profile_placeholder(gender: str | None) -> str:
+    """#283 the picture of a contact or user without a profile image (none made yet, or no image gen installed): the
+    drawn silhouette of the gender, male when unknown like the default of the profile forms"""
+    return icon("profile_female" if gender == "female" else "profile_male")
+
+
 def wallpaper() -> str:
     return f"{ASSETS_DIR}/icons/{WALLPAPER}"
 

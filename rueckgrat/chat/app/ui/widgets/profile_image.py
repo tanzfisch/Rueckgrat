@@ -6,7 +6,7 @@ from app.ui import theme
 from app.ui.gallery_page import GalleryPage, broken_image_fallback
 from app.ui.widgets.image import Image
 from app.utils import Hub, Paths
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 
 logger = get_logger()
 
@@ -15,19 +15,20 @@ IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp"]   # what the hub accepts
 
 
 class ProfileImageView(ft.Container):
-    """read-only 120px profile image. Icons.PERSON when none. show() loads from the image cache
+    """read-only 120px profile image. #283 the placeholder of the gender when none. show() loads from the image cache
     (and starts a download if the file is not there yet). a tap on the photo opens it full screen"""
 
-    def __init__(self, file_key: str | None = None, on_tap=None, **kwargs):
+    def __init__(self, file_key: str | None = None, on_tap=None, gender: str | None = None, **kwargs):
         self.file_key = file_key or ""
         self.on_tap = on_tap
+        self._gender = gender
         super().__init__(
             width=IMAGE_SIZE,
             height=IMAGE_SIZE,
             border_radius=8,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
             alignment=ft.Alignment.CENTER,
-            content=ft.Icon(ft.Icons.PERSON, size=64),
+            content=self._placeholder(),
             on_click=self._on_tap,
             **kwargs,
         )
@@ -42,7 +43,7 @@ class ProfileImageView(ft.Container):
         if not self.page:
             return
         if not self.file_key:
-            self.content = ft.Icon(ft.Icons.PERSON, size=64)
+            self.content = self._placeholder()
         else:
             image_path = Paths.get_image_path() / self.file_key
             if not image_path.exists():
@@ -54,6 +55,19 @@ class ProfileImageView(ft.Container):
             self.page.run_task(broken_image_fallback, self, image_path, lambda: self.content is image)
         self.update()
 
+    def set_gender(self, gender: str | None):
+        """the placeholder follows the gender (e.g. the profile form's choice)"""
+        self._gender = gender
+        if not self.file_key:
+            self.content = self._placeholder()
+            try:
+                self.update()
+            except RuntimeError:
+                pass    # not on the page yet: drawn with it
+
+    def _placeholder(self) -> ft.Image:
+        return ft.Image(src=theme.profile_placeholder(self._gender), width=IMAGE_SIZE, height=IMAGE_SIZE, fit=ft.BoxFit.CONTAIN)
+
     def _on_tap(self, e=None):
         if self.on_tap:
             self.on_tap(e)
@@ -62,15 +76,16 @@ class ProfileImageView(ft.Container):
 class ProfileImageSlot(ft.Row):
     """a 120px profile image with an edit button: upload, pick from the gallery, or remove when one is set.
     on_upload(bytes) and on_pick(file_key) return the new file key or None; on_remove() returns True if cleared.
-    the hub calls run in a thread. a missing file_key shows Icons.PERSON"""
+    the hub calls run in a thread. a missing file_key shows the placeholder of the gender"""
 
-    def __init__(self, title: str = "Profile image", file_key: str | None = None, on_upload=None, on_pick=None, on_remove=None, visible: bool = True, **kwargs):
+    def __init__(self, title: str = "Profile image", file_key: str | None = None, on_upload=None, on_pick=None, on_remove=None, visible: bool = True,
+                 gender: str | None = None, **kwargs):
         self.title = title
         self.on_upload = on_upload
         self.on_pick = on_pick
         self.on_remove = on_remove
         self.file_picker = ft.FilePicker()
-        self.image = ProfileImageView(file_key=file_key, on_tap=self._on_edit_image)
+        self.image = ProfileImageView(file_key=file_key, on_tap=self._on_edit_image, gender=gender)
 
         super().__init__(
             alignment=ft.MainAxisAlignment.CENTER,
@@ -106,6 +121,9 @@ class ProfileImageSlot(ft.Row):
 
     def show(self, file_key: str | None):
         self.image.show(file_key)
+
+    def set_gender(self, gender: str | None):
+        self.image.set_gender(gender)
 
     def _on_edit_image(self, e=None):
         actions = [

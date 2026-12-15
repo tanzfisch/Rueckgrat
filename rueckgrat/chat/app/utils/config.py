@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app.common import get_logger, Utils, DEFAULT_IMAGE_RESOLUTION, DEFAULT_IMAGE_QUALITY
+from rueckgrat_client.common import get_logger, Utils, DEFAULT_IMAGE_RESOLUTION, DEFAULT_IMAGE_QUALITY
 logger = get_logger()
 
 class Screen:

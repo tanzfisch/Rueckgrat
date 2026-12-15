@@ -1,7 +1,7 @@
 import flet as ft
 from app.ui import theme
 
-from app.common import get_logger
+from rueckgrat_client.common import get_logger
 logger = get_logger()
 
 
