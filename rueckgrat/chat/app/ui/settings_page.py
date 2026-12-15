@@ -243,6 +243,8 @@ class PreferencesSettingsPage(ft.Column):
                                          options=timezone_options(timezone), **theme.STYLES["field"])
         # stored on this device only, saved on change
         self.enter_sends_switch = ft.Switch(value=RueckgratConfig().enter_sends, on_change=self.on_enter_sends_changed)
+        # #285 the app updates itself from the GitHub release of its hub, this device only
+        self.auto_update_switch = ft.Switch(value=RueckgratConfig().auto_update, on_change=self.on_auto_update_changed)
         # the voice audio files are made with (text_to_speech on the hub), none: each contact's own. offered like a contact's voice
         self._tts_voice = TtsVoicePreference()
         self.controls = [
@@ -258,6 +260,10 @@ class PreferencesSettingsPage(ft.Column):
                 ft.Text("when off, ctrl+enter sends", color=theme.TEXT_DIM, size=12),
                 # a switch label doesn't wrap, a Text next to it does
                 ft.Row([self.enter_sends_switch, ft.Text("Enter sends the message (shift+enter for a new line)", expand=True)]),
+            ),
+            _section(
+                "Updates",
+                ft.Row([self.auto_update_switch, ft.Text("Update the app when a new build for the hub's release is there", expand=True)]),
             ),
         ]
 
@@ -285,6 +291,9 @@ class PreferencesSettingsPage(ft.Column):
 
     def on_enter_sends_changed(self, e=None):
         RueckgratConfig().enter_sends = self.enter_sends_switch.value
+
+    def on_auto_update_changed(self, e=None):
+        RueckgratConfig().auto_update = self.auto_update_switch.value
 
 
 class TtsVoicePreference(ft.Column):

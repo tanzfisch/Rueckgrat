@@ -416,6 +416,15 @@ class RueckgratConfig:
         return self._get("chat", "log_level", "ERROR")
 
     @property
+    def auto_update(self) -> bool:
+        """#285 the app updates itself from the GitHub release of its hub (ClientUpdate), on unless switched off in the settings"""
+        return self._get("chat", "auto_update", "true") == "true"
+
+    @auto_update.setter
+    def auto_update(self, value: bool):
+        self._set("chat", "auto_update", "true" if value else "false")
+
+    @property
     def enter_sends(self) -> bool:
         """enter sends a chat message (shift+enter is a new line). off: ctrl+enter sends"""
         return self._get("chat", "enter_sends", "false") == "true"

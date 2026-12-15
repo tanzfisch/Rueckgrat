@@ -9,6 +9,7 @@ import flet as ft
 from app.audio import Text_To_Speech
 from rueckgrat_client.utils.hub import Hub
 from rueckgrat_client.utils.hub_trust import HubTrust
+from rueckgrat_client.utils.client_update import ClientUpdate
 from app.ui import (
     LoginPage,
     ContactsPage,
@@ -32,6 +33,7 @@ from app.ui.widgets import ImageOverlay, TextPreview, AudioPlayer, MessageBox, C
 
 from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom, ConversationStatus
 from app.utils.config import RueckgratConfig, WindowPlacement
+from app.utils.android_installer import AndroidInstaller
 
 from rueckgrat_client.common import get_logger, set_log_level, API_MIN, API_VERSION
 logger = get_logger()
@@ -97,6 +99,8 @@ class App:
         Hub.register_hub_switch(lambda: page.run_task(self._hub_switched))
         self._trust_check = asyncio.Lock()     # one certificate dialog at a time: start, heartbeat, hub switch
         self._compatibility = None             # the Hub.compatibility() the user was told about, None: not yet (new hub)
+        # #285 the app updates itself from the GitHub release of its hub, on the phone with the extension flet_apk_installer
+        self._update = ClientUpdate.for_platform("chat", config, page, AndroidInstaller(page))
 
         page.run_task(self._start, config.has_config())
 
@@ -335,6 +339,9 @@ class App:
         await asyncio.to_thread(Hub.check_health)
         Capabilities.update(Hub.capabilities, Hub.expected)
         await self._check_compatibility()
+        # #285 a newer build in the GitHub release of the hub's version: downloaded and installed beside the heartbeat,
+        # also while the hub blocks this chat's api (its update is the way out)
+        self.page.run_task(self._update.check)
 
     async def _check_compatibility(self):
         """tells the user once per change of Hub.compatibility() (not every heartbeat, a new hub counts as a change).
@@ -353,6 +360,7 @@ class App:
             logger.error(f"incompatible hub: api {Hub.hub_api()} (release {Hub.hub_version() or 'unknown'}), "
                          f"this chat speaks {API_MIN} to {API_VERSION} (release {chat_version()})")
             await Hub.close_connection()
+            self.page.run_task(self._update.check, True)    # #285 the build of the hub's release, right away
             fix = "Update the hub to this chat's release." if state == Hub.TOO_OLD else "Update the chat to the hub's release."
             MessageBox.error(self.page, f"The hub speaks API {Hub.hub_api()} (release {Hub.hub_version() or 'unknown'}), "
                                         f"this chat speaks API {API_MIN} to {API_VERSION} (release {chat_version()}). "

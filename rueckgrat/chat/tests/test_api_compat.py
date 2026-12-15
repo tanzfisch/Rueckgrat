@@ -85,15 +85,19 @@ def test_a_blocked_hub_gets_no_login_and_no_websocket(hub):
 class FakePage:
     def __init__(self):
         self.shown = []
+        self.tasks = []
 
     def show_dialog(self, control):
         self.shown.append(control)
+
+    def run_task(self, handler, *args):
+        self.tasks.append((handler, args))
 
 
 @pytest.fixture
 def chat(hub, monkeypatch):
     """what App._check_compatibility needs of the app: a page and the told state, the dialog and the closing recorded"""
-    app = SimpleNamespace(page=FakePage(), _compatibility=None, errors=[], closed=[])
+    app = SimpleNamespace(page=FakePage(), _compatibility=None, errors=[], closed=[], _update=SimpleNamespace(check="check"))
     monkeypatch.setattr(chat_main.MessageBox, "error", classmethod(lambda cls, page, message, title="": app.errors.append((title, message))))
 
     async def close_connection():
@@ -123,6 +127,7 @@ def test_a_hub_too_new_gets_one_error_with_both_releases_and_the_connection_clos
     chat.check(api=API_VERSION + 1, version="0.40.0")
     chat.check(api=API_VERSION + 1, version="0.40.0")
     assert chat.closed == [True] and len(chat.errors) == 1
+    assert chat.page.tasks == [("check", (True,))]      # #285 a look for the hub's release build right away
     title, message = chat.errors[0]
     assert title == "Incompatible hub"
     for text in (f"API {API_VERSION + 1}", "release 0.40.0", f"{API_MIN} to {API_VERSION}", "release 0.39.0", "Update the chat"):

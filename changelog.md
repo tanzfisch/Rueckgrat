@@ -1,6 +1,20 @@
 Changelog
 =========
 
+0.46.0
+------
+
+- #285 the chat and surveillance apps update themselves from GitHub releases (Android, Windows, Linux), no app store needed
+  - every build gets a build number (the git commit count) in assets/build.json, the APK gets it as versionCode
+  - the apps look for the GitHub release of the hub's version (tag v0.46.0 or 0.46.0) at start, every 4 hours, when the hub's version changes and right away when the hub blocks them for an old API; no internet or no release does nothing
+  - each release carries rueckgrat-<app>-update-<platform>.json with the build number, file names, sizes and sha256 of its builds; the apps check the download against it
+  - Android installs with the system package installer: one "install unknown apps" grant and, after the first update, silent on Android 12+; a notification says the app was updated
+  - Windows runs the setup silently and starts the app again, no admin needed
+  - Linux AppImage and tar.gz swap themselves and restart, deb, rpm and Arch packages show a one line install command
+  - Updates switch in the chat settings (on by default), auto_update in the surveillance settings file; source checkouts never update themselves
+  - CI signs the APK with the release keystore from the repository secrets and fails without it, so every release can update the one before
+  - existing phones need one manual install of the first APK signed with the release key
+
 0.45.0
 ------
 

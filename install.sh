@@ -3060,6 +3060,21 @@ dist_suffix() {
     return 0
 }
 
+# build_version - #285 the release of the clients built now: the newest "x.y.z" heading of changelog.md, 0.0.0 without
+# Usage: build_version
+build_version() {
+    local version
+    version="$(awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ {print; exit}' "$WORKING_DIR/changelog.md" 2>/dev/null || true)"
+    echo "${version:-0.0.0}"
+}
+
+# build_code - #285 the build number of the clients built now: the commits up to HEAD, so it grows with every commit
+# of the branch (Android's versionCode, the self-update installs a build with a higher one). 0 outside a git checkout
+# Usage: build_code
+build_code() {
+    git -C "$WORKING_DIR" rev-list --count HEAD 2>/dev/null || echo 0
+}
+
 # prepare_flet_build - Everything a flet build of the chat or surveillance client needs: the build tools, the caddy
 # certificate and the credit files in assets/ and the app's venv with the flet CLI.
 # Usage: prepare_flet_build APP TITLE [PKG ...]
@@ -3099,6 +3114,11 @@ prepare_flet_build() {
     cp -f "$WORKING_DIR/CREDITS.md" "$WORKING_DIR/THIRD_PARTY_LICENSES.md" "$WORKING_DIR/changelog.md" "$app_dir/assets/" \
         || echo "⚠️ Warning: could not copy the credits/license files, the app will show them as not found"
 
+    # #285 which build this is and the key the update manifest is signed with: the app updates itself to a build with a
+    # higher code from the hub (ClientUpdate), and only from a manifest this key signed
+    printf '{"version": "%s", "code": %s, "hash": "%s"}\n' "$(build_version)" "$(build_code)" \
+        "$(git -C "$WORKING_DIR" rev-parse --short HEAD 2>/dev/null)" > "$app_dir/assets/build.json"
+
     # same venv as the native client; chat's requirements_desktop.txt and the surveillance's requirements.txt bring the flet CLI
     local requirements="$app_dir/requirements_desktop.txt"
     [[ -f "$requirements" ]] || requirements="$app_dir/requirements.txt"
@@ -3132,11 +3152,24 @@ build_chat_apk() {
 
     pushd "$chat_dir" > /dev/null
 
-    # -y: let flet install Flutter/JDK/Android SDK without asking, otherwise flet asks itself
-    local flet_args=(build apk)
+    # -y: let flet install Flutter/JDK/Android SDK without asking, otherwise flet asks itself.
+    # #285 the build number is Android's versionCode: an update needs a higher one
+    local flet_args=(build apk --build-number "$(build_code)" --build-version "$(build_version)")
     if $YES; then flet_args+=(--yes); fi
 
-    if ! { .venv/bin/flet clean && .venv/bin/flet "${flet_args[@]}"; }; then
+    # #285 every build signed with the same key, Android installs an update only with the key of the installed app:
+    # the debug key Flutter made on this machine (back it up), or the one the environment names (CI: a secret)
+    local keystore="${FLET_ANDROID_SIGNING_KEY_STORE:-$HOME/.android/debug.keystore}" sign_env=()
+    if [[ -f "$keystore" ]]; then
+        sign_env=(FLET_ANDROID_SIGNING_KEY_STORE="$keystore"
+                  FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD="${FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD:-android}"
+                  FLET_ANDROID_SIGNING_KEY_PASSWORD="${FLET_ANDROID_SIGNING_KEY_PASSWORD:-android}"
+                  FLET_ANDROID_SIGNING_KEY_ALIAS="${FLET_ANDROID_SIGNING_KEY_ALIAS:-androiddebugkey}")
+    else
+        echo "⚠️ Warning: no signing key at $keystore, Flutter makes a new one: phones with an older build need a reinstall"
+    fi
+
+    if ! { .venv/bin/flet clean && env "${sign_env[@]}" .venv/bin/flet "${flet_args[@]}"; }; then
         echo "❌ Error: flet build apk failed (see output above)"
         popd > /dev/null
         return 1
@@ -3152,6 +3185,8 @@ build_chat_apk() {
     cp -f "$apk_src" "$apk_dest"
     echo "✅ APK: $apk_dest"
     echo "💡 install it on a phone with USB debugging: adb install -r $apk_dest"
+    # #285 for the phones' self-update from the release (an apk that was built is never a failure of the build)
+    update_entry chat android apk "$apk_dest" || echo "⚠️ Warning: no update entry for $apk_dest"
 }
 
 # Pinned tools of build_linux_packages (release assets, sha256 of the files)
@@ -3174,6 +3209,34 @@ fetch_verified() {
         echo "❌ Error: could not download $url or its checksum does not match"
         return 1
     fi
+}
+
+# update_entry - #285 a client build in the update entry of its release, dist/rueckgrat-<app>-update-<platform>.json,
+# which the release workflow attaches next to the build: the apps find their newer build there (ClientUpdate). the same
+# build adds its kind (the deb, rpm, ... of one linux build), another build starts the entry anew
+# {"<app>": {"<platform>": {"version", "code", "files": {"<kind>": {"file", "sha256", "size"}}}}}
+# Usage: update_entry APP PLATFORM KIND FILE
+# Args:
+#   PLATFORM - android, linux-x86_64 or linux-aarch64 (windows: scripts/windows_installer.ps1)
+#   KIND - apk, deb, rpm, archlinux, tar.gz or AppImage
+# Returns: 1 if the entry could not be written
+update_entry() {
+    local app="$1" platform="$2" kind="$3" file="$4" sha size
+    local entry="$WORKING_DIR/dist/rueckgrat-$app-update-$platform.json"
+    if ! command -v jq &> /dev/null; then
+        get_sudo_user
+        install_dependencies jq
+    fi
+    sha="$(sha256sum "$file" | cut -d' ' -f1)"
+    size="$(stat -c %s "$file")"
+    [[ -s "$entry" ]] || echo '{}' > "$entry"
+    jq --arg app "$app" --arg platform "$platform" --arg kind "$kind" --arg version "$(build_version)" \
+        --argjson code "$(build_code)" --arg file "$(basename "$file")" --arg sha "$sha" --argjson size "$size" '
+        (.[$app][$platform] // {}) as $old
+        | .[$app][$platform] = {version: $version, code: $code,
+            files: ((if $old.code == $code then $old.files else {} end) + {($kind): {file: $file, sha256: $sha, size: $size}})}' \
+        "$entry" > "$entry.new" || { rm -f "$entry.new"; return 1; }
+    mv -f "$entry.new" "$entry"
 }
 
 # build_linux_packages - Build the desktop chat or surveillance client for Linux with flet and pack it as
@@ -3210,15 +3273,14 @@ build_linux_packages() {
     local dest="$WORKING_DIR/dist/$pkg$(dist_suffix)-$cpu"
     mkdir -p "$(dirname "$dest")"    # a fresh checkout (CI) has no dist/ yet
     local version
-    version="$(awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ {print; exit}' "$WORKING_DIR/changelog.md" 2>/dev/null)"
-    version="${version:-0.0.0}"
+    version="$(build_version)"
     local cache="${XDG_CACHE_HOME:-$HOME/.cache}/rueckgrat"
 
     prepare_flet_build "$app" "🐧 $app linux packages..." curl ninja-build libgtk-3-dev clang cmake pkg-config "${build_tools[@]}" || return 1
 
     # the packages are made from a fresh flet build, like the apk
     pushd "$app_dir" > /dev/null
-    local flet_args=(build linux)
+    local flet_args=(build linux --build-number "$(build_code)" --build-version "$version")
     if $YES; then flet_args+=(--yes); fi
     if ! { .venv/bin/flet clean && .venv/bin/flet "${flet_args[@]}"; }; then
         echo "❌ Error: flet build linux failed (see output above)"
@@ -3311,6 +3373,7 @@ EOF
         rm -f "$file"
         if "$nfpm" pkg --config "$stage/nfpm.yaml" --packager "$ext" --target "$file" > /dev/null; then
             echo "✅ $ext: $file"
+            update_entry "$app" "linux-$cpu" "$ext" "$file" || ok=false
         else
             echo "❌ Error: nfpm could not build the $ext package"
             ok=false
@@ -3320,6 +3383,7 @@ EOF
     # for every other distro: unpack anywhere and run ./<app>, share/ holds the desktop entry and icons
     if tar --owner=0 --group=0 --transform "s,^linux,$pkg," -czf "$dest.tar.gz" -C "$app_dir/build" linux; then
         echo "✅ tar.gz: $dest.tar.gz"
+        update_entry "$app" "linux-$cpu" tar.gz "$dest.tar.gz" || ok=false
     else
         echo "❌ Error: could not build the tar.gz"
         ok=false
@@ -3338,6 +3402,7 @@ EOF
         rm -f "$dest.AppImage"
         if ARCH="$cpu" APPIMAGE_EXTRACT_AND_RUN=1 "$ai" "$appdir" "$dest.AppImage" > "$stage/appimagetool.log" 2>&1; then
             echo "✅ AppImage: $dest.AppImage"
+            update_entry "$app" "linux-$cpu" AppImage "$dest.AppImage" || ok=false
         else
             echo "⚠️ Warning: could not build the AppImage, see $stage/appimagetool.log"
         fi
