@@ -45,9 +45,9 @@ def print_list(registry, type: None, verbose: bool):
 def _service_names(node):
     names = []
     for svc in node.get("services") or []:
-        names.append(svc.get("name") or svc.get("type") or "-")
+        names.append(svc.get("type") or "-")
     for svc in node.get("modules") or []:
-        names.append(svc.get("name") or svc.get("type") or "-")
+        names.append(svc.get("type") or "-")
     return ", ".join(names) if names else "-"
 
 

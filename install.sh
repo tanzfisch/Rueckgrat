@@ -10,6 +10,8 @@ trap 'echo "❌ Error: Error on line $LINENO"' ERR
 
 PARAMETERS=$@
 
+declare -A SMB_CONFLICT_OK=()   # <hub addr>:<smb port> the setup continues with although something else holds it
+
 # ===============================================
 # gum style for every line the installer prints: echo is a function, so all echo output goes through ui_style_line.
 # Only output to the installer's own stdout is styled; pipes, files and $(...) get the plain text (UI_STDOUT is
@@ -127,7 +129,7 @@ print_section() {
 
 print_config_file_hint() {
     if [[ -n "${GUM:-}" ]]; then
-        "$GUM" style --padding "0 0 0 2" "$("$GUM" style --foreground "$UI_MUTED" "saved")          $CONFIG_FILE"
+        "$GUM" style --padding "0 0 0 2" "$(info_line saved "$CONFIG_FILE")"
         return
     fi
     echo ""
@@ -336,7 +338,6 @@ get_info() {
         RUECKGRAT_VERSION=$(git describe --tags --abbrev=0 2>/dev/null) || true
     fi
 
-    detect_gpu_backend
 }
 
 # status_line - a progress line that keeps its icon, or with heading=1 a fading section heading
@@ -349,14 +350,76 @@ status_line() {
     printf '%s%s\n' "${GUM:+  }" "$1"
 }
 
-# info_line - one line of the info block: "<label padded to 15><value>", with gum the label muted
-# Usage: info_line "<line>"
+# info_line - one aligned "label  value" line: "<label padded to 15><value>", with gum the label muted.
+# a line wider than the screen is wrapped at spaces, the continuation lines indented under the value, so the
+# terminal (or the gum banner of the header, which wraps at its width) does not continue it at column 0
+# Usage: info_line "<line>" | info_line <label> <value>
 info_line() {
-    if [[ -n "${GUM:-}" && "${#1}" -ge 15 ]]; then
-        echo "$("$GUM" style --foreground "$UI_MUTED" "${1:0:15}")${1:15}"
-    else
-        echo "$1"
+    local line="$1" indent label value cols width room pieces piece word sep out n i
+    if (( $# == 2 )); then
+        printf -v line '%-15s%s' "$1" "$2"
+    elif (( $# > 2 )); then    # like echo: the arguments joined with spaces
+        line="$*"
     fi
+    indent="${line%%[! ]*}"
+    if [[ "${line#"$indent"}" =~ ^([^[:space:]]+([[:space:]][^[:space:]]+)*)([[:space:]][[:space:]]+)(.*)$ ]]; then
+        label="${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
+        value="${BASH_REMATCH[4]}"
+    else
+        label="" value="${line#"$indent"}"
+    fi
+
+    # the columns one line has: the terminal, with gum 2 less for its indent, and in the header (a $(...) of the
+    # banner) 4 less again, since gum breaks an indented line from banner width - 4 on, at most 100 - 6
+    cols=$(tput cols 2>/dev/null) || cols="${COLUMNS:-80}"
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+    width=$cols
+    if [[ -n "${GUM:-}" ]]; then
+        width=$(( cols - 2 ))
+        if [[ ! /dev/fd/1 -ef /dev/fd/${UI_STDOUT:-1} ]]; then
+            width=$(ui_width)
+            (( width > 100 )) && width=100
+            width=$(( width - 4 ))
+        fi
+    fi
+
+    # pieces: the value broken at spaces into parts that fit next to the label (a word longer than that broken hard)
+    pieces=()
+    room=$(( width - ${#indent} - ${#label} ))
+    if [[ -z "$label" ]] || (( room < 10 )) || (( ${#line} <= width )); then
+        pieces=("$value")
+    else
+        piece=""
+        for word in $value; do
+            while (( ${#word} > room )); do
+                [[ -z "$piece" ]] || pieces+=("$piece")
+                piece=""
+                pieces+=("${word:0:room}")
+                word="${word:room}"
+            done
+            if [[ -z "$piece" ]]; then piece="$word"
+            elif (( ${#piece} + 1 + ${#word} <= room )); then piece+=" $word"
+            else pieces+=("$piece"); piece="$word"
+            fi
+        done
+        pieces+=("$piece")
+    fi
+
+    n=${#pieces[@]}
+    for (( i = 0; i < n; i++ )); do
+        if (( i == 0 )); then
+            out="$indent$label${pieces[0]}"
+            if [[ -n "${GUM:-}" && -z "$indent" && "${#line}" -ge 15 ]]; then
+                out="$("$GUM" style --foreground "$UI_MUTED" "${line:0:15}")${pieces[0]}"
+            fi
+        else
+            # on the installer's own stdout a line starting with spaces gets the step indent: start it with a colour instead
+            sep=""
+            [[ -z "${GUM:-}" || ! /dev/fd/1 -ef /dev/fd/${UI_STDOUT:-1} ]] || sep=$'\e[0m'
+            out="$sep$indent$(printf '%*s' "${#label}" '')${pieces[i]}"
+        fi
+        echo "$out"
+    done
 }
 
 # print_info_block - printing info block
@@ -476,9 +539,20 @@ lib_installed() {
     [[ "$libs" == *"$1"* ]]
 }
 
+# venv_works - true if python3 can create a venv with pip (needs the python3-venv package, "python3 -m venv --help" works without it)
+venv_works() {
+    local dir ok=0
+    dir=$(mktemp -d)
+    python3 -m venv "$dir/venv" &> /dev/null || ok=1
+    rm -rf "$dir"
+    return $ok
+}
+
 # Lookup table: package -> test command
 declare -A pkg_check=(
-    ["python3.13-venv"]="python3.13 -m venv --help &> /dev/null"
+    ["python3-venv"]="venv_works"
+    ["pciutils"]="command -v lspci &> /dev/null"
+    ["gnupg"]="command -v gpg &> /dev/null"
     ["build-essential"]="gcc --version &> /dev/null"
     ["python3.11-dev"]="python3.11-config --help &> /dev/null"    
     ["ninja-build"]="command -v ninja &> /dev/null"
@@ -761,7 +835,9 @@ readonly LAN_SSH_TIMEOUT=5          # seconds for the ssh login of one host
 
 # LAN_PROBE_CMD - shell code lan_probe_host runs on a host, prints key=value lines:
 #   name, sudo (yes: without password, password: in a sudo group, no), rsync (yes/no), installed (yes/no),
-#   running (rueckgrat containers running)
+#   running (rueckgrat containers running),
+#   listen (the listening TCP ports with what holds them, port:holder,...; holder: the container publishing the port,
+#   else its process if ss shows it without a sudo password, else smbd for 445 while smbd runs, else empty)
 # installed: rueckgrat containers there (docker without sudo password), or the installer's copy in ~/$REMOTE_DIR
 read -r -d '' LAN_PROBE_CMD <<'PROBE' || true
 echo "name=$(uname -n)"
@@ -777,6 +853,44 @@ if command -v docker >/dev/null 2>&1; then
 fi
 echo "running=$r"
 if [ "$n" -gt 0 ] || [ -f "$HOME/$REMOTE_DIR/install.sh" ]; then echo installed=yes; else echo installed=no; fi
+# </dev/null: docker must not read the rest of this script from stdin
+ss_out=$(ss -H -ltnp 2>/dev/null </dev/null || true)
+docker_out=""
+command -v docker >/dev/null 2>&1 && docker_out=$($d ps --format '{{.Names}} {{.Ports}}' 2>/dev/null </dev/null || true)
+smbd=$(systemctl is-active smbd 2>/dev/null </dev/null || true)
+printf '%s\n' "$ss_out" | awk -v docker_out="$docker_out" -v smbd="$smbd" '
+BEGIN {
+    n = split(docker_out, lines, "\n")
+    for (i = 1; i <= n; i++) {
+        split(lines[i], f, " ")
+        m = split(substr(lines[i], length(f[1]) + 1), g, /, */)
+        for (j = 1; j <= m; j++) {
+            if (g[j] ~ /->/ && g[j] ~ /tcp/) {
+                split(g[j], a, "->"); sub(/.*:/, "", a[1]); published[a[1]] = f[1]
+            }
+        }
+    }
+}
+{
+    port = $4; sub(/.*:/, "", port)
+    if (port !~ /^[0-9]+$/) next
+    listen[port] = 1
+    if (match($0, /users:\(\("[^"]+"/)) {
+        h = substr($0, RSTART + 9, RLENGTH - 10)
+        if (!(port in holder) || holder[port] == "") holder[port] = h
+    }
+}
+END {
+    out = ""
+    for (port in listen) {
+        if (port in published) h = published[port]
+        else if (port in holder && holder[port] != "") h = holder[port]
+        else if (port == 445 && smbd == "active") h = "smbd"
+        else h = ""
+        out = out (out == "" ? "" : ",") port ":" h
+    }
+    print "listen=" out
+}'
 PROBE
 
 # lan_subnets - the IPv4 subnets of this machine's LAN interfaces, one per line as <own ip>/<prefix>
@@ -868,14 +982,14 @@ lan_unusable() {
 }
 
 # lan_discover - find the machines on the LAN this user can log in to with the ssh key and use for install or
-# uninstall. fills LAN_ADDRS, LAN_NAMES, LAN_SUDO, LAN_INSTALLED, LAN_CONTAINERS_RUNNING (same index). quick and quiet: no prompts,
+# uninstall. fills LAN_ADDRS, LAN_NAMES, LAN_SUDO, LAN_INSTALLED, LAN_CONTAINERS_RUNNING, LAN_LISTEN (same index). quick and quiet: no prompts,
 # hosts without a key login are left out, the others that can't be used are listed with the reason.
 # this machine: install --in-place and uninstall need no ssh to it, so it is checked directly
 # Usage: lan_discover install|uninstall
 lan_discover() {
     local mode="$1" direct=false subnets=() addrs=() addr tmp i=0 k v reason pids=()
     local -A info
-    LAN_ADDRS=() LAN_NAMES=() LAN_SUDO=() LAN_INSTALLED=() LAN_CONTAINERS_RUNNING=()
+    LAN_ADDRS=() LAN_NAMES=() LAN_SUDO=() LAN_INSTALLED=() LAN_CONTAINERS_RUNNING=() LAN_LISTEN=()
     [[ "$mode" == uninstall ]] || $IN_PLACE && direct=true
 
     mapfile -t subnets < <(lan_subnets)
@@ -918,6 +1032,7 @@ lan_discover() {
         LAN_SUDO+=("${info[sudo]}")
         LAN_INSTALLED+=("${info[installed]:-no}")
         LAN_CONTAINERS_RUNNING+=("${info[running]:-0}")
+        LAN_LISTEN+=("${info[listen]:-}")
     done
     rm -rf "$tmp"
 }
@@ -930,7 +1045,51 @@ lan_host_label() {
     is_local_host "${LAN_ADDRS[i]}" && label+=" (this machine)"
     [[ "${LAN_SUDO[i]}" == password ]] && label+="  🔐 sudo asks for the password"
     [[ "${LAN_INSTALLED[i]}" == yes ]] && label+="  ✅ Rückgrat installed (${LAN_CONTAINERS_RUNNING[i]:-0} containers running)"
+    holder=$(smb_listen_holder "${LAN_LISTEN[i]:-}" "$HUB_SMB_PORT_DEFAULT") && [[ "$holder" != rueckgrat_smb ]] &&
+        label+="  ⚠️ port $HUB_SMB_PORT_DEFAULT in use by $([[ "$holder" == "?" ]] && echo "another program" || echo "$holder")"
     echo "$label"
+}
+
+# smb_listen_holder - what holds a TCP port in a listen list of the LAN scan (LAN_LISTEN), ? if it holds it but is
+# unknown. Returns: 1 = the port is free
+# Usage: smb_listen_holder <listen list> <port>
+smb_listen_holder() {
+    local list=",$1," entry
+    [[ "$list" == *",$2:"* ]] || return 1
+    entry="${list#*,$2:}"
+    entry="${entry%%,*}"
+    echo "${entry:-?}"
+}
+
+# smb_conflict - what holds the SMB port on the hub's host, if something other than Rückgrat's own rueckgrat_smb does
+# (a reinstall over a running Rückgrat is fine). From the LAN scan, or probed now like the scan does for a host the
+# scan did not see (-c, --no-scan, a typed address). Returns: 1 = free, or the host can't be probed
+# Usage: smb_conflict <addr> <port>
+smb_conflict() {
+    local addr="$1" port="$2" i listen="" tmp holder found=false
+    for i in "${!LAN_ADDRS[@]}"; do
+        if [[ "${LAN_ADDRS[i]}" == "$addr" ]] || { is_local_host "$addr" && is_local_host "${LAN_ADDRS[i]}"; }; then
+            listen="${LAN_LISTEN[i]:-}"
+            found=true
+            break
+        fi
+    done
+    if ! $found; then
+        tmp=$(mktemp -d)
+        listen=$(lan_probe_host "$addr" "$tmp/known_hosts" true | sed -n 's/^listen=//p')
+        rm -rf "$tmp"
+    fi
+    holder=$(smb_listen_holder "$listen" "$port") || return 1
+    [[ "$holder" != rueckgrat_smb ]] || return 1
+    [[ "$holder" != "?" ]] || holder=""
+    echo "${holder:-another program}"
+}
+
+# smb_conflict_message - the warning and the fix for an SMB port held by something else
+# Usage: smb_conflict_message <addr> <port> <holder>
+smb_conflict_message() {
+    echo "     ⚠️ Warning: SMB port $2 on $1 is already used by $3, the smb service can't start there"
+    echo "        stop it there (e.g. sudo systemctl disable --now smbd nmbd), or use another share or SMB port"
 }
 
 # select_target_host - the next install target: a number from the LAN_ADDRS menu or a typed IP, empty = done.
@@ -977,7 +1136,7 @@ setup() {
             echo ""
 
             if [[ -n "$GUM" ]]; then
-                "$GUM" style --padding "0 2" "$("$GUM" style --foreground "$UI_MUTED" "config")         $CONFIG_FILE"
+                "$GUM" style --padding "0 2" "$(info_line config "$CONFIG_FILE")"
             else
                 echo "📂 found valid config at $CONFIG_FILE"
             fi
@@ -1023,6 +1182,7 @@ select_plan() {
         [[ -z "$host_addr" ]] && break
 
         validate_ip "$host_addr"
+        SETUP_HOST="$host_addr"   # the host select_file_share checks the SMB port of
 
         select_components
 
@@ -1073,7 +1233,6 @@ host_json_from_selection() {
                 --arg extra_args "$LLAMA_SERVER_EXTRA_ARGS" \
                 '. + [{
                     type: "text_to_text",
-                    name: "llama_server",
                     port:        ($port       | tonumber),
                     model:       $model,
                     max_context: ($ctx        | tonumber),
@@ -1097,7 +1256,6 @@ host_json_from_selection() {
                 --arg extra_args "$INSTRUCT_SERVER_EXTRA_ARGS" \
                 '. + [{
                     type: "text_to_instruct",
-                    name: "instruct_server",
                     port:        ($port       | tonumber),
                     model:       $model,
                     max_context: ($ctx        | tonumber),
@@ -1110,29 +1268,29 @@ host_json_from_selection() {
         fi
 
         if $INSTALL_IMAGE_GEN; then
-            services_json=$(jq '. + [{type: "text_to_image", name: "image_gen"}]' <<< "$services_json")
+            services_json=$(jq '. + [{type: "text_to_image"}]' <<< "$services_json")
         fi
 
         if $INSTALL_TTS; then
             services_json=$(jq --arg model "$TTS_MODEL" \
-                '. + [{type: "text_to_speech", name: "tts", model: $model}]' <<< "$services_json")
+                '. + [{type: "text_to_speech", model: $model}]' <<< "$services_json")
         fi
 
         if $INSTALL_STT; then
             services_json=$(jq --arg workers "$STT_WORKERS" \
-                '. + [{type: "speech_to_text", name: "stt", workers: ($workers | tonumber)}]' <<< "$services_json")
+                '. + [{type: "speech_to_text", workers: ($workers | tonumber)}]' <<< "$services_json")
         fi
 
         if $INSTALL_EMBEDDING; then
-            services_json=$(jq '. + [{type: "text_to_embedding", name: "embedding"}]' <<< "$services_json")
+            services_json=$(jq '. + [{type: "text_to_embedding"}]' <<< "$services_json")
         fi
 
         if $INSTALL_DECISION; then
-            services_json=$(jq '. + [{type: "text_to_decision", name: "decision"}]' <<< "$services_json")
+            services_json=$(jq '. + [{type: "text_to_decision"}]' <<< "$services_json")
         fi
 
         if $INSTALL_CAMERAS; then
-            services_json=$(jq '. + [{type: "camera_relay", name: "camera_relay"}]' <<< "$services_json")
+            services_json=$(jq '. + [{type: "camera_relay"}]' <<< "$services_json")
         fi
 
         host_json=$(jq --arg port "$NODE_PORT" --argjson services "$services_json" \
@@ -1360,26 +1518,47 @@ nomad_base_url() {
 # Sets: HUB_FILE_SHARE (none, webdav or smb), HUB_FILE_SHARE_EXCLUDE (comma separated, "" when none),
 #       HUB_SMB_PORT ("" unless smb)
 select_file_share() {
+    local holder
     HUB_FILE_SHARE_EXCLUDE=""
     HUB_SMB_PORT=""
     service_hint "     " file_share
     while true; do
-        read_tty "Share the AI's files as a network drive, none, webdav or smb? [$HUB_FILE_SHARE_DEFAULT]: " "$HUB_FILE_SHARE_DEFAULT" $YES
-        REPLY=$(tr '[:upper:]' '[:lower:]' <<< "$REPLY")
-        [[ "$REPLY" == none || "$REPLY" == webdav || "$REPLY" == smb ]] && break
-        echo -e "\e[1A\e[K     ⚠️ please answer none, webdav or smb"
+        while true; do
+            read_tty "Share the AI's files as a network drive, none, webdav or smb? [$HUB_FILE_SHARE_DEFAULT]: " "$HUB_FILE_SHARE_DEFAULT" $YES
+            REPLY=$(tr '[:upper:]' '[:lower:]' <<< "$REPLY")
+            [[ "$REPLY" == none || "$REPLY" == webdav || "$REPLY" == smb ]] && break
+            echo -e "\e[1A\e[K     ⚠️ please answer none, webdav or smb"
+        done
+        HUB_FILE_SHARE=$REPLY
+        echo -e "\e[1A\e[K     Network drive: $HUB_FILE_SHARE"
+        [[ "$HUB_FILE_SHARE" != none ]] || return 0
+        # .env and sed safe names, no paths, separated by commas
+        read_setting "Names not shared (comma separated)?" "$HUB_FILE_SHARE_EXCLUDE_DEFAULT" "$NAMES_PATTERN"
+        HUB_FILE_SHARE_EXCLUDE=$(names_list "$REPLY")
+        echo -e "\e[1A\e[K     Not shared: $HUB_FILE_SHARE_EXCLUDE"
+        [[ "$HUB_FILE_SHARE" == smb ]] || return 0
+        read_setting "SMB port?" "$HUB_SMB_PORT_DEFAULT" "$PORT_PATTERN"
+        HUB_SMB_PORT=$REPLY
+        echo -e "\e[1A\e[K     SMB port: $HUB_SMB_PORT"
+        # the LAN scan's result for this host: another share or port, continue anyway, or stop
+        if [[ -n "${SETUP_HOST:-}" ]] && holder=$(smb_conflict "$SETUP_HOST" "$HUB_SMB_PORT"); then
+            smb_conflict_message "$SETUP_HOST" "$HUB_SMB_PORT" "$holder"
+            if [[ "$YES" == true ]]; then
+                echo "     ❌ Error: stopping, -y does not continue with an SMB port that is in use"
+                exit 1
+            fi
+            while true; do
+                read_tty "     Choose another share or SMB port (c), continue anyway (y), or stop? [stop]: " "stop"
+                case "$REPLY" in
+                    [Cc]*) continue 2 ;;
+                    [Yy]*) SMB_CONFLICT_OK["$SETUP_HOST:$HUB_SMB_PORT"]=1; return 0 ;;
+                    [Ss]*|"") echo "     ❌ Error: installation stopped, free SMB port $HUB_SMB_PORT on $SETUP_HOST and start again"; exit 0 ;;
+                    *) echo "     ⚠️ please answer c, y or stop" ;;
+                esac
+            done
+        fi
+        return 0
     done
-    HUB_FILE_SHARE=$REPLY
-    echo -e "\e[1A\e[K     Network drive: $HUB_FILE_SHARE"
-    [[ "$HUB_FILE_SHARE" != none ]] || return 0
-    # .env and sed safe names, no paths, separated by commas
-    read_setting "Names not shared (comma separated)?" "$HUB_FILE_SHARE_EXCLUDE_DEFAULT" "$NAMES_PATTERN"
-    HUB_FILE_SHARE_EXCLUDE=$(names_list "$REPLY")
-    echo -e "\e[1A\e[K     Not shared: $HUB_FILE_SHARE_EXCLUDE"
-    [[ "$HUB_FILE_SHARE" == smb ]] || return 0
-    read_setting "SMB port?" "$HUB_SMB_PORT_DEFAULT" "$PORT_PATTERN"
-    HUB_SMB_PORT=$REPLY
-    echo -e "\e[1A\e[K     SMB port: $HUB_SMB_PORT"
 }
 
 # names_list - comma separated names without the spaces around them
@@ -1723,8 +1902,7 @@ _format_host_jq='
       +(if $h.hub.maintenance then " (maintenance \($h.hub.maintenance.start)-\($h.hub.maintenance.end))" else "" end)
       +({"webdav": " (WebDAV)", "smb": " (SMB)"}[$h.hub.file_share.kind // "none"] // ""),
   "  "+(if $h.node then "[✅]" else "[⚫]" end)+" Node",
-  "  "+($h.node.services[]? | "    [✅] \(.name)" + (if .name == "tts" then " (\(.model // "chatterbox"))" else "" end) + (if .workers then " (\(.workers) workers)" else "" end) + (if .type == "camera_relay" then " (host network)" else "" end)),
-  "  "+($h.node.modules[]? | "    [✅] \(.name)")
+  "  "+($h.node.services[]? | "    [✅] \(.type)" + (if .type == "text_to_speech" then " (\(.model // "chatterbox"))" else "" end) + (if .workers then " (\(.workers) workers)" else "" end) + (if .type == "camera_relay" then " (host network)" else "" end))
 '
 
 format_hosts() {
@@ -2253,6 +2431,7 @@ ui_cloudflare_fields() {
 # ui_host_step - one screen of a host. Returns: 0 = next, 1 = back, 2 = not selected (skipped)
 # Usage: ui_host_step features|hub|services|node|surveillance   (UI_WHERE: the host's title bar)
 ui_host_step() {
+    local holder pick
     ui_fill_defaults
     case "$1" in
         features)
@@ -2261,7 +2440,21 @@ ui_host_step() {
         hub)
             $INSTALL_HUB || return 2
             ui_form "$UI_WHERE › hub" ui_hub_fields "$(service_hint_text hub)" "" \
-                "$(ui_hint NOMAD nomad)" "$(ui_hint "Network drive" file_share)" ;;
+                "$(ui_hint NOMAD nomad)" "$(ui_hint "Network drive" file_share)" || return 1
+            # smb on a port the LAN scan found in use: back to the hub screen, or stop
+            while [[ "$HUB_FILE_SHARE" == smb ]] && holder=$(smb_conflict "$UI_HOST_ADDR" "${HUB_SMB_PORT:-$HUB_SMB_PORT_DEFAULT}"); do
+                ui_screen "$UI_WHERE › hub › Network drive" \
+                    "⚠️ SMB port ${HUB_SMB_PORT:-$HUB_SMB_PORT_DEFAULT} on $UI_HOST_ADDR is already used by $holder, the smb service can't start there" \
+                    "stop it there (e.g. sudo systemctl disable --now smbd nmbd), or use another share or SMB port"
+                pick=$(ui_gum choose --header "smb on this port?" "✎ choose another share or SMB port" \
+                    "continue anyway" "✖ stop the installation") || pick=stop
+                case "$pick" in
+                    ✎*) ui_form "$UI_WHERE › hub" ui_hub_fields "$(service_hint_text hub)" "" \
+                            "$(ui_hint NOMAD nomad)" "$(ui_hint "Network drive" file_share)" || return 1 ;;
+                    continue*) SMB_CONFLICT_OK["$UI_HOST_ADDR:${HUB_SMB_PORT:-$HUB_SMB_PORT_DEFAULT}"]=1; return 0 ;;
+                    *) echo "⚠️ Warning: installation stopped, free the SMB port on $UI_HOST_ADDR and start again"; exit 0 ;;
+                esac
+            done ;;
         services)
             $INSTALL_NODE || return 2
             ui_pick_flags "$UI_WHERE › node › services" "${UI_NODE_SERVICES[@]}" ;;
@@ -2297,6 +2490,7 @@ ui_steps() {
 ui_host() {
     local addr="$1" host_json
     UI_WHERE="host $(ui_host_title "$addr")"
+    UI_HOST_ADDR="$addr"
     ui_load_host "$addr"
     ui_steps ui_host_step features hub services node surveillance || return 1
 
@@ -2481,13 +2675,13 @@ deploy_hub() {
     # not in the config -> .env is left alone (a value set by hand stays)
     if [[ -n "${HUB_FETCH_ALLOW:-}" ]]; then
         set_env_value HUB_FETCH_ALLOW "$HUB_FETCH_ALLOW"
-        echo "   fetch allow  $HUB_FETCH_ALLOW"
+        info_line "   fetch allow  $HUB_FETCH_ALLOW"
     fi
     # optional: where Project NOMAD runs (offline library and map). not in the config -> .env is left alone,
     # the hub management (offline nomad) can set it later
     if [[ -n "${HUB_NOMAD_URL:-}" ]]; then
         set_env_value NOMAD_URL "$HUB_NOMAD_URL"
-        echo "   nomad        $HUB_NOMAD_URL"
+        info_line "   nomad        $HUB_NOMAD_URL"
     fi
     # the file share (none unless the config picks webdav or smb) and the names it leaves out (the default without any
     # in the config). smb: the smb service too, with docker's volumes folder of this machine (the contacts' volumes)
@@ -2504,9 +2698,9 @@ deploy_hub() {
             set_env_value HUB_SMB_VOLUMES "$docker_root/volumes"
         fi
     fi
-    echo "   file share   $( [[ "$file_share" != none ]] && echo "$file_share (not shared: ${HUB_FILE_SHARE_EXCLUDE:-$HUB_FILE_SHARE_EXCLUDE_DEFAULT})" || echo none )"
+    info_line "   file share   $( [[ "$file_share" != none ]] && echo "$file_share (not shared: ${HUB_FILE_SHARE_EXCLUDE:-$HUB_FILE_SHARE_EXCLUDE_DEFAULT})" || echo none )"
     if [[ "$file_share" == smb ]]; then
-        echo "   smb port     ${HUB_SMB_PORT:-$HUB_SMB_PORT_DEFAULT}"
+        info_line "   smb port     ${HUB_SMB_PORT:-$HUB_SMB_PORT_DEFAULT}"
     fi
 
     set_env_value HUB_MAINTENANCE_START "${HUB_MAINTENANCE_START:-$HUB_MAINTENANCE_START_DEFAULT}"
@@ -2517,13 +2711,13 @@ deploy_hub() {
     set_env_value HUB_TASKS_MAX "${HUB_TASKS_MAX:-$HUB_TASKS_MAX_DEFAULT}"
     set_env_value HUB_TASKS_MIN_INTERVAL "${HUB_TASKS_MIN_INTERVAL:-$HUB_TASKS_MIN_INTERVAL_DEFAULT}"
 
-    echo "   signup mode  ${SIGNUP_MODE:-$SIGNUP_MODE_DEFAULT}"
-    echo "   maintenance  ${HUB_MAINTENANCE_START:-$HUB_MAINTENANCE_START_DEFAULT}-${HUB_MAINTENANCE_END:-$HUB_MAINTENANCE_END_DEFAULT}" \
-         "${HUB_MAINTENANCE_BATCH:-$HUB_MAINTENANCE_BATCH_DEFAULT} items, every ${HUB_MAINTENANCE_INTERVAL:-$HUB_MAINTENANCE_INTERVAL_DEFAULT} min" \
-         "${HUB_MAINTENANCE_SMALL_BATCH:-$HUB_MAINTENANCE_SMALL_BATCH_DEFAULT} items"
-    echo "   tasks        ${HUB_TASKS_MAX:-$HUB_TASKS_MAX_DEFAULT} per user, repeating at most every ${HUB_TASKS_MIN_INTERVAL:-$HUB_TASKS_MIN_INTERVAL_DEFAULT} min"
-    echo "   port         ${HUB_PORT:-$HUB_PORT_DEFAULT}"
-    echo "   secret key   $( [[ -n "${HUB_SECRET_KEY:-}" ]] && echo "from config (${#HUB_SECRET_KEY} characters)" || echo "not in config" )"
+    info_line "   signup mode  ${SIGNUP_MODE:-$SIGNUP_MODE_DEFAULT}"
+    info_line "   maintenance  ${HUB_MAINTENANCE_START:-$HUB_MAINTENANCE_START_DEFAULT}-${HUB_MAINTENANCE_END:-$HUB_MAINTENANCE_END_DEFAULT}" \
+           "${HUB_MAINTENANCE_BATCH:-$HUB_MAINTENANCE_BATCH_DEFAULT} items, every ${HUB_MAINTENANCE_INTERVAL:-$HUB_MAINTENANCE_INTERVAL_DEFAULT} min" \
+           "${HUB_MAINTENANCE_SMALL_BATCH:-$HUB_MAINTENANCE_SMALL_BATCH_DEFAULT} items"
+    info_line "   tasks        ${HUB_TASKS_MAX:-$HUB_TASKS_MAX_DEFAULT} per user, repeating at most every ${HUB_TASKS_MIN_INTERVAL:-$HUB_TASKS_MIN_INTERVAL_DEFAULT} min"
+    info_line "   port         ${HUB_PORT:-$HUB_PORT_DEFAULT}"
+    info_line "   secret key   $( [[ -n "${HUB_SECRET_KEY:-}" ]] && echo "from config (${#HUB_SECRET_KEY} characters)" || echo "not in config" )"
 
     # the hub writes its traces into logs/ (compose mounts ../logs). made here as the installing user, otherwise docker
     # makes the missing folder as root and the hub (uid 1000) cannot write into it
@@ -2575,6 +2769,26 @@ seed_default_users() {
     done
 }
 
+# caddy_cert_san - the subjectAltName of the caddy certificate: the names caddy serves (rueckgrat.hub, localhost),
+# 127.0.0.1 and the hub's address from the plan, as IP: or DNS: depending on whether it is an address
+# Usage: caddy_cert_san
+caddy_cert_san() {
+    local san="DNS:rueckgrat.hub,DNS:localhost,IP:127.0.0.1" addr=""
+    if [[ -f "${CONFIG_FILE:-}" ]]; then
+        addr=$(jq -r '[.hosts[]? | select(.hub != null) | .addr] | first // empty' "$CONFIG_FILE" 2>/dev/null || true)
+    fi
+    if [[ -z "$addr" && -n "${LOCAL_CONFIG:-}${HOST_CONFIG:-}" ]]; then
+        addr=$(jq -r 'select(.hub != null) | .addr // empty' <<< "${LOCAL_CONFIG:-$HOST_CONFIG}" 2>/dev/null || true)
+    fi
+    addr="${addr#*@}"
+    if [[ "$addr" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "$addr" == *:* ]]; then
+        [[ "$addr" == 127.0.0.1 ]] || san+=",IP:$addr"
+    elif [[ -n "$addr" && "$addr" != rueckgrat.hub && "$addr" != localhost ]]; then
+        san+=",DNS:$addr"
+    fi
+    echo "$san"
+}
+
 # gen_caddy_cert - generate caddy certificate
 # Usage: gen_caddy_cert
 # No arguments
@@ -2596,7 +2810,7 @@ gen_caddy_cert() {
         if [ ! -f "$CADDY_KEY" ] || [ ! -f "$CADDY_CERT" ]; then
             openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
             -keyout "$CADDY_KEY" -out "$CADDY_CERT" -subj "/CN=rueckgrat.hub" \
-            -addext "subjectAltName = DNS:rueckgrat.hub,DNS:localhost,IP:192.168.2.39"
+            -addext "subjectAltName = $(caddy_cert_san)"
             status_line "🔑 Generated new caddy key/cert pair"
         else
             status_line "🔑 Using existing caddy key/cert pair"
@@ -2607,8 +2821,8 @@ gen_caddy_cert() {
     if [[ -n "${GUM:-}" ]]; then
         "$GUM" style --padding "0 0 0 2" "$(info_line "key            $CADDY_KEY")" "$(info_line "crt            $CADDY_CERT")"
     else
-        echo "key: $CADDY_KEY"
-        echo "crt: $CADDY_CERT"
+        info_line key "$CADDY_KEY"
+        info_line crt "$CADDY_CERT"
     fi
 }
 
@@ -2701,15 +2915,15 @@ deploy_node() {
         nvidia) COMPOSE_FILES+=(-f compose.nvidia.yml) ;;
     esac
 
-    echo "   port        ${NODE_PORT:-$NODE_PORT_DEFAULT}"
-    [ "$INSTALL_TTS" = true ] && echo "   tts_model   ${TTS_MODEL:-chatterbox}"
-    [ "$INSTALL_STT" = true ] && echo "   stt_workers ${STT_WORKERS:-$STT_WORKERS_DEFAULT}"
-    echo "   hf token    $( [[ -n "${HF_TOKEN:-}" ]] && echo "from config (${#HF_TOKEN} characters)" || echo "not in config" )"
-    echo "   vendor      ${GPU_VENDOR:-cpu}"
-    echo "   backend     ${TORCH_BACKEND:-cpu}"
-    echo "   cuda_index  ${TORCH_CUDA_INDEX:-n/a}"
-    echo "   compose     ${COMPOSE_FILES[*]}"
-    echo "   build_args  ${BUILD_ARGS[*]:-none}"
+    info_line "   port        ${NODE_PORT:-$NODE_PORT_DEFAULT}"
+    [ "$INSTALL_TTS" = true ] && info_line "   tts_model   ${TTS_MODEL:-chatterbox}"
+    [ "$INSTALL_STT" = true ] && info_line "   stt_workers ${STT_WORKERS:-$STT_WORKERS_DEFAULT}"
+    info_line "   hf token    $( [[ -n "${HF_TOKEN:-}" ]] && echo "from config (${#HF_TOKEN} characters)" || echo "not in config" )"
+    info_line "   vendor      ${GPU_VENDOR:-cpu}"
+    info_line "   backend     ${TORCH_BACKEND:-cpu}"
+    info_line "   cuda_index  ${TORCH_CUDA_INDEX:-n/a}"
+    info_line "   compose     ${COMPOSE_FILES[*]}"
+    info_line "   build_args  ${BUILD_ARGS[*]:-none}"
     [ "${GPU_VENDOR:-}" = "amd" ] && echo "   amd_gids=video:$HOST_AMD_VIDEO render:$HOST_AMD_RENDER"
 
     pushd rueckgrat > /dev/null
@@ -2748,8 +2962,8 @@ deploy_cloudflared() {
     set_env_value CLOUDFLARE_TUNNEL_TOKEN "$token"
     set_env_value CLOUDFLARE_HUB_ADDR "$hub_addr"
 
-    echo "   hub          rueckgrat.hub -> $hub_addr"
-    echo "   port         ${CLOUDFLARE_HUB_PORT:-$HUB_PORT_DEFAULT}"
+    info_line "   hub          rueckgrat.hub -> $hub_addr"
+    info_line "   port         ${CLOUDFLARE_HUB_PORT:-$HUB_PORT_DEFAULT}"
 
     pushd rueckgrat > /dev/null
     # --no-deps: don't pull caddy/hub onto this machine just because of depends_on
@@ -2951,7 +3165,7 @@ deploy_llama() {
 # No arguments
 deploy_chat_native() {
     # libmpv2 and GStreamer: the cameras tool's video player (#273, flet-video in the full desktop client)
-    install_dependencies python3 python3.13-venv alsa-utils libportaudio2 portaudio19-dev libmpv2 libgstreamer-plugins-base1.0-0
+    install_dependencies python3 python3-venv alsa-utils libportaudio2 portaudio19-dev libmpv2 libgstreamer-plugins-base1.0-0
 
     print_section
     echo "📦 chat..."
@@ -3019,7 +3233,7 @@ deploy_surveillance_native() {
             exit 1
         }
     done
-    install_dependencies python3 python3.13-venv "${pkgs[@]}"
+    install_dependencies python3 python3-venv "${pkgs[@]}"
     lib_installed libmpv.so.2 || echo "⚠️ Warning: libmpv.so.2 not found, the surveillance client can not play video"
 
     print_section
@@ -3090,11 +3304,11 @@ prepare_flet_build() {
 
     # only check sudo if something has to be installed
     local pkg missing=false
-    for pkg in python3 python3.13-venv "$@"; do
+    for pkg in python3 python3-venv "$@"; do
         eval "${pkg_check[$pkg]:-command -v $pkg &> /dev/null}" || missing=true
     done
     if $missing; then get_sudo_user; fi
-    install_dependencies python3 python3.13-venv "$@"
+    install_dependencies python3 python3-venv "$@"
 
     print_section
     echo "$title"
@@ -3557,12 +3771,11 @@ parse_host_config() {
         INSTALL_NODE=true
         NODE_PORT=$(echo "$host_config" | jq -r '.node.port // empty')
 
-        local item type name reg
+        local item type reg
         while IFS= read -r item; do
             [[ -z "$item" ]] && continue
             type=$(echo "$item" | jq -r '.type')
-            name=$(echo "$item" | jq -r '.name')
-            if [[ "$type" != "text_to_instruct" && ( "$type" == "text_to_text" || "$name" == "llama_server" || "$name" == "llama-server" ) ]]; then
+            if [[ "$type" == "text_to_text" ]]; then
                 INSTALL_LLAMA=true
                 INSTALL_LLAMA_MODEL=$(echo "$item" | jq -r '.model // empty')
                 LLAMA_SERVER_PORT=$(echo "$item" | jq -r '.port // empty')
@@ -3606,10 +3819,10 @@ parse_host_config() {
                 INSTRUCT_SERVER_MODEL=$(resolve_model_file "$INSTALL_INSTRUCT_MODEL") \
                     || { echo "❌ Error: no GGUF found for $INSTALL_INSTRUCT_MODEL in $REGISTRY_JSON" >&2; exit 1; }
             fi
-            if [[ "$type" == "text_to_image" || "$name" == "image_gen" ]]; then
+            if [[ "$type" == "text_to_image" ]]; then
                 INSTALL_IMAGE_GEN=true
             fi
-            if [[ "$type" == "text_to_speech" || "$name" == "tts" ]]; then
+            if [[ "$type" == "text_to_speech" ]]; then
                 INSTALL_TTS=true
                 # configs from before this option have no "model" -> chatterbox (English)
                 TTS_MODEL=$(echo "$item" | jq -r '.model // "chatterbox"')
@@ -3618,7 +3831,7 @@ parse_host_config() {
                     TTS_MODEL="chatterbox_multilingual"
                 fi
             fi
-            if [[ "$type" == "speech_to_text" || "$name" == "stt" ]]; then
+            if [[ "$type" == "speech_to_text" ]]; then
                 INSTALL_STT=true
                 STT_WORKERS=$(echo "$item" | jq -r '.workers // empty')
             fi
@@ -3636,14 +3849,13 @@ parse_host_config() {
         while IFS= read -r item; do
             [[ -z "$item" ]] && continue
             type=$(echo "$item" | jq -r '.type')
-            name=$(echo "$item" | jq -r '.name')
-            if [[ "$type" == "text_to_image" || "$name" == "image_gen" ]]; then
+            if [[ "$type" == "text_to_image" ]]; then
                 INSTALL_IMAGE_GEN=true
             fi
-            if [[ "$type" == "text_to_speech" || "$name" == "tts" ]]; then
+            if [[ "$type" == "text_to_speech" ]]; then
                 INSTALL_TTS=true
             fi
-            if [[ "$type" == "speech_to_text" || "$name" == "stt" ]]; then
+            if [[ "$type" == "speech_to_text" ]]; then
                 INSTALL_STT=true
             fi
             if [[ "$type" == "text_to_embedding" ]]; then
@@ -3850,6 +4062,26 @@ deploy_components_remote() {
     install_host "$host_config" -t || echo "❌ Error: Installation failed on $host_addr"
 }
 
+# check_smb_conflicts - before anything is synced or deployed: the hub's smb port must not be held by something other
+# than rueckgrat_smb, unless the setup already asked and "continue anyway" was chosen. with -y it stops
+# Usage: check_smb_conflicts
+check_smb_conflicts() {
+    local addr port holder
+    while IFS=$'\t' read -r addr port; do
+        [[ -z "${SMB_CONFLICT_OK[$addr:$port]:-}" ]] || continue
+        holder=$(smb_conflict "$addr" "$port") || continue
+        print_section
+        smb_conflict_message "$addr" "$port" "$holder"
+        if [[ "$YES" == true ]]; then
+            echo "     ❌ Error: stopping, -y does not continue with an SMB port that is in use"
+            exit 1
+        fi
+        read_tty "     Continue with smb on port $port anyway? (y/N): " "N"
+        [[ "$REPLY" =~ ^[Yy] ]] || { echo "     ❌ Error: installation stopped, free SMB port $port on $addr and start again"; exit 0; }
+    done < <(jq -r --arg none "$HUB_FILE_SHARE_DEFAULT" --arg port "$HUB_SMB_PORT_DEFAULT" \
+        '.hosts[] | select(.hub != null and (.hub.file_share.kind // $none) == "smb") | "\(.addr)\t\(.hub.file_share.port // $port)"' "$CONFIG_FILE")
+}
+
 # deploy_on_hosts - install all hosts of the config at the same time
 # First the copies, one after the other (an --in-place install writes into the folder they are made from),
 # then every host installs in the background into logs/install-<host>.log. Hosts don't need each other
@@ -3858,7 +4090,6 @@ deploy_components_remote() {
 deploy_on_hosts() {
     print_section
     echo "📦 Deploy"
-    echo ""
 
     local configs=() addrs=() logs=() failed=() i n total pid rc
     local -A index=()   # background job pid -> host
@@ -3928,7 +4159,7 @@ deploy_cloudflare_node() {
         echo "⚠️ Warning: Cloudflare node in config but no IP or token, no tunnel"
         return 0
     fi
-    echo "   cloudflare   $cf_addr -> hub $hub_addr:$hub_port"
+    info_line "   cloudflare   $cf_addr -> hub $hub_addr:$hub_port"
 
     # the token travels inside this one-host config, like ports do for nodes
     cf_config=$(jq -nc --arg addr "$cf_addr" --arg hub_addr "$hub_addr" --arg hub_port "$hub_port" --arg token "$token" \
@@ -3987,6 +4218,9 @@ info() {
 # Usage: get_sudo_user
 # No arguments
 get_sudo_user() {
+    print_section
+    echo "🔐 Get sudo"
+    
     if [[ -z "$SUDO_USER" ]]; then
         read_tty "Enter sudo username ($(whoami)): " "$(whoami)" $YES
         SUDO_USER="$REPLY"
@@ -4012,16 +4246,16 @@ if sudo -n true 2>/dev/null; then
     err=$(sudo -n test -f "$f" 2>&1) && left=true || left=false
     [ -z "$err" ] || printf '%s\n' "$err" | sed 's/^/    \x1b[38;5;245m/; s/$/\x1b[0m/'
     $left || exit 3
-    echo "🔐 $(uname -n): $f is left over from an earlier run, it gets removed at the end"
+    echo "  $(uname -n): $f is left over from an earlier run, it gets removed at the end"
     exit 0
 fi
-echo "🔐 $(uname -n): sudo password for $(id -un), asked only once for the whole install"
-sudo sh -c '
+echo "\n  $(uname -n): sudo password for $(id -un), asked only once for the whole install"
+sudo -p '  [sudo] password for %u: ' sh -c '
     t=$(mktemp "$1/.rueckgrat-install.XXXXXX") || exit 1
     printf "# added by the Rueckgrat installer on %s, removed again when the install ends\n%s ALL=(ALL) NOPASSWD: ALL\n" "$(date "+%F %T")" "$2" > "$t" &&
         chmod 0440 "$t" && visudo -cf "$t" >/dev/null && mv "$t" "$1/rueckgrat-install" || { rm -f "$t"; exit 1; }
 ' sh /etc/sudoers.d "$(id -un)" || exit 1
-sudo -n true 2>/dev/null || echo "⚠️ Warning: $(uname -n): sudo still asks for a password, another sudoers rule wins over $f"
+sudo -n true 2>/dev/null || echo "  ⚠️ Warning: $(uname -n): sudo still asks for a password, another sudoers rule wins over $f"
 EOF
 
 # sudo_prepare - ask for the sudo password at most once per machine, at the start. if sudo there needs a password,
@@ -4260,7 +4494,7 @@ main() {
     export DOCKER_BUILDKIT=1
     export COMPOSE_DOCKER_CLI_BUILD=1
 
-    get_info
+    get_info    # the GPU is detected later, after pciutils may have been installed
     
     CONFIG_FILE=""
     CONFIG_ARG=""      # the config given with -c
@@ -4361,10 +4595,24 @@ main() {
                 ;;
             -y|--yes) YES=true; shift ;;
             -h|--help) usage; exit 0 ;;
-            -i|--info) info; exit 0 ;;
+            -i|--info) detect_gpu_backend; info; exit 0 ;;
             *) echo "Unknown option: $1"; exit 1 ;;
         esac
     done
+
+    # what the installer itself needs from the start: jq, curl (gum), pciutils (GPU detection) and gnupg (NVIDIA toolkit).
+    # --apk and --linux-packages only build, they check their own packages
+    if ! $APK_ONLY && ! $LINUX_PACKAGES_ONLY; then
+        deps_missing=false
+        for pkg in jq curl pciutils gnupg; do
+            eval "${pkg_check[$pkg]:-command -v $pkg &> /dev/null}" || deps_missing=true
+        done
+        if $deps_missing; then
+            get_sudo_user
+            install_dependencies jq curl pciutils gnupg
+        fi
+    fi
+    detect_gpu_backend
 
     ui_init
 
@@ -4386,11 +4634,6 @@ main() {
         build_linux_packages "$LINUX_PACKAGES_APP" || exit 1
         print_section
         exit 0
-    fi
-
-    if ! command -v jq &> /dev/null; then
-        get_sudo_user
-        install_dependencies jq
     fi
 
     if $SYNC_ONLY; then
@@ -4432,19 +4675,27 @@ main() {
 
         setup_repository
 
-        gen_caddy_cert
-
         setup
         confirm_install_configuration
+
+        gen_caddy_cert
 
         # every sudo password prompt now, then the install runs without you
         sudo_prepare_hosts $(jq -r '.hosts[].addr, (if .cloudflare.enabled == true then .cloudflare.addr // empty else empty end)' "$CONFIG_FILE")
 
-        deploy_on_hosts || echo "⚠️ Warning: not every host was installed, see above"
+        check_smb_conflicts
+
+        local hosts_failed=false
+        deploy_on_hosts || hosts_failed=true
 
         deploy_cloudflare_node
 
         build_chat_apk || true
+
+        if $hosts_failed; then
+            echo "❌ Error: not every host was installed, see above"
+            exit 1
+        fi
 
         if [[ -n "$GUM" ]]; then
             ui_banner "All done! Enjoy Rückgrat ✨" "" "live logs of all services: cd rueckgrat && docker compose logs -f"
