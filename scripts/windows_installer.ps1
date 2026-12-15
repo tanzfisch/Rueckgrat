@@ -46,6 +46,15 @@ if (Test-Path $cert) {
 }
 Copy-Item "$root\CREDITS.md", "$root\THIRD_PARTY_LICENSES.md", "$root\changelog.md" $assets -Force
 
+# #285 which build this is, like prepare_flet_build in install.sh: the app updates itself to a release's build with a
+# higher code (the commits up to HEAD)
+$code = git -C $root rev-list --count HEAD 2>$null
+if (-not $code) { $code = "0" }
+$release = (Select-String -Path "$root\changelog.md" -Pattern '^\d+\.\d+\.\d+$' | Select-Object -First 1).Line
+if (-not $release) { $release = "0.0.0" }
+$hash = git -C $root rev-parse --short HEAD 2>$null
+Set-Content -Path "$assets\build.json" -Value "{`"version`": `"$release`", `"code`": $code, `"hash`": `"$hash`"}" -Encoding ascii
+
 # chat's requirements_desktop.txt and the surveillance's requirements.txt bring the flet CLI
 $requirements = if (Test-Path requirements_desktop.txt) { "requirements_desktop.txt" } else { "requirements.txt" }
 pip install -r $requirements
@@ -60,7 +69,7 @@ if ($App -eq "surveillance") { $product += " Surveillance" }
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 flet clean
-flet build windows --yes --product $product
+flet build windows --yes --product $product --build-number $code --build-version $release
 if ($LASTEXITCODE) { throw "flet build windows failed" }
 if (-not (Test-Path "build\windows\$name.exe")) { throw "build finished but build\windows\$name.exe is missing" }
 
@@ -78,3 +87,12 @@ Write-Host "zip: $dist\$file.zip"
 & $iscc "/DAppVersion=$version" "/DOutputName=$file-setup" "windows\$name.iss"
 if ($LASTEXITCODE) { throw "Inno Setup failed" }
 Write-Host "installer: $dist\$file-setup.exe"
+
+# #285 the setup in the release's update entry, attached next to it: the installed apps find their newer build there
+# (ClientUpdate), the same shape as install.sh's update_entry
+$setup = "$dist\$file-setup.exe"
+$exe = [ordered]@{ file = "$file-setup.exe"; sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower(); size = (Get-Item $setup).Length }
+$build = [ordered]@{ version = $release; code = [int]$code; files = [ordered]@{ exe = $exe } }
+$entry = "$dist\$name-update-windows.json"
+@{ $App = @{ windows = $build } } | ConvertTo-Json -Depth 6 -Compress | Set-Content $entry -Encoding ascii
+Write-Host "update entry: $entry"

@@ -44,6 +44,9 @@ OutputBaseFilename={#OutputName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; #285 the app's self-update runs a new setup while the app is still closing: setup closes it (the app starts again by [Run])
+CloseApplications=yes
+RestartApplications=no
 #if FileExists(SourcePath + AppIcon)
 SetupIconFile={#AppIcon}
 #endif
@@ -60,3 +63,12 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; #285 the app's self-update (WindowsInstaller) runs the setup with /VERYSILENT /RELAUNCH=1: the app starts again after it
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: Relaunch
+
+[Code]
+// #285 /RELAUNCH=1 on the setup's command line
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

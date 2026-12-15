@@ -214,11 +214,13 @@ rueckgrat/chat/assets/rueckgrat-caddy.cert
 rueckgrat/chat/assets/CREDITS.md
 rueckgrat/chat/assets/THIRD_PARTY_LICENSES.md
 rueckgrat/chat/assets/changelog.md
+rueckgrat/chat/assets/build.json
 rueckgrat/chat/pubspec.lock
 rueckgrat/surveillance/assets/rueckgrat-caddy.cert
 rueckgrat/surveillance/assets/CREDITS.md
 rueckgrat/surveillance/assets/THIRD_PARTY_LICENSES.md
 rueckgrat/surveillance/assets/changelog.md
+rueckgrat/surveillance/assets/build.json
 rueckgrat/surveillance/pubspec.lock
 rueckgrat/config
 rueckgrat/caddy/*.cert

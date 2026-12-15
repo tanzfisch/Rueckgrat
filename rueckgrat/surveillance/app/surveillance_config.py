@@ -68,6 +68,11 @@ class SurveillanceConfig:
         self._set("session", "refresh_token", value or "")
 
     @property
+    def auto_update(self) -> bool:
+        """#285 the app updates itself from the GitHub release of its hub (ClientUpdate), [app] auto_update = false switches it off"""
+        return self.config.get("app", "auto_update", fallback="true") == "true"
+
+    @property
     def log_level(self) -> str:
         return self.config.get("app", "log_level", fallback="INFO")
 

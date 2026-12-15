@@ -7,6 +7,7 @@ import flet as ft
 from rueckgrat_client.common import get_logger, set_log_level
 from rueckgrat_client.utils.hub import Hub
 from rueckgrat_client.utils.hub_trust import HubTrust
+from rueckgrat_client.utils.client_update import ClientUpdate
 from app.surveillance_config import SurveillanceConfig
 from app.ui import HubAddressView, LoginView, CamerasPage
 
@@ -26,6 +27,7 @@ class SurveillanceApp:
         self._config = config
         page.title = "Rückgrat surveillance"
         page.padding = 0
+        self._update = ClientUpdate.for_platform("surveillance", config, page)     # #285 the app updates itself from GitHub
         page.run_task(self._start)
 
     async def _start(self):
@@ -121,9 +123,16 @@ class SurveillanceApp:
         await Hub.logout()
         self._show(LoginView(self._login))
 
+    async def _check_update(self):
+        """#285 the hub's heartbeat brings its version: a newer build in its GitHub release is downloaded and installed
+        beside the loop"""
+        await asyncio.to_thread(Hub.check_health)
+        self._page.run_task(self._update.check)
+
     async def _refresh_loop(self):
         while True:
             await asyncio.sleep(60)
+            await self._check_update()
             if Hub.refresh_token and (not Hub.access_token or time.time() - Hub.token_time > TOKEN_REFRESH_SECONDS):   # none: the hub refused it (401)
                 refreshed = await Hub.refresh_session()
                 if refreshed is False:

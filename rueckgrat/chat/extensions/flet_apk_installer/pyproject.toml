@@ -1,0 +1,18 @@
+# Local Flet extension: #285 the chat installs its own updates on Android (Android's PackageInstaller), no app store.
+# Picked up by `flet build apk` through [tool.flet.dev_packages] in ../../pyproject.toml.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flet-apk-installer"
+version = "0.1.0"
+description = "Flet extension: the app installs an update of itself on Android"
+requires-python = ">=3.10"
+dependencies = ["flet>=1.0.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"flutter.flet_apk_installer" = ["**/*"]

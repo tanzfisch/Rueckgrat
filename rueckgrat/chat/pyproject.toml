@@ -19,6 +19,8 @@ exclude = [".venv", "build", ".vscode", "app/build", "extensions", "tests"]
 "android.permission.WAKE_LOCK" = true
 # call audio mode + speakerphone for the echo canceller (recorder and speech playback)
 "android.permission.MODIFY_AUDIO_SETTINGS" = true
+# #285 the app installs its own updates from the hub (flet_apk_installer), the user allows it once
+"android.permission.REQUEST_INSTALL_PACKAGES" = true
 
 # The local extension is pip installed from ./extensions, the shared code (rueckgrat-client, #274) from
 # ../client_common, both through [tool.flet.dev_packages]. flet ignores requirements.txt as soon as
@@ -46,6 +48,7 @@ dependencies = [
     "flet-audio==1.0.4",
     "flet-foreground-service",
     "flet-notifications",
+    "flet-apk-installer",
     "rueckgrat-client",
 ]
 
@@ -102,6 +105,7 @@ dependencies = [
 [tool.flet.dev_packages]
 flet-foreground-service = "extensions/flet_foreground_service"
 flet-notifications = "extensions/flet_notifications"
+flet-apk-installer = "extensions/flet_apk_installer"
 flet-audio-recorder = "extensions/flet_audio_recorder"
 flet-audio = "extensions/flet_audio"
 rueckgrat-client = "../client_common"
