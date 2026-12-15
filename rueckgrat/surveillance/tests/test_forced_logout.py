@@ -41,7 +41,9 @@ def test_the_refresh_loop_does_not_wait_for_the_token_to_age_once_the_hub_refuse
     monkeypatch.setattr(Hub, "refresh_session", classmethod(refresh_session))
     monkeypatch.setattr(surveillance, "LoginView", lambda login, message="": ("login", message))
     monkeypatch.setattr(surveillance.asyncio, "sleep", sleep)
-    app = SimpleNamespace(_show=shown.append, _login=None)
+    async def no_update():
+        pass
+    app = SimpleNamespace(_show=shown.append, _login=None, _check_update=no_update)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(SurveillanceApp._refresh_loop(app))
     assert refreshes == [1] and shown == [("login", "")]

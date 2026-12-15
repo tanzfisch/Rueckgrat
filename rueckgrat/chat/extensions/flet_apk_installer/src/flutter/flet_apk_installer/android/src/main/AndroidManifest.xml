@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- #285 the app installs its own updates: the user allows it once ("install unknown apps"), from Android 12 on
+         the updates then install without asking. update ownership (Android 14+): only this app updates itself silently -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
+
+    <application>
+        <!-- the result of an install session: asks the user when Android wants a confirmation -->
+        <receiver
+            android:name="com.rueckgrat.flet_apk_installer.InstallStatusReceiver"
+            android:exported="false" />
+        <!-- after the update: the app was stopped for it, a notification opens it again -->
+        <receiver
+            android:name="com.rueckgrat.flet_apk_installer.PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

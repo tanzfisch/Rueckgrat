@@ -81,6 +81,7 @@ def app(monkeypatch):
         pass
     monkeypatch.setattr(app, "_trusted", trusted)
     monkeypatch.setattr(app, "_refresh_loop", no_loop)
+    monkeypatch.setattr(app, "_check_update", no_loop)     # #285 no heartbeat to a hub
     return app
 
 
