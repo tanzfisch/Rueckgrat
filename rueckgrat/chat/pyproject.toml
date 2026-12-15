@@ -25,6 +25,9 @@ exclude = [".venv", "build", ".vscode", "app/build", "extensions", "tests"]
 # a dependency list exists in pyproject.toml, so the Android build lists them all here:
 # keep this in sync with requirements.txt.
 [tool.flet.android]
+# #269 the app icon is assets/icon.png (the Rückgrat logo, the same as icon_linux.png / icon_windows.png): flet build makes
+# the launcher icons of it, the adaptive icon's foreground framed in its safe zone on this background
+adaptive_icon_background = "#ffffff"
 dependencies = [
     "flet==1.0.4",
     "pathvalidate",

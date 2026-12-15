@@ -336,7 +336,8 @@ def test_image_page_info_button_selects_and_opens_the_details(monkeypatch, tmp_p
     image_page = ImagePage(Navigator())
     monkeypatch.setattr(type(image_page), "page", property(lambda self: page))
     (tmp_path / "b.png").write_bytes(b"")
-    image = image_page._image_slot("b.png", "2026-11-30 00:00:00").content
+    grid = image_page._image_slot(["b.png"], "2026-11-30 00:00:00").content     # #270 a slot takes the files of a batch
+    image = grid.controls[0].content          # #270 a slot shows the chat's ImageGrid, one image here
     button = _info_button(image)
     assert button is not None and image.on_tap == image._open
     button.content.on_click(None)
@@ -348,13 +349,13 @@ def test_contacts_menu_cards_use_the_wrap_layout(hub):
     contact = Contact({"id": 1, "name": "Ada", "role": "Guide", "personality": "helpful, attentive and charming"})
     page_card = ContactCard(contact)
     assert not page_card._wrap
-    assert page_card.content.controls[0].fixed_size == [ContactCard.IMAGE, ContactCard.IMAGE]   # image on the left
+    assert page_card.content.controls[0].width == ContactCard.IMAGE                            # image on the left (#283 the placeholder)
 
     menu = ContactsPage.menu(Navigator(), 1)
     menu_card = [row.controls[0].content for row in menu.controls][0]
     assert menu_card._wrap and not page_card._wrap
     row = menu_card.content.controls[0]
-    assert row.controls[-1].fixed_size == [ContactCard.IMAGE_WRAP, ContactCard.IMAGE_WRAP]     # smaller, on the right
+    assert row.controls[-1].width == ContactCard.IMAGE_WRAP                                    # smaller, on the right
     assert row.controls[0] is menu_card._beside
     assert menu_card.content.controls[1] is menu_card._below                                   # the rest of the text under the image
 

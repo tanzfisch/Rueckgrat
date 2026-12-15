@@ -21,6 +21,7 @@ class UserProfileForm(ft.Column):
             on_upload=Hub.upload_user_image,
             on_pick=Hub.pick_user_image,
             on_remove=Hub.remove_user_image,
+            gender=(profile or {}).get("gender"),
         )
 
         self.name_input = ft.TextField(

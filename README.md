@@ -138,6 +138,8 @@ chmod +x install.sh
 The installer supports multi-host deploy, component selection (native chat, native surveillance client, hub, node, llama-server, ImageGen, TTS, STT, text embeddings, Laya decisions, camera relay), an optional Cloudflare tunnel, an optional [Project NOMAD](#offline-with-project-nomad) in your network, an optional [network drive](#access-ais-files-as-a-network-drive) (WebDAV or SMB) of the AI's files and an optional Android APK of the chat client.
 Before each component it says in a line or two what the component brings and what is missing without it. The LLM (llama-server on one node) is required, and the installer warns when no host runs one.
 
+In a terminal the setup is a tree of screens made with [gum](https://github.com/charmbracelet/gum): first the machines, then for each machine its features (hub, node, chat client, surveillance client), then a settings form per feature with the defaults filled in (enter on "continue" keeps them), then the extras (Cloudflare tunnel, default users, Android APK) and a summary to install, go back or cancel. The title bar always shows where you are, e.g. `host 192.168.2.39 › node › settings`, and esc goes one screen back without losing your answers. The installer downloads gum (a pinned version, checked against its sha256) to `~/.cache/rueckgrat` the first time. Without internet, with `-c` or `-y`, or with `--plain` it asks its plain questions instead.
+
 Run chat natively:
 
 ```bash
@@ -192,7 +194,7 @@ Keep in mind that sudo without a password means anyone who gets your ssh key can
 
 **Picking the machines**
 
-The installer searches your LAN for machines it can install on (your ssh key works there, the user has sudo, `rsync` is installed) and lists them. Pick one by its number or type an IP, an empty answer ends the list. `--no-scan` skips the search.
+The installer searches your LAN for machines it can install on (your ssh key works there, the user has sudo, `rsync` is installed) and lists them. Select them with `x`, "add a machine by its address" types an IP (with `--plain`: pick one by its number or type an IP, an empty answer ends the list). `--no-scan` skips the search.
 
 ### Creating a Rückgrat user
 
@@ -309,6 +311,7 @@ docker exec -it rueckgrat_hub python -m app.hub_management stats
 docker exec -it rueckgrat_hub python -m app.hub_management offline status
 docker exec -it rueckgrat_hub python -m app.hub_management offline nomad [url | --clear | --reset]
 docker exec -it rueckgrat_hub python -m app.hub_management offline simulate [on | off]
+docker exec -it rueckgrat_hub python -m app.hub_management log-level [debug | info | warning | error | critical]
 docker exec -it rueckgrat_hub python -m app.hub_management protocol list
 ```
 

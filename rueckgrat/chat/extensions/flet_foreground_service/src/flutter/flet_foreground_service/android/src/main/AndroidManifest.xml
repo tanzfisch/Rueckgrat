@@ -13,5 +13,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the connection to the user's self-hosted Rueckgrat hub open while logged in, so replies and notifications arrive with the app in the background." />
         </service>
+        <!-- #269 the small icon of the service's notification (foreground_service.dart): the white Rückgrat logo
+             (res/drawable-*), the status bar draws it by its alpha only, the full colour app icon would be a blob -->
+        <meta-data
+            android:name="com.rueckgrat.flet_foreground_service.NOTIFICATION_ICON"
+            android:resource="@drawable/ic_stat_rueckgrat" />
     </application>
 </manifest>

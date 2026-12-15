@@ -99,7 +99,7 @@ class ChatPage(BasePage):
         self.send_btn = ft.IconButton(
             icon=ft.Icons.SEND, 
             icon_size=self.icon_size,
-            on_click=lambda e: self.send_message()
+            on_click=self._submit.submit
         )
 
         self.wave_bars, self.wave = self._make_wave()            # over the mic button

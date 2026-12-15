@@ -491,19 +491,6 @@ class Hub:
         return cls.compatibility() in (cls.TOO_OLD, cls.TOO_NEW)
 
     @classmethod
-    def set_log_level(cls, level):
-        url = f"{cls.url}/log-level/{level}"
-        try:
-            response = requests.put(url, timeout=5, verify=cls.server_cert)
-            if response.status_code == 200:
-                return True
-            logger.error(f"failed to set log level - {response.status_code}")
-            return False
-        except Exception as e:
-            logger.error(f"failed to set log level: {repr(e)}")
-            return False
-
-    @classmethod
     def get_users(cls):
         url = f"{cls.url}/users"
 
