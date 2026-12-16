@@ -426,14 +426,14 @@ def test_the_clip_is_5_s_before_the_start_the_event_and_5_s_after_its_end_at_one
 
 
 def test_a_short_event_gets_the_10_second_window_at_1_fps():
-    det, watch = scripted(lambda t: t == 10.0)
+    det, watch = scripted(lambda t: 10.0 <= t <= 12.0)      # #288 a plain motion of 2 s is published
     feed(watch, two_fps(0.0, 30.0))
     data = det.events_since(0)
     assert len({e["uid"] for e in data["events"]}) == 1
     final = data["events"][-1]
-    assert final["started_at"] == final["ended_at"] == 10.0 and final["clip_complete"] and final["clip"] == 11
+    assert final["started_at"] == 10.0 and final["ended_at"] == 12.0 and final["clip_complete"] and final["clip"] == 13
     clip = det.clip(final["uid"])
-    assert [f["at"] for f in clip] == [float(t) for t in range(5, 16)]     # 10 seconds around it, one frame a second
+    assert [f["at"] for f in clip] == [float(t) for t in range(5, 18)]     # 5 s before to 5 s after, one frame a second
     assert base64.b64decode(clip[0]["image"]) == STILL
 
 
@@ -492,14 +492,48 @@ def test_a_stream_that_ends_completes_the_post_rolls_with_what_they_got():
     assert published(det, event.uid())[-1]["clip_complete"]
 
 
-def test_a_too_long_motion_keeps_its_clip_bounded_and_the_next_event_its_own_pre_roll():
+def test_a_long_motion_is_one_event_and_keeps_its_clip_bounded():
+    det, watch = scripted(lambda t: 10.0 <= t <= 300.0)
+    feed(watch, two_fps(0.0, 320.0))
+    events = det.events_since(0)["events"]
+    assert len({e["uid"] for e in events}) == 1                     # #288 not cut at MAX_SECONDS
+    final = events[-1]
+    assert final["started_at"] == 10.0 and final["ended_at"] == 300.0 and final["clip_complete"]
+    assert final["clip"] <= CameraEvent.MAX_CLIP_FRAMES
+    times = [f["at"] for f in det.clip(final["uid"])]
+    assert times[0] == 5.0 and len(times) == CameraEvent.MAX_CLIP_FRAMES    # the clip keeps the beginning, bounded
+    assert watch.event() is None
+
+
+def test_a_long_fire_is_still_cut_at_max_seconds():
+    event = CameraEvent.detected("cam1", CameraEvent.FIRE, 100.0, b"x")
+    assert not event.is_too_long(100.0 + CameraEvent.MAX_SECONDS - 1) and event.is_too_long(100.0 + CameraEvent.MAX_SECONDS)
+    event.touch(100.0 + CameraEvent.MAX_SECONDS + 5)
+    event.end(100.0 + CameraEvent.MAX_SECONDS + 5)
+    assert event.ended_at() == 100.0 + CameraEvent.MAX_SECONDS
+
+
+def test_a_plain_motion_shorter_than_two_seconds_is_not_published():
+    det, watch = scripted(lambda t: 10.0 <= t <= 11.0)
+    feed(watch, two_fps(0.0, 30.0))
+    assert det.events_since(0)["events"] == [] and watch.event() is None and watch.closing() == []
+
+
+def test_a_plain_motion_is_published_once_it_lasted_two_seconds():
     det, watch = scripted(lambda t: t >= 10.0)
-    feed(watch, two_fps(0.0, 140.0))
-    first = [e for e in det.events_since(0)["events"] if e["clip_complete"]][0]
-    assert first["started_at"] == 10.0 and first["clip"] <= CameraEvent.MAX_CLIP_FRAMES
-    times = [f["at"] for f in det.clip(first["uid"])]
-    assert times[0] == 5.0 and times[-1] <= first["ended_at"] + CameraEvent.POST_ROLL_SECONDS
-    assert watch.event().clip_times()[0] == watch.event().started_at() - 5.0
+    feed(watch, two_fps(0.0, 11.5))
+    assert det.events_since(0)["events"] == []                   # 1.5 s so far, still plain motion
+    feed(watch, [12.0])
+    events = det.events_since(0)["events"]
+    assert len(events) == 1 and events[0]["started_at"] == 10.0 and events[0]["ended_at"] is None
+
+
+def test_a_short_motion_with_a_person_in_it_is_published():
+    det = detector([PERSON])
+    watch = CameraWatch("cam1", FakeGrabber("u"), det, gate=ScriptedGate(lambda t: t == 10.0))
+    feed(watch, two_fps(0.0, 30.0))
+    events = det.events_since(0)["events"]
+    assert events and {e["kind"] for e in events} == {"person"} and events[-1]["ended_at"] == 10.0
 
 
 def test_only_the_newest_clips_are_kept():

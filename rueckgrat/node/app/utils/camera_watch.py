@@ -185,7 +185,7 @@ class CameraWatch:
         if self._settings.enabled("fire") and now - self._last_fire >= self.FIRE_SECONDS:
             self._last_fire = now
             self._check_fire(image, jpeg, now)
-        if self._event is not None and (not moving or self._event.is_too_long(now)):
+        if self._event is not None and not moving:
             self._end(now)
         if not moving:
             return
@@ -193,9 +193,12 @@ class CameraWatch:
             self._event = CameraEvent(self._camera, now, jpeg, self._gate.region())
             self._event.seed_clip(list(self._recent))
             self._last_analysis = self._last_face = float("-inf")
-            self._detector.publish(self._event)
+            self._publish(self._event)
+        was_short = self._event.is_short_motion()
         if self._gate.moved():
             self._event.touch(now)
+        if was_short and not self._event.is_short_motion():
+            self._publish(self._event)          # #288 a plain motion long enough now
         if now - self._last_analysis >= self.ANALYSE_SECONDS:
             self._last_analysis = now
             self._analyse(image, jpeg, now)
@@ -248,7 +251,7 @@ class CameraWatch:
             faces = self._detector.face_detector().detect(np.asarray(sharp.convert("RGB")), people)
             changed = self._event.found_faces(faces, people, sharp_jpeg) or changed
         if changed:
-            self._detector.publish(self._event)
+            self._publish(self._event)
 
     def _sharp(self, image: Image.Image, jpeg: bytes) -> tuple[Image.Image, bytes]:
         """the main stream's frame now (the boxes are shares of the picture, they fit it too), else this frame"""
@@ -371,6 +374,12 @@ class CameraWatch:
             with self._clip_lock:
                 self._close(event, now)
 
+    def _publish(self, event: CameraEvent) -> None:
+        """#288 an event of the movement to the CameraDetector, unless it is a plain motion shorter than
+        MIN_MOTION_SECONDS (one that ends so short is never published)"""
+        if not event.is_short_motion():
+            self._detector.publish(event)
+
     def _close(self, event: CameraEvent, now: float) -> None:
         """an event ended at now: published, with its complete clip when its post roll is over already, else it
         records its post roll (closing). one without a clip (a lost stream) is complete as it is"""
@@ -380,12 +389,12 @@ class CameraWatch:
                 event.complete_clip()
             else:
                 self._closing.append(event)
-        self._detector.publish(event)
+        self._publish(event)
 
     def _complete(self, event: CameraEvent) -> None:
         event.complete_clip()
         self._closing.remove(event)
-        self._detector.publish(event)
+        self._publish(event)
 
     def _flush(self) -> None:
         """no more frames (the stream ended, stopped): the post rolls end with what they got"""

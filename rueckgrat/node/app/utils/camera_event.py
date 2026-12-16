@@ -3,7 +3,8 @@ import uuid
 
 
 class CameraEvent:
-    """#273 one thing the camera detection saw on one camera: from the start of a motion to its end (or MAX_SECONDS).
+    """#273 one thing the camera detection saw on one camera: from the start of a motion to its end (#288 a movement is not cut
+    at MAX_SECONDS any more, only a fire or a sound is).
     it begins as MOTION and only goes up (PERSON, FACE) as the stages find more, each time with the frame that showed it
     (snapshot) and what was found in it (boxes, the faces with their features). revision: the CameraDetector's count at
     its last change, the hub asks for what changed since the count it saw.
@@ -24,7 +25,8 @@ class CameraEvent:
     AUDIO_KINDS = (GLASS_BREAK, ALARM, BARKING, BABY_CRY)
     KINDS = (MOTION, ANIMAL, PERSON, FACE, FEED_INTERRUPTED, FIRE) + AUDIO_KINDS
     RANK = {MOTION: 0, ANIMAL: 1, PERSON: 2, FACE: 3}
-    MAX_SECONDS = 120
+    MAX_SECONDS = 120           # a fire or a sound that goes on this long is cut, the next frame begins the next event
+    MIN_MOTION_SECONDS = 2.0    # #288 a plain motion (nothing found in it) shorter than this is not published
     MAX_FACES = 4
     CLIP_SECONDS = 1.0          # one clip frame a second
     CLIP_JITTER = 0.25          # a frame that comes this much early still counts for the next second
@@ -126,7 +128,8 @@ class CameraEvent:
         self._revision = revision
 
     def is_too_long(self, now: float) -> bool:
-        """a motion that goes on for MAX_SECONDS ends this event, the next frame begins the next one"""
+        """a fire or a sound that goes on for MAX_SECONDS ends this event, the next frame begins the next one (a movement
+        goes on, #288)"""
         return now - self._started_at >= self.MAX_SECONDS
 
     def touch(self, now: float) -> None:
@@ -134,12 +137,20 @@ class CameraEvent:
         self._last_seen = now
 
     def end(self, now: float) -> None:
-        """it is over (now): it ended with the last frame that moved (touch), at most MAX_SECONDS after its start (an
-        interrupted feed as long as it lasted)"""
+        """it is over (now): it ended with the last frame that moved (touch), a fire or a sound at most MAX_SECONDS after
+        its start (an interrupted feed as long as it lasted)"""
         if self._kind == self.FEED_INTERRUPTED:
             self._ended_at = max(now, self._started_at)
         else:
-            self._ended_at = min(max(self._last_seen, self._started_at), now, self._started_at + self.MAX_SECONDS)
+            self._ended_at = min(max(self._last_seen, self._started_at), now)
+            if self._kind == self.FIRE or self._kind in self.AUDIO_KINDS:
+                self._ended_at = min(self._ended_at, self._started_at + self.MAX_SECONDS)
+
+    def is_short_motion(self) -> bool:
+        """#288 a plain motion (nothing found in it) that lasted less than MIN_MOTION_SECONDS: until its last frame that
+        moved, or its end"""
+        last = self._ended_at if self._ended_at is not None else self._last_seen
+        return self._kind == self.MOTION and last - self._started_at < self.MIN_MOTION_SECONDS
 
     @classmethod
     def is_clip_time(cls, last: float | None, now: float) -> bool:
