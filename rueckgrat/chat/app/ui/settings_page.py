@@ -45,7 +45,7 @@ class ProfileSettingsPage(ft.Column):
     """who the user is to the contacts: name, look and backstory"""
     def __init__(self, navigator):
         # scrolls, so small screens can reach every section. STRETCH gives fields and buttons the same width
-        super().__init__(expand=True, spacing=28, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.navigator = navigator
         self.controls = [
             SettingsSection(

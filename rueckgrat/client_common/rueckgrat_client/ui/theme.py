@@ -207,7 +207,7 @@ def _styles() -> dict:
         "chat_error": dict(bgcolor=SURFACE, border_radius=RADIUS, padding=10),
         "input_container": dict(bgcolor=SURFACE, border_radius=RADIUS, padding=0),
         "flat_button": dict(bgcolor=TRANSPARENT),
-        "button": dict(bgcolor=SURFACE, color=TEXT, style=_button_style(20)),
+        "button": dict(bgcolor=SURFACE, color=TEXT, style=_button_style(scaled(20))),
         "icon_button": dict(bgcolor=SURFACE, color=TEXT, style=_button_style(0)),
         "field": dict(
             bgcolor=SURFACE,
@@ -249,6 +249,8 @@ def _flet_theme() -> ft.Theme:
         ),
         scaffold_bgcolor=BACKGROUND,
         font_family="Segoe UI",
+        icon_theme=ft.IconTheme(size=scaled(24)),                       # icons without a size of their own, with the text size
+        icon_button_theme=ft.IconButtonTheme(style=ft.ButtonStyle(icon_size=scaled(24))),
         text_theme=ft.TextTheme(
             display_large=ft.TextStyle(size=57*s, color=TEXT),
             display_medium=ft.TextStyle(size=45*s, color=TEXT),
@@ -267,6 +269,12 @@ def _flet_theme() -> ft.Theme:
             label_small=ft.TextStyle(size=11*s, color=TEXT),
         ),
     )
+
+
+def scaled(size: float) -> float:
+    # a fixed size in px made for text size 100% (a button's height, a padding, an icon, a column's width) at the
+    # user's text size, so the controls follow the text: 48 is 38 at smaller (80%), 58 at bigger (120%)
+    return round(size * font_scale)
 
 
 def set_font_scale(value: float):

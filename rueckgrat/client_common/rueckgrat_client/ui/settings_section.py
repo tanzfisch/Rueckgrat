@@ -9,4 +9,4 @@ class SettingsSection(ft.Column):
 
     def __init__(self, title: str, *controls):
         heading = ft.Text(title, style=theme.STYLES["section_heading"])
-        super().__init__([heading, *controls], spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        super().__init__([heading, *controls], spacing=theme.scaled(10), horizontal_alignment=ft.CrossAxisAlignment.STRETCH)

@@ -1,5 +1,7 @@
 import flet as ft
 
+from rueckgrat_client.ui import theme
+
 from rueckgrat_client.common.camera.ui.camera_tile import CameraTile
 from .camera_event_dialog import CameraEventDialog
 
@@ -31,15 +33,15 @@ class CameraEventCell(ft.Container):
         self._caption = ft.Text(self.NOTHING, size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY_500, max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS)
         self._details = ft.Text("", size=11, color=ft.Colors.GREY_500, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-        self._name_button = ft.IconButton(ft.Icons.PERSON_ADD, tooltip="Who is this?", icon_size=18, visible=False,
+        self._name_button = ft.IconButton(ft.Icons.PERSON_ADD, tooltip="Who is this?", icon_size=theme.scaled(18), visible=False,
                                           on_click=self._name_clicked)
-        self._delete_button = ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Delete this event", icon_size=18,
+        self._delete_button = ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Delete this event", icon_size=theme.scaled(18),
                                             visible=False, on_click=self._delete_clicked)
         super().__init__(content=ft.Column([
             self._picture,
             ft.Row([ft.Column([self._caption, self._details], spacing=0, tight=True, expand=True), self._name_button,
                     self._delete_button],
-                   height=self.CAPTION_HEIGHT, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                   height=theme.scaled(self.CAPTION_HEIGHT), spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ], spacing=2), on_click=self._clicked, **kwargs)
 
     def camera_id(self) -> int:

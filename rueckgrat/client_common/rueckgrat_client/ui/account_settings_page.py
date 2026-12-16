@@ -12,7 +12,7 @@ class AccountSettingsPage(ft.Column):
     def __init__(self, on_logged_out):
         """on_logged_out(): after the logout, the app shows its login"""
         # scrolls, so small screens can reach every section. STRETCH gives fields and buttons the same width
-        super().__init__(expand=True, spacing=28, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self._on_logged_out = on_logged_out
         # optional, the hub only checks the format
         self.email_edit = ft.TextField(label="Email (optional)", value=Hub.get_email(), **theme.STYLES["field"])
@@ -40,7 +40,7 @@ class AccountSettingsPage(ft.Column):
             ft.Column([
                 ft.Divider(color=theme.SURFACE_3),
                 ft.Button("logout", on_click=self.on_click_logout, style=theme.STYLES["button"]["style"]),
-            ], spacing=20, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            ], spacing=theme.scaled(20), horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
         ]
 
     def on_click_save_email(self, e=None):

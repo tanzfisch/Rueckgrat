@@ -37,23 +37,23 @@ class RowSelector(ft.Column):
             self.controls = self.buttons
         else:
             self.controls = [
-                ft.Row(self.buttons[i : i + max_columns], spacing=8)
+                ft.Row(self.buttons[i : i + max_columns], spacing=theme.scaled(8))
                 for i in range(0, len(self.buttons), max_columns)
             ]
 
-        self.spacing = 8
+        self.spacing = theme.scaled(8)
         self.tight = True
         self.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
 
     def _make_button(self, name: str, image: str, image_only: bool) -> ft.Container:
         if image and image_only:
-            content = ft.Image(src=image, width=36, height=36, fit=ft.BoxFit.CONTAIN)
+            content = ft.Image(src=image, width=theme.scaled(36), height=theme.scaled(36), fit=ft.BoxFit.CONTAIN)
         elif image:
             content = ft.Row(
                 tight=True,
                 alignment=ft.MainAxisAlignment.CENTER,
                 controls=[
-                    ft.Image(src=image, width=36, height=36, fit=ft.BoxFit.CONTAIN),
+                    ft.Image(src=image, width=theme.scaled(36), height=theme.scaled(36), fit=ft.BoxFit.CONTAIN),
                     ft.Text(name, color=theme.TEXT),
                 ],
             )
@@ -63,8 +63,8 @@ class RowSelector(ft.Column):
         return ft.Container(
             content=content,
             data=name,
-            padding=8,
-            height=48,
+            padding=theme.scaled(8),
+            height=theme.scaled(48),
             expand=True,
             alignment=ft.Alignment.CENTER,
             border_radius=12,
@@ -98,7 +98,7 @@ class RowSelector(ft.Column):
         for btn in self.buttons:
             src = options.get(btn.data)
             if src:
-                btn.content = ft.Image(src=src, width=36, height=36, fit=ft.BoxFit.CONTAIN)
+                btn.content = ft.Image(src=src, width=theme.scaled(36), height=theme.scaled(36), fit=ft.BoxFit.CONTAIN)
         if self.parent:
             self.update()
 

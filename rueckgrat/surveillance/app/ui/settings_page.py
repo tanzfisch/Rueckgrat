@@ -21,6 +21,7 @@ class SettingsPage(ft.Column):
         self._on_back = on_back
         header = ft.Row([
             ft.IconButton(ft.Icons.ARROW_BACK, tooltip="Back", on_click=self._back_clicked,
+                          icon_size=theme.scaled(24), width=theme.scaled(40), height=theme.scaled(40),
                           style=theme.STYLES["icon_button"]["style"]),
             ft.Text("Settings", size=20),
         ])

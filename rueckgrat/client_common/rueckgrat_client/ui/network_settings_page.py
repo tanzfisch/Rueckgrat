@@ -13,7 +13,7 @@ class NetworkSettingsPage(ft.Column):
         """config: the app's settings (host, port). extra_sections: the app's own sections below the hub certificate,
         e.g. chat's network drive (its file share)"""
         # same layout as the profile tab: scrolls, fields and buttons share the width
-        super().__init__(expand=True, spacing=28, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.on_ok = None
         self.config = config
 

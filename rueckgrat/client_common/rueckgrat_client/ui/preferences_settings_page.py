@@ -29,7 +29,7 @@ class PreferencesSettingsPage(ft.Column):
         """config: the app's settings (auto_update). extra_sections: the app's own sections between Timezone and Updates,
         e.g. chat's voice of audio files and chat input"""
         # scrolls, so small screens can reach every section. STRETCH gives fields and buttons the same width
-        super().__init__(expand=True, spacing=28, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self._config = config
         # the companions of all contacts plan their day and keep quiet hours in it
         timezone = Hub.get_timezone()   # "" if the hub can't be reached, then nothing is selected
