@@ -37,9 +37,11 @@ class CamerasPage(ft.Container):
     IMAGE_CACHE = 64                    # event snapshots kept while playing back
     NO_GROUP, NEW_GROUP = "0", "new"    # #273 "Who is this?": no group, a new group
 
-    def __init__(self, on_logout=None, manage: bool = True, **kwargs):
-        """on_logout: async, None: no log out button. manage: Scan and a camera's name and login (CameraDialog)"""
+    def __init__(self, on_logout=None, manage: bool = True, on_settings=None, **kwargs):
+        """on_logout: async, None: no log out button. manage: Scan and a camera's name and login (CameraDialog).
+        on_settings: #286 shows a settings button instead of the log out one (the logout is in the settings' Account)"""
         self._on_logout = on_logout
+        self._on_settings = on_settings
         self._manage = manage
         self._change = manage and Hub.surveillance_manage_allowed      # COD-95: may change the surveillance
         self._closed = False
@@ -81,7 +83,9 @@ class CamerasPage(ft.Container):
         scan = [self._scan] if self._scan is not None else []      # COD-95: a user who may only look has no Scan (None is no control)
         bar = ft.Row((scan + [self._people] if manage else []) + reload + ([self._modes] if self._modes else []) +
                      boxes + [self._info, ft.Container(expand=True)])
-        if on_logout is not None:
+        if on_settings is not None:
+            bar.controls.append(ft.IconButton(ft.Icons.SETTINGS, tooltip="Settings", on_click=self._settings_clicked))
+        elif on_logout is not None:
             bar.controls.append(ft.IconButton(ft.Icons.LOGOUT, tooltip="Log out", on_click=self._logout_clicked))
         self._bar = bar
         if not manage:
@@ -585,3 +589,6 @@ class CamerasPage(ft.Container):
 
     async def _logout_clicked(self, e):
         await self._on_logout()
+
+    def _settings_clicked(self, e):
+        self._on_settings()
