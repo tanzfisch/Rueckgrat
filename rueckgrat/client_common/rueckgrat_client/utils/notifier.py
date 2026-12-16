@@ -19,7 +19,8 @@ BODY_LENGTH = 120
 
 class Notifier:
     """
-    System notifications for "reply finished" and "image ready", only while the app is not in front.
+    System notifications for "reply finished" and "image ready", only while the app is not in front, and #287 the
+    surveillance alarms (camera_alert, always). shared by chat and the surveillance app.
 
     Android: the local extension flet_notifications. Linux: org.freedesktop.Notifications over D-Bus
     with gdbus (part of glib, no python dependency). Other platforms: logged only.
@@ -74,6 +75,12 @@ class Notifier:
             threading.Thread(target=cls._show_linux, args=(title, body), daemon=True).start()
         else:
             logger.debug(f"no notifications on {cls._page.platform}: {title}")
+
+    @classmethod
+    def camera_alert(cls, alert: dict):
+        """#287 the notify alarm of a surveillance event (the hub's camera_alert message), even while the app is in front"""
+        category = str(alert.get("category", "")).replace("_", " ")
+        cls.notify(f"{category.capitalize()}: {alert.get('camera', 'camera')}", alert.get("message", ""), always=True)
 
     @classmethod
     async def _show_android(cls, title: str, body: str):

@@ -68,7 +68,7 @@ class SurveillanceJob(TaskJob):
     def event_text(self, event: dict) -> str:
         """the event as the companion's prompt says it: what happened where in one line (SUMMARY: "Fire detected on
         Barn"), the camera, when, what (heard, for a sound), who (their group), how many people at once, which animals
-        and its importance"""
+        its category (#287 the user's: critical, important, normal, not important) and its importance"""
         camera = (self.db.get_camera(event["camera_id"]) or {}).get("name") or f"camera {event['camera_id']}"
         seen = datetime.fromtimestamp(event["started_at"], self.tz).strftime("%H:%M")
         people = [f"{face['name']} (group: {face['group']})" if face["group"] else
@@ -88,6 +88,7 @@ class SurveillanceJob(TaskJob):
         if event["kind"] in ("feed_interrupted", "camera_down"):
             minutes = ((event["ended_at"] or time.time()) - event["started_at"]) / 60
             lines.append(f"INTERRUPTED FOR: {minutes:.0f} min{'' if event['ended_at'] else ' and still going on'}")
+        lines.append(f"CATEGORY: {self.db.camera_kind_category(event['kind']).replace('_', ' ')}")     # #287 set by the user
         lines.append(f"IMPORTANCE: {CameraBroker.importance(event):.2f}")
         return "\n".join(lines)
 

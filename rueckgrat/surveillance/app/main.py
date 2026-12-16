@@ -8,6 +8,7 @@ from rueckgrat_client.common import get_logger, set_log_level
 from rueckgrat_client.utils.hub import Hub
 from rueckgrat_client.utils.hub_trust import HubTrust
 from rueckgrat_client.utils.client_update import ClientUpdate
+from rueckgrat_client.utils.notifier import Notifier
 from rueckgrat_client.ui import theme
 from app.surveillance_config import SurveillanceConfig
 from app.ui import HubAddressView, LoginView, CamerasPage, SettingsPage
@@ -48,6 +49,12 @@ class SurveillanceApp:
         else:
             await self._open_cameras()
         await self._refresh_loop()
+
+    @staticmethod
+    def _incomming_message(msg: dict):
+        """#287 a message of the hub: camera_alert notifies, the rest is chat's"""
+        if "camera_alert" in msg:
+            Notifier.camera_alert(msg["camera_alert"])
 
     def _cameras(self) -> CamerasPage:
         """#286 the cameras with the settings button, the logout is in the settings' Account"""
@@ -185,8 +192,11 @@ def main():
     set_log_level(config.log_level)
     Hub.init(config)
     atexit.register(Hub.shutdown)
+    # #287 the alarms of the surveillance events: a notification (the Notifier shared with chat)
+    Hub.register_incomming_message(SurveillanceApp._incomming_message)
     def flet_main(page: ft.Page):
         theme.apply_theme(page, config.theme, config.font_scale)     # #286 the appearance of the settings, like chat's
+        Notifier.attach(page)
         SurveillanceApp(page, config)
 
     ft.run(flet_main)

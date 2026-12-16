@@ -400,6 +400,8 @@ def on_incomming_message(msg: dict):
                 AlarmBox.show(msg["chat"].get("content", ""))
             else:
                 Notifier.notify("Reply ready", msg["chat"].get("content", ""))
+        if "camera_alert" in msg:       # #287 a surveillance event whose category notifies
+            Notifier.camera_alert(msg["camera_alert"])
         if "error" in msg:
             error = msg["error"]
             logger.error(f"[{error['src']}] {error['msg']}")

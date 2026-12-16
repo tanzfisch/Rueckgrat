@@ -57,7 +57,7 @@ ui_style_lines() {
 }
 
 # ui_style_line - one line in the gum style: errors and warnings coloured, "label   value" with a muted label,
-# a line ending in "..." as a section "── Title ───", the other status lines without their emoji
+# a line ending in "..." as a section "Title ..." with coloured dots, the other status lines without their emoji
 ui_style_line() {
     local line="$1" indent text label
     if [[ -z "$line" ]]; then
@@ -80,14 +80,15 @@ ui_style_line() {
                 return
             fi
             text="${text%...}"
+            text="${text% }"
             builtin echo
-            "$GUM" style --padding "0 0 0 2" "$("$GUM" style --foreground "$UI_ACCENT" "──") $("$GUM" style --bold "$text") $(
-                ui_fade_rule $(( 80 - ${#text} > 24 ? 80 - ${#text} : 24 )))"
+            "$GUM" style --padding "0 0 0 2" "$("$GUM" style --bold "$text") $("$GUM" style --foreground "$UI_ACCENT" "...")"
             builtin echo ;;
         *)
-            if [[ "$text" =~ ^([^[:space:]]+([[:space:]][^[:space:]]+)*)[[:space:]][[:space:]]+(.*)$ ]]; then
+            # keep the spaces between label and value, so aligned "label  value" lines stay aligned
+            if [[ "$text" =~ ^([^[:space:]]+([[:space:]][^[:space:]]+)*)([[:space:]][[:space:]]+)(.*)$ ]]; then
                 label="${BASH_REMATCH[1]}"
-                "$GUM" style --padding "0 0 0 ${#indent}" "$("$GUM" style --foreground "$UI_MUTED" "$label")  ${BASH_REMATCH[3]}"
+                "$GUM" style --padding "0 0 0 2" "$("$GUM" style --foreground "$UI_MUTED" "$label")${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
             else
                 "$GUM" style --padding "0 0 0 ${#indent}" "$text"
             fi ;;
@@ -191,7 +192,7 @@ detect_gpu_backend() {
     local pci
     pci="$(lspci -nn 2>/dev/null || true)"
 
-    GPU_INFO=$(lspci | grep -E 'VGA|3D|Display' | sed 's/.*: //' | xargs || echo 'None detected')
+    GPU_INFO=$(lspci 2>/dev/null | grep -E 'VGA|3D|Display' | sed 's/.*: //' | xargs || echo 'None detected')
     NVIDIA_DRIVER=""
     NVIDIA_CUDA=""
     NVIDIA_COMPUTE_CAP=""
@@ -2187,16 +2188,6 @@ ui_value() {
     fi
 }
 
-# ui_fade_rule - a ─ line that fades from the accent colour into the background, towards the right
-# Usage: ui_fade_rule <length>
-ui_fade_rule() {
-    local colours=("$UI_ACCENT" 44 38 37 31 30 24 23 237 236) n="$1" k
-    for (( k = 0; k < n; k++ )); do
-        printf '\e[38;5;%sm─' "${colours[k * ${#colours[@]} / n]}"
-    done
-    printf '\e[0m'
-}
-
 # ui_form - a settings form: every field with its value, prefilled. the cursor starts on "continue", so enter keeps
 # them all, a field opens its own question. the fields come from a function, so a field can depend on another's value
 # field: "<variable>|<label>|<kind>|<pattern variable or the choices>|<hint key>|<what an answer looks like>"
@@ -2218,7 +2209,7 @@ ui_form() {
             if [[ "$var" == - ]]; then
                 section="$label"
                 rows+=("  $("$GUM" style --foreground "$UI_ACCENT" "──") $("$GUM" style --foreground 15 "$label") $(
-                    ui_fade_rule $(( 60 - ${#label} )))"$'\t'"-")
+                    "$GUM" style --foreground "$UI_ACCENT" "$(printf '─%.0s' $(seq $(( 60 - ${#label} ))))")"$'\t'"-")
                 continue
             fi
             options=""
@@ -4413,9 +4404,10 @@ resolve_config_file() {
 rsync_to_host() {
     local host_addr="$1"
     local remote_dir="Rueckgrat-install"
-    ssh_open_master "$host_addr" || { echo "❌ Error: failed to connect with $host_addr"; return 1; }
-
     echo "Copying files to $host_addr..."
+    
+    ssh_open_master "$host_addr" || { echo "❌ Error: failed to connect with $host_addr"; return 1; }
+    
     rsync -az --checksum --info=progress2 --no-inc-recursive -e "ssh ${SSH_OPTS[*]}" \
         --exclude='.git' --exclude='logs' --exclude='build/' \
         ./ "$host_addr:$remote_dir/" || {
@@ -4426,12 +4418,13 @@ rsync_to_host() {
 }
 
 sync_on_hosts() {
+    print_section
+    echo "🔄 Sync to hosts"
+
     install_dependencies rsync jq
 
-    while IFS= read -r host_config; do
-        host_addr=$(echo "$host_config" | jq -r '.addr')
-        print_section
-        echo "🔄 Syncing to $host_addr"
+    while IFS= read -r host_config; do    
+        host_addr=$(echo "$host_config" | jq -r '.addr')        
         rsync_to_host "$host_addr"
     done < <(jq -c '.hosts[]' "$CONFIG_FILE")
 }

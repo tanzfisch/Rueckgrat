@@ -7,7 +7,7 @@ from typing import Iterable, Optional
 
 from requests.models import Response
 
-from app.common import get_logger
+from app.common import get_logger, MessageQueue
 from app.common.camera import CameraStream
 from app.utils import clock
 from app.utils.db import ChatDB
@@ -49,10 +49,14 @@ NOTIFIED_ENDED, NOTIFIED_KNOWN = 1, 2   # camera_events.notified: told it ended,
 
 
 class CameraBroker:
-    """#273 the cameras, shared by all users who may use them (the hub checks that): the hub keeps them with their streams and logins in its db, the node with the camera_relay
+    """#287 an event's kind has a category (ChatDB.CAMERA_CATEGORIES, e.g. fire critical, animals not important), the
+    companions hear it and each category's alarms go off once per event (_alert, ALARMS: notify for now).
+    #273 the cameras, shared by all users who may use them (the hub checks that): the hub keeps them with their streams and logins in its db, the node with the camera_relay
     service finds them, resolves their streams and relays them with go2rtc. the apps only talk to the hub (/cameras):
     they never see a login, the streams come to them through the hub. the logins go to the node only (resolve and the
     relay's sync), never into a log"""
+
+    ALARM_SECONDS = NOTIFY_SECONDS      # #287 only events that went on this recently set off alarms (not old ones fetched again)
 
     def __init__(self, db, infrastructure, image_store=None):
         """image_store: where the events' snapshots go (ImageStore), None: events without them"""
@@ -87,6 +91,7 @@ class CameraBroker:
         for event_id in self._db.open_feed_events():
             if self._escalate(event_id, now):
                 escalated += 1
+                self._alert(event_id, now)
                 self._notify(event_id, now)
         return escalated
 
@@ -443,6 +448,7 @@ class CameraBroker:
         elif event.get("clip_complete") and event.get("clip") and self._image_store is not None and \
                 not self._db.get_camera_event_frames(event_id):
             self._store_clip(event_id, event["uid"])
+        self._alert(event_id)
         self._notify(event_id)
         return True
 
@@ -480,6 +486,47 @@ class CameraBroker:
         if companions and self._wake is not None:
             self._wake()
         return True
+
+    def categories(self) -> dict:
+        """#287 the category of each event kind and the alarms of each category (ChatDB.get_camera_categories), with the
+        categories and alarms there are"""
+        return {**self._db.get_camera_categories(), "categories": list(self._db.CAMERA_CATEGORIES),
+                "alarm_kinds": list(self._db.CAMERA_ALARMS)}
+
+    def update_categories(self, kinds: Optional[dict] = None, alarms: Optional[dict] = None) -> Optional[dict]:
+        """#287 the categories of the kinds given and the alarms of the categories given, for the next events. None for
+        an unknown kind, category or alarm"""
+        return self.categories() if self._db.set_camera_categories(kinds, alarms) else None
+
+    def _alert(self, event_id: int, now: Optional[float] = None) -> bool:
+        """#287 the alarms of the event's category, once per event, as soon as it is stored (a fire while it burns). not
+        for events that ended longer than ALARM_SECONDS ago (a restarted hub fetches old ones again), nor for a short interrupted feed's own category unless it
+        has alarms. True if alarms went off now"""
+        now = now or time.time()
+        event = self._db.get_camera_event(event_id)
+        if event is None or event["alerted"] or now - (event["ended_at"] or now) > self.ALARM_SECONDS:
+            return False
+        category = self._db.camera_kind_category(event["kind"])
+        alarms = [alarm for alarm in self._db.get_camera_categories()["alarms"].get(category, []) if alarm in self.ALARMS]
+        if not alarms or not self._db.set_camera_event_alerted(event_id):
+            return False
+        for alarm in alarms:
+            getattr(self, self.ALARMS[alarm])(event, category)
+        return True
+
+    # #287 what an alarm of ChatDB.CAMERA_ALARMS does: the method called with the event and its category
+    ALARMS = {"notify": "_alarm_notify"}
+
+    def _alarm_notify(self, event: dict, category: str) -> None:
+        """#287 a notification on the apps (chat, surveillance) of every user who may use the surveillance tool: the
+        camera_alert message, waiting for an app that is not connected"""
+        camera = (self._db.get_camera(event["camera_id"]) or {}).get("name") or f"camera {event['camera_id']}"
+        alert = {"event_id": event["id"], "camera_id": event["camera_id"], "camera": camera, "kind": event["kind"],
+                 "category": category, "message": event["message"] or MESSAGES.get(event["kind"], event["kind"]),
+                 "started_at": event["started_at"]}
+        for user_id in self._db.surveillance_users():
+            MessageQueue().send_data({"camera_alert": alert}, user_id=user_id, session=None)
+        logger.info(f"camera event {event['id']} ({event['kind']}, {category}): notified")
 
     def _store_clip(self, event_id: int, uid: str) -> None:
         """#273 the event's complete clip from the node (GET /cameras/events/{uid}/clip) into the image store, once"""

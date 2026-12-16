@@ -2,7 +2,7 @@ from rueckgrat_client.utils import Hub, AudioStreamer
 from .contact import Contact
 from .config import RueckgratConfig
 from .paths import Paths
-from .notifier import Notifier
+from rueckgrat_client.utils.notifier import Notifier     # #287 shared with the surveillance app
 from .keep_alive import KeepAlive
 from .capabilities import Capabilities
 from .alarm import Alarm

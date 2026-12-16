@@ -1448,6 +1448,12 @@ class CameraFaceGroupRequest(BaseModel):
     color: CameraColor = None
     importance: CameraImportance = None
 
+class CameraCategoriesRequest(BaseModel):
+    """#287 the categories of event kinds ({kind: category}) and the alarms of categories ({category: [alarm]}), the
+    ones given"""
+    kinds: dict[str, str] | None = None
+    alarms: dict[str, list[str]] | None = None
+
 class CameraIgnoreZone(BaseModel):
     """#273 a part of a camera's picture the detection leaves alone (the node's IgnoreZones): box [x0, y0, x1, y1] in
     shares of the picture, scope all or one detector, mask_snapshot: (scope all) black in every picture"""
@@ -1619,6 +1625,24 @@ def delete_camera_face_group(group_id: int, username: str = Depends(get_surveill
         if not app.state.cameras.delete_group(group_id):
             raise HTTPException(status_code=404, detail="group not found")
         return {"status": "ok"}
+
+@app.get("/cameras/categories")
+def get_camera_categories(username: str = Depends(get_surveillance_user)):
+    """#287 {"kinds": {kind: category}, "alarms": {category: [alarm]}, "categories": [...], "alarm_kinds": [...]}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.categories()
+
+@app.patch("/cameras/categories")
+def update_camera_categories(request: CameraCategoriesRequest, username: str = Depends(get_surveillance_manager)):
+    """#287 the categories of the kinds given and the alarms of the categories given, for the next events: the same as
+    GET. 400 for an unknown kind, category or alarm"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        categories = app.state.cameras.update_categories(request.kinds, request.alarms)
+        if categories is None:
+            raise HTTPException(status_code=400, detail="unknown event kind, category or alarm")
+        return categories
 
 @app.delete("/cameras/faces/{face_id}")
 def delete_camera_face(face_id: int, username: str = Depends(get_surveillance_manager)):
