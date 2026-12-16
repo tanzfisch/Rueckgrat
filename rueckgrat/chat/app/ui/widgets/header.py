@@ -36,20 +36,20 @@ class Header(ft.Row):
         self.back_btn = ft.IconButton(
             icon=ft.Image(
                 src=theme.icon("back"),
-                width=24,
-                height=24,
+                width=theme.scaled(24),
+                height=theme.scaled(24),
                 fit=ft.BoxFit.CONTAIN,
             ),
-            width=40,
-            height=40,
+            width=theme.scaled(40),
+            height=theme.scaled(40),
             on_click=self.handle_go_back,
             style=theme.STYLES["icon_button"]["style"],
         )
 
         self.profile_label = ft.Image(
             src=theme.profile_placeholder(None),
-            width=40,
-            height=40,
+            width=theme.scaled(40),
+            height=theme.scaled(40),
             fit=ft.BoxFit.COVER,
         )
 
@@ -58,12 +58,12 @@ class Header(ft.Row):
         self.menu_btn = ft.IconButton(
             icon=ft.Image(
                 src=theme.icon("menu"),
-                width=24,
-                height=24,
+                width=theme.scaled(24),
+                height=theme.scaled(24),
                 fit=ft.BoxFit.CONTAIN,
             ),
-            width=40,
-            height=40,
+            width=theme.scaled(40),
+            height=theme.scaled(40),
             on_click=self.handle_open_menu,
             style=theme.STYLES["icon_button"]["style"],
         )
@@ -101,8 +101,8 @@ class Header(ft.Row):
         return ft.IconButton(
             icon=ft.Icons.APPS,
             tooltip="tools",
-            width=40,
-            height=40,
+            width=theme.scaled(40),
+            height=theme.scaled(40),
             style=theme.STYLES["icon_button"]["style"],
             on_click=self._open_tools,
             badge=self._running_badge(),
@@ -173,7 +173,7 @@ class Header(ft.Row):
                 tooltip=label,
                 data=route,
                 content=ft.Column(
-                    [ft.Icon(icon, size=32, badge=cls._running_badge() if route == BACKROOM else None),
+                    [ft.Icon(icon, size=theme.scaled(32), badge=cls._running_badge() if route == BACKROOM else None),
                      ft.Text(label, text_align=ft.TextAlign.CENTER, color=theme.TEXT)],
                     alignment=ft.MainAxisAlignment.CENTER,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -191,7 +191,7 @@ class Header(ft.Row):
         return [
             ft.Container(
                 content=ft.Row(
-                    [ft.Icon(icon, size=24, color=theme.TEXT, badge=cls._running_badge() if route == BACKROOM else None),
+                    [ft.Icon(icon, size=theme.scaled(24), color=theme.TEXT, badge=cls._running_badge() if route == BACKROOM else None),
                      ft.Text(label, color=theme.TEXT, expand=True)],
                     spacing=12,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,

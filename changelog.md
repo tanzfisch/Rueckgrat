@@ -1,6 +1,38 @@
 Changelog
 =========
 
+0.47.0
+------
+
+- #286 surveillance settings like chat (account, preferences, network, appearance, credits, licenses), shared with chat in client_common
+  - the settings sections, the settings layout, the theme and the message box, copy button and section buttons moved to the shared rueckgrat_client, chat uses them from there and works as before
+  - the surveillance app's log out button is now a settings button, log out is in Settings, Account
+  - Updates switch in the surveillance settings (auto_update in its settings file), dark mode and text size stored there too
+
+- #287 surveillance alarms: each kind of event has a category (critical, important, normal, not important), set in the surveillance app's Alarms
+  - defaults: fire and smoke and alarms critical, breaking glass, a baby crying, people, faces and a camera down important, movement and a feed interrupted normal, animals and barking not important
+  - the companion hears the category of an event (CATEGORY) and reacts to it
+  - per category a Notify switch (on for critical): a notification on chat and the surveillance app of every surveillance user, once per event, even while the app is in front
+
+- installer touch ups
+  - installs its own dependencies on a blank Debian (jq, curl, pciutils, gnupg, python3-venv); ssh, rsync and sudo are still expected to be set up
+  - the python3-venv check creates a test venv, so a missing package is no longer missed on Debian 12/13 (python3-venv instead of python3.13-venv)
+  - the caddy certificate no longer has IP 192.168.2.39 hardcoded, it gets rueckgrat.hub, localhost, 127.0.0.1 and the hub address
+  - a failed host ends with an error and exit code 1 instead of "All done!"
+  - warns early when the SMB port is already taken on a host and lets you change the share or port
+  - all key/value lines go through one function, long values wrap with a hanging indent
+  - removed the service name field (services are identified by type only) and the leftover node modules line
+
+- improved ui scale
+
+- #279 users created with hub management (user create, also the installer's default users) get the same default contact as users who sign up in the app
+
+- #288 less surveillance event noise
+  - a movement that goes on longer than 2 minutes is one event now, not cut into several (fire and sound events are still cut at 2 minutes, their clips stay bounded)
+  - a plain motion (nothing found in it) shorter than 2 seconds is not published any more, one with a person, animal or face in it still is
+
+- fixed endless loop during installation because forced sequential task queue
+
 0.46.0
 ------
 

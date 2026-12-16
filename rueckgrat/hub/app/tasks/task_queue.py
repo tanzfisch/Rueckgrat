@@ -84,6 +84,10 @@ class Task(ABC):
 
 class TaskQueue:
     def __init__(self, max_parallel: int = 4):
+
+        if max_parallel < 2:
+            logger.warning(f"task queue needs to be able to run things parallel")
+
         self.queue: Queue[Task] = Queue()
         self._completed: Set[Task] = set()
 

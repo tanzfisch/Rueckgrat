@@ -3,6 +3,7 @@ rueckgrat_client package in rueckgrat/client_common): chat's cameras tool shows 
 timeline only here"""
 from .hub_address_view import HubAddressView
 from .login_view import LoginView
+from .settings_page import SettingsPage
 from rueckgrat_client.ui import CameraDialog, TalkButton, CamerasPage
 
-__all__ = ["HubAddressView", "LoginView", "CameraDialog", "TalkButton", "CamerasPage"]
+__all__ = ["HubAddressView", "LoginView", "SettingsPage", "CameraDialog", "TalkButton", "CamerasPage"]

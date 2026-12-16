@@ -199,7 +199,7 @@ def maintenance_run(db, args):
         if user_id is None:
             print("user not found")
             return
-    MaintenanceSweeper(db, TaskQueue(max_parallel=1), tasks).sweep(user_id, None if args.all else sweeper.BATCH, [args.job] if args.job else None)
+    MaintenanceSweeper(db, TaskQueue(), tasks).sweep(user_id, None if args.all else sweeper.BATCH, [args.job] if args.job else None)
     maintenance_status(db)
 
 
@@ -300,6 +300,19 @@ def modify_permissions(args, setters):
                 return None
             changes.append(f"{label} {'on' if on else 'off'}")
     return ", ".join(changes)
+
+
+def add_default_contact(db, user_id: int):
+    """#279 a user created here gets the default contact a user gets at signup (main.py). its profile image is made here,
+    the hub's task queue belongs to the hub process"""
+    import asyncio
+
+    from app.utils import Infrastructure
+    from app.utils.default_contact import DefaultContact
+
+    infrastructure = Infrastructure()
+    asyncio.run(infrastructure.connect_nodes(connect=False))   # image generation goes over http, no websocket next to the hub's
+    DefaultContact(db, infrastructure).add_to(user_id)
 
 
 def main():
@@ -534,6 +547,7 @@ def main():
             if user_id is None:
                 print("user already exists")
             else:
+                add_default_contact(db, user_id)     # #279 the same default contact as a signup in the app
                 print(f"created user {args.name} (id {user_id}), {'NSFW' if args.nsfw else 'SFW'}, "
                       f"cameras: {camera_access({'cameras_allowed': args.cameras, 'surveillance_allowed': args.surveillance, 'surveillance_manage_allowed': args.manage})}")
         elif args.action == "list":

@@ -8,24 +8,20 @@
         "services": [
           {
             "type": "text_to_text",
-            "name": "llama_server",
             "port": 8080,
             "model": "cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L"
           },
           {
             "type": "text_to_instruct",
-            "name": "instruct_server",
             "port": 8081,
             "model": "Qwen3-4B-Instruct-2507-Q4_K_M"
           },
           {
             "type": "speech_to_text",
-            "name": "stt",
             "workers": 4
           },
           {
-            "type": "text_to_embedding",
-            "name": "embedding"
+            "type": "text_to_embedding"
           }
         ]
       },
@@ -55,12 +51,10 @@
         "services": [
           {
             "type": "text_to_speech",
-            "name": "tts",
             "model": "chatterbox_multilingual"
           },
           {
-            "type": "text_to_decision",
-            "name": "decision"
+            "type": "text_to_decision"
           }
         ]
       }
@@ -72,8 +66,7 @@
         "port": 7346,
         "services": [
           {
-            "type": "text_to_image",
-            "name": "image_gen"
+            "type": "text_to_image"
           }
         ]
       }

@@ -13,6 +13,7 @@ from .camera_event_cell import CameraEventCell
 from .camera_event_dialog import CameraEventDialog
 from .camera_group_fields import CameraGroupFields
 from .camera_people_dialog import CameraPeopleDialog
+from .camera_categories_dialog import CameraCategoriesDialog
 from .camera_timeline import CameraTimeline
 from .app_dialog import AppDialog
 from .talk_button import TalkButton
@@ -30,16 +31,18 @@ class CamerasPage(ft.Container):
     first, delete_event: the hub deletes it with its pictures, the timeline drops it at once).
     COD-95 only a user who may change the surveillance (Hub.surveillance_manage_allowed) gets Scan, a camera's name and
     login, "Who is this?", deletes events and changes people and groups; the others look at Live, the Timeline and the
-    people (People, read only)"""
+    people (People, read only). #287 Alarms: the categories of the events and which notify (read only too)"""
 
     LIVE, TIMELINE = "live", "timeline"
     TIMELINE_CELL_RATIO = 1.45          # the camera's 16:9 and its two lines under it
     IMAGE_CACHE = 64                    # event snapshots kept while playing back
     NO_GROUP, NEW_GROUP = "0", "new"    # #273 "Who is this?": no group, a new group
 
-    def __init__(self, on_logout=None, manage: bool = True, **kwargs):
-        """on_logout: async, None: no log out button. manage: Scan and a camera's name and login (CameraDialog)"""
+    def __init__(self, on_logout=None, manage: bool = True, on_settings=None, **kwargs):
+        """on_logout: async, None: no log out button. manage: Scan and a camera's name and login (CameraDialog).
+        on_settings: #286 shows a settings button instead of the log out one (the logout is in the settings' Account)"""
         self._on_logout = on_logout
+        self._on_settings = on_settings
         self._manage = manage
         self._change = manage and Hub.surveillance_manage_allowed      # COD-95: may change the surveillance
         self._closed = False
@@ -52,6 +55,8 @@ class CamerasPage(ft.Container):
         self._scan = ft.Button("Scan", icon=ft.Icons.RADAR, on_click=self._scan_clicked) if self._change else None
         # #273 the known people and their groups (CameraPeopleDialog)
         self._people = ft.Button("People", icon=ft.Icons.GROUPS, on_click=self._people_clicked) if manage else None
+        # #287 how urgent each kind of event is and which categories notify (CameraCategoriesDialog)
+        self._alarms = ft.Button("Alarms", icon=ft.Icons.NOTIFICATIONS_ACTIVE, on_click=self._alarms_clicked) if manage else None
         self._grid = CameraGrid()
         self._body = ft.Container(self._grid, expand=True)
         self._mode = self.LIVE
@@ -79,9 +84,11 @@ class CamerasPage(ft.Container):
         reload = [self._reload] if self._reload is not None else []
         boxes = [self._boxes_button] if self._boxes_button is not None else []
         scan = [self._scan] if self._scan is not None else []      # COD-95: a user who may only look has no Scan (None is no control)
-        bar = ft.Row((scan + [self._people] if manage else []) + reload + ([self._modes] if self._modes else []) +
+        bar = ft.Row((scan + [self._people, self._alarms] if manage else []) + reload + ([self._modes] if self._modes else []) +
                      boxes + [self._info, ft.Container(expand=True)])
-        if on_logout is not None:
+        if on_settings is not None:
+            bar.controls.append(ft.IconButton(ft.Icons.SETTINGS, tooltip="Settings", on_click=self._settings_clicked))
+        elif on_logout is not None:
             bar.controls.append(ft.IconButton(ft.Icons.LOGOUT, tooltip="Log out", on_click=self._logout_clicked))
         self._bar = bar
         if not manage:
@@ -564,6 +571,10 @@ class CamerasPage(ft.Container):
         """#273 the known people and their groups"""
         self.page.show_dialog(CameraPeopleDialog(Hub, on_changed=self._people_changed, read_only=not self._change))
 
+    def _alarms_clicked(self, e):
+        """#287 the categories of the events and their alarms"""
+        self.page.show_dialog(CameraCategoriesDialog(Hub, read_only=not self._change))
+
     async def _people_changed(self):
         """a group or a person changed: the timeline's names and colours anew"""
         if self._timeline is not None and self._mode == self.TIMELINE:
@@ -585,3 +596,6 @@ class CamerasPage(ft.Container):
 
     async def _logout_clicked(self, e):
         await self._on_logout()
+
+    def _settings_clicked(self, e):
+        self._on_settings()

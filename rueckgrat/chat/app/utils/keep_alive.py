@@ -5,7 +5,7 @@ import flet as ft
 
 from rueckgrat_client.common import get_logger
 from rueckgrat_client.utils import Hub, AudioStreamer
-from .notifier import Notifier
+from rueckgrat_client.utils.notifier import Notifier
 logger = get_logger()
 
 try:  # only bundled into the Android build (see pyproject.toml), absent on desktop

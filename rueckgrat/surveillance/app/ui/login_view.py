@@ -1,4 +1,6 @@
 import flet as ft
+
+from rueckgrat_client.ui import theme
 from rueckgrat_client.common import Debounce
 
 
@@ -9,8 +11,8 @@ class LoginView(ft.Container):
     def __init__(self, login, message: str = "", **kwargs):
         self._login = login
         submit = Debounce(self._submit)     # #282 a fast double click or enter logs in once
-        self._name = ft.TextField(label="Name", autofocus=True, width=320, on_submit=submit)
-        self._password = ft.TextField(label="Password", password=True, can_reveal_password=True, width=320,
+        self._name = ft.TextField(label="Name", autofocus=True, width=theme.scaled(320), on_submit=submit)
+        self._password = ft.TextField(label="Password", password=True, can_reveal_password=True, width=theme.scaled(320),
                                       on_submit=submit)
         self._error = ft.Text(message, color=ft.Colors.ERROR, visible=bool(message))
         super().__init__(expand=True, alignment=ft.Alignment.CENTER, content=ft.Column(

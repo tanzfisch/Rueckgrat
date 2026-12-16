@@ -891,6 +891,17 @@ class Hub:
         return data.get("group") if data else None
 
     @classmethod
+    def get_camera_categories(cls) -> dict | None:
+        """#287 {kinds: {kind: category}, alarms: {category: [alarm]}, categories, alarm_kinds}, None on an error"""
+        return cls._json(requests.get, "/cameras/categories")
+
+    @classmethod
+    def update_camera_categories(cls, kinds: dict | None = None, alarms: dict | None = None) -> dict | None:
+        """#287 the categories of the kinds given and the alarms of the categories given: the same as
+        get_camera_categories, None when the hub refused it"""
+        return cls._json(requests.patch, "/cameras/categories", json={"kinds": kinds, "alarms": alarms})
+
+    @classmethod
     def delete_camera_face_group(cls, group_id: int) -> bool:
         return cls._json(requests.delete, f"/cameras/face-groups/{group_id}") is not None
 

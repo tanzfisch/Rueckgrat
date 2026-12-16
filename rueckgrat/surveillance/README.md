@@ -32,7 +32,7 @@ Finding cameras, looking up their streams and relaying them happen on a node wit
 
 ./install.sh asks for both parts, and the default answer to each is no: "camera relay" under the node's services, and
 "native surveillance client". The client's answer is saved as "surveillance": {} in the host's config entry, the
-relay's as {"type": "camera_relay", "name": "camera_relay"} among the node's services, so a reinstall from the saved
+relay's as {"type": "camera_relay"} among the node's services, so a reinstall from the saved
 config (./install.sh -c FILE) asks nothing. The relay switches the node to the host network and needs Docker Compose
 2.24 or newer. The client installs the player libraries for your distro (Fedora has libmpv in RPM Fusion), a .venv here
 and requirements.txt. The rest of this page is what the installer does, by hand.

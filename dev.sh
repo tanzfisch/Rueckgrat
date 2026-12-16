@@ -2,16 +2,17 @@
 # ===============================================
 # Rueckgrat dev up
 # Reads infrastructure.json, stops and starts this host's containers.
-# Usage: ./dev.sh [-c FILE] [-v] [-f]
+# Usage: ./dev.sh [-c FILE] [-v] [-f] [--plain]
 # ===============================================
 
 set -euo pipefail
 
 dev_usage() {
-    echo "Usage: $0 [-c FILE] [-v] [-f] [-h]"
+    echo "Usage: $0 [-c FILE] [-v] [-f] [--plain] [-h]"
     echo "  -c FILE   infrastructure.json (default: rueckgrat/config/infrastructure.json)"
     echo "  -v        verbose compose"
     echo "  -f        fresh: --no-cache build and remove all rueckgrat containers and volumes"
+    echo "  --plain   plain output instead of the gum style"
 }
 
 find_local_host_config() {
@@ -32,6 +33,9 @@ stop() {
     docker ps -q --filter "name=rueckgrat_" | xargs -r docker stop
 }
 
+STOP_ONLY=false
+PLAIN=false
+
 while [[ $# -gt 0 ]]; do
     case $1 in
         -c|--config)
@@ -42,7 +46,8 @@ while [[ $# -gt 0 ]]; do
         -v|--verbose) VERBOSE=true; DOCKER_PROGRESS_MODE="auto"; shift ;;
         -f|--fresh) CLEAN_BUILD=true; NO_CACHE="--no-cache"; shift ;;
         -h|--help) dev_usage; exit 0 ;;
-        -s|--stop) stop; exit 0;;
+        -s|--stop) STOP_ONLY=true; shift ;;
+        --plain) PLAIN=true; shift ;;
         *) echo "Unknown option: $1"; dev_usage; exit 1 ;;
     esac
 done
@@ -64,7 +69,12 @@ WORKING_DIR="$SCRIPT_DIR"
 export DOCKER_BUILDKIT=1
 export COMPOSE_DOCKER_CLI_BUILD=1
 
+ui_init
+
+if $STOP_ONLY; then stop; exit 0; fi
+
 get_info
+detect_gpu_backend
 
 [[ -n "$CONFIG_FILE" ]] || CONFIG_FILE="$WORKING_DIR/rueckgrat/config/infrastructure.json"
 [[ -f "$CONFIG_FILE" ]] || { echo "❌ Error: config not found: $CONFIG_FILE"; exit 1; }
@@ -103,11 +113,16 @@ if $INSTALL_NODE; then
     fi
 fi
 
-print_section
-echo "Dev up done."
+if [[ -n "$GUM" ]]; then
+    echo ""
+    ui_banner "Dev up done." "" "following logs (Ctrl-C leaves containers running)..."
+else
+    print_section
+    echo "Dev up done."
 
-print_section
-echo "Following logs (Ctrl-C leaves containers running)..."
+    print_section
+    echo "Following logs (Ctrl-C leaves containers running)..."
+fi
 pushd "$WORKING_DIR/rueckgrat" >/dev/null
 docker compose logs -f --tail=0
 popd >/dev/null
