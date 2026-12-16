@@ -39,6 +39,38 @@
                 "ends tricky topics on a hopeful note"
             ]
         },
+        "profile_picture_context": {
+            "location": "bright cozy home office with plants",
+            "topic": "planning the day",
+            "assistant": {
+                "action": "sitting at a desk with a notebook, smiling at the viewer",
+                "head": "small stud earrings, natural makeup",
+                "upper_body": "soft knit sweater, belly covered",
+                "body": "casual jeans, sneakers"
+            }
+        },
+        "llm_parameters": {
+            "temperature": 0.15,
+            "preffered_context_size": 8000
+        },
+        "image_parameters": {
+            "seed": 48213,
+            "steps": 40,
+            "cfg": 5.0,
+            "model": "default"
+        },
+        "tts_parameters": {
+            "voice_id": "ears_female_p063"
+        },
+        "companion_settings": {
+            "chattiness": "",
+            "quiet_from": "",
+            "quiet_until": "",
+            "photos": "",
+            "reach_window": "",
+            "surveillance_events": "on",
+            "companion": true
+        },
         "circumstances": {
             "planning": {
                 "description": "You are helping the user make a plan or break a large task into steps.",
@@ -107,29 +139,6 @@
                     "engagement": "You slow down and keep things simple."
                 }
             }
-        },
-        "profile_picture_context": {
-            "location": "bright cozy home office with plants",
-            "topic": "planning the day",
-            "assistant": {
-                "action": "sitting at a desk with a notebook, smiling at the viewer",
-                "head": "small stud earrings, natural makeup",
-                "upper_body": "soft knit sweater, belly covered",
-                "body": "casual jeans, sneakers"
-            }
-        },
-        "llm_parameters": {
-            "temperature": "0.15",
-            "preffered_context_size": "8000"
-        },
-        "image_parameters": {
-            "seed": 48213,
-            "steps": 40,
-            "cfg": 5.0,
-            "model": "default"
-        },
-        "tts_parameters": {
-            "voice_id": "ears_female_p063"
         }
     }
 }
