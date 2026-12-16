@@ -1,6 +1,18 @@
 Changelog
 =========
 
+0.47.0
+------
+
+- installer touch ups
+  - installs its own dependencies on a blank Debian (jq, curl, pciutils, gnupg, python3-venv); ssh, rsync and sudo are still expected to be set up
+  - the python3-venv check creates a test venv, so a missing package is no longer missed on Debian 12/13 (python3-venv instead of python3.13-venv)
+  - the caddy certificate no longer has IP 192.168.2.39 hardcoded, it gets rueckgrat.hub, localhost, 127.0.0.1 and the hub address
+  - a failed host ends with an error and exit code 1 instead of "All done!"
+  - warns early when the SMB port is already taken on a host and lets you change the share or port
+  - all key/value lines go through one function, long values wrap with a hanging indent
+  - removed the service name field (services are identified by type only) and the leftover node modules line
+
 0.46.0
 ------
 

@@ -91,16 +91,16 @@ def test_a_host_goes_through_the_shared_config_writer_unchanged():
     host = {
         "addr": "192.168.2.39", "models_dir": "/data/models",
         "node": {"port": 7400, "services": [
-            {"type": "text_to_text", "name": "llama_server", "port": 8090, "model": "Qwen3-4B-Instruct-2507-Q4_K_M",
+            {"type": "text_to_text", "port": 8090, "model": "Qwen3-4B-Instruct-2507-Q4_K_M",
              "max_context": 8192, "gpu_layers": 20, "flash_attn": "off", "temp": 0.5, "n_parallel": 3, "extra_args": "--foo"},
-            {"type": "text_to_instruct", "name": "instruct_server", "port": 8081, "model": "Qwen3-4B-Instruct-2507-Q4_K_M",
+            {"type": "text_to_instruct", "port": 8081, "model": "Qwen3-4B-Instruct-2507-Q4_K_M",
              "max_context": 16384, "gpu_layers": -1, "flash_attn": "on", "temp": 0, "n_parallel": 2, "extra_args": "-x"},
-            {"type": "text_to_image", "name": "image_gen"},
-            {"type": "text_to_speech", "name": "tts", "model": "chatterbox"},
-            {"type": "speech_to_text", "name": "stt", "workers": 2},
-            {"type": "text_to_embedding", "name": "embedding"},
-            {"type": "text_to_decision", "name": "decision"},
-            {"type": "camera_relay", "name": "camera_relay"}]},
+            {"type": "text_to_image"},
+            {"type": "text_to_speech", "model": "chatterbox"},
+            {"type": "speech_to_text", "workers": 2},
+            {"type": "text_to_embedding"},
+            {"type": "text_to_decision"},
+            {"type": "camera_relay"}]},
         "hub": {"port": 14300, "signup_mode": "open",
                 "maintenance": {"start": "01:00", "end": "04:00", "batch": 5, "interval": 0, "small_batch": 1},
                 "tasks": {"max": 3, "min_interval": 30},
@@ -189,3 +189,110 @@ def test_the_plain_confirm_with_yes_does_not_ask(tmp_path):
     config.write_text(json.dumps({"hosts": [{"addr": "10.0.0.1", "chat": {}}], "cloudflare": {"enabled": False}, "users": []}))
     result = _bash(f'CONFIG_FILE="{config}" YES=true\nconfirm_install_configuration')    # read_tty reads /dev/tty, so asking would fail here
     assert result.returncode == 0 and "Installation plan:" in result.stdout, result.stderr
+
+
+# the SMB port check: the LAN scan records the listening ports, the setup asks when the hub's smb port is held
+SMB_STUB = '''
+LAN_ADDRS=(10.0.0.5) LAN_LISTEN=("22:,445:smbd")
+SETUP_HOST=10.0.0.5
+answers=()
+next_answer() { REPLY="${answers[0]}"; answers=("${answers[@]:1}"); }
+read_tty() { next_answer; echo "[asked] $1-> $REPLY"; }
+read_setting() { next_answer; REPLY="${REPLY:-$2}"; echo "[asked] $1 [$2]-> $REPLY"; }
+service_hint() { :; }
+'''
+
+
+def _share(answers: list[str], yes: bool = False) -> subprocess.CompletedProcess:
+    given = " ".join(f'"{a}"' for a in answers)
+    return _bash(SMB_STUB + f'YES={str(yes).lower()}\nanswers=({given})\nselect_file_share\n'
+                 'echo "result: $HUB_FILE_SHARE ${HUB_SMB_PORT}"')
+
+
+def test_the_scan_label_names_what_holds_port_445_unless_it_is_rueckgrats_own_smb():
+    labels = _bash('LAN_ADDRS=(10.0.0.5 10.0.0.6 10.0.0.7) LAN_NAMES=(a b c) LAN_SUDO=(yes yes yes) LAN_INSTALLED=(no no no)\n'
+                   'LAN_LISTEN=("22:,445:" "22:,445:rueckgrat_smb" "22:,445:smbd")\n'
+                   'lan_host_label 0; lan_host_label 1; lan_host_label 2')
+    first, own, smbd = labels.stdout.splitlines()
+    assert "⚠️ port 445 in use by another program" in first
+    assert "445" not in own
+    assert "⚠️ port 445 in use by smbd" in smbd
+
+
+def test_the_plain_share_question_stops_by_default_when_the_smb_port_is_held():
+    result = _share(["smb", "", "445", ""])
+    assert "SMB port 445 on 10.0.0.5 is already used by smbd" in result.stdout
+    assert "installation stopped" in result.stdout and "result:" not in result.stdout
+
+
+def test_the_plain_share_question_lets_another_port_or_continuing_anyway():
+    other = _share(["smb", "", "445", "c", "smb", "", "1445"])
+    assert other.stdout.rstrip().endswith("result: smb 1445"), other.stdout
+    anyway = _share(["smb", "", "445", "y"])
+    assert anyway.stdout.rstrip().endswith("result: smb 445"), anyway.stdout
+
+
+def test_the_plain_share_question_with_yes_stops_when_the_smb_port_is_held():
+    result = _share(["smb", "", "445"], yes=True)
+    assert result.returncode == 1 and "-y does not continue" in result.stdout
+
+
+def test_a_config_plan_is_checked_before_deploy_unless_the_setup_continued_anyway(tmp_path):
+    config = tmp_path / "plan.json"
+    config.write_text(json.dumps({"hosts": [{"addr": "10.0.0.5", "hub": {"file_share": {"kind": "smb"}}}]}))
+    stopped = _bash(SMB_STUB + f'CONFIG_FILE="{config}" YES=true\ncheck_smb_conflicts\necho deployed')
+    assert stopped.returncode == 1 and "deployed" not in stopped.stdout and "used by smbd" in stopped.stdout
+    accepted = _bash(SMB_STUB + f'CONFIG_FILE="{config}" YES=true\nSMB_CONFLICT_OK[10.0.0.5:445]=1\ncheck_smb_conflicts\necho deployed')
+    assert accepted.returncode == 0 and "deployed" in accepted.stdout
+    own = _bash(SMB_STUB + f'CONFIG_FILE="{config}" YES=true\nLAN_LISTEN=("22:,445:rueckgrat_smb")\ncheck_smb_conflicts\necho deployed')
+    assert own.returncode == 0 and "deployed" in own.stdout
+
+def test_info_line_wraps_a_long_value_under_the_value_column():
+    gpu = "Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M] (rev c8)"
+    narrow = _bash(f'COLUMNS=80\ninfo_line "GPU            {gpu}"\ninfo_line GPU "{gpu}"', {"COLUMNS": "80"})
+    lines = narrow.stdout.splitlines()
+    assert lines == ["GPU            Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900",
+                     "               XT/7900 XTX/7900 GRE/7900M] (rev c8)"] * 2, narrow.stdout
+    wide = _bash(f'COLUMNS=140\ninfo_line "GPU            {gpu}"', {"COLUMNS": "140"})
+    assert wide.stdout == f"GPU            {gpu}\n", wide.stdout
+    short = _bash('info_line "Host           devbox"\ninfo_line "   compose     -f compose.yml"')
+    assert short.stdout == "Host           devbox\n   compose     -f compose.yml\n", short.stdout
+
+
+@pytest.mark.parametrize("plan, local_config, expected", [
+    ({"hosts": [{"addr": "10.0.0.5", "node": {}}, {"addr": "10.0.0.7", "hub": {}}]}, "", "DNS:rueckgrat.hub,DNS:localhost,IP:127.0.0.1,IP:10.0.0.7"),
+    ({"hosts": [{"addr": "hub.example", "hub": {}}]}, "", "DNS:rueckgrat.hub,DNS:localhost,IP:127.0.0.1,DNS:hub.example"),
+    ({"hosts": [{"addr": "127.0.0.1", "hub": {}}]}, "", "DNS:rueckgrat.hub,DNS:localhost,IP:127.0.0.1"),
+    ({"hosts": [{"addr": "10.0.0.5", "node": {}}]}, "", "DNS:rueckgrat.hub,DNS:localhost,IP:127.0.0.1"),
+    (None, '{"addr": "10.0.0.9", "hub": {}}', "DNS:rueckgrat.hub,DNS:localhost,IP:127.0.0.1,IP:10.0.0.9"),
+])
+def test_the_caddy_certificate_names_the_hub_of_the_plan(tmp_path, plan, local_config, expected):
+    config = tmp_path / "plan.json"
+    if plan is not None:
+        config.write_text(json.dumps(plan))
+    result = _bash(f'CONFIG_FILE="{config}" LOCAL_CONFIG=\'{local_config}\' HOST_CONFIG=""\ncaddy_cert_san')
+    assert result.stdout.strip() == expected, result.stderr
+    assert "192.168.2.39" not in result.stdout
+
+
+def _main_with_stubs(failed: bool) -> str:
+    """main's flow after the option parsing, every step that installs or asks replaced by a stub"""
+    rc = 1 if failed else 0
+    stubs = " ".join(f"{name}() {{ :; }};" for name in [
+        "get_info", "ui_init", "get_sudo_user", "setup_repository", "setup", "confirm_install_configuration",
+        "gen_caddy_cert", "sudo_prepare_hosts", "check_smb_conflicts", "deploy_cloudflare_node", "build_chat_apk",
+        "print_header", "print_section", "ui_banner"])
+    return (stubs + f" deploy_on_hosts() {{ return {rc}; }}; jq() {{ :; }}; "
+            "command() { [[ \"$2\" == jq ]] || builtin command \"$@\"; }; main --plain")
+
+
+def test_the_install_ends_with_an_error_when_a_host_failed():
+    failed = _bash(_main_with_stubs(True))
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+    assert "not every host was installed" in failed.stdout and "All done" not in failed.stdout
+
+
+def test_the_install_says_all_done_when_every_host_was_installed():
+    ok = _bash(_main_with_stubs(False))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "All done" in ok.stdout
