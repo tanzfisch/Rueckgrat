@@ -32,9 +32,7 @@ class SettingsPage(ft.Column):
             "Credits": DocSettingsPage("CREDITS.md"),
             "Licenses": DocSettingsPage("THIRD_PARTY_LICENSES.md"),
         }
-        self._view = SettingsView(header, self.pages)
-        if tab:
-            self._view.select(tab)
+        self._view = SettingsView(header, self.pages, tab)
         self.controls = [self._view]
 
     async def _back_clicked(self, e):

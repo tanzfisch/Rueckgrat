@@ -176,8 +176,9 @@ class SettingsPage(BasePage):
         self.pages["Credits"] = DocSettingsPage("CREDITS.md")
         self.pages["Licenses"] = DocSettingsPage("THIRD_PARTY_LICENSES.md")
 
-        self.view = SettingsView(self.header, self.pages)
-        self.controls = [self.view]
+        # not named view: chat's navigator takes a page's view as its ft.View
+        self._settings_view = SettingsView(self.header, self.pages)
+        self.controls = [self._settings_view]
 
     def on_go_back(self, e=None):
         if not self.navigator.back():
@@ -185,7 +186,7 @@ class SettingsPage(BasePage):
 
     def on_enter(self, tab: str | None = None, **kwargs):
         if tab in self.pages:
-            self.view.select(tab)
+            self._settings_view.select(tab)
 
     def on_mode_changed(self):
         # every page is built anew with the new colours, this one opens on the same tab again

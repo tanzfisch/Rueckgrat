@@ -134,3 +134,12 @@ def test_the_credits_and_licenses_are_found(config):
     for name in ("CREDITS.md", "THIRD_PARTY_LICENSES.md"):
         doc = DocSettingsPage(name)
         assert isinstance(doc.controls[0], ft.Markdown), name
+
+
+def test_the_settings_reopen_on_appearance_after_a_mode_change_before_they_are_on_the_page(config, hub):
+    """switching dark mode rebuilds the settings on Appearance while they are not added to the page yet"""
+    app = SurveillanceApp(FakePage(), config)
+    app._mode_changed()
+    settings = app._page.controls[0]
+    assert isinstance(settings, SettingsPage)
+    assert settings._view._content_slot.content is settings.pages["Appearance"]
