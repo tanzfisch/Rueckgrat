@@ -18,8 +18,8 @@ class CameraViewerPage(BasePage):
         self._reload_btn = ft.IconButton(
             icon=ft.Icons.REFRESH,
             tooltip="reload",
-            width=40,
-            height=40,
+            width=theme.scaled(40),
+            height=theme.scaled(40),
             style=theme.STYLES["icon_button"]["style"],
             visible=self._allowed,
             on_click=lambda e: self.reload(),

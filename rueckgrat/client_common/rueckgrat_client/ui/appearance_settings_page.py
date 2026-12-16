@@ -9,7 +9,7 @@ class AppearanceSettingsPage(ft.Column):
     """light or dark mode and the text size, stored on this device (also used before login)"""
     def __init__(self, config, on_mode_changed):
         """config: the app's settings (theme, font_scale)"""
-        super().__init__(expand=True, spacing=28, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self._config = config
         self.on_mode_changed = on_mode_changed
         self.dark_switch = ft.Switch(value=theme.is_dark(), on_change=self.on_dark_changed)

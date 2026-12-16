@@ -1,6 +1,8 @@
 """#286 the settings of chat and the surveillance app: the sections on the left, the chosen one on the right"""
 import flet as ft
 
+from rueckgrat_client.ui import theme
+
 from rueckgrat_client.ui.row_selector import RowSelector
 
 
@@ -19,7 +21,7 @@ class SettingsView(ft.Container):
         if tab in pages:
             self._content_slot.content = pages[tab]
         super().__init__(
-            padding=20,
+            padding=theme.scaled(20),
             expand=True,
             content=ft.Column(
                 expand=True,
@@ -30,7 +32,7 @@ class SettingsView(ft.Container):
                         vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                         controls=[
                             ft.Container(
-                                width=120,   # fits "Preferences"
+                                width=theme.scaled(120),   # fits "Preferences"
                                 content=ft.Column(
                                     controls=[
                                         self._page_selector,

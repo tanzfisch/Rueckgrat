@@ -53,13 +53,13 @@ class MessageBox:
             content_padding=ft.Padding.only(left=24, top=24, right=24, bottom=0),
             content=ft.Row(
                 [
-                    ft.Icon(icon, color=color, size=80),
+                    ft.Icon(icon, color=color, size=theme.scaled(80)),
                     ft.Column(right, tight=True, spacing=12, expand=True),
                 ],
                 vertical_alignment=ft.CrossAxisAlignment.START,
                 spacing=16,
                 tight=True,
-                width=400,
+                width=theme.scaled(400),
             ),
         )
 

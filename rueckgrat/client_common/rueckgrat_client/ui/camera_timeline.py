@@ -6,6 +6,7 @@ from typing import Callable
 import flet as ft
 
 from .camera_clip_cache import CameraClipCache
+from rueckgrat_client.ui import theme
 
 
 class CameraTimeline(ft.Container):
@@ -91,7 +92,7 @@ class CameraTimeline(ft.Container):
         self._markers = ft.Stack([], expand=True)
         self._playhead = ft.Container(width=2, top=0, bottom=0, left=0, bgcolor=ft.Colors.RED_400)
         self._track = ft.GestureDetector(
-            content=ft.Container(ft.Stack([self._markers, self._playhead], expand=True), height=self.TRACK_HEIGHT,
+            content=ft.Container(ft.Stack([self._markers, self._playhead], expand=True), height=theme.scaled(self.TRACK_HEIGHT),
                                  bgcolor=ft.Colors.GREY_900, border_radius=4),
             on_tap_down=self._track_tapped, on_horizontal_drag_update=self._track_dragged,
             on_size_change=self._track_resized, mouse_cursor=ft.MouseCursor.CLICK)
@@ -99,7 +100,7 @@ class CameraTimeline(ft.Container):
         self._middle_label = ft.Text("", size=11, color=ft.Colors.GREY_500)
         self._end_label = ft.Text("", size=11, color=ft.Colors.GREY_500)
         self._position_label = ft.Text("", size=12, weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER)
-        self._position_badge = ft.Container(self._position_label, width=self.POSITION_LABEL_WIDTH, left=0, top=0,
+        self._position_badge = ft.Container(self._position_label, width=theme.scaled(self.POSITION_LABEL_WIDTH), left=0, top=0,
                                             alignment=ft.Alignment.CENTER)
         self._position_strip = ft.Container(ft.Stack([self._position_badge], expand=True),
                                             height=self.POSITION_STRIP_HEIGHT)
@@ -116,9 +117,9 @@ class CameraTimeline(ft.Container):
             content=ft.Container(
                 ft.Row([self._speed_label, ft.Icon(ft.Icons.ARROW_DROP_DOWN, size=18)], spacing=2, tight=True,
                        alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                height=self.CONTROL_HEIGHT, padding=ft.Padding.only(left=14, right=8),
-                border_radius=self.CONTROL_HEIGHT / 2, ink=True),
-            items=[ft.PopupMenuItem(content=f"{s}x", height=40, checked=s == self._speed,
+                height=theme.scaled(self.CONTROL_HEIGHT), padding=ft.Padding.only(left=14, right=8),
+                border_radius=theme.scaled(self.CONTROL_HEIGHT) / 2, ink=True),
+            items=[ft.PopupMenuItem(content=f"{s}x", height=theme.scaled(40), checked=s == self._speed,
                                     on_click=lambda e, speed=s: self.set_speed(speed)) for s in self.SPEEDS],
             tooltip="Playback speed", menu_position=ft.PopupMenuPosition.UNDER)
         self._presets = ft.SegmentedButton(
@@ -126,10 +127,10 @@ class CameraTimeline(ft.Container):
             allow_empty_selection=True, show_selected_icon=False, on_change=self._preset_changed)
         # the From and To fields of the custom range dialog: a click opens a date picker, then a time picker; typing and
         # Enter still work
-        self._start_field = ft.TextField(label="From", width=self.RANGE_FIELD_WIDTH, dense=True, on_submit=self._range_submitted,
+        self._start_field = ft.TextField(label="From", width=theme.scaled(self.RANGE_FIELD_WIDTH), dense=True, on_submit=self._range_submitted,
                                          on_click=self._pick_clicked, tooltip="Click to pick the date and time",
                                          suffix_icon=ft.Icons.EDIT_CALENDAR, mouse_cursor=ft.MouseCursor.CLICK)
-        self._end_field = ft.TextField(label="To", width=self.RANGE_FIELD_WIDTH, dense=True, on_submit=self._range_submitted,
+        self._end_field = ft.TextField(label="To", width=theme.scaled(self.RANGE_FIELD_WIDTH), dense=True, on_submit=self._range_submitted,
                                        on_click=self._pick_clicked, tooltip="Click to pick the date and time",
                                        suffix_icon=ft.Icons.EDIT_CALENDAR, mouse_cursor=ft.MouseCursor.CLICK)
         # tight, non-scrolling groups inside one wrapping row: side by side in wide mode, wrapping cleanly when narrow
@@ -579,8 +580,8 @@ class CameraTimeline(ft.Container):
         self._draw_playhead()
 
     def position_label_left(self) -> float:
-        half = self.POSITION_LABEL_WIDTH / 2
-        return min(max(0.0, self._x(self._position) - half), max(0.0, self._width - self.POSITION_LABEL_WIDTH))
+        half = theme.scaled(self.POSITION_LABEL_WIDTH) / 2
+        return min(max(0.0, self._x(self._position) - half), max(0.0, self._width - theme.scaled(self.POSITION_LABEL_WIDTH)))
 
     def _draw_playhead(self) -> None:
         self._playhead.left = self.playhead_left()

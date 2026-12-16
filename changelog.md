@@ -18,6 +18,8 @@ Changelog
   - all key/value lines go through one function, long values wrap with a hanging indent
   - removed the service name field (services are identified by type only) and the leftover node modules line
 
+- improved ui scale
+
 0.46.0
 ------
 
