@@ -199,7 +199,7 @@ def maintenance_run(db, args):
         if user_id is None:
             print("user not found")
             return
-    MaintenanceSweeper(db, TaskQueue(max_parallel=1), tasks).sweep(user_id, None if args.all else sweeper.BATCH, [args.job] if args.job else None)
+    MaintenanceSweeper(db, TaskQueue(), tasks).sweep(user_id, None if args.all else sweeper.BATCH, [args.job] if args.job else None)
     maintenance_status(db)
 
 

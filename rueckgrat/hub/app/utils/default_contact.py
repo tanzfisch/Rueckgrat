@@ -54,7 +54,7 @@ class DefaultContact:
 
     def _make_profile_image(self, job: AssistantImageTask) -> None:
         """runs the profile image job on a queue of this process and waits for it"""
-        queue = TaskQueue(max_parallel = 1)
+        queue = TaskQueue()
         try:
             queue.add(job)
             job.wait_for([job])
