@@ -163,9 +163,54 @@ run_uninstall_cmd() {
 # select_uninstall_hosts - menu of the machines with Rückgrat (lan_discover), pick numbers, a = all, or type an IP.
 # empty or a = done. fills UNINSTALL_HOSTS
 select_uninstall_hosts() {
-    local token i addr all verb=Remove
+    local token i addr label all verb=Remove picked add_more labels=() selected=() typed=() add="＋ add a machine by its address"
     $STOP && verb=Stop
-    $NO_SCAN || lan_discover uninstall
+    $NO_SCAN || ui_spin "Looking for machines with Rückgrat on the LAN" lan_discover uninstall
+    # gum: pick the machines found on the LAN, and add others by their address
+    if $GUM_UI; then
+        while (( ${#LAN_ADDRS[@]} )); do
+            labels=() selected=() add_more=false
+            for i in "${!LAN_ADDRS[@]}"; do
+                label="$(lan_host_label "$i")"
+                labels+=("$label|${LAN_ADDRS[i]}")
+                [[ " ${UNINSTALL_HOSTS[*]:-} " == *" ${LAN_ADDRS[i]} "* ]] && selected+=("$label")
+            done
+            for addr in "${typed[@]}"; do
+                labels+=("$addr|$addr")
+                [[ " ${UNINSTALL_HOSTS[*]:-} " == *" $addr "* ]] && selected+=("$addr")
+            done
+            labels+=("$add|add")
+            picked=$(ui_gum choose --no-limit --label-delimiter "|" --header "$verb Rückgrat on:" \
+                --selected "$(IFS=,; echo "${selected[*]}")" "${labels[@]}") || picked=""
+            UNINSTALL_HOSTS=()
+            while IFS= read -r addr; do
+                if [[ "$addr" == add ]]; then add_more=true
+                elif [[ -n "$addr" ]]; then add_uninstall_host "$addr"; fi
+            done <<< "$picked"
+            $add_more || return 0
+            addr=$(ui_gum input --header "address" --placeholder "192.168.1.20") || addr=""
+            addr="${addr// /}"
+            [[ -n "$addr" ]] || continue
+            if [[ "$addr" =~ $IP_PATTERN ]]; then
+                [[ " ${LAN_ADDRS[*]} ${typed[*]:-} " == *" $addr "* ]] || typed+=("$addr")
+                add_uninstall_host "$addr"
+            else
+                echo "   ⚠️ $addr is not an IPv4 address"
+            fi
+        done
+        if (( ${#LAN_ADDRS[@]} == 0 )); then
+            while addr=$(ui_gum input --header "$verb Rückgrat on host (IP, empty = done)" --placeholder "192.168.1.20"); do
+                addr="${addr// /}"
+                [[ -n "$addr" ]] || break
+                if [[ "$addr" =~ $IP_PATTERN ]]; then
+                    add_uninstall_host "$addr"
+                else
+                    echo "   ⚠️ $addr is not an IPv4 address"
+                fi
+            done
+        fi
+        return 0
+    fi
     while true; do
         echo ""
         if (( ${#LAN_ADDRS[@]} )); then
@@ -204,6 +249,10 @@ add_uninstall_host() {
 # Usage: ask_purge <current value: ask|true|false> <question>   (prints true or false)
 ask_purge() {
     if [[ "$1" != ask ]]; then echo "$1"; return; fi
+    if $GUM_UI; then
+        ui_gum confirm --default=false "$2" && echo true || echo false
+        return
+    fi
     read_tty "$2 (y/N): " "n" "$YES"
     [[ "$REPLY" =~ ^[Yy]$ ]] && echo true || echo false
 }
@@ -219,13 +268,16 @@ uninstall_usage() {
     echo "  --models             also delete the downloaded models"
     echo "  --dry-run            only show what would be removed or stopped"
     echo "  --no-scan            don't search the LAN"
+    echo "  --plain              plain output and questions instead of the gum style"
     echo "  --help | -h          show this help"
 }
 
 uninstall_main() {
     get_info
+    detect_gpu_backend
 
     YES=false
+    PLAIN=false
     SUDO_USER="$(whoami)"
     SSH_MASTERS=()
     SUDO_CHECKED=()
@@ -255,11 +307,14 @@ uninstall_main() {
             --models) PURGE_MODELS=true; shift ;;
             --dry-run) DRY_RUN=true; shift ;;
             --no-scan) NO_SCAN=true; shift ;;
+            --plain) PLAIN=true; shift ;;
             -h|--help) uninstall_usage; exit 0 ;;
             -*) echo "Unknown option: $1"; exit 1 ;;
             *) validate_ip "$1"; add_uninstall_host "$1"; shift ;;
         esac
     done
+
+    ui_init
 
     if $STOP; then print_header "🛑 Rückgrat Stop"; else print_header "🧹 Rückgrat Uninstaller"; fi
 
@@ -303,12 +358,21 @@ uninstall_main() {
             remove+=("$host")
             continue
         fi
-        read_tty "   $host: [r] remove Rückgrat, [s] only stop its containers, [n] skip (r/s/N): " "n"
-        case "$REPLY" in
-            [Rr]) remove+=("$host") ;;
-            [Ss]) stop+=("$host") ;;
-            *) echo "   skipped" ;;
-        esac
+        if $GUM_UI; then
+            REPLY=$(ui_gum choose --header "$host" "remove Rückgrat" "only stop its containers" "skip") || REPLY=""
+            case "$REPLY" in
+                "remove Rückgrat") remove+=("$host") ;;
+                "only stop its containers") stop+=("$host") ;;
+                *) echo "   skipped" ;;
+            esac
+        else
+            read_tty "   $host: [r] remove Rückgrat, [s] only stop its containers, [n] skip (r/s/N): " "n"
+            case "$REPLY" in
+                [Rr]) remove+=("$host") ;;
+                [Ss]) stop+=("$host") ;;
+                *) echo "   skipped" ;;
+            esac
+        fi
     done
     print_section
 
@@ -355,7 +419,7 @@ uninstall_main() {
         echo "⚠️ Warning: not done on ${failed[*]}, see above"
         return 1
     fi
-    echo "Rückgrat removed ✨"
+    if [[ -n "$GUM" ]]; then ui_banner "Rückgrat removed ✨"; else echo "Rückgrat removed ✨"; fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

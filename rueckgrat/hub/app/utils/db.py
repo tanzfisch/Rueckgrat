@@ -574,6 +574,19 @@ class ChatDB:
             image_key TEXT NOT NULL,
             FOREIGN KEY (event_id) REFERENCES camera_events(id) ON DELETE CASCADE
         )""")
+        # #287 how urgent an event is, shared like the cameras: the category of each event kind (CAMERA_CATEGORIES, a kind
+        # without a row has its default, CAMERA_KIND_CATEGORIES) and what each category triggers (alarms: JSON list of
+        # CAMERA_ALARMS, a category without a row has its default, CAMERA_CATEGORY_ALARMS). additive
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_kind_categories (
+            kind TEXT PRIMARY KEY,
+            category TEXT NOT NULL
+        )""")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_category_alarms (
+            category TEXT PRIMARY KEY,
+            alarms TEXT NOT NULL DEFAULT '[]'
+        )""")
         # sqlite does not index foreign keys by itself: the lookups by conversation, contact and message
         for index, table_columns in (
             ("idx_messages_conversation", "messages(conversation_id)"),
@@ -607,7 +620,8 @@ class ChatDB:
         added += [("camera_faces", "group_id", "INTEGER REFERENCES camera_face_groups(id) ON DELETE SET NULL"),
                   ("camera_events", "suppressed", "INTEGER NOT NULL DEFAULT 0"),
                   ("camera_events", "notified", "INTEGER NOT NULL DEFAULT 0"),
-                  ("camera_events", "person_count", "INTEGER NOT NULL DEFAULT 0")]     # #273 the most people at once
+                  ("camera_events", "person_count", "INTEGER NOT NULL DEFAULT 0"),     # #273 the most people at once
+                  ("camera_events", "alerted", "INTEGER NOT NULL DEFAULT 0")]           # #287 its category's alarms went off
         added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
@@ -2071,6 +2085,18 @@ class ChatDB:
                        "smoke_threshold": ("INTEGER", 60),
                        "ignore_zones": ("TEXT", "'[]'")}
 
+    # #287 how urgent an event is: a category for each event kind (the detectors, the sounds, an interrupted feed and a
+    # camera down) and what a category triggers. notify: a notification on the apps of the users who may use the
+    # surveillance tool. more alarms (email, sound) are added to CAMERA_ALARMS and CameraBroker.ALARMS
+    CAMERA_CATEGORIES = ("critical", "important", "normal", "not_important")
+    CAMERA_DEFAULT_CATEGORY = "normal"
+    CAMERA_ALARMS = ("notify",)
+    CAMERA_KIND_CATEGORIES = {"fire": "critical", "alarm": "critical", "glass_break": "important",
+                              "camera_down": "important", "baby_cry": "important", "person": "important",
+                              "face": "important", "motion": "normal", "feed_interrupted": "normal",
+                              "animal": "not_important", "barking": "not_important"}
+    CAMERA_CATEGORY_ALARMS = {"critical": ["notify"]}
+
     def save_cameras(self, user_id: int, cameras: list[dict]) -> list[int]:
         """#273 what a scan found (Camera.to_dict): a known camera (same uid, else same host, whoever found it) gets what
         was found now, the label and login stay. a new one is the user's (its cameras are shared by all who may use them).
@@ -2314,7 +2340,8 @@ class ChatDB:
         """#273 one event with its image_key, None for an unknown one"""
         with self.get_connection() as conn:
             row = conn.execute("SELECT * FROM camera_events WHERE id = ?", (event_id,)).fetchone()
-            return {**self._camera_event(conn, row), "image_key": row["image_key"], "notified": row["notified"]} if row else None
+            return {**self._camera_event(conn, row), "image_key": row["image_key"], "notified": row["notified"],
+                    "alerted": row["alerted"]} if row else None
 
     def open_feed_events(self) -> list[int]:
         """#273 the ids of the interrupted feeds that go on and are not camera_down yet (CameraBroker.check_feeds)"""
@@ -2384,6 +2411,43 @@ class ChatDB:
         with self.get_connection() as conn:
             conn.execute("UPDATE camera_events SET notified = ? WHERE id = ?", (notified, event_id))
             conn.commit()
+
+    def set_camera_event_alerted(self, event_id: int) -> bool:
+        """#287 the event's category's alarms go off once: True if they had not yet (CameraBroker._alert)"""
+        with self.get_connection() as conn:
+            changed = conn.execute("UPDATE camera_events SET alerted = 1 WHERE id = ? AND alerted = 0", (event_id,)).rowcount
+            conn.commit()
+            return changed > 0
+
+    def get_camera_categories(self) -> dict:
+        """#287 {"kinds": {kind: category}, "alarms": {category: [alarm]}} for every kind and category, the defaults where
+        nothing was set"""
+        with self.get_connection() as conn:
+            kinds = {row["kind"]: row["category"] for row in conn.execute("SELECT kind, category FROM camera_kind_categories")}
+            alarms = {row["category"]: json.loads(row["alarms"]) for row in conn.execute("SELECT category, alarms FROM camera_category_alarms")}
+        return {"kinds": {kind: kinds.get(kind, default) for kind, default in self.CAMERA_KIND_CATEGORIES.items()},
+                "alarms": {category: alarms.get(category, self.CAMERA_CATEGORY_ALARMS.get(category, []))
+                           for category in self.CAMERA_CATEGORIES}}
+
+    def camera_kind_category(self, kind: str) -> str:
+        """#287 the category of an event kind, normal for a kind not known here"""
+        return self.get_camera_categories()["kinds"].get(kind, self.CAMERA_DEFAULT_CATEGORY)
+
+    def set_camera_categories(self, kinds: dict | None = None, alarms: dict | None = None) -> bool:
+        """#287 the categories of the kinds given and the alarms of the categories given, the others stay. False (nothing
+        stored) for an unknown kind, category or alarm"""
+        kinds, alarms = kinds or {}, alarms or {}
+        if any(kind not in self.CAMERA_KIND_CATEGORIES or category not in self.CAMERA_CATEGORIES for kind, category in kinds.items()) or                 any(category not in self.CAMERA_CATEGORIES or any(alarm not in self.CAMERA_ALARMS for alarm in values)
+                    for category, values in alarms.items()):
+            return False
+        with self.get_connection() as conn:
+            conn.executemany("INSERT INTO camera_kind_categories (kind, category) VALUES (?, ?) "
+                             "ON CONFLICT(kind) DO UPDATE SET category = excluded.category", list(kinds.items()))
+            conn.executemany("INSERT INTO camera_category_alarms (category, alarms) VALUES (?, ?) "
+                             "ON CONFLICT(category) DO UPDATE SET alarms = excluded.alarms",
+                             [(category, json.dumps(sorted(set(values)))) for category, values in alarms.items()])
+            conn.commit()
+        return True
 
     def set_camera_event_label(self, event_id: int, label: str, message: str) -> None:
         with self.get_connection() as conn:
@@ -3343,6 +3407,12 @@ class ChatDB:
                 WHERE {self._COMPANION} AND NOT EXISTS (SELECT 1 FROM companion_calendar r WHERE r.contact_id = c.id AND r.kind NOT IN (?, ?))
             """, (self.TASK_KIND, self.SURVEILLANCE_KIND)).fetchall()
             return [dict(row) for row in rows]
+
+    def surveillance_users(self) -> list[int]:
+        """#287 the ids of the users who may use the surveillance tool (they hear of the alarms, CameraBroker._alert)"""
+        with self.get_connection() as conn:
+            rows = conn.execute("SELECT id FROM users WHERE surveillance_allowed = 1 OR surveillance_manage_allowed = 1 ORDER BY id")
+            return [row["id"] for row in rows]
 
     def surveillance_companions(self) -> list[dict]:
         """#273 the companions that hear of the camera events (companion_settings.surveillance_events on) of users who may

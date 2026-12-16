@@ -9,6 +9,11 @@ Changelog
   - the surveillance app's log out button is now a settings button, log out is in Settings, Account
   - Updates switch in the surveillance settings (auto_update in its settings file), dark mode and text size stored there too
 
+- #287 surveillance alarms: each kind of event has a category (critical, important, normal, not important), set in the surveillance app's Alarms
+  - defaults: fire and smoke and alarms critical, breaking glass, a baby crying, people, faces and a camera down important, movement and a feed interrupted normal, animals and barking not important
+  - the companion hears the category of an event (CATEGORY) and reacts to it
+  - per category a Notify switch (on for critical): a notification on chat and the surveillance app of every surveillance user, once per event, even while the app is in front
+
 - installer touch ups
   - installs its own dependencies on a blank Debian (jq, curl, pciutils, gnupg, python3-venv); ssh, rsync and sudo are still expected to be set up
   - the python3-venv check creates a test venv, so a missing package is no longer missed on Debian 12/13 (python3-venv instead of python3.13-venv)
