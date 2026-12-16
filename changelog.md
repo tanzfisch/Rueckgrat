@@ -27,6 +27,10 @@ Changelog
 
 - #279 users created with hub management (user create, also the installer's default users) get the same default contact as users who sign up in the app
 
+- #288 less surveillance event noise
+  - a movement that goes on longer than 2 minutes is one event now, not cut into several (fire and sound events are still cut at 2 minutes, their clips stay bounded)
+  - a plain motion (nothing found in it) shorter than 2 seconds is not published any more, one with a person, animal or face in it still is
+
 0.46.0
 ------
 
