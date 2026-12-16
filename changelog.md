@@ -4,6 +4,11 @@ Changelog
 0.47.0
 ------
 
+- #286 surveillance settings like chat (account, preferences, network, appearance, credits, licenses), shared with chat in client_common
+  - the settings sections, the settings layout, the theme and the message box, copy button and section buttons moved to the shared rueckgrat_client, chat uses them from there and works as before
+  - the surveillance app's log out button is now a settings button, log out is in Settings, Account
+  - Updates switch in the surveillance settings (auto_update in its settings file), dark mode and text size stored there too
+
 - installer touch ups
   - installs its own dependencies on a blank Debian (jq, curl, pciutils, gnupg, python3-venv); ssh, rsync and sudo are still expected to be set up
   - the python3-venv check creates a test venv, so a missing package is no longer missed on Debian 12/13 (python3-venv instead of python3.13-venv)

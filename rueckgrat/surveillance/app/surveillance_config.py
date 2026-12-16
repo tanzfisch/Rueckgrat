@@ -10,7 +10,7 @@ logger = get_logger()
 
 class SurveillanceConfig:
     """#273 the surveillance client's own settings file (~/.config/RueckgratSurveillance/surveillance.conf, or under
-    XDG_CONFIG_HOME): the hub's host and port, the session (stay logged in) and the log level. next to it the app keeps
+    XDG_CONFIG_HOME): the hub's host and port, the session (stay logged in), the log level and (#286) the appearance (theme, font_scale). next to it the app keeps
     the certificates it trusts (hub-certs, see HubTrust). nothing of chat's is read, the client runs without chat.
     it has what Hub needs of a config: host, port, data_dir(), reload(), refresh_token.
     install.sh sets the hub with: python -m app.surveillance_config HOST PORT"""
@@ -71,6 +71,32 @@ class SurveillanceConfig:
     def auto_update(self) -> bool:
         """#285 the app updates itself from the GitHub release of its hub (ClientUpdate), [app] auto_update = false switches it off"""
         return self.config.get("app", "auto_update", fallback="true") == "true"
+
+    @auto_update.setter
+    def auto_update(self, value: bool):
+        self._set("app", "auto_update", "true" if value else "false")
+
+    @property
+    def theme(self) -> str:
+        """#286 "dark" (default) or "light", this device only, like chat's"""
+        return self.config.get("app", "theme", fallback="dark")
+
+    @theme.setter
+    def theme(self, value: str):
+        self._set("app", "theme", value)
+
+    @property
+    def font_scale(self) -> float:
+        """#286 the user's text size on top of the system's, 1.0 is the system size, this device only"""
+        try:
+            value = float(self.config.get("app", "font_scale", fallback="1.0"))
+        except ValueError:
+            return 1.0
+        return value if value > 0 else 1.0
+
+    @font_scale.setter
+    def font_scale(self, value: float):
+        self._set("app", "font_scale", value)
 
     @property
     def log_level(self) -> str:
