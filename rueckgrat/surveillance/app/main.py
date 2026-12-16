@@ -8,8 +8,9 @@ from rueckgrat_client.common import get_logger, set_log_level
 from rueckgrat_client.utils.hub import Hub
 from rueckgrat_client.utils.hub_trust import HubTrust
 from rueckgrat_client.utils.client_update import ClientUpdate
+from rueckgrat_client.ui import theme
 from app.surveillance_config import SurveillanceConfig
-from app.ui import HubAddressView, LoginView, CamerasPage
+from app.ui import HubAddressView, LoginView, CamerasPage, SettingsPage
 
 logger = get_logger()
 
@@ -28,6 +29,9 @@ class SurveillanceApp:
         page.title = "Rückgrat surveillance"
         page.padding = 0
         self._update = ClientUpdate.for_platform("surveillance", config, page)     # #285 the app updates itself from GitHub
+        self._settings_open = False
+        # #286 the network settings switched to another hub: its login, its certificate first
+        Hub.register_hub_switch(lambda: page.run_task(self._hub_switched))
         page.run_task(self._start)
 
     async def _start(self):
@@ -40,16 +44,51 @@ class SurveillanceApp:
         if refreshed is False:
             self._show(LoginView(self._login))
         elif refreshed is None:     # the hub could not be asked: the cameras page says so, the hub decides who may use it
-            self._show(CamerasPage(self._logout))
+            self._show(self._cameras())
         else:
             await self._open_cameras()
         await self._refresh_loop()
+
+    def _cameras(self) -> CamerasPage:
+        """#286 the cameras with the settings button, the logout is in the settings' Account"""
+        return CamerasPage(on_settings=self._open_settings)
+
+    def _open_settings(self, tab: str | None = None):
+        self._settings_open = True
+        self._show(SettingsPage(self._close_settings, self._logged_out_from_settings, self._mode_changed, tab))
+
+    async def _close_settings(self):
+        """back to the cameras. a forgotten certificate (#251) is asked again first, the hub may have been changed"""
+        self._settings_open = False
+        if Hub.hub_trust().pending() and not await self._trusted():
+            self._show(ft.Text("the hub's certificate is not trusted"))
+            return
+        if Hub.access_token or Hub.has_stored_session():
+            self._show(self._cameras())
+        else:     # the network settings switched to another hub
+            self._show(LoginView(self._login))
+
+    async def _logged_out_from_settings(self):
+        self._settings_open = False
+        await self._logout()
+
+    def _mode_changed(self):
+        # every view is built anew with the new colours, the settings open on Appearance again
+        self._open_settings("Appearance")
+
+    async def _hub_switched(self):
+        """#251 the network settings switched to another hub: the session was the old hub's, the new hub's certificate
+        is checked like at a start"""
+        if not self._settings_open:
+            self._show(LoginView(self._login))
+        if not await self._trusted() and not self._settings_open:
+            self._show(ft.Text("the hub's certificate is not trusted"))
 
     async def _show_cameras(self) -> str | None:
         """the cameras for a user who may use the surveillance tool (Hub.surveillance_allowed): None. for the others: they are
         logged out and the message for the login is returned"""
         if Hub.surveillance_allowed:
-            self._show(CamerasPage(self._logout))
+            self._show(self._cameras())
             return None
         await Hub.logout()
         return NO_ACCESS
@@ -146,7 +185,11 @@ def main():
     set_log_level(config.log_level)
     Hub.init(config)
     atexit.register(Hub.shutdown)
-    ft.run(lambda page: SurveillanceApp(page, config))
+    def flet_main(page: ft.Page):
+        theme.apply_theme(page, config.theme, config.font_scale)     # #286 the appearance of the settings, like chat's
+        SurveillanceApp(page, config)
+
+    ft.run(flet_main)
 
 
 if __name__ == "__main__":

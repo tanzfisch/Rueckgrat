@@ -29,7 +29,7 @@ class Shown:
 
 
 class Cameras(Shown):
-    def __init__(self, logout):
+    def __init__(self, logout=None, on_settings=None):     # #286 the settings button
         super().__init__()
 
 
