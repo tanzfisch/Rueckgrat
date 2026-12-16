@@ -25,6 +25,8 @@ Changelog
 
 - improved ui scale
 
+- #279 users created with hub management (user create, also the installer's default users) get the same default contact as users who sign up in the app
+
 0.46.0
 ------
 
