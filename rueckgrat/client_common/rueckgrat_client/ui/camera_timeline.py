@@ -26,7 +26,7 @@ class CameraTimeline(ft.Container):
     PRESETS = {"15m": 900, "1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600, "7d": 7 * 24 * 3600}
     DEFAULT_PRESET = "24h"
     SPEEDS = (1, 10, 60, 600)
-    TICK_SECONDS = 0.25
+    TICK_SECONDS = 0.2              # #302 a clip has up to 5 frames a second
     EVENT_SECONDS = 3.0
     HOLD_SECONDS = 10.0
     TIME_FORMAT = "%Y-%m-%d %H:%M"
@@ -180,6 +180,13 @@ class CameraTimeline(ft.Container):
     def current(self) -> dict | None:
         return self._current
 
+    @staticmethod
+    def jump_time(event: dict) -> float:
+        """#302 where a jump to the event puts the playhead: when the frame its boxes were detected on was taken
+        (detected_at), its start for an event stored before that was kept"""
+        at = event.get("detected_at")
+        return float(at) if isinstance(at, (int, float)) else event["started_at"]
+
     def active_events(self) -> list[dict]:
         """of each camera the latest event at the playhead (started at or before it, ended at most HOLD_SECONDS before;
         one with a clip from its PRE_ROLL before)"""
@@ -189,13 +196,15 @@ class CameraTimeline(ft.Container):
             start = event["started_at"] - (CameraClipCache.PRE_ROLL if event.get("frames") else 0.0)
             if start <= self._position <= end:
                 latest[event["camera_id"]] = event
-        if self._current is not None and self._current["started_at"] == self._position:
+        if self._current is not None and self.jump_time(self._current) == self._position:
             latest[self._current["camera_id"]] = self._current     # the one jumped to, also when its camera had two at once
         return list(latest.values())
 
     def marker_left(self, event: dict) -> float:
-        """where the event's marker is on the track (pixels from its left)"""
-        return self._x(event["started_at"]) - self.MARKER_WIDTH / 2
+        """where the event's marker is on the track (pixels from its left): at the frame its boxes were detected on
+        (#302, jump_time), where a tap jumps to. a merged episode (event_spans) has no detection time: at its start"""
+        at = self.jump_time(event) if "id" in event else event["started_at"]
+        return self._x(at) - self.MARKER_WIDTH / 2
 
     def playhead_left(self) -> float:
         return self._x(self._position) - 1
@@ -277,7 +286,7 @@ class CameraTimeline(ft.Container):
                 self._current = next((e for e in self._events if e["id"] == self._current["id"]), None)
             self._info.value = ""
             self._position = self._until if at_end and self.ends_at_now() else min(max(position, self._since), self._until)
-            if self._current is not None and self._current["started_at"] != self._position:
+            if self._current is not None and self.jump_time(self._current) != self._position:
                 self._current = None
             self._fill_range_fields()
             self._draw()
@@ -421,16 +430,16 @@ class CameraTimeline(ft.Container):
     # ---------------------------------------------------------------- the playhead
     def seek(self, ts: float) -> None:
         self._position = min(max(ts, self._since), self._until)
-        if self._current is not None and self._current["started_at"] != self._position:
+        if self._current is not None and self.jump_time(self._current) != self._position:
             self._current = None
         self._draw_playhead()
         self._show_active()
 
     def jump(self, event: dict) -> None:
-        """the playhead to the event's start, it shows"""
+        """the playhead to the event: to the frame its boxes were detected on (#302, jump_time), it shows"""
         self._current = event
         self._dwell = 0.0
-        self._position = min(max(event["started_at"], self._since), self._until)
+        self._position = min(max(self.jump_time(event), self._since), self._until)
         self._draw_playhead()
         self._show_active()
 
@@ -517,7 +526,7 @@ class CameraTimeline(ft.Container):
             self.tick(self.TICK_SECONDS)
 
     def _current_index(self) -> int | None:
-        if self._current is None or self._current["started_at"] != self._position:
+        if self._current is None or self.jump_time(self._current) != self._position:
             return None
         return next((i for i, e in enumerate(self._events) if e["id"] == self._current["id"]), None)
 
@@ -551,7 +560,10 @@ class CameraTimeline(ft.Container):
         spans: list[dict] = []
         for event in source:
             start = event["started_at"]
-            end = event["ended_at"] if event.get("ended_at") and event["ended_at"] > start else start
+            if event.get("ended_at"):
+                end = event["ended_at"] if event["ended_at"] > start else start
+            else:                               # #302 going on: drawn up to now
+                end = max(start, self._now())
             if spans and start <= spans[-1]["ended_at"] + self.SPAN_MERGE_GAP:
                 cur = spans[-1]
                 cur["ended_at"] = max(cur["ended_at"], end)

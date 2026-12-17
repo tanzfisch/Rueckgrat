@@ -1387,6 +1387,8 @@ class CameraSettingsRequest(BaseModel):
     barking_enabled: bool | None = None
     baby_cry_enabled: bool | None = None
     smoke_threshold: int | None = Field(default=None, ge=0, le=100)      # percent, smoke is an event from it on
+    recording_fps: int | None = Field(default=None, ge=1, le=15)         # #302 frames a second its clips keep
+    detection_ms: int | None = Field(default=None, ge=200, le=10000)     # #302 every how many ms people and fire are looked for
     ignore_zones: list[CameraIgnoreZone] | None = Field(default=None, max_length=32)
 
 class UpdateCameraFaceRequest(BaseModel):
@@ -1429,7 +1431,7 @@ def delete_camera_event(event_id: int, username: str = Depends(get_surveillance_
 
 @app.get("/cameras/events/{event_id}/frames")
 def get_camera_event_frames(event_id: int, username: str = Depends(get_surveillance_user)):
-    """#273 the clip of an event, one frame a second from 5 s before its start to 5 s after its end: {"frames": [{id,
+    """#273 the clip of an event, 5 frames a second (#302, before: one) from 5 s before its start to 5 s after its end: {"frames": [{id,
     at}]}, oldest first (empty while the node still records it, or for events without one)"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
@@ -1447,6 +1449,16 @@ def get_camera_event_frame(event_id: int, frame_id: int, username: str = Depends
         if image is None:
             raise HTTPException(status_code=404, detail="no frame")
         return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+@app.get("/cameras/events/{event_id}/audio")
+def get_camera_event_audio(event_id: int, username: str = Depends(get_surveillance_user)):
+    """#301 the sound of an event's clip (wav, 16 kHz mono), it begins at the event's audio_at. 404 without one"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        audio = app.state.cameras.event_audio(event_id)
+        if audio is None:
+            raise HTTPException(status_code=404, detail="no sound")
+        return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
 
 @app.get("/cameras/faces")
 def get_camera_faces(username: str = Depends(get_surveillance_user)):

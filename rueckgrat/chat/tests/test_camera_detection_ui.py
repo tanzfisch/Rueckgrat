@@ -74,7 +74,40 @@ def test_the_cell_draws_the_events_boxes_and_its_faces_with_their_names():
                       {"kind": "animal", "label": "dog", "box": [0.6, 0.5, 0.9, 1], "score": 0.7}]
     boxes = CameraEventCell.overlay_boxes(shown)
     assert [b["kind"] for b in boxes] == ["person", "animal", "face", "face"]
-    assert [b["label"] for b in boxes[2:]] == ["Martin", "unknown"] and CameraEventCell.overlay_boxes(None) == []
+    assert [b["label"] for b in boxes[2:]] == ["Martin", "unknown 2"] and CameraEventCell.overlay_boxes(None) == []
+
+
+def face_labels_under_the_picture(event: dict) -> list[str]:
+    """the faces as the details under the picture name them (CameraEventDialog)"""
+    dialog = CameraEventDialog("Barn", event, b"snap")
+    row = dialog.content.controls[-1].controls
+    start = next(i for i, c in enumerate(row) if isinstance(c, ft.Text) and c.value == "Face:")
+    return [c.value for c in row[start + 1:] if isinstance(c, ft.Text) and c.value]
+
+
+FACE_BOX = [0.1, 0.1, 0.2, 0.2]
+
+
+@pytest.mark.parametrize("names", [[""], ["", ""], ["Martin", "", ""], ["", "Martin", ""], ["Martin", "Ann"]])
+def test_the_unknown_faces_boxes_have_the_number_of_the_details_under_the_picture(names):
+    shown = event(5, 1, NOW, kind="face", faces=[{"id": i, "box": FACE_BOX, "score": 0.9, "name": name}
+                                                  for i, name in enumerate(names, 1)])
+    boxes = [b["label"] for b in CameraEventCell.overlay_boxes(shown) if b["kind"] == "face"]
+    under = face_labels_under_the_picture(shown)
+    assert len(boxes) == len(under) == len(names)
+    for box, detail in zip(boxes, under):
+        assert box == detail.replace("unknown person", "unknown")
+    if names == ["Martin", "", ""]:
+        assert boxes == ["Martin", "unknown 2", "unknown 3"] and under == ["Martin", "unknown person 2", "unknown person 3"]
+    if names == [""]:
+        assert boxes == ["unknown 1"] and under == ["unknown person 1"]
+
+
+def test_a_face_without_a_box_still_counts_for_the_numbers():
+    shown = event(5, 1, NOW, kind="face", faces=[{"id": 1, "box": [], "score": 0.9, "name": ""},
+                                                  {"id": 2, "box": FACE_BOX, "score": 0.8, "name": ""}])
+    assert [b["label"] for b in CameraEventCell.overlay_boxes(shown)] == ["unknown 2"]
+    assert face_labels_under_the_picture(shown) == ["unknown person 1", "unknown person 2"]
 
 
 def test_the_cell_has_a_delete_button_only_with_an_event_and_a_handler():
@@ -310,3 +343,60 @@ def test_a_smoke_threshold_outside_the_sliders_range_stays_as_it_is():
     slider = smoke_dialog(30).smoke_slider()
     assert slider.value == 30 and slider.min == 30
     assert "settings" not in smoke_dialog(30).changes()
+
+
+########### #302 the recording fps and the detection interval
+def test_the_detection_card_has_the_recording_fps_and_detection_interval_sliders():
+    assert camera_dialog().recording_fps_slider() is None and camera_dialog().detection_slider() is None   # a hub without them
+    dialog = camera_dialog({**SETTINGS, "recording_fps": 5, "detection_ms": 1000})
+    fps, detect = dialog.recording_fps_slider(), dialog.detection_slider()
+    assert (fps.min, fps.max, fps.value) == (1, 15, 5) and dialog._fps_label.value == "Record 5 fps"
+    assert (detect.min, detect.max, detect.value) == (0.5, 10.0, 1.0) and dialog._detect_label.value == "Detect every 1 s"
+    assert "settings" not in dialog.changes()
+    fps.value = 10
+    dialog._fps_changed(None)
+    detect.value = 2.5
+    dialog._detect_changed(None)
+    assert dialog._fps_label.value == "Record 10 fps" and dialog._detect_label.value == "Detect every 2.5 s"
+    assert dialog.changes()["settings"] == {"recording_fps": 10, "detection_ms": 2500}
+
+
+########### #302 boxes faded on frames other than the one they were detected on
+def test_boxes_are_faded_only_on_clip_frames_other_than_the_snapshot():
+    clip = {"id": 5, "frames": 15}
+    assert not CameraEventCell.boxes_faded(clip, b"snap", b"snap")             # the frame the detection was made on
+    assert CameraEventCell.boxes_faded(clip, b"frame-3", b"snap")              # another frame of the clip
+    assert not CameraEventCell.boxes_faded(clip, b"frame-3", None)              # the snapshot not loaded yet
+    assert not CameraEventCell.boxes_faded({"id": 6, "frames": 0}, b"other", b"snap")   # no clip: the snapshot
+    assert not CameraEventCell.boxes_faded(None, b"other", b"snap")
+
+
+def test_faded_boxes_are_drawn_at_40_percent():
+    boxes = CameraBoxes()
+    boxes.set_showing(True)
+    found = [{"kind": "person", "box": [0.1, 0.1, 0.5, 0.5], "score": 0.9}]
+    boxes.show(found, None)
+    full = boxes.shapes_for(640, 360)
+    boxes.show(found, None, faded=True)
+    faded = boxes.shapes_for(640, 360)
+    assert full[0].paint.color == CameraBoxes.COLORS["person"]
+    assert faded[0].paint.color == ft.Colors.with_opacity(0.4, CameraBoxes.COLORS["person"])
+    assert faded[1].style.bgcolor == ft.Colors.with_opacity(0.4, CameraBoxes.COLORS["person"])
+
+
+########### #302 boxes faded by the time of the frame they were detected on
+def test_boxes_are_faded_by_time_on_frames_other_than_the_detection_frame():
+    times = [10.0 + 0.2 * i for i in range(20)]
+    clip = {"id": 5, "frames": 20, "detected_at": 11.2}
+    faded = lambda at, ev=clip: CameraEventCell.boxes_faded(ev, b"frame", b"snap", at, times)
+    assert not faded(11.2)                                   # the frame the detection was made on
+    assert faded(11.0) and faded(11.4) and faded(10.0)
+    assert not faded(None)                                   # the snapshot itself
+    later = {**clip, "detected_at": 11.27}                   # detected between two clip frames: the nearest one
+    assert not faded(11.2, later) and faded(11.4, later)
+    assert CameraEventCell.detection_frame(times, 20.0) is None   # none within half a frame interval
+    assert faded(13.8, {**clip, "detected_at": 20.0})
+    # stored before detected_at was kept: the snapshot's frame by its JPEG, as before
+    old = {"id": 6, "frames": 20, "detected_at": None}
+    assert not CameraEventCell.boxes_faded(old, b"snap", b"snap", 10.0, times)
+    assert CameraEventCell.boxes_faded(old, b"frame", b"snap", 10.0, times)

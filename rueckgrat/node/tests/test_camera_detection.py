@@ -20,6 +20,7 @@ from app.utils.face_detector import FaceDetector
 from app.utils.frame_grabber import FrameGrabber
 from app.utils.motion_gate import MotionGate
 from app.utils.person_detector import PersonDetector
+from app.utils.yolo_boxes import YoloBoxes
 
 MODELS = os.getenv("RG_DETECTION_MODELS", "")
 IMAGE = os.getenv("RG_DETECTION_IMAGE", "")     # a photo with a person and a face in it, for the real models
@@ -49,12 +50,13 @@ def test_a_still_scene_never_moves():
     assert gate.level() < 0.01 and gate.region() == []
 
 
-def test_a_moving_block_starts_motion_after_two_frames_and_ends_after_the_quiet_time():
+def test_a_moving_block_starts_motion_after_four_frames_and_ends_after_the_quiet_time():
     gate = MotionGate(quiet_seconds=5.0)
-    for t in range(4):
-        gate.feed(frame(), t * 0.5)
+    for t in range(10):
+        gate.feed(frame(), t * 0.2)
     assert not gate.feed(frame(100), 2.0)      # one changed frame is no motion yet
-    assert gate.feed(frame(110), 2.5)
+    assert not gate.feed(frame(105), 2.2) and not gate.feed(frame(110), 2.4)   # #302 nor two or three, at 5 frames a second
+    assert gate.feed(frame(110), 2.6)
     x0, y0, x1, y1 = gate.region()
     assert 0.25 < x0 < 0.4 and 0.3 < y0 < 0.4 and 0.4 < x1 < 0.5 and 0.6 < y1 < 0.65
     assert gate.feed(frame(), 3.0)              # still moving: quiet for less than 5 s
@@ -75,24 +77,26 @@ def test_another_frame_size_starts_the_background_anew():
 
 
 # ---------------------------------------------------------------- PersonDetector
+def logit(p: float) -> float:
+    return float(np.log(p / (1 - p)))
+
+
 class FakeNet:
-    """YOLOX's output with one person at grid cell (x 10, y 20) of stride 8 and a cat at the next cell"""
-    def __init__(self):
+    """#304 D-FINE-S's outputs with one person (center 0.13125, 0.456 of the frame, size 0.125 x 0.25: 84, 164 to
+    164, 324 of the 640 x 640 input) and a cat (class 15) somewhere else"""
+    def __init__(self, objects=((0, 0.9, [0.13125, 0.456, 0.125, 0.25]), (15, 0.9, [0.7, 0.7, 0.1, 0.1]))):
+        """objects: (COCO class, score, box cx cy w h 0..1) of the queries"""
         self.input = None
+        self._objects = objects
 
-    def setInput(self, blob):
-        self.input = blob
-
-    def getUnconnectedOutLayersNames(self):
-        return ["output"]
-
-    def forward(self, names):
-        out = np.zeros((1, 8400, 85), dtype=np.float32)
-        person = 20 * 80 + 10
-        out[0, person, :4] = [0.5, 0.5, np.log(10.0), np.log(20.0)]    # center (10.5, 20.5) * 8, size 80 x 160
-        out[0, person, 4], out[0, person, 5] = 0.9, 0.9
-        out[0, person + 1, 4], out[0, person + 1, 5 + 15] = 0.9, 0.9     # class 15: a cat, no person
-        return [out]
+    def __call__(self, pixels):
+        self.input = pixels
+        logits = np.full((1, 300, 80), -10.0, dtype=np.float32)
+        boxes = np.zeros((1, 300, 4), dtype=np.float32)
+        for q, (cls, score, box) in enumerate(self._objects):
+            logits[0, q, cls] = logit(score)
+            boxes[0, q] = box
+        return logits, boxes
 
 
 class Models:
@@ -109,12 +113,14 @@ class Models:
 def test_person_boxes_come_back_in_shares_of_the_frame():
     net = FakeNet()
     detector = PersonDetector(Models(), net=net)
-    rgb = np.zeros((360, 640, 3), dtype=np.uint8)       # letterboxed: scale 1, the lower part padded
+    rgb = np.zeros((360, 640, 3), dtype=np.uint8)
+    rgb[5:20, 10:40] = (255, 0, 0)                      # stretched to 640 x 640, stays red in the first channel
     people = detector.detect(rgb)
-    assert net.input.shape == (1, 3, 640, 640) and net.input[0, 0, 600, 0] == PersonDetector.PAD
-    assert len(people) == 1 and people[0]["score"] == pytest.approx(0.81, abs=0.001)
+    assert net.input.shape == (1, 3, 640, 640) and net.input.dtype == np.float32
+    assert net.input[0, 0].max() == pytest.approx(1.0) and net.input[0, 1].max() == 0.0
+    assert len(people) == 1 and people[0]["score"] == pytest.approx(0.9, abs=0.001)
     x0, y0, x1, y1 = people[0]["box"]
-    assert (x0, y0, x1, y1) == pytest.approx((44 / 640, 84 / 360, 124 / 640, 244 / 360), abs=0.002)
+    assert (x0, y0, x1, y1) == pytest.approx((44 / 640, 0.331, 124 / 640, 0.581), abs=0.002)
 
 
 def test_without_its_model_the_person_detector_finds_nobody():
@@ -204,7 +210,7 @@ def test_split_takes_the_complete_jpegs_and_keeps_the_rest():
 def test_the_grabber_reads_go2rtcs_loopback_rtsp_video_only():
     command = FrameGrabber("rtsp://127.0.0.1:8554/cam1_sub?video").command()
     assert command[command.index("-i") + 1] == "rtsp://127.0.0.1:8554/cam1_sub?video"
-    assert "-an" in command and command[-1] == "pipe:1" and "fps=2" in command[command.index("-vf") + 1]
+    assert "-an" in command and command[-1] == "pipe:1" and "fps=5" in command[command.index("-vf") + 1]
 
 
 class FakeProcess:
@@ -242,7 +248,7 @@ def test_the_real_ffmpeg_writes_small_jpegs_at_the_frame_rate():
     assert grabber.start()
     images = list(grabber.frames())
     grabber.stop()
-    assert 5 <= len(images) <= 8
+    assert 13 <= len(images) <= 17      # 3 s at 5 fps
     assert Image.open(io.BytesIO(images[0])).size == (640, 360)
 
 
@@ -281,6 +287,10 @@ class FakeGrabber:
     def source_url(self):
         return self.url
 
+    def set_fps(self, fps):
+        self.fps = fps
+        return False
+
     def stop(self):
         self.stopped = True
 
@@ -289,9 +299,15 @@ PERSON = {"box": [0.3, 0.3, 0.5, 0.6], "score": 0.9}
 FACE = {"box": [0.35, 0.32, 0.4, 0.4], "score": 0.92, "embedding": [0.1] * 128}
 
 
+class NoFire:
+    def detect(self, rgb):
+        return []
+
+
 def detector(people=None, faces=None, sharp=None):
     return CameraDetector(lambda stream: f"rtsp://127.0.0.1:8554/{stream}?video", lambda camera: sharp,
-                          person=FakePeople(people), face=FakeFaces(faces), grabber=FakeGrabber, start_threads=False)
+                          person=FakePeople(people), face=FakeFaces(faces), grabber=FakeGrabber, start_threads=False,
+                          fire=NoFire())
 
 
 def play(watch: CameraWatch, frames: list[tuple[float, Image.Image]]):
@@ -306,11 +322,11 @@ def moving(start: float, count: int, step: float = 0.5):
 def test_one_movement_is_one_event_that_ends_after_the_quiet_time():
     det = detector()
     watch = CameraWatch("cam1", FakeGrabber("u"), det)
-    play(watch, [(t * 0.5, frame()) for t in range(4)] + moving(2.0, 6) + [(t, frame()) for t in (6.0, 8.0, 10.0)])
+    play(watch, [(t * 0.2, frame()) for t in range(10)] + moving(2.0, 16, 0.2) + [(t, frame()) for t in (6.0, 8.0, 10.0, 10.2)])
     events = det.events_since(0)["events"]
     assert {e["uid"] for e in events} == {events[0]["uid"]}         # one event, published as it changed
     last = events[-1]
-    assert last["kind"] == "motion" and last["ended_at"] == pytest.approx(4.5) and last["started_at"] == 2.5
+    assert last["kind"] == "motion" and last["ended_at"] == pytest.approx(5.0) and last["started_at"] == 2.6
     assert last["boxes"][0]["kind"] == "motion" and base64.b64decode(last["image"]).startswith(b"\xff\xd8")
     assert watch.event() is None and det.person_detector().calls >= 2
 
@@ -374,7 +390,7 @@ def test_sync_starts_and_stops_the_watches():
     assert det.watched() == []
 
 
-# ---------------------------------------------------------------- the events' clips: 5 s before, 1 fps, 5 s after
+# ---------------------------------------------------------------- the events' clips: 5 s before, 5 fps (#302), 5 s after
 class ScriptedGate:
     """a MotionGate that moves when script(now) says so"""
 
@@ -405,123 +421,167 @@ def feed(watch: CameraWatch, times):
         watch.process(STILL, t)
 
 
-def two_fps(start: float, end: float) -> list[float]:
-    return [start + i * 0.5 for i in range(int((end - start) * 2) + 1)]
+def five_fps(start: float, end: float) -> list[float]:
+    return [round(start + i * 0.2, 3) for i in range(int((end - start) * 5 + 1e-6) + 1)]
+
 
 
 def published(det: CameraDetector, uid: str) -> list[dict]:
     return [e for e in det.events_since(0)["events"] if e["uid"] == uid]
 
 
-def test_the_clip_is_5_s_before_the_start_the_event_and_5_s_after_its_end_at_one_frame_a_second():
+def test_the_clip_is_5_s_before_the_start_the_event_and_5_s_after_its_end_at_five_frames_a_second():
     det, watch = scripted(lambda t: 10.0 <= t <= 14.0)
-    feed(watch, two_fps(0.0, 14.5))                 # 2 fps in, the motion from 10 to 14
+    feed(watch, five_fps(0.0, 14.8))                 # 5 fps in, the motion from 10 to 14
     event = watch.closing()[0]
     assert event.started_at() == 10.0 and event.ended_at() == 14.0 and not event.clip_complete()
     assert event.clip_until() == 19.0
-    feed(watch, two_fps(15.0, 25.0))
+    feed(watch, five_fps(15.0, 25.0))
     assert watch.closing() == [] and event.clip_complete()
-    assert event.clip_times() == [float(t) for t in range(5, 20)]       # 5..9 before, 10..14 the event, 15..19 after
-    assert sum(t < 10.0 for t in event.clip_times()) == 5 and sum(t > 14.0 for t in event.clip_times()) == 5
+    assert event.clip_times() == five_fps(5.0, 19.0)       # 5..9 before, 10..14 the event, 15..19 after
+    assert sum(t < 10.0 for t in event.clip_times()) == 25 and sum(t > 14.0 for t in event.clip_times()) == 25
 
 
-def test_a_short_event_gets_the_10_second_window_at_1_fps():
+def test_a_short_event_gets_the_10_second_window_at_5_fps():
     det, watch = scripted(lambda t: 10.0 <= t <= 12.0)      # #288 a plain motion of 2 s is published
-    feed(watch, two_fps(0.0, 30.0))
+    feed(watch, five_fps(0.0, 30.0))
     data = det.events_since(0)
     assert len({e["uid"] for e in data["events"]}) == 1
     final = data["events"][-1]
-    assert final["started_at"] == 10.0 and final["ended_at"] == 12.0 and final["clip_complete"] and final["clip"] == 13
-    clip = det.clip(final["uid"])
-    assert [f["at"] for f in clip] == [float(t) for t in range(5, 18)]     # 5 s before to 5 s after, one frame a second
+    assert final["started_at"] == 10.0 and final["ended_at"] == 12.0 and final["clip_complete"] and final["clip"] == 61
+    clip = det.clip(final["uid"])["frames"]
+    assert [f["at"] for f in clip] == five_fps(5.0, 17.0)     # 5 s before to 5 s after, five frames a second
     assert base64.b64decode(clip[0]["image"]) == STILL
 
 
-def test_the_clip_takes_one_frame_a_second_of_jittery_2_fps():
-    times = [10.0 + i * 0.5 + (0.03 if i % 2 else -0.02) for i in range(0, 21)]   # 10..20 s, a little off each time
+def test_the_clip_takes_five_frames_a_second_of_jittery_frames():
+    times = [10.0 + i * 0.2 + (0.03 if i % 2 else -0.02) for i in range(0, 51)]   # 10..20 s, a little off each time
     det, watch = scripted(lambda t: 10.0 <= t < 20.0)
     feed(watch, [t - 10.0 for t in times] + times + [30.0, 31.0])
     event = [e for e in det.events_since(0)["events"]][-1]
-    taken = [f["at"] for f in det.clip(event["uid"])]
+    taken = [f["at"] for f in det.clip(event["uid"])["frames"]]
     steps = [b - a for a, b in zip(taken, taken[1:])]
-    assert steps and all(0.75 <= s <= 1.25 for s in steps)
-    assert 14 <= event["clip"] <= 17
+    assert steps and all(0.14 <= s <= 0.3 for s in steps)
+    assert 60 <= event["clip"] <= 75
 
 
 def test_a_new_event_during_the_post_roll_does_not_stop_the_one_before():
     det, watch = scripted(lambda t: 10.0 <= t <= 14.0 or 16.0 <= t <= 17.0)
-    feed(watch, two_fps(0.0, 16.0))
+    feed(watch, five_fps(0.0, 16.0))
     first, second = watch.closing()[0], watch.event()
     assert second is not None and second is not first and second.started_at() == 16.0
-    feed(watch, two_fps(16.5, 30.0))
+    feed(watch, five_fps(16.2, 30.0))
     assert first.clip_complete() and second.clip_complete() and watch.closing() == []
-    assert first.clip_times() == [float(t) for t in range(5, 20)]
-    assert second.clip_times() == [float(t) for t in range(11, 23)]   # its own 5 s before, frames shared with the first
+    assert first.clip_times() == five_fps(5.0, 19.0)
+    assert second.clip_times() == five_fps(11.0, 22.0)   # its own 5 s before, frames shared with the first
 
 
 def test_the_end_of_the_post_roll_publishes_the_event_once_more():
     det, watch = scripted(lambda t: 10.0 <= t <= 14.0)
-    feed(watch, two_fps(0.0, 14.5))
+    feed(watch, five_fps(0.0, 14.8))
     uid = watch.closing()[0].uid()
     ended = published(det, uid)[-1]
     assert ended["ended_at"] == 14.0 and not ended["clip_complete"] and det.clip(uid) is None    # still recording
-    feed(watch, two_fps(15.0, 18.5))
+    feed(watch, five_fps(15.0, 18.8))
     assert det.events_since(ended["revision"])["events"] == []                                 # nothing new yet
     feed(watch, [19.0])
     later = det.events_since(ended["revision"])["events"]
     assert [e["uid"] for e in later] == [uid] and later[0]["revision"] > ended["revision"]
-    assert later[0]["clip_complete"] and later[0]["clip"] == 15 and len(det.clip(uid)) == 15
+    assert later[0]["clip_complete"] and later[0]["clip"] == 71 and len(det.clip(uid)["frames"]) == 71
+    assert later[0]["clip_chunks"] == 1 and later[0]["clip_first"] == 0          # the whole clip is its one chunk
 
 
 def test_a_motion_that_ended_quiet_seconds_ago_has_its_post_roll_already():
     det, watch = scripted(lambda t: 10.0 <= t <= 14.0)
     watch._gate = MotionGate()          # the real gate: the event ends quiet_seconds (5 s) after the last motion
-    play(watch, [(t * 0.5, frame()) for t in range(4)] + moving(2.0, 6) + [(4.5 + i * 0.5, frame()) for i in range(14)])
+    play(watch, [(t * 0.2, frame()) for t in range(10)] + moving(2.0, 16, 0.2) + [(4.4 + i * 0.2, frame()) for i in range(32)])
     events = det.events_since(0)["events"]
     final = events[-1]
-    assert final["ended_at"] == pytest.approx(4.5) and final["clip_complete"] and watch.closing() == []
-    assert [f["at"] for f in det.clip(final["uid"])][-1] <= 9.5
+    assert final["ended_at"] == pytest.approx(5.0) and final["clip_complete"] and watch.closing() == []
+    assert [f["at"] for f in det.clip(final["uid"])["frames"]][-1] <= 10.0
 
 
 def test_a_stream_that_ends_completes_the_post_rolls_with_what_they_got():
     det, watch = scripted(lambda t: 10.0 <= t <= 14.0)
-    feed(watch, two_fps(0.0, 16.0))
+    feed(watch, five_fps(0.0, 16.0))
     event = watch.closing()[0]
     watch.stop()
     assert event.clip_complete() and event.clip_times()[-1] == 16.0 and watch.closing() == []
     assert published(det, event.uid())[-1]["clip_complete"]
 
 
-def test_a_long_motion_is_one_event_and_keeps_its_clip_bounded():
+def test_a_long_motion_is_one_event_and_records_its_whole_clip_in_chunks():
     det, watch = scripted(lambda t: 10.0 <= t <= 300.0)
-    feed(watch, two_fps(0.0, 320.0))
+    feed(watch, five_fps(0.0, 320.0))
     events = det.events_since(0)["events"]
     assert len({e["uid"] for e in events}) == 1                     # #288 not cut at MAX_SECONDS
     final = events[-1]
     assert final["started_at"] == 10.0 and final["ended_at"] == 300.0 and final["clip_complete"]
-    assert final["clip"] <= CameraEvent.MAX_CLIP_FRAMES
-    times = [f["at"] for f in det.clip(final["uid"])]
-    assert times[0] == 5.0 and len(times) == CameraEvent.MAX_CLIP_FRAMES    # the clip keeps the beginning, bounded
-    assert watch.event() is None
+    assert final["clip_chunks"] == 3 and final["clip_first"] == 0 and final["clip"] == len(five_fps(5.0, 305.0))
+    chunks = [det.clip(final["uid"], number) for number in range(3)]
+    assert [c["chunk"] for c in chunks] == [0, 1, 2]
+    assert [len(c["frames"]) for c in chunks] == [CameraEvent.MAX_CLIP_FRAMES, CameraEvent.MAX_CLIP_FRAMES,
+                                                  len(five_fps(5.0, 305.0)) - 2 * CameraEvent.MAX_CLIP_FRAMES]
+    times = [f["at"] for c in chunks for f in c["frames"]]
+    assert times == five_fps(5.0, 305.0)                            # all of it, -5 s to +5 s, no frame twice
+    assert det.clip(final["uid"], 0) is None and det.clip(final["uid"]) is None     # fetched: forgotten on the node
+    assert det.events_since(0)["events"][-1]["clip_first"] == 3 and watch.event() is None
 
 
-def test_a_long_fire_is_still_cut_at_max_seconds():
+def test_a_full_chunk_is_sealed_and_published_while_the_event_goes_on():
+    det, watch = scripted(lambda t: t >= 10.0)
+    last = round(5.0 + (CameraEvent.MAX_CLIP_FRAMES - 1) * 0.2, 3)        # the last frame of the first chunk
+    feed(watch, five_fps(0.0, last))
+    going = det.events_since(0)["events"][-1]
+    assert going["ended_at"] is None and going["clip_chunks"] == 0 and det.clip(going["uid"]) is None
+    feed(watch, [round(last + 0.2, 3)])                             # the next frame begins the next chunk
+    sealed = det.events_since(going["revision"])["events"]
+    assert [e["uid"] for e in sealed] == [going["uid"]] and not sealed[0]["clip_complete"]
+    assert sealed[0]["clip_chunks"] == 1 and sealed[0]["clip_first"] == 0 and sealed[0]["clip"] == CameraEvent.MAX_CLIP_FRAMES + 1
+    assert [f["at"] for f in det.clip(going["uid"])["frames"]] == five_fps(5.0, last)    # without a number: it stays
+    chunk = det.clip(going["uid"], 0)
+    assert chunk["chunk"] == 0 and len(chunk["frames"]) == CameraEvent.MAX_CLIP_FRAMES
+    assert det.clip(going["uid"], 0) is None and watch.event().clip_times() == [round(last + 0.2, 3)]
+    assert det.events_since(0)["events"][-1]["clip_first"] == 1
+
+
+def test_a_chunk_is_sealed_by_its_sound_too_and_the_last_one_on_completion():
+    event = CameraEvent("cam1", 0.0, b"x")
+    second = bytes(32000)                                           # 1 s of 16 kHz mono silence
+    assert not any(event.add_audio(second, float(t)) for t in range(int(CameraEvent.CHUNK_SECONDS)))
+    assert event.add_frame(b"f", 129.5) is False and event.clip_chunks() == 0
+    assert event.add_audio(second, CameraEvent.CHUNK_SECONDS)       # full: sealed, the piece begins the next chunk
+    first = event.clip_chunk(0)
+    assert event.clip_chunks() == 1 and first["audio"]["at"] == 0.0 and [f["at"] for f in first["frames"]] == [129.5]
+    event.add_frame(b"g", 131.0)
+    event.touch(131.0)
+    event.end(131.0)
+    event.complete_clip()
+    last = event.clip_chunk(1)
+    assert event.clip_complete() and event.clip_chunks() == 2 and last["audio"]["at"] == CameraEvent.CHUNK_SECONDS
+    assert [f["at"] for f in last["frames"]] == [131.0] and event.clip_chunk(2) is None
+    nothing = CameraEvent("cam1", 0.0, b"x")
+    nothing.end(0.0)
+    nothing.complete_clip()                                         # no frames, no sound: no chunk
+    assert nothing.clip_chunks() == 0 and nothing.clip_chunk() is None and nothing.to_dict()["clip_first"] == 0
+
+
+def test_a_long_fire_stays_one_event_until_its_last_flame():
     event = CameraEvent.detected("cam1", CameraEvent.FIRE, 100.0, b"x")
-    assert not event.is_too_long(100.0 + CameraEvent.MAX_SECONDS - 1) and event.is_too_long(100.0 + CameraEvent.MAX_SECONDS)
-    event.touch(100.0 + CameraEvent.MAX_SECONDS + 5)
-    event.end(100.0 + CameraEvent.MAX_SECONDS + 5)
-    assert event.ended_at() == 100.0 + CameraEvent.MAX_SECONDS
+    event.touch(100.0 + 3 * CameraEvent.MAX_SECONDS)
+    event.end(100.0 + 3 * CameraEvent.MAX_SECONDS + 10)
+    assert event.ended_at() == 100.0 + 3 * CameraEvent.MAX_SECONDS          # #288 not cut at MAX_SECONDS any more
 
 
 def test_a_plain_motion_shorter_than_two_seconds_is_not_published():
     det, watch = scripted(lambda t: 10.0 <= t <= 11.0)
-    feed(watch, two_fps(0.0, 30.0))
+    feed(watch, five_fps(0.0, 30.0))
     assert det.events_since(0)["events"] == [] and watch.event() is None and watch.closing() == []
 
 
 def test_a_plain_motion_is_published_once_it_lasted_two_seconds():
     det, watch = scripted(lambda t: t >= 10.0)
-    feed(watch, two_fps(0.0, 11.5))
+    feed(watch, five_fps(0.0, 11.5))
     assert det.events_since(0)["events"] == []                   # 1.5 s so far, still plain motion
     feed(watch, [12.0])
     events = det.events_since(0)["events"]
@@ -531,14 +591,14 @@ def test_a_plain_motion_is_published_once_it_lasted_two_seconds():
 def test_a_short_motion_with_a_person_in_it_is_published():
     det = detector([PERSON])
     watch = CameraWatch("cam1", FakeGrabber("u"), det, gate=ScriptedGate(lambda t: t == 10.0))
-    feed(watch, two_fps(0.0, 30.0))
+    feed(watch, five_fps(0.0, 30.0))
     events = det.events_since(0)["events"]
     assert events and {e["kind"] for e in events} == {"person"} and events[-1]["ended_at"] == 10.0
 
 
-def test_only_the_newest_clips_are_kept():
+def test_only_the_newest_chunks_are_kept():
     det = detector()
-    det.CLIP_EVENTS = 2
+    det.CLIP_CHUNKS = 2
     events = []
     for i in range(4):
         event = CameraEvent("cam1", float(i * 100), b"x")
@@ -548,7 +608,14 @@ def test_only_the_newest_clips_are_kept():
         det.publish(event)
         events.append(event)
     assert [len(e.clip_times()) for e in events] == [0, 0, 1, 1]
-    assert det.clip(events[0].uid()) == [] and len(det.clip(events[3].uid())) == 1 and det.clip("unknown") is None
+    assert det.clip(events[0].uid()) is None and len(det.clip(events[3].uid())["frames"]) == 1 and det.clip("unknown") is None
+    long = CameraEvent("cam1", 1000.0, b"x")
+    for t in range(3):                                              # three chunks of one frame each
+        long.add_frame(b"f", 1000.0 + t)
+        long._seal()
+    det.publish(long)                                               # the newest: its last two are kept, no other
+    assert long.clip_first() == 1 and long.clip_chunks() == 3 and [len(e.clip_times()) for e in events] == [0, 0, 0, 0]
+    assert det.clip(long.uid(), 0) is None and det.clip(long.uid(), 2)["frames"][0]["at"] == 1002.0
 
 
 # ---------------------------------------------------------------- CameraRelay: snapshot fallback, detection sync
@@ -694,14 +761,20 @@ def test_the_clip_route_gives_a_complete_clip_and_404_otherwise(monkeypatch):
         def ready(self, service):
             return service == "camera_relay"
 
+    asked = []
+
     class Relay:
-        def event_clip(self, uid):
-            return [{"at": 5.0, "image": "eA=="}] if uid == "done" else None
+        def event_clip(self, uid, chunk=None):
+            asked.append(chunk)
+            return {"chunk": chunk or 0, "frames": [{"at": 5.0, "image": "eA=="}],
+                    "audio": {"at": 4.0, "wav": "UklGRg=="}} if uid == "done" else None
 
     monkeypatch.setattr(node_main.app.state, "modules", Modules(), raising=False)
     monkeypatch.setattr(node_main.app.state, "cameras", Relay(), raising=False)
     client = TestClient(node_main.app)
-    assert client.get("/cameras/events/done/clip").json() == {"frames": [{"at": 5.0, "image": "eA=="}]}
+    assert client.get("/cameras/events/done/clip").json() == {"chunk": 0, "frames": [{"at": 5.0, "image": "eA=="}],
+                                                              "audio": {"at": 4.0, "wav": "UklGRg=="}}     # #301 its sound
+    assert client.get("/cameras/events/done/clip?chunk=2").json()["chunk"] == 2 and asked == [None, 2]
     assert client.get("/cameras/events/recording/clip").status_code == 404
 
 
@@ -872,3 +945,30 @@ def test_an_interrupted_feed_event_has_no_clip_and_no_end_but_the_pictures_retur
     event.end(100.0 + 10 * CameraEvent.MAX_SECONDS)
     assert event.ended_at() == 100.0 + 10 * CameraEvent.MAX_SECONDS
     assert event.set_interruption("black screen", b"jpeg") and event.snapshot() == b"jpeg" and not event.set_interruption("black screen")
+
+
+########### #302 the time of the frame the snapshot and the boxes come from
+def test_an_event_sends_when_the_frame_of_its_boxes_was_taken():
+    det = detector()
+    watch = CameraWatch("cam1", FakeGrabber("u"), det)
+    play(watch, [(t * 0.2, frame()) for t in range(10)] + moving(2.0, 16, 0.2) + [(t, frame()) for t in (6.0, 8.0, 10.0)])
+    last = det.events_since(0)["events"][-1]
+    assert last["kind"] == "motion" and last["detected_at"] == last["started_at"]      # the motion's own frame
+
+    det = detector([PERSON])
+    watch = CameraWatch("cam1", FakeGrabber("u"), det)
+    play(watch, [(0.0, frame())] + moving(0.5, 4))
+    event = watch.event()
+    assert event.kind() == "person" and event.detected_at() >= event.started_at()
+    assert event.detected_at() in event.clip_times()                                  # a frame of its clip
+    assert [e for e in det.events_since(0)["events"] if e["uid"] == event.uid()][-1]["detected_at"] == event.detected_at()
+
+
+def test_a_face_event_sends_the_time_of_the_sub_stream_frame_not_the_sharp_snapshot():
+    sharp = jpeg(frame(10, size=(1280, 720)))
+    det = detector([PERSON], [FACE], sharp=sharp)
+    watch = CameraWatch("cam1", FakeGrabber("u"), det)
+    play(watch, [(0.0, frame())] + moving(0.5, 4))
+    event = watch.event()
+    assert event.kind() == "face" and event.snapshot() == sharp
+    assert event.detected_at() in event.clip_times()

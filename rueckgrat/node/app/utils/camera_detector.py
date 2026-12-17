@@ -13,6 +13,8 @@ from .detection_models import DetectionModels
 from .detection_settings import DetectionSettings
 from .face_detector import FaceDetector
 from .feed_check import FeedCheck
+from .fire_detector import FireDetector
+from .fire_net import FireNet
 from .frame_grabber import FrameGrabber
 from .person_detector import PersonDetector
 logger = get_logger()
@@ -24,19 +26,21 @@ class CameraDetector:
     all of them. the events are kept here, the last RING of them, until the hub has fetched them: the hub asks for what
     changed since the revision it saw (events_since) and stores them. boot tells the hub this node started anew (its
     revisions begin at 0 again). the CameraRelay owns it and tells it which cameras to watch (sync). the clips of the
-    events (CameraEvent.clip) the hub fetches once they are complete (clip), only the newest CLIP_EVENTS keep theirs.
+    events the hub fetches chunk by chunk as they are sealed (clip, CameraEvent.clip_chunk), each forgotten once fetched,
+    only the newest CLIP_CHUNKS of all events are kept (the hub may be away a while).
     a watchdog thread asks every watch once a WATCHDOG_SECONDS whether its stream still sends (CameraWatch.tick).
     #273 the AudioDetector is shared by all watches too (its model the registry's camera-audio, installed when a camera
-    is first listened to), each watch reads its camera's sound with an AudioGrabber of its own"""
+    is first listened to), each watch reads its camera's sound with an AudioGrabber of its own.
+    #296 the FireNet is shared too (its model the registry's camera-fire), each watch has a FireDetector of its own on it"""
 
     RING = 500
     WATCHDOG_SECONDS = 5.0
-    CLIP_EVENTS = 30        # the newest events keep their clip's frames (at most ~130 small JPEGs each) for the hub
+    CLIP_CHUNKS = 30        # the newest sealed chunks of the clips kept for the hub (at most MAX_CLIP_FRAMES small JPEGs each)
 
     def __init__(self, rtsp_url: Callable[[str], str], sharp_frame: Callable[[str], bytes | None],
                  models: DetectionModels | None = None, person: PersonDetector | None = None,
                  face: FaceDetector | None = None, grabber=FrameGrabber, clock=time.time, start_threads: bool = True,
-                 audio: AudioDetector | None = None, audio_grabber=AudioGrabber):
+                 audio: AudioDetector | None = None, audio_grabber=AudioGrabber, fire: FireNet | None = None):
         """rtsp_url: a go2rtc stream's loopback url (Go2rtcProcess.rtsp_url), sharp_frame: a camera's main stream frame
         (CameraRelay.frame) for the faces. grabber, audio_grabber, clock, start_threads: for tests"""
         models = models or DetectionModels()
@@ -45,6 +49,7 @@ class CameraDetector:
         self._person = person or PersonDetector(models)
         self._face = face or FaceDetector(models)
         self._audio = audio or AudioDetector(DetectionModels(registry_name=AudioDetector.REGISTRY_NAME))
+        self._fire = fire or FireNet(DetectionModels(registry_name=FireNet.REGISTRY_NAME))
         self._audio_grabber = audio_grabber
         self._grabber = grabber
         self._clock = clock
@@ -84,6 +89,10 @@ class CameraDetector:
         if cameras:
             logger.info(f"camera detection watches {len(cameras)} camera(s)")
 
+    def fire_detector(self) -> FireDetector:
+        """a new watch's FireDetector, on the shared FireNet"""
+        return FireDetector(self._fire)
+
     def watched(self) -> list[str]:
         return sorted(self._watches)
 
@@ -110,15 +119,20 @@ class CameraDetector:
             self._events.move_to_end(event.uid())
             while len(self._events) > self.RING:
                 self._events.popitem(last=False)
-            with_clip = [e for e in reversed(self._events.values()) if e.clip_complete() and e.clip_times()]
-            for old in with_clip[self.CLIP_EVENTS:]:
-                old.drop_clip()
+            kept = self.CLIP_CHUNKS
+            for newer in reversed(self._events.values()):
+                kept -= newer.keep_chunks(kept)
 
-    def clip(self, uid: str) -> list[dict] | None:
-        """the complete clip of an event (CameraEvent.clip), None for an unknown one or while it still records"""
+    def clip(self, uid: str, chunk: int | None = None) -> dict | None:
+        """a sealed chunk of an event's clip (CameraEvent.clip_chunk), None for an unknown event or chunk (not sealed yet,
+        forgotten). chunk given: the hub stores it now, it is forgotten here. None: the oldest one kept (a hub from
+        before the chunks fetches the clip once it is complete, without a number), it stays"""
         with self._lock:
             event = self._events.get(uid)
-            return event.clip() if event is not None and event.clip_complete() else None
+            found = event.clip_chunk(chunk) if event is not None else None
+            if found is not None and chunk is not None:
+                event.drop_chunk(chunk)
+            return found
 
     def events_since(self, revision: int) -> dict:
         """what changed after revision: {"boot", "revision" (the latest), "events": [CameraEvent.to_dict]}, oldest

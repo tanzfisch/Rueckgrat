@@ -1300,26 +1300,36 @@
     "install_path": "image_gen/faceid-plusv2-sdxl"
   },
   "camera-detection": {
-    "description": "#273 the camera detection on the cpu: YOLOX-S person detection, YuNet face detection, SFace face features (OpenCV Zoo)",
+    "description": "#273 the camera detection on the cpu: D-FINE-S person and animal detection (#304, was YOLOX-S), YuNet face detection, SFace face features (OpenCV Zoo)",
     "type": "detection",
     "compatibility": ["CameraDetector"],
-    "comment": "installed by the camera relay the first time it looks at a moving frame. YOLOX-S and SFace Apache-2.0, YuNet MIT",
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-S (ustc-community/dfine-small-coco as ONNX from onnx-community/dfine_s_coco-ONNX, pinned to its commit, the node checks its sha256 cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238, PersonDetector.MODEL_SHA256) and SFace Apache-2.0, YuNet MIT",
     "files": [
-      { "source": "https://huggingface.co/opencv/object_detection_yolox/resolve/main/object_detection_yolox_2022nov.onnx", "path": "" },
+      { "source": "https://huggingface.co/onnx-community/dfine_s_coco-ONNX/resolve/a3cf03147a9b86c78475139115c8ac142577352d/onnx/model.onnx", "path": "" },
       { "source": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx", "path": "" },
       { "source": "https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx", "path": "" }
     ],
     "install_path": "cameras/detection"
   },
   "camera-audio": {
-    "description": "#273 the camera sound detection on the cpu: YAMNet (AudioSet, 521 classes) as ONNX, for breaking glass, alarms, barking and a baby crying",
+    "description": "#273 the camera sound detection on the cpu: CED-Mini (#306, was YAMNet; AudioSet, 527 classes) as ONNX, for breaking glass, alarms, barking and a baby crying",
     "type": "detection",
     "compatibility": ["AudioDetector"],
-    "comment": "installed by the camera relay the first time a camera is listened to (its audio detection switched on). YAMNet Apache-2.0 (Google), ONNX export of jafet21/yamnetonnx, input 16 kHz mono float32, output scores [frames x 521]",
+    "comment": "installed by the camera relay the first time a camera is listened to (its audio detection switched on). CED-Mini Apache-2.0 (mispeech/ced-mini, its own model.onnx), pinned to its commit, the node checks its sha256 2a86374dbe1fa03e96b0acf6a02618ac71852d12aa3d72a030b062ff1e5c5434 (AudioDetector.MODEL_SHA256), input 16 kHz mono float32 waveform [batch x samples], output probabilities [batch x 527]",
     "files": [
-      { "source": "https://huggingface.co/jafet21/yamnetonnx/resolve/main/yamnet.onnx", "path": "" }
+      { "source": "https://huggingface.co/mispeech/ced-mini/resolve/26c3ebcae85d4330f4fc26763f029539a3afcda0/model.onnx", "path": "" }
     ],
     "install_path": "cameras/audio"
+  },
+  "camera-fire": {
+    "description": "#296 the camera fire and smoke detection on the cpu: YOLOv8n fine-tuned on the D-Fire dataset (classes smoke, fire)",
+    "type": "detection",
+    "compatibility": ["FireNet"],
+    "comment": "installed by the camera relay the first time it looks for fire. AGPL-3.0 (Ultralytics), D-Fire CC0. ONNX export of rabahdev/fire-smoke-yolov8n best.pt (commit 13017fe8), pinned to its commit, the node checks its sha256 e0f424ebecedd80ba9be95e06d22a68015098762ceecade0eebfd3029a35f48c (FireNet.MODEL_SHA256), mAP50 0.754 on D-Fire's test split",
+    "files": [
+      { "source": "https://huggingface.co/tanzfisch/fire-smoke-yolov8n-onnx/resolve/209a8de93ad707768a2ed86a90fe99593b562ab5/fire-smoke-yolov8n.onnx", "path": "" }
+    ],
+    "install_path": "cameras/fire"
   }
 }
 

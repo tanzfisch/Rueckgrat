@@ -492,9 +492,10 @@ class Infrastructure:
         except ValueError:
             return float(TTS_BUSY_WAIT)
 
-    def stt(self, pcm16: bytes, kind: str, language: str = "") -> Optional[str]:
+    def stt(self, pcm16: bytes, kind: str, language: str = "", vad: bool = False) -> Optional[str]:
         """forward 16 kHz mono pcm_s16le audio to the stt node, returns the text or None.
-        kind: final (accurate model) or partial (fast model). language "" = whisper detects it"""
+        kind: final (accurate model) or partial (fast model). language "" = whisper detects it.
+        vad: #301 only the speech in it, "" when there is none"""
         if not self.available("stt"):
             logger.error("no speech to text recognizer available")
             return None
@@ -504,7 +505,7 @@ class Infrastructure:
         try:
             response = requests.post(
                 url,
-                params={"kind": kind, "language": language},
+                params={"kind": kind, "language": language, **({"vad": "true"} if vad else {})},
                 data=pcm16,
                 headers={"Content-Type": "application/octet-stream"},
                 timeout=120,

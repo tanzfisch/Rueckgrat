@@ -90,3 +90,11 @@ def test_signup_still_queues_the_profile_image_on_the_hubs_queue(hub):
     contacts = contacts_of(hub, "app_user")
     assert len(contacts) == 1
     assert len(queued) == 1 and isinstance(queued[0], AssistantImageTask)
+
+
+def test_the_default_contact_is_a_companion_when_its_character_says_so(hub, monkeypatch):
+    """#297 the character's companion switch (profile.companion_settings.companion) starts the companion"""
+    cli(monkeypatch, "user", "create", "cli_user")
+    character = json.loads((CHARACTERS / DefaultContact.DEFAULT_CHARACTER).read_text())
+    wanted = character["profile"].get("companion_settings", {}).get("companion") is True
+    assert hub.is_companion(contacts_of(hub, "cli_user")[0]["id"]) == wanted and wanted

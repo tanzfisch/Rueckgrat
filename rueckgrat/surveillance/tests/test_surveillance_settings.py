@@ -98,7 +98,7 @@ def test_the_updates_switch_writes_the_surveillance_settings_file(config, hub):
 def test_the_appearance_is_stored_in_the_surveillance_settings_file(config, hub):
     changed = []
     appearance = AppearanceSettingsPage(SurveillanceConfig(), lambda: changed.append(True))
-    monkeypatch_page = type("Page", (), {"theme_mode": None, "bgcolor": None, "theme": None, "dark_theme": None})()
+    monkeypatch_page = type("Page", (), {"theme_mode": None, "bgcolor": None, "theme": None, "dark_theme": None, "fonts": None})()
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(AppearanceSettingsPage, "page", property(lambda self: monkeypatch_page))
     try:

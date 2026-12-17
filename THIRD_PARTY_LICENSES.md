@@ -130,6 +130,7 @@ Python app built with Flet. Desktop uses `requirements_desktop.txt`, Android use
 | onnxruntime | 1.31.0 (installed) | MIT | https://github.com/microsoft/onnxruntime | desktop |
 | sounddevice | 0.5.6 (installed) | MIT | https://github.com/spatialaudio/python-sounddevice | desktop |
 | soundfile | 0.14.0 (installed) | BSD-3-Clause | https://github.com/bastibe/python-soundfile | desktop |
+| Noto Color Emoji font (bundled in `client_common/rueckgrat_client/ui/fonts`, with its `LICENSE`) | 2.057 | SIL OFL-1.1 | https://github.com/googlefonts/noto-emoji | desktop, Android |
 | pip-system-certs | 5.3 (installed) | BSD-3-Clause | https://gitlab.com/alelec/pip-system-certs | desktop |
 | truststore | 0.10.4 (installed) | MIT | https://github.com/sethmlarson/truststore | desktop |
 
@@ -186,6 +187,13 @@ shows "© OpenStreetMap contributors" with a link to https://www.openstreetmap.o
 Models are **not shipped** with Rückgrat. `rueckgrat/node/data/registry.json` only points to
 where they can be downloaded. Each model has its own license, often with extra rules on how
 it may be used. The license below is what the model page on Hugging Face says.
+
+The camera fire and smoke detection (registry entry `camera-fire`) uses YOLOv8n fine-tuned on the D-Fire dataset,
+https://huggingface.co/rabahdev/fire-smoke-yolov8n (AGPL-3.0, inherited from Ultralytics YOLOv8). D-Fire,
+https://github.com/gaiasd/DFireDataset (CC0-1.0, its images from public sources stay under their providers' terms),
+by Pedro Vinícius Almeida Borges de Venâncio, Adriano Chaves Lisboa and Adriano Vilela Barbosa (Neural Computing and
+Applications, 2022). The node downloads it as ONNX from https://huggingface.co/tanzfisch/fire-smoke-yolov8n-onnx,
+an ONNX export of the original's `best.pt` with the weights unchanged, and checks its sha256.
 
 ## Voice samples (`characters/voices`)
 

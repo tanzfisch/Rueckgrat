@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from app.common import get_logger
@@ -26,9 +27,13 @@ class DefaultContact:
 
     def add_to(self, user_id: int) -> None:
         """imports DEFAULT_CHARACTER the way the client's import does and queues its profile image. the image file is
-        named after the hash of its generation request, which only depends on the character, so all users share one file"""
+        named after the hash of its generation request, which only depends on the character, so all users share one file.
+        #297 its companion switch (profile.companion_settings.companion, which Contact drops) starts the companion, like
+        the client's import does with PUT /contacts/{id}/companion"""
         try:
-            character = Contact.model_validate_json((self.CHARACTERS_DIR / self.DEFAULT_CHARACTER).read_text())
+            text = (self.CHARACTERS_DIR / self.DEFAULT_CHARACTER).read_text()
+            character = Contact.model_validate_json(text)
+            companion = json.loads(text).get("profile", {}).get("companion_settings", {}).get("companion") is True
         except Exception as e:
             logger.error(f"failed loading default character {self.DEFAULT_CHARACTER}: {repr(e)}")
             return
@@ -37,6 +42,8 @@ class DefaultContact:
         character.resolve_voice(lambda voice_id: voices.resolve(user_id, voice_id))
         contact_id = self._db.create_contact(user_id, character.identity.name)
         if contact_id > 0 and self._db.update_contact(user_id, contact_id, character):
+            if companion:
+                self._db.set_contact_companion(user_id, contact_id, True)
             job = AssistantImageTask(
                 user_id = user_id,
                 contact_id = contact_id,

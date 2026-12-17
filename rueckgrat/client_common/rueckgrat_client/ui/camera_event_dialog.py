@@ -1,9 +1,13 @@
 import asyncio
+import math
 from datetime import datetime
 
 import flet as ft
 
+from . import theme
 from .app_dialog import AppDialog
+from .camera_clip_cache import CameraClipCache
+from rueckgrat_client.utils.clip_audio_player import ClipAudioPlayer
 
 
 class _ZoomablePicture(ft.InteractiveViewer, ft.Image):
@@ -24,16 +28,17 @@ class CameraEventDialog(AppDialog):
     """#273 one event of the camera detection, looked at closely (a click on its cell in the timeline): its snapshot
     large and everything the hub knows about it: what was detected, which camera, when it started and ended, how
     long it went on and its faces. a face nobody named yet gets a button to name it: on_name(event, face), async.
-    the dialog closes before the naming dialog opens. an event with a clip (frames: one a second from 5 s before its
+    the dialog closes before the naming dialog opens. an event with a clip (frames: 5 a second (#302, before: one) from 5 s before its
     start to 5 s after its end) gets buttons to step through it and play it in real time, the frames come from clip
-    (Hub: get_camera_event_frames, get_camera_event_frame) as they are shown"""
+    (Hub: get_camera_event_frames, get_camera_event_frame) as they are shown. #301 a clip with sound (audio_at) plays it
+    along while it plays (Hub: get_camera_event_audio, ClipAudioPlayer), stepping or the playhead moving silences it"""
 
     IMAGE_WIDTH = 640       # until the dialog is shown and knows the window's size
     IMAGE_HEIGHT = 360
     WIDTH_SHARE = 0.9       # the picture takes most of the window
     HEIGHT_SHARE = 0.66
     FALLBACK_WINDOW = (1280, 800)
-    PLAY_SECONDS = 1.0      # the clip has one frame a second: it plays in real time
+    PLAY_SECONDS = 1.0      # a clip whose frames have no times between them: one frame a second, it plays in real time
 
     def __init__(self, camera_name: str, event: dict, image: bytes | None = None, on_name=None, clip=None, **kwargs):
         self._event = event
@@ -42,10 +47,14 @@ class CameraEventDialog(AppDialog):
         self._frames: list[dict] = []
         self._frame_images: dict[int, bytes] = {}
         self._index = -1
+        self._held = False          # #302 stepped or played with its own buttons: its frame stays until the playhead moves
+        self._follow_at: float | None = None    # the playhead's time, the frame it shows is where stepping starts
         self._playing = False
+        self._sound: ClipAudioPlayer | None = None      # #301 the clip's sound, once loaded
         self._frame_text = ft.Text(f"clip: {event.get('frames', 0)} frames", color=ft.Colors.GREY_500)
         self._play_button = ft.IconButton(ft.Icons.PLAY_ARROW, tooltip="Play the clip", on_click=self._play_clicked)
-        self._clip_row = ft.Row([ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous frame", on_click=self._previous_clicked),
+        self._clip_row = ft.Row([ft.IconButton(self._beginning_icon(), tooltip="Jump to beginning", on_click=self._beginning_clicked),
+                                 ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous frame", on_click=self._previous_clicked),
                                  self._play_button,
                                  ft.IconButton(ft.Icons.SKIP_NEXT, tooltip="Next frame", on_click=self._next_clicked),
                                  self._frame_text], spacing=4)
@@ -85,12 +94,70 @@ class CameraEventDialog(AppDialog):
         return self._index
 
     async def load_clip(self) -> None:
-        """which frames the clip has (the snapshot stays until one is stepped to or played)"""
+        """which frames the clip has (the snapshot stays until one is stepped to or played) and its sound. loaded again
+        (grow_clip): the frame shown and a clip playing go on, the sound from the frame shown on"""
         frames = await asyncio.to_thread(self._clip.get_camera_event_frames, self._event["id"])
         if frames:
-            self._frames = frames
-            self._frame_text.value = f"clip: {len(frames)} frames, 1 a second"
+            self._frames = frames               # a grown clip has more after them: the frame shown keeps its index
+            self._follow_playhead()
+            if not self._held:
+                self._frame_text.value = f"clip: {len(frames)} frames" + self.rate_text(frames)
             self._refresh()
+        if frames and self._event.get("audio_at") is not None:
+            wav = await asyncio.to_thread(self._clip.get_camera_event_audio, self._event["id"])
+            if wav:
+                sound, self._sound = self._sound, ClipAudioPlayer(wav, float(self._event["audio_at"]))
+                if sound is not None:
+                    sound.stop()                # a clip playing plays the new sound on from its next frame
+
+    async def grow_clip(self, event: dict) -> None:
+        """the event's clip grew (a long event: the hub stored another chunk, more frames, more sound): its frames and
+        sound are loaded again"""
+        self._event = event
+        if self._clip is not None:
+            await self.load_clip()
+
+    def sound(self) -> ClipAudioPlayer | None:
+        """#301 the clip's sound, None without one (or while it loads)"""
+        return self._sound
+
+    def stop_playing(self) -> None:
+        """#301 the clip stops playing, its sound with it (the camera on its own shows another event or none)"""
+        if self._playing:
+            self._set_playing(False)
+        elif self._sound is not None:
+            self._sound.stop()
+
+    def follow_playhead(self, at: float, moved: bool) -> None:
+        """#302 the playhead is at at: until its buttons step or play the clip, the frame shown is the playhead's, so
+        stepping starts from it. the playhead moved: the clip follows it again"""
+        self._follow_at = at
+        if moved:
+            self._held = False
+            self.stop_playing()         # #301 the playhead took over: no clip playing, no sound
+        self._follow_playhead()
+
+    def clip_frames(self) -> list[dict]:
+        """the clip's frames [{id, at}]"""
+        return list(self._frames)
+
+    def shown_frame_time(self) -> float | None:
+        """#302 when the clip's frame shown was taken, None: none"""
+        return self._frames[self._index]["at"] if 0 <= self._index < len(self._frames) else None
+
+    def shown_frame(self) -> bytes | None:
+        """the picture of the clip frame it shows, None while it is not loaded"""
+        if not self._held or not 0 <= self._index < len(self._frames):
+            return None
+        return self._frame_images.get(self._frames[self._index]["id"])
+
+    def _follow_playhead(self) -> None:
+        if not self._held and self._frames and self._follow_at is not None:
+            from .camera_event_cell import CameraEventCell      # the cell imports this dialog
+            if CameraEventCell.detection_snapshot_at(self._event, [f["at"] for f in self._frames], self._follow_at):
+                self._index = -1                # #302 detected after the clip's cap: the snapshot shows, stepping from it
+            else:
+                self._index = CameraClipCache.index_at(self._frames, self._follow_at)
 
     async def show_frame(self, index: int) -> None:
         """the clip's frame index instead of the snapshot, with when it was taken"""
@@ -108,32 +175,70 @@ class CameraEventDialog(AppDialog):
         self._frame_text.value = f"{self._index + 1}/{len(self._frames)}  {self.time_text(frame['at'])}"
         self._refresh()
 
+    @staticmethod
+    def rate_text(frames: list[dict]) -> str:
+        """#302 ", 5 a second": how many frames a second the clip has, from the median time between its frames (old clips
+        one, new ones five), empty with fewer than two frames"""
+        gaps = sorted(b["at"] - a["at"] for a, b in zip(frames, frames[1:]) if b["at"] > a["at"])
+        return f", {max(1, round(1 / gaps[len(gaps) // 2]))} a second" if gaps else ""
+
+    def _play_seconds(self, index: int) -> float:
+        """#302 how long the clip's frame index stays while it plays: until the next frame's time, so a clip plays in
+        real time whatever its frame rate (old ones one a second, new ones five)"""
+        if not self.PLAY_SECONDS:
+            return 0.0                          # tests
+        gap = self._frames[index + 1]["at"] - self._frames[index]["at"] if index + 1 < len(self._frames) else 0.0
+        return gap if gap > 0 else self.PLAY_SECONDS
+
     async def _play(self) -> None:
         while self._playing and self.open and self._index < len(self._frames) - 1:
             await self.show_frame(self._index + 1)
+            if self._playing and self._sound is not None and not self._sound.is_playing():
+                self._sound.play(self._frames[self._index]["at"])   # #301 from the frame shown on, in real time
             if self._index < len(self._frames) - 1:
-                await asyncio.sleep(self.PLAY_SECONDS)
+                await asyncio.sleep(self._play_seconds(self._index))
         self._set_playing(False)
 
     async def _play_clicked(self, e) -> None:
         if self._playing or not self._frames:
             self._set_playing(False)
             return
+        self._held = True
         if self._index >= len(self._frames) - 1:
             self._index = -1                    # from the start again
         self._set_playing(True)
         await self._play()
 
+    @staticmethod
+    def _beginning_icon() -> ft.Stack:
+        """|<< : a vertical bar and the two left triangles of FAST_REWIND, drawn from Material icons so it has their
+        colour and size in both themes. the bar is HORIZONTAL_RULE turned upright and shortened to the triangles'
+        height, placed before them with the gap SKIP_PREVIOUS has between its bar and its triangle"""
+        unit = theme.scaled(24) / 24            # the clip buttons' icons are 24 px at text size 100 %
+        bar = ft.Container(ft.Icon(ft.Icons.HORIZONTAL_RULE, scale=ft.Scale(scale_x=0.75)), rotate=math.pi / 2,
+                           left=-9.75 * unit)
+        return ft.Stack([bar, ft.Icon(ft.Icons.FAST_REWIND, left=2.5 * unit)], width=24 * unit, height=24 * unit)
+
+    async def _beginning_clicked(self, e) -> None:
+        """the clip's first frame again, so it can be played again (stops playing and its sound like stepping)"""
+        self._set_playing(False)
+        self._held = True
+        await self.show_frame(0)
+
     async def _previous_clicked(self, e) -> None:
         self._set_playing(False)
+        self._held = True
         await self.show_frame(self._index - 1)
 
     async def _next_clicked(self, e) -> None:
         self._set_playing(False)
+        self._held = True
         await self.show_frame(self._index + 1)
 
     def _set_playing(self, playing: bool) -> None:
         self._playing = playing
+        if not playing and self._sound is not None:
+            self._sound.stop()                  # #301 paused, stepped or at the end: silent
         self._play_button.icon = ft.Icons.PAUSE if playing else ft.Icons.PLAY_ARROW
         self._play_button.tooltip = "Pause" if playing else "Play the clip"
         self._refresh()
@@ -217,6 +322,8 @@ class CameraEventDialog(AppDialog):
             rows.append(("Found", ", ".join(dict.fromkeys(
                 f"{b.get('label') or b['kind']} {round(float(b['score']) * 100)}%" if b.get("score") else b.get("label") or b["kind"]
                 for b in found))))
+        if event.get("transcript"):
+            rows.append(("Said", '"' + event["transcript"] + '"'))      # #301 what was said in the clip's sound
         return rows
 
     @classmethod
@@ -231,12 +338,14 @@ class CameraEventDialog(AppDialog):
         if not face.get("name") and self._on_name is not None:
             async def name_clicked(e, face=face):
                 self.open = False
-                self.page.update()
+                self._refresh()     # #302 not on a page itself under a camera on its own: its details are shown there
                 await self._on_name(self._event, face)
             controls.append(ft.TextButton("Who is this?", icon=ft.Icons.PERSON_ADD, on_click=name_clicked))
         return controls
 
     def _close_clicked(self, e) -> None:
         self._playing = False
+        if self._sound is not None:
+            self._sound.stop()
         self.open = False
         self.page.update()

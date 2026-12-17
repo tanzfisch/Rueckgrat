@@ -52,7 +52,7 @@ class ClientUpdate:
         if sys.platform == "android":
             installer = android_installer
         elif sys.platform == "win32":
-            installer = WindowsInstaller()
+            installer = WindowsInstaller(page=page)
         elif sys.platform.startswith("linux"):
             installer = LinuxInstaller(page)
         else:

@@ -18,6 +18,11 @@ class AudioGrabber(FrameGrabber):
     def __init__(self, video_url: str, ffmpeg: str = "ffmpeg", popen=None):
         kwargs = {"popen": popen} if popen is not None else {}
         super().__init__(self.audio_url(video_url), ffmpeg=ffmpeg, **kwargs)
+        self._hop = b""
+
+    def hop(self) -> bytes:
+        """#301 the PCM that came with the last chunk (HOP_SECONDS of it), for the clips"""
+        return self._hop
 
     @staticmethod
     def audio_url(video_url: str) -> str:
@@ -44,7 +49,8 @@ class AudioGrabber(FrameGrabber):
                 return
             pending += chunk
             while len(pending) >= hop:          # a hop at a time, also when ffmpeg wrote several at once
-                buffer += pending[:hop]
+                self._hop = bytes(pending[:hop])
+                buffer += self._hop
                 del pending[:hop]
                 del buffer[:max(0, len(buffer) - window)]
                 yield np.frombuffer(bytes(buffer), dtype="<i2").astype(np.float32) / 32768.0

@@ -66,6 +66,7 @@ class CamerasPage(ft.Container):
         self._timeline_details: ft.Row | None = None  # what the event dialog told about that camera's event
         self._timeline_dialog: CameraEventDialog | None = None   # its clip controls, when the event has a clip
         self._timeline_details_event: dict | None = None         # the event those details are of
+        self._clip_playhead: float | None = None     # #302 where the playhead was when the clip controls last saw it
         self._images: "OrderedDict[int, bytes]" = OrderedDict()
         self._clips = CameraClipCache(Hub)
         self._boxes_showing = False
@@ -212,7 +213,7 @@ class CamerasPage(ft.Container):
     def show_live(self):
         """the live grid again: the timeline stops playing, its cells and their snapshots go"""
         self._timeline_single = None
-        self._timeline_dialog = None
+        self._drop_timeline_dialog()
         self._timeline_details = None
         self._mode = self.LIVE
         if self._modes is not None:
@@ -259,7 +260,7 @@ class CamerasPage(ft.Container):
             self._timeline = CameraTimeline(Hub.get_camera_events, self._show_events, on_error=self._show_error)
         if self._timeline_single not in {camera["id"] for camera in self._cameras}:
             self._timeline_single = None        # the camera on its own is gone
-            self._timeline_dialog = None
+            self._drop_timeline_dialog()
             self._timeline_details = None
         self._cells = [CameraEventCell(camera, on_name=self._name_face if self._change else None, on_open=self._focus_timeline_camera,
                                        on_delete=self._confirm_delete if self._change else None) for camera in self._cameras]
@@ -296,32 +297,69 @@ class CamerasPage(ft.Container):
         not loaded yet comes from the hub"""
         by_camera = {event["camera_id"]: event for event in events}
         at = self._timeline.position() if self._timeline is not None else None
+        held = self._held_clip_frame(by_camera, at)
+        jumped = self._timeline.current() if self._timeline is not None else None
         for cell in self._cells:
             event = by_camera.get(cell.camera_id())
             image = self._images.get(event["id"]) if event else None
+            shown_at = None
             if event is not None and event.get("frames") and at is not None:
-                frame = self._clip_frame(event, at)
+                on_detection = jumped is not None and jumped["id"] == event["id"] and \
+                    isinstance(event.get("detected_at"), (int, float))      # #302 jumped to: the frame its boxes are on
+                frame, frame_at = self._clip_frame(event, float(event["detected_at"]) if on_detection else at, on_detection)
                 same = cell.event() is not None and cell.event()["id"] == event["id"]
                 image = frame or (cell.picture() if same else None) or image     # until the frame is here: what showed
-            if cell.event() is not event or cell.picture() is not image:
-                cell.show(event, image)
+                shown_at = frame_at if frame else None
+                if held is not None and cell.camera_id() == self._timeline_single and event["id"] == held[0]:
+                    image, shown_at = held[1]   # #302 stepped or played with the clip controls: its frame stays
+            snapshot = self._images.get(event["id"]) if event else None
+            times = [f["at"] for f in (self._clips.frames(event["id"]) or [])] if event is not None else []
+            stepped = held is not None and event is not None and cell.camera_id() == self._timeline_single and event["id"] == held[0]
+            if not stepped and CameraEventCell.detection_snapshot_at(event, times, at):
+                image, shown_at = snapshot, None     # #302 detected after the clip's cap: the snapshot, boxes full
+            if cell.event() is not event or cell.picture() is not image or snapshot is not cell.snapshot() or \
+                    shown_at != cell.shown_at() or times != cell.frame_times():
+                cell.show(event, image, snapshot, shown_at, times)   # #302 shown_at tells whether the boxes are on their frame
             if event is not None and event.get("has_image") and event["id"] not in self._images:
                 self.page.run_task(self._load_image, cell, event)
         if self._timeline_single is not None:
             self._refresh_timeline_details()
 
-    def _clip_frame(self, event: dict, at: float) -> bytes | None:
-        """the picture of the event's clip at at, None while it is not here (it and the next one are fetched then)"""
-        frames = self._clips.frames(event["id"])
-        if frames is None:
-            if self._clips.claim_frames(event["id"]):
-                self.page.run_task(self._load_clip, event["id"])
+    def _held_clip_frame(self, by_camera: dict, at: float | None) -> tuple[int, tuple[bytes, float | None]] | None:
+        """#302 (event id, (picture, taken at)) of the frame the clip controls under the camera on its own stepped or played to, while
+        the playhead stays where it was: the timeline refreshes every few seconds and would show the playhead's frame
+        again. the playhead moved: the clip follows it again. None: the playhead's frame"""
+        dialog = self._timeline_dialog
+        if dialog is None or at is None:
             return None
+        moved = self._clip_playhead is not None and at != self._clip_playhead
+        self._clip_playhead = at
+        dialog.follow_playhead(at, moved)
+        image = dialog.shown_frame()
+        event = by_camera.get(self._timeline_single)
+        if image is None or event is None or event["id"] != dialog.event()["id"]:
+            return None
+        index = dialog.frame_index()
+        frames = dialog.clip_frames()
+        return event["id"], (image, frames[index]["at"] if 0 <= index < len(frames) else None)
+
+    def _clip_frame(self, event: dict, at: float, nearest: bool = False) -> tuple[bytes | None, float | None]:
+        """(picture, taken at) of the event's clip at at, (None, None) while it is not here (it and the next one are
+        fetched then). nearest: the frame nearest to at, not the latest at or before it (#302 the detection's frame)"""
+        frames = self._clips.frames(event["id"])
+        if self._clips.claim_frames(event["id"], event.get("frames")):
+            self.page.run_task(self._load_clip, event["id"])          # not here yet, or the clip grew (a long event)
+        if frames is None:
+            return None, None
         index = self._clips.index_at(frames, at)
+        if nearest and frames:
+            index = min(range(len(frames)), key=lambda i: abs(frames[i]["at"] - at))
         for frame in frames[max(index, 0):index + 2]:       # the frame of this second and the one of the next
             if self._clips.claim_image(frame["id"]):
                 self.page.run_task(self._load_clip, event["id"], frame["id"])
-        return self._clips.image(frames[index]["id"]) if index >= 0 else None
+        if index < 0:
+            return None, None
+        return self._clips.image(frames[index]["id"]), frames[index]["at"]
 
     async def _load_clip(self, event_id: int, frame_id: int | None = None):
         """a frame list or a frame fetched: the cells show what is at the playhead now (not what it was at the fetch)"""
@@ -343,7 +381,7 @@ class CamerasPage(ft.Container):
             if event.get("frames") and self._timeline is not None:
                 self._show_events(self._timeline.active_events())     # a clip's frame stays over its snapshot
             else:
-                cell.show(cell.event(), image)
+                cell.show(cell.event(), image, image)
 
     def timeline_camera(self) -> int | None:
         """the camera shown on its own in the timeline, None while the timeline's grid shows"""
@@ -384,23 +422,37 @@ class CamerasPage(ft.Container):
             return
         event = cell.event()
         shown = self._timeline_details_event
-        if event is shown or (event is not None and shown is not None and event["id"] == shown["id"]
-                              and event.get("faces") == shown.get("faces")):
+        same = event is not None and shown is not None and event["id"] == shown["id"] and \
+            event.get("faces") == shown.get("faces") and event.get("transcript") == shown.get("transcript")  # #301 the transcript came
+        if event is shown or (same and event.get("frames") == shown.get("frames") and event.get("audio_at") == shown.get("audio_at")):
             return
         self._timeline_details_event = event
-        self._timeline_dialog = None
+        if same and self._timeline_dialog is not None:
+            self.page.run_task(self._timeline_dialog.grow_clip, event)     # a long event's clip grew: its controls go on
+            return
+        self._drop_timeline_dialog()
         self._timeline_details = None
         if event is not None:
             dialog = CameraEventDialog(cell.camera_name(), event, cell.picture(), on_name=self._name_face if self._change else None, clip=Hub)
             if event.get("frames"):
                 self._timeline_dialog = dialog
-                dialog._show_picture = lambda image, cell=cell: cell.tile().show_still(image)
+                dialog._show_picture = lambda image, cell=cell, dialog=dialog: cell.show_clip_frame(
+                    image, dialog.shown_frame_time())
                 dialog._refresh = self._update          # not shown as a dialog: the page draws its clip controls
                 dialog.open = True                      # its clip plays while it is shown here
+                if self._timeline is not None:          # #302 stepping starts from the playhead's frame
+                    dialog.follow_playhead(self._timeline.position(), False)
+                    self._clip_playhead = self._timeline.position()
                 self.page.run_task(dialog.load_clip)
             self._timeline_details = dialog.content.controls[-1]
         if self._timeline_single is not None and self._body.content is not None:
             self._layout_timeline()
+
+    def _drop_timeline_dialog(self):
+        """#301 the clip controls of the camera on its own go: a clip they play stops, its sound with it"""
+        if self._timeline_dialog is not None:
+            self._timeline_dialog.stop_playing()
+        self._timeline_dialog = None
 
     def _focus_timeline_camera(self, cell: CameraEventCell):
         """a click on a camera in the timeline's grid: only this camera, large, with what its event knows under it"""
@@ -411,7 +463,7 @@ class CamerasPage(ft.Container):
 
     def _show_timeline_grid(self):
         self._timeline_single = None
-        self._timeline_dialog = None
+        self._drop_timeline_dialog()
         self._timeline_details = None
         self._layout_timeline()
         if self._timeline is not None:
