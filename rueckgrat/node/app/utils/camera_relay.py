@@ -69,9 +69,10 @@ class CameraRelay:
             return {"boot": "", "revision": 0, "events": [], "detection": False}
         return {**self._detector.events_since(revision), "detection": True}
 
-    def event_clip(self, uid: str) -> list[dict] | None:
-        """#273 the complete clip of an event (CameraDetector.clip), None without detection or for an unknown one"""
-        return self._detector.clip(uid) if self._detector is not None else None
+    def event_clip(self, uid: str, chunk: int | None = None) -> dict | None:
+        """#273 a sealed chunk of an event's clip with its sound (CameraDetector.clip), None without detection or for an
+        unknown one"""
+        return self._detector.clip(uid, chunk) if self._detector is not None else None
 
     def scan(self, timeout: float) -> list[dict]:
         """the cameras on the local network now (Camera.to_dict), all discoverers at once"""

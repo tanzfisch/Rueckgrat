@@ -105,6 +105,7 @@ def test_people_at_once_are_stored_and_said(broker):
 
 
 def test_the_companions_hear_of_a_fire_at_once_while_it_goes_on(broker):
+    broker.update_settings(broker.cam, audio_enabled=False)   # #301 without sound the companions hear at once, as before
     mia = companion(broker.db, GUARD)
     pull(broker, event_of("f1", broker.cam, "fire", boxes=[{"kind": "fire", "label": "fire", "box": [0, 0, 1, 1]}]))
     assert len(rows(broker.db, mia)) == 1 and rows(broker.db, mia)[0]["note"].endswith("fire detected")
@@ -189,3 +190,16 @@ def test_the_settings_route_takes_the_smoke_threshold_as_a_percentage(client):
     for bad in (101, -1, "much"):
         assert client.patch(f"/cameras/{camera}/settings", json={"smoke_threshold": bad}).status_code == 422
     assert client.patch(f"/cameras/{camera}/settings", json={"log_mode": "text"}).json()["camera"]["settings"]["smoke_threshold"] == 80
+
+
+def test_the_recording_fps_and_detection_interval_are_kept_and_the_relay_gets_them(broker):
+    """#302 per camera: clips keep 5 frames a second and people and fire are looked for every second by default"""
+    broker.db.set_camera_streams(broker.cam, [{"kind": "main", "url": "rtsp://a/1"}], "ok")
+    settings = broker.db.get_camera(broker.cam)["settings"]
+    assert settings["recording_fps"] == 5 and settings["detection_ms"] == 1000
+    detection = CameraBroker.detection(broker.db.relay_cameras()[0]["settings"])
+    assert detection["recording_fps"] == 5 and detection["detection_ms"] == 1000
+    camera = broker.update_settings(broker.cam, recording_fps=10, detection_ms=2500)
+    assert camera["settings"] == {**DEFAULTS, "recording_fps": 10, "detection_ms": 2500}
+    detection = CameraBroker.detection(broker.db.relay_cameras()[0]["settings"])
+    assert detection["recording_fps"] == 10 and detection["detection_ms"] == 2500

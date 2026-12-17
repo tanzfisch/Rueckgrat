@@ -23,6 +23,8 @@ class CameraDialog(AppDialog):
     MAX_GRACE_MINUTES = 7 * 24 * 60
     MAX_BLACK_LEVEL = 50
     SMOKE_RANGE = (45, 95)      # the smoke threshold slider's percentages: smoke scores go from about 48% to 95%
+    FPS_RANGE = (1, 15)         # #302 the recording fps slider (the hub takes 1 to 15)
+    DETECT_RANGE = (0.5, 10.0)  # #302 the detection interval slider's seconds (the hub takes 0.2 to 10)
     FEED = "feed_interrupted_"      # what the settings' names start with
     LOG_MODES = {"images": "Snapshots", "text": "Text only", "none": "Nothing"}
     DETECTORS = {"motion": "Motion", "person": "People", "face": "Faces", "animal": "Animals", "fire": "Fire & smoke"}
@@ -37,6 +39,8 @@ class CameraDialog(AppDialog):
         self._detectors: dict[str, ft.Checkbox] = {}
         self._sounds: dict[str, ft.Checkbox] = {}
         self._smoke: ft.Slider | None = None                   # the smoke threshold, None for a hub without it
+        self._fps: ft.Slider | None = None                     # #302 the recording fps, None for a hub without it
+        self._detect: ft.Slider | None = None                  # #302 the detection interval, None for a hub without it
         self._smoke_label = ft.Text("", size=12, color=ft.Colors.GREY_500)
         self._zones: list[dict] = [dict(zone) for zone in self._settings.get("ignore_zones") or []]
         self._zone_list = ft.Column([], spacing=0, tight=True)
@@ -103,7 +107,7 @@ class CameraDialog(AppDialog):
                                             selected=[settings["log_mode"]], show_selected_icon=False)
         self._detectors = {name: ft.Checkbox(label=label, value=bool(settings[f"{name}_enabled"]), on_change=self._detectors_changed)
                            for name, label in self.DETECTORS.items()}
-        self._audio = ft.Switch(label="Listen for sounds", value=bool(settings["audio_enabled"]), on_change=self._audio_changed)
+        self._audio = ft.Switch(label="Listen for sounds, record them with the clips", value=bool(settings["audio_enabled"]), on_change=self._audio_changed)
         self._sounds = {name: ft.Checkbox(label=label, value=bool(settings[f"{name}_enabled"]))
                         for name, label in self.SOUNDS.items()}
         self._detectors_changed(None)
@@ -115,6 +119,8 @@ class CameraDialog(AppDialog):
                        ft.Text("What it looks for:", **grey),
                        ft.Row(list(self._detectors.values()), wrap=True, spacing=4, run_spacing=0),
                        *([self._smoke_slider(settings)] if "smoke_threshold" in settings else []),
+                       *([self._fps_slider(settings)] if "recording_fps" in settings else []),
+                       *([self._detect_slider(settings)] if "detection_ms" in settings else []),
                        self._audio,
                        ft.Row(list(self._sounds.values()), wrap=True, spacing=4, run_spacing=0)],
                       tight=True, spacing=8),
@@ -129,6 +135,41 @@ class CameraDialog(AppDialog):
                                 round=0, on_change=self._smoke_changed)
         self._smoke_changed(None)
         return ft.Row([self._smoke_label, self._smoke], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def _fps_slider(self, settings: dict) -> ft.Row:
+        """#302 how many frames a second its clips keep: a slider from FPS_RANGE"""
+        value = int(settings["recording_fps"])
+        low, high = min(self.FPS_RANGE[0], value), max(self.FPS_RANGE[1], value)
+        self._fps = ft.Slider(min=low, max=high, divisions=high - low, value=value, label="{value} fps", expand=True,
+                              round=0, on_change=self._fps_changed)
+        self._fps_label = ft.Text("", size=12, color=ft.Colors.GREY_500)
+        self._fps_changed(None)
+        return ft.Row([self._fps_label, self._fps], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def _detect_slider(self, settings: dict) -> ft.Row:
+        """#302 every how many seconds people and fire are looked for: a slider from DETECT_RANGE, in half seconds"""
+        value = int(settings["detection_ms"]) / 1000
+        low, high = min(self.DETECT_RANGE[0], value), max(self.DETECT_RANGE[1], value)
+        self._detect = ft.Slider(min=low, max=high, divisions=round((high - low) * 2), value=value, label="{value} s",
+                                 expand=True, on_change=self._detect_changed)
+        self._detect_label = ft.Text("", size=12, color=ft.Colors.GREY_500)
+        self._detect_changed(None)
+        return ft.Row([self._detect_label, self._detect], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def _fps_changed(self, e) -> None:
+        self._fps_label.value = f"Record {round(self._fps.value)} fps"
+        self._refresh()
+
+    def _detect_changed(self, e) -> None:
+        seconds = round(self._detect.value * 2) / 2
+        self._detect_label.value = f"Detect every {seconds:g} s"
+        self._refresh()
+
+    def recording_fps_slider(self) -> ft.Slider | None:
+        return self._fps
+
+    def detection_slider(self) -> ft.Slider | None:
+        return self._detect
 
     def _zones_card(self) -> ft.Container:
         self._fill_zones()
@@ -249,6 +290,10 @@ class CameraDialog(AppDialog):
             settings["ignore_zones"] = self.zones()
             if self._smoke is not None:
                 settings["smoke_threshold"] = round(self._smoke.value)
+            if self._fps is not None:
+                settings["recording_fps"] = round(self._fps.value)
+            if self._detect is not None:
+                settings["detection_ms"] = round(round(self._detect.value * 2) / 2 * 1000)
         return settings
 
     def changes(self) -> dict:

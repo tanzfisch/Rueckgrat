@@ -118,6 +118,11 @@ SIZE_FACTOR = BASE_FONT_FACTOR
 # text font + color emoji fallback (#68). code blocks keep markdown's monospace default
 TEXT_FONT = "DejaVu Sans"
 EMOJI_FALLBACK = ["Noto Color Emoji"]
+# #298 the full Noto Color Emoji (OFL 1.1, its LICENSE beside it) ships with the shared package under a family name of
+# its own, used by flag_text only: Windows' Segoe UI Emoji has no flags. Other emoji keep the system's emoji font, the
+# bundled font's space glyph would widen the gaps between words
+FLAG_FONT = "Rueckgrat Flags"
+FLAG_FONT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "NotoColorEmoji.ttf")
 
 # the names of the active palette, filled in by set_mode()
 BACKGROUND = SURFACE = SURFACE_2 = SURFACE_3 = SURFACE_4 = SURFACE_FIELD = PRESSED = CODE_BORDER = ""
@@ -293,6 +298,7 @@ def apply_theme(page: ft.Page, new_mode: str | None = None, new_font_scale: floa
         set_mode(new_mode)
     page.theme_mode = ft.ThemeMode.DARK if mode == DARK else ft.ThemeMode.LIGHT
     page.bgcolor = BACKGROUND
+    page.fonts = {**(page.fonts or {}), FLAG_FONT: FLAG_FONT_FILE}   # #298, by its full path inside the package
     page.theme = _flet_theme()
     page.dark_theme = _flet_theme()
 

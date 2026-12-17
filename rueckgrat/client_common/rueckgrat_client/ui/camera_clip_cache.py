@@ -4,16 +4,18 @@ from collections import OrderedDict
 
 
 class CameraClipCache:
-    """#273 the clips of the events the timeline plays back (an event's frames: one a second from PRE_ROLL seconds before
+    """#273 the clips of the events the timeline plays back (an event's frames: 5 a second (#302, before: one) from PRE_ROLL seconds before
     its start to POST_ROLL seconds after its end), kept small: the frame lists of the last MAX_CLIPS events and the
     pictures of the last MAX_IMAGES frames, so scrubbing back and forth asks the hub once. what is being fetched is
     remembered (claim_*() is True once for the caller that is to fetch it), what failed is not asked again for
-    RETRY_SECONDS. source (the Hub): get_camera_event_frames(event_id) and get_camera_event_frame(event_id, frame_id)"""
+    RETRY_SECONDS. a long event's clip grows while it goes on (the hub stores it chunk by chunk): a frame list with fewer
+    frames than the event has now is fetched again. source (the Hub): get_camera_event_frames(event_id) and
+    get_camera_event_frame(event_id, frame_id)"""
 
     PRE_ROLL = 5.0
     POST_ROLL = 5.0
     MAX_CLIPS = 16
-    MAX_IMAGES = 150
+    MAX_IMAGES = 900            # #302 clips have up to 15 frames a second: a minute of one
     RETRY_SECONDS = 5.0
 
     def __init__(self, source):
@@ -46,9 +48,11 @@ class CameraClipCache:
             self._images.move_to_end(frame_id)
         return image
 
-    def claim_frames(self, event_id: int) -> bool:
-        """True when the caller is to fetch_frames(): they are neither here, nor on their way, nor failed a moment ago"""
-        return event_id not in self._frames and self._claim(("frames", event_id))
+    def claim_frames(self, event_id: int, count: int | None = None) -> bool:
+        """True when the caller is to fetch_frames(): they are neither here (or fewer than count, the frames the event
+        has now), nor on their way, nor failed a moment ago"""
+        frames = self._frames.get(event_id)
+        return (frames is None or (count is not None and len(frames) < count)) and self._claim(("frames", event_id))
 
     def claim_image(self, frame_id: int) -> bool:
         return frame_id not in self._images and self._claim(("image", frame_id))

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from rueckgrat_client.common import get_logger, Utils, DEFAULT_IMAGE_RESOLUTION, DEFAULT_IMAGE_QUALITY
+from rueckgrat_client.common.languages import LANGUAGES
 logger = get_logger()
 
 class Screen:
@@ -468,6 +469,18 @@ class RueckgratConfig:
     @image_seed_lock.setter
     def image_seed_lock(self, value: bool):
         self._set("chat", "image_seed_lock", "true" if value else "false")
+
+    @property
+    def translate_languages(self) -> tuple[str, str]:
+        """#295 the translator's languages (upper half, lower half) as last chosen, an unknown one is its default"""
+        stored = self._get("chat", "translate_languages", "").split(",")
+        defaults = ("en", "de")
+        return tuple(code if code in LANGUAGES else default
+                     for code, default in zip(stored + [""] * (2 - len(stored)), defaults))
+
+    @translate_languages.setter
+    def translate_languages(self, value: tuple[str, str]):
+        self._set("chat", "translate_languages", ",".join(value))
 
     @property
     def theme(self) -> str:

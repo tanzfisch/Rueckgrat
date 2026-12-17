@@ -9,10 +9,10 @@ class FrameGrabber:
     """#273 the frames the camera detection looks at: one ffmpeg (a child process, as go2rtc's) per camera reads the
     camera's stream from go2rtc's own RTSP server on loopback (Go2rtcProcess.rtsp_url), so the camera sees no
     connection of its own for it: go2rtc's one connection serves the viewers and this. ffmpeg decodes the video only,
-    drops all but FPS frames a second, makes them at most WIDTH wide and writes them as JPEGs to its stdout (image2pipe),
+    drops all but FPS frames a second (#302: 5, the clips record 5 a second), makes them at most WIDTH wide and writes them as JPEGs to its stdout (image2pipe),
     which frames() cuts apart at their end markers (the MJPEG encoder escapes 0xFF in the data, so FF D9 is an end)"""
 
-    FPS = 2
+    FPS = 5
     WIDTH = 640
     CHUNK = 64 * 1024
     MAX_BUFFER = 8 * 1024 * 1024    # a stdout without an end marker this long is no JPEG stream
@@ -28,10 +28,24 @@ class FrameGrabber:
     def source_url(self) -> str:
         return self._source_url
 
+    def fps(self) -> float:
+        return self._fps
+
+    def set_fps(self, fps: float) -> bool:
+        """#302 frames a second from now on. True when it changed while ffmpeg ran: it is stopped then, and started
+        again with the new rate (the next start)"""
+        if fps == self._fps:
+            return False
+        self._fps = fps
+        running = self.running()
+        if running:
+            self.stop()
+        return running
+
     def command(self) -> list[str]:
         return [shutil.which(self._ffmpeg) or self._ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
                 "-fflags", "nobuffer", "-flags", "low_delay", "-rtsp_transport", "tcp", "-i", self._source_url,
-                "-an", "-vf", f"fps={self._fps},scale=w='min({self._width},iw)':h=-2", "-q:v", "5",
+                "-an", "-vf", f"fps={self._fps:g},scale=w='min({self._width},iw)':h=-2", "-q:v", "5",
                 "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]
 
     def start(self) -> bool:

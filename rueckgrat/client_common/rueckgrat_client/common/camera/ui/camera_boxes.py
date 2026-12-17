@@ -16,6 +16,7 @@ class CameraBoxes(cv.Canvas):
     STROKE = 2
     LABEL_SIZE = 11
     LABEL_HEIGHT = 15
+    FADED = 0.4                 # #302 the opacity of boxes on a frame that is not the one they were detected on
     SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}    # the JPEG frame headers
 
     def __init__(self, **kwargs):
@@ -25,6 +26,7 @@ class CameraBoxes(cv.Canvas):
         self._picture = (0, 0)
         self._canvas_size = (0.0, 0.0)
         self._showing = False
+        self._faded = False
 
     def boxes(self) -> list[dict]:
         return [dict(b) for b in self._boxes]
@@ -32,9 +34,11 @@ class CameraBoxes(cv.Canvas):
     def is_showing(self) -> bool:
         return self._showing
 
-    def show(self, boxes: list[dict] | None, picture: bytes | None) -> None:
-        """the boxes of what picture (the JPEG the tile shows) shows, None or []: none"""
+    def show(self, boxes: list[dict] | None, picture: bytes | None, faded: bool = False) -> None:
+        """the boxes of what picture (the JPEG the tile shows) shows, None or []: none. faded: the picture is not the
+        frame the boxes were detected on, they are drawn at FADED"""
         self._boxes = [dict(b) for b in boxes or [] if len(b.get("box") or []) == 4]
+        self._faded = bool(faded)
         self._picture = self.jpeg_size(picture) if picture else (0, 0)
         self._redraw()
 
@@ -63,6 +67,8 @@ class CameraBoxes(cv.Canvas):
         for box in self._boxes:
             x0, y0, x1, y1 = (min(1.0, max(0.0, float(v))) for v in box["box"])
             color = self.COLORS.get(box.get("kind"), self.OTHER_COLOR)
+            if self._faded:
+                color = ft.Colors.with_opacity(self.FADED, color)
             x, y = left + x0 * shown_width, top + y0 * shown_height
             shapes.append(cv.Rect(x, y, max(1.0, (x1 - x0) * shown_width), max(1.0, (y1 - y0) * shown_height),
                                   paint=ft.Paint(color=color, stroke_width=self.STROKE, style=ft.PaintingStyle.STROKE)))

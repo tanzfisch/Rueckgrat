@@ -17,7 +17,7 @@ DEFAULTS = {"feed_interrupted_enabled": True, "feed_interrupted_grace_seconds": 
                         # #273 the detection's settings: every visual detector on, the sound on (and its categories)
             "log_mode": "images", "motion_enabled": True, "person_enabled": True, "face_enabled": True, "animal_enabled": True,
             "fire_enabled": True, "audio_enabled": True, "glass_break_enabled": True, "alarm_enabled": True,
-            "barking_enabled": True, "baby_cry_enabled": True, "smoke_threshold": 60, "ignore_zones": []}
+            "barking_enabled": True, "baby_cry_enabled": True, "smoke_threshold": 60, "recording_fps": 5, "detection_ms": 1000, "ignore_zones": []}
 
 
 def feed_event(uid, cam, started, ended=None, detail="stream lost", image=None, revision=1):

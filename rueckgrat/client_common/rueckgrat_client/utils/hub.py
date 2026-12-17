@@ -835,7 +835,7 @@ class Hub:
 
     @classmethod
     def get_camera_event_frames(cls, event_id: int) -> list | None:
-        """#273 the clip of an event, one frame a second from 5 s before its start to 5 s after its end: [{id, at}],
+        """#273 the clip of an event, 5 frames a second (#302, before: one) from 5 s before its start to 5 s after its end: [{id, at}],
         oldest first, None on an error"""
         data = cls._json(requests.get, f"/cameras/events/{event_id}/frames")
         return data.get("frames", []) if data else None
@@ -850,6 +850,18 @@ class Hub:
                 return response.content
         except Exception as e:
             logger.debug(f"camera event frame failed {repr(e)}")
+        return None
+
+    @classmethod
+    def get_camera_event_audio(cls, event_id: int) -> bytes | None:
+        """#301 the sound (wav) of an event's clip, it begins at the event's audio_at. None without one or on an error"""
+        try:
+            response = requests.get(f"{cls.url}/cameras/events/{event_id}/audio", headers=cls.auth_headers(),
+                                    timeout=30, verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.content
+        except Exception as e:
+            logger.debug(f"camera event audio failed {repr(e)}")
         return None
 
     @classmethod

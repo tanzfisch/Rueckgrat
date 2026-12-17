@@ -90,9 +90,10 @@ class CameraTile(ft.Container):
     def shows_still(self) -> bool:
         return bool(self._image.visible)
 
-    def show_boxes(self, boxes: list[dict] | None) -> None:
-        """#273 the detection's boxes of the still shown now (CameraBoxes), drawn while boxes_showing"""
-        self._boxes.show(boxes, self._image.src if self._image.visible and isinstance(self._image.src, bytes) else None)
+    def show_boxes(self, boxes: list[dict] | None, faded: bool = False) -> None:
+        """#273 the detection's boxes of the still shown now (CameraBoxes), drawn while boxes_showing. faded: the still
+        is not the frame they were detected on (#302)"""
+        self._boxes.show(boxes, self._image.src if self._image.visible and isinstance(self._image.src, bytes) else None, faded)
 
     def set_boxes_showing(self, showing: bool) -> None:
         self._boxes.set_showing(showing)

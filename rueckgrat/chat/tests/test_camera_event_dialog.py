@@ -1,6 +1,7 @@
 """#273 the surveillance app's event dialog (CameraEventDialog): the picture large and zoomable, the clip controls,
 the details in one slim strip and naming an unknown face. no window, no hub: the controls are never put on a page"""
 import asyncio
+import math
 from types import SimpleNamespace
 
 import flet as ft
@@ -75,7 +76,7 @@ def test_the_picture_takes_most_of_the_window_and_the_dialog_is_tight(page):
 def test_the_clip_controls_step_and_play_through_the_frames(page):
     clip = FakeClip()
     dialog = CameraEventDialog("Door", event(frames=3), b"snap", clip=clip)
-    previous, play, following, label = dialog.content.controls[1].controls
+    beginning, previous, play, following, label = dialog.content.controls[1].controls
     asyncio.run(dialog.load_clip())
     assert picture(dialog).src == b"snap" and "3 frames" in label.value
     asyncio.run(following.on_click(None))
@@ -165,3 +166,60 @@ def test_a_camera_down_event_without_a_snapshot_shows_the_placeholder_with_its_o
     assert icon.icon == ft.Icons.VIDEOCAM_OFF and icon.color != interrupted.color
     assert placeholder_texts(placeholder)[0] == "camera down: stream lost" and dialog.title.value == "camera down: stream lost"
     assert "camera down: stream lost" in texts(dialog) and "12 min 00 s" in texts(dialog)
+
+
+########### #302 clips of 5 frames a second, and old ones of 1
+def test_a_clip_tells_its_frame_rate_and_plays_in_real_time_by_its_frames_times(page, monkeypatch):
+    old = [{"id": 1, "at": 100.0}, {"id": 2, "at": 101.0}, {"id": 3, "at": 102.0}]
+    new = [{"id": i, "at": 100.0 + i * 0.2} for i in range(6)]
+    assert CameraEventDialog.rate_text(old) == ", 1 a second" and CameraEventDialog.rate_text(new) == ", 5 a second"
+    assert CameraEventDialog.rate_text(new[:1]) == ""
+    monkeypatch.setattr(CameraEventDialog, "PLAY_SECONDS", 1.0)
+    dialog = CameraEventDialog("Door", event(frames=3), b"snap", clip=FakeClip())
+    dialog._frames = new
+    assert [dialog._play_seconds(i) for i in range(6)] == pytest.approx([0.2] * 5 + [1.0])
+    dialog._frames = old
+    assert [dialog._play_seconds(i) for i in range(3)] == [1.0, 1.0, 1.0]
+    monkeypatch.setattr(CameraEventDialog, "PLAY_SECONDS", 0)
+    assert dialog._play_seconds(0) == 0
+
+
+def test_who_is_this_under_a_camera_on_its_own_needs_no_dialog_on_the_page():
+    """#302 in the timeline's single camera view the dialog is never added to the page, only its details are shown:
+    asking who a face is must not update the dialog itself"""
+    named, refreshed = [], []
+
+    async def on_name(event, face):
+        named.append(face["id"])
+
+    dialog = CameraEventDialog("Door", event(faces=[{"id": 7, "name": ""}]), b"snap", on_name=on_name)
+    dialog._refresh = lambda: refreshed.append(True)          # as CamerasPage does there: the page draws the details
+    button = [c for c in dialog.content.controls[-1].controls if isinstance(c, ft.TextButton)][0]
+    asyncio.run(button.on_click(None))
+    assert named == [7] and refreshed == [True]
+
+    plain = CameraEventDialog("Door", event(faces=[{"id": 7, "name": ""}]), b"snap", on_name=on_name)
+    button = [c for c in plain.content.controls[-1].controls if isinstance(c, ft.TextButton)][0]
+    asyncio.run(button.on_click(None))                         # not shown anywhere: no error either
+    assert named == [7, 7]
+
+
+def test_the_jump_to_beginning_button_shows_the_first_frame_again(page):
+    clip = FakeClip()
+    dialog = CameraEventDialog("Door", event(frames=3), b"snap", clip=clip)
+    beginning, previous, play, following, label = dialog.content.controls[1].controls
+    assert beginning.tooltip == "Jump to beginning"
+    bar, rewind = beginning.icon.controls                       # |<< : an upright bar and the two triangles of fast rewind
+    assert bar.content.icon == ft.Icons.HORIZONTAL_RULE and bar.rotate == math.pi / 2
+    assert rewind.icon == ft.Icons.FAST_REWIND and bar.left < rewind.left
+    assert ft.Icons.REPLAY not in (bar.content.icon, rewind.icon)
+    asyncio.run(dialog.load_clip())
+    dialog.open = True
+    asyncio.run(play.on_click(None))                          # played to the last frame
+    assert dialog.frame_index() == 2
+    asyncio.run(beginning.on_click(None))
+    assert dialog.frame_index() == 0 and picture(dialog).src == b"frame-11" and label.value.startswith("1/3")
+    asyncio.run(beginning.on_click(None))                     # already at the first frame: stays there
+    assert dialog.frame_index() == 0
+    asyncio.run(play.on_click(None))                          # and plays again to the end, frames from the cache
+    assert dialog.frame_index() == 2 and clip.asked == [11, 12, 13]

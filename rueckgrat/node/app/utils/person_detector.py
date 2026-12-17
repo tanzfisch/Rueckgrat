@@ -1,3 +1,4 @@
+import hashlib
 import threading
 
 import numpy as np
@@ -8,28 +9,32 @@ logger = get_logger()
 
 class PersonDetector:
     """#273 the second stage of the camera detection, only for frames the MotionGate found moving: people (and animals)
-    in the frame. YOLOX-S of the OpenCV Zoo (Apache-2.0, COCO, 640 x 640), run by OpenCV's dnn module on the cpu. the
-    frame goes in letterboxed (scaled into INPUT, padded with grey PAD), each prediction's best class decides what it is:
-    the boxes of class PERSON and of the COCO animals (ANIMALS, with their names) come out of the one pass, kept by non
-    maximum suppression per class. the model is loaded with the first frame; without OpenCV or the model available() is
-    False and the detection goes on with motion only. one frame at a time (the net is not thread safe), all cameras share it"""
+    in the frame. #304 D-FINE-S trained on COCO (ustc-community/dfine-small-coco, Apache-2.0, 640 x 640), as ONNX from
+    onnx-community/dfine_s_coco-ONNX, checked against MODEL_SHA256 and run by onnxruntime on the cpu. the frame goes in
+    stretched to INPUT x INPUT, RGB 0..1 (pixel_values). the net gives 300 queries, each with the logits of the 80 COCO
+    classes (logits) and a box (pred_boxes: cx, cy, w, h, 0..1 of the frame), no non maximum suppression needed. a query
+    is of the class with its highest logit, its score that logit's sigmoid: the boxes of class PERSON from the confidence
+    on, those of the COCO animals (ANIMALS, with their names) from ANIMAL_CONFIDENCE on. an animal whose box lies mostly
+    (ANIMAL_ON_PERSON of its area) inside a person's box is left out (a person under a blanket taken for a dog). the model
+    is loaded with the first frame; without onnxruntime or the model available() is False and the detection goes on with
+    motion only. one frame at a time, all cameras share it"""
 
-    MODEL_FILE = "object_detection_yolox_2022nov.onnx"
+    MODEL_FILE = "model.onnx"        # the registry keeps the file's name from its source
+    MODEL_SHA256 = "cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238"
     INPUT = 640
-    STRIDES = (8, 16, 32)
     PERSON = 0          # the COCO class
-    ANIMALS = {14: "bird", 15: "cat", 16: "dog", 17: "horse", 18: "sheep", 19: "cow", 20: "elephant", 21: "bear",
-               22: "zebra", 23: "giraffe"}
-    PAD = 114.0
+    ANIMALS = {14: "bird", 15: "cat", 16: "dog", 17: "horse", 18: "sheep", 19: "cow", 21: "bear"}
+    ANIMAL_CONFIDENCE = 0.7
+    ANIMAL_ON_PERSON = 0.5
 
-    def __init__(self, models, confidence: float = 0.5, nms: float = 0.45, net=None):
-        """models: DetectionModels (the model file), net: an already loaded net (tests)"""
+    def __init__(self, models, confidence: float = 0.5, net=None):
+        """models: DetectionModels (the model file), confidence: the least score of a person, net: an already loaded
+        net, rgb -> (logits [300, 80], boxes [300, 4]) (tests)"""
         self._models = models
         self._confidence = confidence
-        self._nms = nms
         self._net = net
+        self._failed = False
         self._lock = threading.Lock()
-        self._grids, self._strides = self._anchors()
 
     def available(self) -> bool:
         """the net is loaded (loads it now if it can)"""
@@ -47,84 +52,62 @@ class PersonDetector:
         with self._lock:
             if not self._load():
                 return {"people": [], "animals": []}
-            blob, scale = self._letterbox(rgb)
-            self._net.setInput(blob)
-            output = self._net.forward(self._net.getUnconnectedOutLayersNames())[0]
-            return self._objects(np.asarray(output, dtype=np.float32).reshape(-1, 85), scale, rgb.shape[1], rgb.shape[0])
+            logits, boxes = self._net(self._input(rgb))
+        return self._objects(np.asarray(logits, dtype=np.float32).reshape(-1, 80),
+                             np.asarray(boxes, dtype=np.float32).reshape(-1, 4))
 
     def _load(self) -> bool:
         if self._net is not None:
             return True
+        if self._failed:
+            return False
         path = self._models.path(self.MODEL_FILE)
         if path is None:
-            return False
+            return False                                    # not installed (yet), DetectionModels tries again later
         try:
-            import cv2
-            self._net = cv2.dnn.readNet(str(path))
-            logger.info("person detection loaded (YOLOX-S)")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != self.MODEL_SHA256:
+                raise RuntimeError(f"{path.name} is not the expected file (sha256 {digest})")
+            import onnxruntime
+            session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+            name = session.get_inputs()[0].name
+            self._net = lambda pixels: session.run(None, {name: pixels})
+            logger.info("person detection loaded (D-FINE-S)")
             return True
         except Exception as e:
+            self._failed = True
             logger.error(f"person detection not loaded: {e!r}")
             return False
 
-    def _letterbox(self, rgb: np.ndarray) -> tuple[np.ndarray, float]:
-        """the frame scaled into INPUT x INPUT (its top left), the rest PAD: the net's input (1 x 3 x INPUT x INPUT, 0..255)"""
+    @classmethod
+    def _input(cls, rgb: np.ndarray) -> np.ndarray:
+        """the frame (height x width x 3, RGB) as the net's input (1 x 3 x INPUT x INPUT, 0..1), stretched"""
         import cv2
-        height, width = rgb.shape[:2]
-        scale = min(self.INPUT / height, self.INPUT / width)
-        resized = cv2.resize(rgb, (int(width * scale), int(height * scale)), interpolation=cv2.INTER_LINEAR)
-        padded = np.full((self.INPUT, self.INPUT, 3), self.PAD, dtype=np.float32)
-        padded[:resized.shape[0], :resized.shape[1]] = resized
-        return np.transpose(padded, (2, 0, 1))[np.newaxis], scale
+        resized = cv2.resize(rgb, (cls.INPUT, cls.INPUT), interpolation=cv2.INTER_LINEAR)
+        return np.ascontiguousarray(np.transpose(resized.astype(np.float32) / 255.0, (2, 0, 1))[np.newaxis])
 
-    def _objects(self, output: np.ndarray, scale: float, width: int, height: int) -> dict[str, list[dict]]:
-        """the net's 8400 predictions (cx, cy, w, h on the grid, objectness, 80 class scores) as the boxes of the people
-        and the animals: each prediction is of its best class"""
-        centers = (output[:, :2] + self._grids) * self._strides
-        sizes = np.exp(output[:, 2:4]) * self._strides
-        classes = np.argmax(output[:, 5:], axis=1)
-        scores = output[:, 4] * output[np.arange(len(output)), 5 + classes]
+    def _objects(self, logits: np.ndarray, boxes: np.ndarray) -> dict[str, list[dict]]:
+        """the net's queries (logits of the 80 classes, boxes cx, cy, w, h 0..1) as the boxes of the people and the
+        animals, the animals on a person left out"""
+        classes = np.argmax(logits, axis=1)
+        scores = 1.0 / (1.0 + np.exp(-logits[np.arange(len(logits)), classes]))
+        corners = np.concatenate([boxes[:, :2] - boxes[:, 2:] / 2, boxes[:, :2] + boxes[:, 2:] / 2], axis=1)
         found = {"people": [], "animals": []}
-        for cls in [self.PERSON, *self.ANIMALS]:
-            candidates = np.flatnonzero((classes == cls) & (scores >= self._confidence))
-            if candidates.size == 0:
-                continue
-            boxes = np.concatenate([centers[candidates] - sizes[candidates] / 2, sizes[candidates]], axis=1) / scale
-            for index in self._suppressed(boxes, scores[candidates]):
-                x, y, w, h = boxes[index]
-                box = [max(0.0, x / width), max(0.0, y / height), min(1.0, (x + w) / width), min(1.0, (y + h) / height)]
-                item = {"box": [round(float(v), 4) for v in box], "score": round(float(scores[candidates[index]]), 3)}
-                if cls == self.PERSON:
-                    found["people"].append(item)
-                else:
-                    found["animals"].append({**item, "label": self.ANIMALS[cls]})
-        return {key: sorted(items, key=lambda item: -item["score"]) for key, items in found.items()}
-
-    def _suppressed(self, boxes: np.ndarray, scores: np.ndarray) -> list[int]:
-        """non maximum suppression of boxes (x, y, w, h): the most certain first, a box overlapping a kept one by more
-        than the nms threshold (intersection over union) goes"""
-        kept: list[int] = []
-        for index in np.argsort(-scores):
-            x, y, w, h = boxes[index]
-            if all(self._iou((x, y, w, h), boxes[k]) <= self._nms for k in kept):
-                kept.append(int(index))
-        return kept
-
-    @staticmethod
-    def _iou(a, b) -> float:
-        width = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
-        height = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
-        inter = width * height
-        union = a[2] * a[3] + b[2] * b[3] - inter
-        return float(inter / union) if union > 0 else 0.0
+        for q in np.argsort(-scores):
+            cls, score = int(classes[q]), float(scores[q])
+            item = {"box": [round(float(v), 4) for v in np.clip(corners[q], 0.0, 1.0)], "score": round(score, 3)}
+            if cls == self.PERSON and score >= self._confidence:
+                found["people"].append(item)
+            elif cls in self.ANIMALS and score >= self.ANIMAL_CONFIDENCE:
+                found["animals"].append({**item, "label": self.ANIMALS[cls]})
+        found["animals"] = [a for a in found["animals"]
+                            if not any(self._on_person(a["box"], p["box"]) for p in found["people"])]
+        return found
 
     @classmethod
-    def _anchors(cls) -> tuple[np.ndarray, np.ndarray]:
-        """every grid cell of the three strides (x, y) and its stride, in the order of the net's predictions"""
-        grids, strides = [], []
-        for stride in cls.STRIDES:
-            size = cls.INPUT // stride
-            xs, ys = np.meshgrid(np.arange(size), np.arange(size))
-            grids.append(np.stack((xs, ys), 2).reshape(-1, 2))
-            strides.append(np.full((size * size, 1), stride))
-        return np.concatenate(grids).astype(np.float32), np.concatenate(strides).astype(np.float32)
+    def _on_person(cls, animal: list[float], person: list[float]) -> bool:
+        """at least ANIMAL_ON_PERSON of the animal's box (x0, y0, x1, y1) lies inside the person's"""
+        width = max(0.0, min(animal[2], person[2]) - max(animal[0], person[0]))
+        height = max(0.0, min(animal[3], person[3]) - max(animal[1], person[1]))
+        area = (animal[2] - animal[0]) * (animal[3] - animal[1])
+        return area > 0 and width * height / area >= cls.ANIMAL_ON_PERSON

@@ -564,7 +564,7 @@ class ChatDB:
             FOREIGN KEY (event_id) REFERENCES camera_events(id) ON DELETE CASCADE,
             FOREIGN KEY (face_id) REFERENCES camera_faces(id) ON DELETE SET NULL
         )""")
-        # #273 an event's clip: one frame a second from 5 s before its start to 5 s after its end (the node's
+        # #273 an event's clip: 5 frames a second (#302, before: one) from 5 s before its start to 5 s after its end (the node's
         # CameraEvent.clip), at: unix seconds it was taken, image_key: in /hub/images (ImageStore) like the snapshot
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS camera_event_frames (
@@ -621,7 +621,11 @@ class ChatDB:
                   ("camera_events", "suppressed", "INTEGER NOT NULL DEFAULT 0"),
                   ("camera_events", "notified", "INTEGER NOT NULL DEFAULT 0"),
                   ("camera_events", "person_count", "INTEGER NOT NULL DEFAULT 0"),     # #273 the most people at once
-                  ("camera_events", "alerted", "INTEGER NOT NULL DEFAULT 0")]           # #287 its category's alarms went off
+                  ("camera_events", "alerted", "INTEGER NOT NULL DEFAULT 0"),          # #287 its category's alarms went off
+                  ("camera_events", "detected_at", "REAL"),
+                  ("camera_events", "audio_key", "TEXT NOT NULL DEFAULT ''"),          # #301 the clip's sound (WAV) in the image dir
+                  ("camera_events", "audio_at", "REAL"),
+                  ("camera_events", "transcript", "TEXT NOT NULL DEFAULT ''")]            # #301 what was said in the clip's sound                               # #301 when that sound begins                            # #302 when the frame of its snapshot and boxes was taken
         added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
@@ -2083,6 +2087,8 @@ class ChatDB:
                        "audio_enabled": ("INTEGER", 1),
                        **{f"{name}_enabled": ("INTEGER", 1) for name in CAMERA_AUDIO_CATEGORIES},
                        "smoke_threshold": ("INTEGER", 60),
+                       "recording_fps": ("INTEGER", 5),        # #302 frames a second the camera's clips keep (1 to 15)
+                       "detection_ms": ("INTEGER", 1000),       # #302 every how many ms people and fire are looked for (200 to 10000)
                        "ignore_zones": ("TEXT", "'[]'")}
 
     # #287 how urgent an event is: a category for each event kind (the detectors, the sounds, an interrupted feed and a
@@ -2279,10 +2285,14 @@ class ChatDB:
                 row = conn.execute("SELECT id, image_key, kind FROM camera_events WHERE uid = ?", (event["uid"],)).fetchone()
                 values = (event["kind"], event.get("ended_at"), label, message, json.dumps(event.get("boxes") or []), image_key)
                 person_count = int(event.get("person_count") or 0)
+                detected_at = event.get("detected_at")
+                detected_at = float(detected_at) if isinstance(detected_at, (int, float)) else None    # #302 None: an older node
                 if row is None:
                     event_id = conn.execute("""INSERT INTO camera_events (camera_id, user_id, uid, kind, ended_at, label, message,
-                                               boxes_json, image_key, started_at, person_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                                            (camera_id, user_id, event["uid"], *values, float(event["started_at"]), person_count)).lastrowid
+                                               boxes_json, image_key, started_at, person_count, detected_at)
+                                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                            (camera_id, user_id, event["uid"], *values, float(event["started_at"]), person_count,
+                                             detected_at)).lastrowid
                     old_key = ""
                 else:
                     event_id, old_key = row["id"], row["image_key"] if image_key and row["image_key"] != image_key else ""
@@ -2290,8 +2300,9 @@ class ChatDB:
                     if values[0] == "camera_down":      # escalated already: its label stays, the node still calls it feed_interrupted
                         values = (*values[:3], self.camera_down_message(message), *values[4:])
                     conn.execute("""UPDATE camera_events SET kind = ?, ended_at = ?, label = ?, message = ?, boxes_json = ?,
-                                    image_key = COALESCE(NULLIF(?, ''), image_key), person_count = MAX(person_count, ?)
-                                    WHERE id = ?""", (*values, person_count, event_id))
+                                    image_key = COALESCE(NULLIF(?, ''), image_key), person_count = MAX(person_count, ?),
+                                    detected_at = COALESCE(?, detected_at)
+                                    WHERE id = ?""", (*values, person_count, detected_at, event_id))
                 if faces:
                     conn.execute("DELETE FROM camera_event_faces WHERE event_id = ?", (event_id,))
                     conn.executemany("""INSERT INTO camera_event_faces (event_id, box_json, score, embedding, face_id)
@@ -2316,7 +2327,9 @@ class ChatDB:
                 "ended_at": row["ended_at"], "label": row["label"], "message": row["message"],
                 **({"feed": ChatDB.camera_settings(camera)} if camera else {}),
                 "boxes": json.loads(row["boxes_json"] or "[]"), "has_image": bool(row["image_key"]),
-                "person_count": row["person_count"],
+                "person_count": row["person_count"], "detected_at": row["detected_at"],
+                "audio_at": row["audio_at"] if row["audio_key"] else None,
+                "transcript": row["transcript"] if row["audio_key"] else "",             # #301       # #301 None: the clip has no sound
                 "frames": conn.execute("SELECT COUNT(*) FROM camera_event_frames WHERE event_id = ?", (row["id"],)).fetchone()[0],
                 "faces": [{"id": f["id"], "box": json.loads(f["box_json"]), "score": f["score"], "name": f["name"] or "",
                            "group_id": f["group_id"], "group": f["group_name"] or "", "log_mode": f["log_mode"],
@@ -2340,7 +2353,7 @@ class ChatDB:
         """#273 one event with its image_key, None for an unknown one"""
         with self.get_connection() as conn:
             row = conn.execute("SELECT * FROM camera_events WHERE id = ?", (event_id,)).fetchone()
-            return {**self._camera_event(conn, row), "image_key": row["image_key"], "notified": row["notified"],
+            return {**self._camera_event(conn, row), "image_key": row["image_key"], "audio_key": row["audio_key"], "notified": row["notified"],
                     "alerted": row["alerted"]} if row else None
 
     def open_feed_events(self) -> list[int]:
@@ -2383,9 +2396,11 @@ class ChatDB:
             try:
                 keys = {row["image_key"] for row in conn.execute(
                     "SELECT image_key FROM camera_events WHERE id = ? AND image_key != '' UNION "
-                    "SELECT image_key FROM camera_event_frames WHERE event_id = ?", (event_id, event_id))}
+                    "SELECT audio_key FROM camera_events WHERE id = ? AND audio_key != '' UNION "
+                    "SELECT image_key FROM camera_event_frames WHERE event_id = ?", (event_id, event_id, event_id))}
                 conn.execute("DELETE FROM camera_event_frames WHERE event_id = ?", (event_id,))
-                conn.execute("UPDATE camera_events SET image_key = '' WHERE id = ?", (event_id,))
+                conn.execute("UPDATE camera_events SET image_key = '', audio_key = '', audio_at = NULL, transcript = '' WHERE id = ?",
+                             (event_id,))
                 if suppress:
                     conn.execute("DELETE FROM camera_event_faces WHERE event_id = ?", (event_id,))
                     conn.execute("""UPDATE camera_events SET suppressed = 1, label = '', message = '', boxes_json = '[]'
@@ -2454,18 +2469,41 @@ class ChatDB:
             conn.execute("UPDATE camera_events SET label = ?, message = ? WHERE id = ?", (label, message, event_id))
             conn.commit()
 
-    def save_camera_event_frames(self, event_id: int, frames: list[tuple[float, str]]) -> bool:
-        """#273 the clip of an event [(taken at, image key)] instead of the one before"""
+    def save_camera_event_frames(self, event_id: int, frames: list[tuple[float, str]],
+                                 audio: tuple[float, str] | None = None) -> bool:
+        """#273 a chunk of the clip of an event [(taken at, image key)] after the frames it has: one taken at or before
+        its last one it has already (a chunk fetched again) and is left out. #301 audio: the clip's whole sound now
+        (when it begins, the WAV's key), None: its sound stays as it is"""
         with self.get_connection() as conn:
             try:
-                conn.execute("DELETE FROM camera_event_frames WHERE event_id = ?", (event_id,))
+                last = conn.execute("SELECT MAX(at) FROM camera_event_frames WHERE event_id = ?", (event_id,)).fetchone()[0]
                 conn.executemany("INSERT INTO camera_event_frames (event_id, at, image_key) VALUES (?, ?, ?)",
-                                 [(event_id, float(at), key) for at, key in frames])
+                                 [(event_id, float(at), key) for at, key in frames if last is None or float(at) > last])
+                if audio is not None:
+                    conn.execute("UPDATE camera_events SET audio_at = ?, audio_key = ? WHERE id = ?",
+                                 (float(audio[0]), audio[1], event_id))
                 conn.commit()
                 return True
             except Exception as e:
                 logger.error(f"failed saving the clip of camera event {event_id}: {e}")
         return False
+
+    def set_camera_event_transcript(self, event_id: int, transcript: str) -> None:
+        """#301 what was said in the event's clip"""
+        with self.get_connection() as conn:
+            conn.execute("UPDATE camera_events SET transcript = ? WHERE id = ?", (transcript, event_id))
+            conn.commit()
+
+    def camera_events_to_tell(self, now: float, wait_seconds: float, since: float) -> list[int]:
+        """#301 the camera events the companions have not heard of yet (notified 0) although they are due (ended, or an
+        urgent kind), ended (or started) between since and wait_seconds ago: waiting ones whose transcript never came,
+        or whose hub restarted while they waited"""
+        with self.get_connection() as conn:
+            rows = conn.execute("""SELECT id FROM camera_events WHERE notified = 0 AND suppressed = 0
+                                   AND (ended_at IS NOT NULL OR kind IN ('fire', 'glass_break', 'alarm', 'camera_down'))
+                                   AND COALESCE(ended_at, started_at) BETWEEN ? AND ? ORDER BY id""",
+                                (since, now - wait_seconds)).fetchall()
+            return [row["id"] for row in rows]
 
     def get_camera_event_frames(self, event_id: int) -> list[dict] | None:
         """#273 the clip of an event [{id, at, image_key}], oldest first, None for an unknown event"""
@@ -2486,6 +2524,8 @@ class ChatDB:
                     "SELECT image_key FROM camera_events WHERE COALESCE(ended_at, started_at) < ? AND image_key != ''", (before,))}
                 keys |= {row["image_key"] for row in conn.execute(
                     f"SELECT image_key FROM camera_event_frames WHERE event_id IN ({old})", (before,))}
+                keys |= {row["audio_key"] for row in conn.execute(       # #301 the clips' sound
+                    "SELECT audio_key FROM camera_events WHERE COALESCE(ended_at, started_at) < ? AND audio_key != ''", (before,))}
                 conn.execute(f"DELETE FROM camera_event_frames WHERE event_id IN ({old})", (before,))
                 conn.execute("DELETE FROM camera_events WHERE COALESCE(ended_at, started_at) < ?", (before,))
                 conn.commit()
@@ -2500,10 +2540,11 @@ class ChatDB:
 
     @staticmethod
     def _camera_image_used(conn, image_key: str) -> bool:
-        """an event's snapshot or a frame of a clip (the same JPEG is the same key)"""
-        return conn.execute("SELECT 1 FROM camera_events WHERE image_key = ? UNION ALL "
+        """an event's snapshot, a frame of a clip (the same JPEG is the same key) or a clip's sound (#301)"""
+        return conn.execute("SELECT 1 FROM camera_events WHERE image_key = ? OR audio_key = ? UNION ALL "
                             "SELECT 1 FROM camera_event_frames WHERE image_key = ? UNION ALL "
-                            "SELECT 1 FROM attachments WHERE file_name = ? LIMIT 1", (image_key, image_key, image_key)).fetchone() is not None
+                            "SELECT 1 FROM attachments WHERE file_name = ? LIMIT 1",
+                            (image_key, image_key, image_key, image_key)).fetchone() is not None
 
     def match_camera_face(self, embedding: bytes, max_distance: float) -> tuple[int, str] | None:
         """#273 the known person whose features are nearest to embedding (float32 bytes, by cosine distance,

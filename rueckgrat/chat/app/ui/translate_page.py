@@ -122,8 +122,9 @@ class TranslatePage(BasePage):
         self.header = Header(navigator, selected_contact=False)
         self.header.on_go_back = self.on_go_back
         # not top/bottom: those are flet position properties of the page (a Column), a control there breaks the render
-        self.upper = TranslateHalf(self, "en")
-        self.lower = TranslateHalf(self, "de")
+        upper, lower = RueckgratConfig().translate_languages     # #295 the languages last chosen
+        self.upper = TranslateHalf(self, upper)
+        self.lower = TranslateHalf(self, lower)
         self.active = None
         self._pending: dict[str, MessageRow] = {}   # request id -> the row in the other half waiting for the translation
         self.audio_streamer = None
@@ -187,6 +188,7 @@ class TranslatePage(BasePage):
         if not code or code == half.language:
             return
         half.set_language(code)
+        RueckgratConfig().translate_languages = (self.upper.language, self.lower.language)
         if self._mic_half is half:
             await self._switch_mic(half)  # the stt language changed
 

@@ -207,6 +207,7 @@ def rows(db, contact_id):
 
 
 def test_companions_hear_of_an_ended_event_once_and_once_more_when_its_faces_got_known(broker):
+    broker.update_settings(broker.cam, audio_enabled=False)   # #301 without sound the companions hear at once, as before
     db = broker.db
     mia = companion(db, GUARD)
     off = companion(db, GUARD, "off", "Off")
@@ -339,3 +340,107 @@ def test_the_group_routes(client):
     assert client.delete(f"/cameras/face-groups/{group_id}").status_code == 200
     assert client.delete(f"/cameras/face-groups/{group_id}").status_code == 404
     assert client.get("/cameras/faces").json()["faces"][0]["group_id"] is None
+
+
+
+########### #301 the companions wait for the clip's transcript
+import base64
+import threading
+import time
+
+from test_camera_events import clip_wav, FakeStt      # noqa: E402
+
+
+
+def guarded_camera(db):
+    guard = db.create_user(GUARD, "x", surveillance_allowed=True, surveillance_manage_allowed=True)
+    return db.save_cameras(guard, [{"uid": "host:10.0.0.5", "host": "10.0.0.5"}])[0]
+
+
+def ended_event(broker, cam, uid="w1", kind="person", clip=True):
+    now = time.time()
+    if clip:
+        broker.node.clips[uid] = clip_frames((now - 35, JPEG_B))
+    broker.revision = getattr(broker, "revision", 1) + 1
+    broker.node.events = [{**node_event(uid, cam, kind, started=now - 30, ended=now - 5, revision=broker.revision),
+                           "clip": 1 if clip else 0, "clip_complete": clip}]
+    broker.pull()
+    return broker.list_events(0, 10 ** 10)[-1]
+
+
+def test_companions_wait_for_the_transcript_and_hear_it_then(broker):
+    db = broker.db
+    cam = guarded_camera(db)
+    mia = companion(db, GUARD)
+    broker.node.stt_available = True
+    broker._transcriber._thread = threading.current_thread()   # no thread: the test transcribes itself
+    now = time.time()
+    broker.node.clips["w2"] = clip_frames((now - 35, JPEG_B))
+    broker.node.audio["w2"] = {"at": now - 35, "wav": base64.b64encode(clip_wav()).decode()}
+    broker.node.events = [{**node_event("w2", cam, "person", started=now - 30, ended=now - 5, revision=1),
+                           "clip": 1, "clip_complete": True}]
+    broker.pull()
+    event = broker.list_events(0, 10 ** 10)[-1]
+    assert event["audio_at"] is not None and rows(db, mia) == []           # the companions wait
+    stt = FakeStt(text="come here please")
+    broker._transcriber._infrastructure = stt
+    broker._transcriber.transcribe_next()
+    assert [r["note"] for r in rows(db, mia)] == [f"{event['id']}: person detected"]
+    assert broker.list_events(0, 10 ** 10)[-1]["transcript"] == "come here please"
+    job = surveillance_job(broker, mia, 12)
+    text = job.event_text(db.get_camera_event(event["id"]))
+    assert "SAID: come here please" in text.splitlines()
+
+
+def test_companions_are_told_at_once_without_sound_or_speech_to_text(broker):
+    db = broker.db
+    cam = guarded_camera(db)
+    mia = companion(db, GUARD)
+    broker.node.stt_available = True
+    broker._transcriber._thread = threading.current_thread()   # no thread: the test transcribes itself
+    ended_event(broker, cam, "mute")                                    # the clip has no sound
+    assert len(rows(db, mia)) == 1
+    broker.node.stt_available = False
+    ended_event(broker, cam, "nostt", clip=False)                       # no speech to text node
+    assert len(rows(db, mia)) == 2
+    broker.node.stt_available = True
+    broker._transcriber._thread = threading.current_thread()   # no thread: the test transcribes itself
+    db.update_camera_settings(cam, audio_enabled=False)
+    ended_event(broker, cam, "off", clip=False)                         # the camera's sound is off
+    assert len(rows(db, mia)) == 3
+
+
+def test_a_transcript_that_never_comes_holds_the_companions_five_minutes_at_most(broker):
+    db = broker.db
+    cam = guarded_camera(db)
+    mia = companion(db, GUARD)
+    broker.node.stt_available = True
+    broker._transcriber._thread = threading.current_thread()   # no thread: the test transcribes itself
+    event = ended_event(broker, cam, "lost", clip=False)                # its clip never comes
+    assert rows(db, mia) == []
+    assert broker.tell_waiting() == 0 and rows(db, mia) == []
+    assert broker.tell_waiting(now=time.time() + 301) == 1
+    assert [r["note"] for r in rows(db, mia)] == [f"{event['id']}: person detected"]
+    assert broker.tell_waiting(now=time.time() + 400) == 0 and len(rows(db, mia)) == 1
+
+
+def test_a_failed_transcription_tells_the_companions_anyway(broker):
+    db = broker.db
+    cam = guarded_camera(db)
+    mia = companion(db, GUARD)
+    broker.node.stt_available = True
+    broker._transcriber._thread = threading.current_thread()   # no thread: the test transcribes itself
+    now = time.time()
+    broker.node.clips["f"] = clip_frames((now - 35, JPEG_B))
+    broker.node.audio["f"] = {"at": now - 35, "wav": base64.b64encode(clip_wav()).decode()}
+    broker.node.events = [{**node_event("f", cam, "person", started=now - 30, ended=now - 5, revision=1),
+                           "clip": 1, "clip_complete": True}]
+    broker.pull()
+    assert rows(db, mia) == []
+
+    class Broken(FakeStt):
+        def stt(self, *args, **kwargs):
+            raise RuntimeError("stt down")
+    broker._transcriber._infrastructure = Broken()
+    broker._transcriber.transcribe_next()
+    assert len(rows(db, mia)) == 1

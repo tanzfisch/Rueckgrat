@@ -2,11 +2,12 @@ import asyncio
 import flet as ft
 
 from rueckgrat_client.common.languages import LANGUAGES
+from rueckgrat_client.ui import theme
 
 
 def flag_text(code: str, size: int = 22) -> ft.Control:
-    """the flag emoji of a language, in the color emoji font like the EmojiPicker"""
-    return ft.Text(LANGUAGES[code]["flag"], size=size, font_family="Noto Color Emoji")
+    """the flag emoji of a language, in the bundled Noto Color Emoji (#298, Windows' emoji font has no flags)"""
+    return ft.Text(LANGUAGES[code]["flag"], size=size, font_family=theme.FLAG_FONT)
 
 
 class LanguagePicker:

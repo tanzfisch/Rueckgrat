@@ -256,6 +256,7 @@ def test_the_management_events_and_face_routes_need_surveillance(client):
              lambda: client.get(f"/cameras/events/{event_id}/image"),
              lambda: client.get(f"/cameras/events/{event_id}/frames"),
              lambda: client.get(f"/cameras/events/{event_id}/frames/1"),
+             lambda: client.get(f"/cameras/events/{event_id}/audio"),      # #301
              lambda: client.get("/cameras/faces"),
              lambda: client.post("/cameras/faces", json={"name": "Ann", "event_face_id": face_id}),
              lambda: client.delete("/cameras/faces/1"),
@@ -263,7 +264,7 @@ def test_the_management_events_and_face_routes_need_surveillance(client):
     assert statuses(client, NOBODY, calls) == [403] * len(calls)
     assert statuses(client, WATCHER, calls) == [403] * len(calls)        # cameras only: no surveillance tool
     client.user["name"] = GUARD
-    assert [c().status_code for c in calls] == [200, 200, 200, 200, 404, 200, 404, 200, 200, 200, 200]
+    assert [c().status_code for c in calls] == [200, 200, 200, 200, 404, 200, 404, 404, 200, 200, 200, 200]
 
 
 def test_users_who_may_use_the_tool_share_what_it_shows(client):

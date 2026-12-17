@@ -1,6 +1,61 @@
 Changelog
 =========
 
+0.47.1
+------
+
+- the installer's info block (also ./install.sh --info) shows the mainboard, the RAM and every GPU with its VRAM
+  - mainboard: board vendor and board name (e.g. ASRock Z590 Extreme WiFi 6E), the vendor only once when the board name starts with it. firmware placeholders like "To Be Filled By O.E.M." or "Default string" are left out, ARM boards without them show the device tree model, else --
+  - RAM: the memory the kernel has (MemTotal) in GiB (e.g. 125.7 GiB). lsmem is not used, its online memory can be more than the installed memory (130 GiB on a 128 GiB machine)
+  - GPUs: one GPU line per GPU instead of all names in one line, each with its VRAM when it is known (e.g. (24 GB VRAM)): from the driver's mem_info_vram_total, for NVIDIA otherwise from nvidia-smi. no GPU still shows None detected
+  - kept for later in MAINBOARD_INFO, RAM_KB (MemTotal), RAM_GIB and RAM_INFO, and the arrays GPUS, GPU_VRAM_BYTES and GPU_VRAM_GB (one entry per GPU, empty VRAM when unknown). GPU_INFO stays the GPU names in one line
+- a surveillance event longer than about 2 minutes records its whole clip and sound, not only the first 2 minutes: the node records the clip in chunks of about 2 minutes (the same length limit as before, in frames or sound), the hub fetches each chunk as soon as it is full while the event goes on, so the node keeps only a few chunks in memory
+  - the hub puts the chunks' frames one after the other into the event's clip (a frame it has already is left out) and joins their sound into the event's one sound file (a gap silent), the clip plays through all of it with its sound
+  - the sound is transcribed once, when the event's last chunk is stored, the companions still wait for that transcript
+  - an event its people's group or its camera keeps without pictures gets no chunk of its clip back later
+  - the timeline and the clip controls of the camera on its own load the frames and the sound again when the clip grew, a clip playing goes on into the new frames
+  - a hub from before fetches the first chunk once the event ended (as before), a node from before is fetched from as before
+- jumping to a surveillance event that was detected after its clip stopped at the clip's length limit (a long event) shows the event's stored snapshot, the frame its boxes were detected on, with the boxes at full opacity, instead of the clip's last frame with faded boxes. the same when the camera on its own follows the playhead there, and stepping, playing and jump to beginning of its clip go on from the snapshot
+- the boxes of unknown faces over a surveillance event's picture show the face's number, the same as "unknown person N" in the details under the picture (e.g. unknown 2 and unknown 3), before they only said unknown
+- the clip controls of a surveillance event have a jump to beginning button (before previous frame): it stops the clip and its sound and shows the first frame again, so the clip can be played again
+- #304 fewer false cats and dogs: the people and animals are found by D-FINE-S (trained on COCO, Apache-2.0) instead of YOLOX-S, on the cpu with onnxruntime, which the node has already for the sound detection
+  - its model is part of the registry model camera-detection, downloaded from onnx-community/dfine_s_coco-ONNX the next time a camera looks at a moving frame and checked by its sha256. the old YOLOX-S file stays unused in cameras/detection
+  - an animal counts from 70 % certainty (was 50 %), people still from 50 %
+  - an animal whose box lies mostly (half or more) inside a person's box is left out, so a person under a blanket is no dog
+  - an animal counts only when it was seen in two analyses in a row in about the same place, people and faces count at once as before
+  - elephant, zebra and giraffe are not reported as animals any more
+- #306 better sound detection: the cameras' microphones are listened to by CED-Mini (trained on AudioSet, Apache-2.0) instead of YAMNet, on the cpu with onnxruntime
+  - its model is the registry model camera-audio, downloaded from mispeech/ced-mini the next time a camera is listened to and checked by its sha256. the old YAMNet file stays unused in cameras/audio
+- #299 notifications on Linux and Windows
+  - Linux: gdbus took the notification's timeout (-1) for an option and only printed its usage, nothing was shown
+  - Windows: a toast through Windows PowerShell (no new dependency), before it was only logged, also the #287 alarms
+- a fire or a sound that goes on longer than 2 minutes is one event now (one alarm, one companion message), not cut into several, its clip keeps the first 2 minutes like a long movement
+- #297 the default contact starts as a companion when its character file says so (profile.companion_settings.companion), for users created by the installer or hub management and for users who sign up
+- #295 the translator remembers the languages last chosen for both halves (translate_languages in the chat's settings file)
+- #298 flags on Windows: the full Noto Color Emoji font comes with the apps now (chat and surveillance, in the shared rueckgrat_client), the language flags of the translator and the transcription use it, so they show on Windows too. other emoji keep the system's emoji font
+- #291 the Windows update asks before it closes the window and starts the app again (Restart now or Later, later tries again at the next look)
+- #296 fire and smoke detection by a trained model instead of the colour and haze rules: YOLOv8n fine-tuned on the D-Fire dataset (AGPL-3.0), on the cpu with OpenCV
+  - the old smoke rule took a grey, noisy night or IR picture for smoke (boxes over almost the whole picture), the model does not
+  - flames and smoke still have to be seen in 3 of the last 5 frames in about the same place, the fire's ignore zones still count, flames from 50 %, smoke from the camera's smoke threshold (60 % by default)
+  - its model is a registry model (camera-fire), downloaded the first time a camera looks for fire and checked by its sha256: the ONNX export of the original weights from tanzfisch/fire-smoke-yolov8n-onnx, so the node needs no torch or Ultralytics for it
+- #302 the clip controls under a camera in the timeline: previous and next start from the frame shown (the playhead's), before both jumped to the clip's first frame
+  - a frame stepped or played to stays, before the timeline's refresh every few seconds put the playhead's frame back. moving the playhead shows its frame again
+  - recordings have 5 frames a second instead of one: the node takes 5 frames a second from the camera (was 2), a clip keeps one every 0.2 s, up to 652 frames (was 132) for the same length
+  - people, faces and fire are still looked for at most once a second, the fire's 3 of 5 frames confirmation still spans about 5 s. motion starts after 4 moving frames in a row (was 2) and its background learns slower per frame, so both keep about the timing they had at 2 frames a second
+  - the clip controls play a clip in real time by the times of its frames and say how many frames a second it has, so older recordings of one frame a second play as before
+  - each camera has its recording fps (1 to 15, 5 by default) and how often it looks for people and fire (every 0.2 to 10 s, 1 s by default), in the camera's settings under Detection
+  - the node takes as many frames a second as the clips or the detection need, whichever is more, and the clips keep the recording fps. a changed rate starts the camera's ffmpeg again without ending its open events
+  - motion starts once frames moved for about 0.5 s in a row, whatever the frame rate, and its background learns by the time between frames
+  - "Who is this?" under a camera on its own in the timeline no longer fails with "Control must be added to the page first"
+  - detection boxes over a clip in the timeline are drawn as before on the event's snapshot, the frame the detection was made on, and at 40 % opacity (outline and label) on the clip's other frames
+  - jumping to an event in the timeline (previous / next event, a marker, the Events mode) puts the playhead on the frame its boxes were detected on, where they are drawn at full opacity. the node keeps when that frame was taken with the event (for a face the sub stream's frame, also when the snapshot is the sharp main stream's), the hub stores it, and the boxes are faded to 40 % on the clip's other frames by their time. events stored before land on their start and keep the comparison with the snapshot
+  - an event that is still going on is drawn on the timeline up to now, and an event's marker in the lower row is at the frame its boxes were detected on (its start for an event stored before the detection time was kept)
+- #301 the clips of the surveillance events have the camera's sound: the node records it from 5 s before an event to 5 s after its end (16 kHz mono, as the sound detection hears it) while the camera's sound is listened to (its settings: Listen for sounds, record them with the clips, on by default)
+  - the hub stores it with the clip (a WAV beside the frames, gone with them when the event is deleted, pruned or kept as text only) and serves it (GET /cameras/events/{id}/audio, the event's audio_at says when it begins)
+  - the surveillance app plays it along when a clip is played and is silent while stepping or moving the playhead. cameras without a microphone and clips recorded before have no sound
+  - what was said in a clip's sound is written down with the event (faster-whisper on the speech to text node, only the speech: a clip without speech gets nothing) and shown as Said with the event's details
+  - the companions hear of a camera event once what was said in its clip is known, and their prompt says it (SAID: ...). they hear at once when the clip has no sound, the camera's sound is off, no speech to text node is there or the transcription failed, and after 5 minutes at most when the transcript never comes. the alerts (alarms, notifications of the apps) go out at once as before
+
 0.47.0
 ------
 
@@ -8,12 +63,10 @@ Changelog
   - the settings sections, the settings layout, the theme and the message box, copy button and section buttons moved to the shared rueckgrat_client, chat uses them from there and works as before
   - the surveillance app's log out button is now a settings button, log out is in Settings, Account
   - Updates switch in the surveillance settings (auto_update in its settings file), dark mode and text size stored there too
-
 - #287 surveillance alarms: each kind of event has a category (critical, important, normal, not important), set in the surveillance app's Alarms
   - defaults: fire and smoke and alarms critical, breaking glass, a baby crying, people, faces and a camera down important, movement and a feed interrupted normal, animals and barking not important
   - the companion hears the category of an event (CATEGORY) and reacts to it
   - per category a Notify switch (on for critical): a notification on chat and the surveillance app of every surveillance user, once per event, even while the app is in front
-
 - installer touch ups
   - installs its own dependencies on a blank Debian (jq, curl, pciutils, gnupg, python3-venv); ssh, rsync and sudo are still expected to be set up
   - the python3-venv check creates a test venv, so a missing package is no longer missed on Debian 12/13 (python3-venv instead of python3.13-venv)
@@ -22,15 +75,11 @@ Changelog
   - warns early when the SMB port is already taken on a host and lets you change the share or port
   - all key/value lines go through one function, long values wrap with a hanging indent
   - removed the service name field (services are identified by type only) and the leftover node modules line
-
 - improved ui scale
-
 - #279 users created with hub management (user create, also the installer's default users) get the same default contact as users who sign up in the app
-
 - #288 less surveillance event noise
   - a movement that goes on longer than 2 minutes is one event now, not cut into several (fire and sound events are still cut at 2 minutes, their clips stay bounded)
   - a plain motion (nothing found in it) shorter than 2 seconds is not published any more, one with a person, animal or face in it still is
-
 - fixed endless loop during installation because forced sequential task queue
 
 0.46.0

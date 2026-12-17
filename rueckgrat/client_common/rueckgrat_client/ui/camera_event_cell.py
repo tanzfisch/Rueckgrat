@@ -28,6 +28,9 @@ class CameraEventCell(ft.Container):
         self._on_delete = on_delete
         self._event: dict | None = None
         self._image: bytes | None = None
+        self._snapshot: bytes | None = None     # #302 the event's snapshot, once the page gave it (events without detected_at)
+        self._shown_at: float | None = None     # #302 when the clip frame shown was taken, None: the snapshot
+        self._frame_times: list[float] = []     # #302 when the event's clip frames were taken
         self._tile = CameraTile(self._camera_name, expand=True)
         self._picture = ft.Container(self._tile, expand=True)     # holds the tile, or the tile in its viewer on its own
         self._caption = ft.Text(self.NOTHING, size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY_500, max_lines=1,
@@ -65,6 +68,69 @@ class CameraEventCell(ft.Container):
         """when and for how long, empty while nothing was detected"""
         return self._details.value or ""
 
+    def show_clip_frame(self, image: bytes, at: float | None = None) -> None:
+        """#302 a frame of the event's clip, stepped or played to with the clip controls, taken at at"""
+        self._image = image
+        if at is not None:
+            self._shown_at = at
+        self._tile.show_still(image)
+        self._show_boxes()
+
+    def _show_boxes(self) -> None:
+        self._tile.show_boxes(self.overlay_boxes(self._event),
+                              self.boxes_faded(self._event, self._image, self._snapshot, self._shown_at, self._frame_times))
+
+    @staticmethod
+    def detection_frame(times: list[float], detected_at: float) -> float | None:
+        """#302 the clip frame the boxes belong on: the one taken at detected_at, else the nearest one within half a
+        frame interval of it. None: none is that close"""
+        if not times:
+            return None
+        nearest = min(times, key=lambda t: abs(t - detected_at))
+        gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+        half = gaps[len(gaps) // 2] / 2 if gaps else 0.0
+        return nearest if abs(nearest - detected_at) <= half + 1e-6 else None
+
+    @staticmethod
+    def detection_snapshot_at(event: dict | None, times: list[float], at: float | None) -> bool:
+        """#302 whether at (the playhead) is the event's detected_at and no clip frame is near it: the clip stopped at its
+        cap before the detection. the stored snapshot is that detection's frame then, not the clip's nearest frame.
+        False while the clip's frame times are not loaded"""
+        detected_at = (event or {}).get("detected_at")
+        if not times or at is None or not isinstance(detected_at, (int, float)):
+            return False
+        return abs(at - float(detected_at)) <= 1e-6 and CameraEventCell.detection_frame(times, float(detected_at)) is None
+
+    @staticmethod
+    def boxes_faded(event: dict | None, image: bytes | None, snapshot: bytes | None, shown_at: float | None = None,
+                    times: list[float] | None = None) -> bool:
+        """#302 whether the boxes are drawn faded: the clip frame shown (taken at shown_at) is not the frame the boxes
+        were detected on. that is the clip frame at the event's detected_at (detection_frame). an event stored before
+        detected_at was kept: its snapshot's frame, the same JPEG, as before. the snapshot itself is not faded"""
+        if not event or not event.get("frames") or not image:
+            return False
+        detected_at = event.get("detected_at")
+        if isinstance(detected_at, (int, float)):
+            if shown_at is None:
+                return False                    # the snapshot
+            frame = CameraEventCell.detection_frame(times or [], float(detected_at))
+            return frame is None or abs(shown_at - frame) > 1e-6
+        if not snapshot:
+            return False                        # the snapshot not loaded yet
+        return image != snapshot
+
+    def shown_at(self) -> float | None:
+        """#302 when the clip frame shown was taken, None: the snapshot"""
+        return self._shown_at
+
+    def frame_times(self) -> list[float]:
+        """#302 when the event's clip frames were taken"""
+        return list(self._frame_times)
+
+    def snapshot(self) -> bytes | None:
+        """#302 the event's snapshot, the frame its boxes were detected on, None while it is not loaded"""
+        return self._snapshot
+
     def tile(self) -> CameraTile:
         return self._tile
 
@@ -72,10 +138,21 @@ class CameraEventCell(ft.Container):
         """the first face of the event nobody named yet"""
         return next((face for face in (self._event or {}).get("faces", []) if not face.get("name")), None)
 
-    def show(self, event: dict | None, image: bytes | None = None) -> None:
-        """the event (its snapshot when it is there) and its message, None: nothing happens on this camera now"""
+    def show(self, event: dict | None, image: bytes | None = None, snapshot: bytes | None = None,
+             shown_at: float | None = None, times: list[float] | None = None) -> None:
+        """the event (its snapshot when it is there) and its message, None: nothing happens on this camera now. snapshot:
+        the event's snapshot, when image is a frame of its clip (#302). shown_at: when that clip frame was taken, None:
+        image is the snapshot. times: when the clip's frames were taken"""
+        if event is None or self._event is None or event["id"] != self._event["id"]:
+            self._snapshot = None                       # another event's snapshot
+            self._frame_times = []
+        self._shown_at = shown_at
+        if times is not None:
+            self._frame_times = list(times)
         self._event = event
         self._image = image if event is not None else None
+        if snapshot is not None:
+            self._snapshot = snapshot
         self._caption.value = (event.get("message") or "event") if event else self.NOTHING
         self._caption.color = None if event else ft.Colors.GREY_500
         self._details.value = CameraEventDialog.summary(event) if event else ""
@@ -83,7 +160,7 @@ class CameraEventCell(ft.Container):
         self._delete_button.visible = self._on_delete is not None and event is not None
         self.tooltip = None if self.is_zoomable() else self.SHOW_ON_ITS_OWN
         self._tile.show_still(self._image)
-        self._tile.show_boxes(self.overlay_boxes(event))
+        self._show_boxes()
         try:
             self.update()
         except RuntimeError:
@@ -91,12 +168,14 @@ class CameraEventCell(ft.Container):
 
     @staticmethod
     def overlay_boxes(event: dict | None) -> list[dict]:
-        """#273 what to draw over the picture: the event's boxes, its faces with their names (unknown: who nobody named)"""
+        """#273 what to draw over the picture: the event's boxes, its faces with their names (unknown: who nobody named,
+        with the face's number in the event's faces, the same as "unknown person N" under the picture)"""
         if not event:
             return []
         boxes = [dict(b) for b in event.get("boxes") or [] if b.get("kind") != "face"]
-        faces = [{"kind": "face", "label": face.get("name") or "unknown", "box": face["box"], "score": face.get("score")}
-                 for face in event.get("faces") or [] if len(face.get("box") or []) == 4]
+        faces = [{"kind": "face", "label": face.get("name") or f"unknown {number}", "box": face["box"],
+                  "score": face.get("score")}
+                 for number, face in enumerate(event.get("faces") or [], 1) if len(face.get("box") or []) == 4]
         return boxes + (faces or [dict(b) for b in event.get("boxes") or [] if b.get("kind") == "face"])
 
     def set_boxes_showing(self, showing: bool) -> None:
