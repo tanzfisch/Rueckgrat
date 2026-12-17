@@ -201,13 +201,16 @@ def camera_events(since: int = 0):
     return _cameras().events_since(max(0, since))
 
 @app.get("/cameras/events/{uid}/clip")
-def camera_event_clip(uid: str):
-    """#273 the clip of an event, one frame a second from 5 s before its start to 5 s after its end: {"frames": [{at,
-    image (base64 JPEG)}]}. the hub fetches it once the event's clip_complete. 404 while it records or when it is gone"""
-    frames = _cameras().event_clip(uid)
-    if frames is None:
+def camera_event_clip(uid: str, chunk: int | None = None):
+    """#273 a chunk of the clip of an event, 5 frames a second (#302, before: one) from 5 s before its start to 5 s after its end, in
+    chunks of about 2 minutes: {"chunk": its number, "frames": [{at, image (base64 JPEG)}], "audio": {at, wav (base64)} or None
+    (#301 the camera's sound, none without a microphone)}. the hub fetches each chunk (0, 1, ...) once it is sealed
+    (the event's clip_chunks), it is forgotten here then. without chunk: the oldest one kept (a hub from before the
+    chunks, once the event's clip_complete). 404 while it records or when it is gone"""
+    clip = _cameras().event_clip(uid, chunk)
+    if clip is None:
         raise HTTPException(status_code=404, detail="no clip")
-    return {"frames": frames}
+    return clip
 
 @app.get("/cameras/{name}/{kind}.mp4")
 def camera_stream(name: str, kind: str):
@@ -303,9 +306,9 @@ async def tts(body: NodeTTSRequest, request: Request):
     return Response(content=wav, media_type="audio/wav")
 
 @app.post("/stt")
-async def stt(request: Request, kind: str = "final", language: str = ""):
+async def stt(request: Request, kind: str = "final", language: str = "", vad: bool = False):
     """body: raw 16 kHz mono pcm_s16le audio. kind: final (accurate model) or partial (fast model).
-    language: whisper language code, "" = detect it"""
+    language: whisper language code, "" = detect it. vad: #301 only the speech, "" when there is none"""
     if not app.state.stt:
         raise HTTPException(status_code=503, detail="Node has no stt module loaded")
     from app.utils.stt import STT_MODELS
@@ -321,7 +324,7 @@ async def stt(request: Request, kind: str = "final", language: str = ""):
 
     pcm16 = await request.body()
     try:
-        text = await asyncio.to_thread(app.state.stt.transcribe, pcm16, kind, install_path, language)
+        text = await asyncio.to_thread(app.state.stt.transcribe, pcm16, kind, install_path, language, vad)
     except Exception as e:
         logger.error(f"stt failed: {e!r}")
         raise HTTPException(status_code=500, detail="stt failed")

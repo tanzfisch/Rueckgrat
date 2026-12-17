@@ -597,7 +597,7 @@ def test_an_event_with_a_clip_steps_and_plays_through_its_frames(page, monkeypat
     monkeypatch.setattr(CameraEventDialog, "PLAY_SECONDS", 0)
     clip = FakeClip()
     dialog = CameraEventDialog("Door", {**event(5, 2, NOW - 5, NOW - 3), "frames": 3}, b"snap", clip=clip)
-    previous, play, following, label = dialog.content.controls[1].controls
+    beginning, previous, play, following, label = dialog.content.controls[1].controls
     asyncio.run(dialog.load_clip())
     assert dialog.content.controls[0].src == b"snap" and dialog.frame_index() == -1 and "3 frames" in label.value
     asyncio.run(following.on_click(None))
@@ -904,11 +904,13 @@ def test_a_clip_keeps_its_controls_under_the_camera_on_its_own(page, monkeypatch
     rows = timeline_body(cameras)
     assert rows[2] is door and rows[3] is cameras._timeline_dialog.content.controls[1]   # the clip controls
     assert rows[4] is cameras._timeline_details
-    previous, play, following, label = rows[3].controls
+    beginning, previous, play, following, label = rows[3].controls
+    asyncio.run(following.on_click(None))                                   # #302 from the playhead's frame (start + 1 s)
+    assert cameras._timeline_dialog.frame_index() == 7 and door.tile()._image.src == b"frame-107"
     asyncio.run(following.on_click(None))
-    assert cameras._timeline_dialog.frame_index() == 0 and door.tile()._image.src == b"frame-100"
-    asyncio.run(following.on_click(None))
-    assert door.tile()._image.src == b"frame-101" and label.value.startswith("2/")
+    assert door.tile()._image.src == b"frame-108" and label.value.startswith("9/")
+    asyncio.run(previous.on_click(None))
+    assert door.tile()._image.src == b"frame-107" and label.value.startswith("8/")
     cameras.timeline().seek(page.start + 2)                  # the playhead shows its own frame again
     page.run()
     assert cameras.timeline_camera() == 2 and door.is_zoomable()
@@ -938,3 +940,346 @@ def test_playing_from_the_latest_end_starts_over_in_both_modes():
     line.set_mode(CameraTimeline.EVENTS)
     line.play()                                                     # events: straight to the first
     assert line.is_playing() and line.current()["id"] == 1
+
+
+########### #302 the clip controls under the camera on its own
+def test_the_clip_controls_start_from_the_frame_shown_and_keep_their_frame_over_a_refresh(page, monkeypatch):
+    cameras, door = clip_events(page, monkeypatch)
+    cameras.timeline().seek(page.start + 1)
+    page.run()
+    door._clicked(None)
+    page.run()
+    dialog = cameras._timeline_dialog
+    beginning, previous, play, following, label = timeline_body(cameras)[3].controls
+    assert door.tile()._image.src == b"frame-106" and dialog.frame_index() == 6
+    asyncio.run(previous.on_click(None))                    # the frame before the one shown, not the first
+    assert door.tile()._image.src == b"frame-105" and label.value.startswith("6/")
+    asyncio.run(cameras.timeline().refresh())               # every few seconds, the range ends at now
+    page.run()
+    assert door.tile()._image.src == b"frame-105" and label.value.startswith("6/")
+    asyncio.run(following.on_click(None))
+    assert door.tile()._image.src == b"frame-106"
+    cameras.timeline().seek(page.start + 3)                 # the playhead moved: its frame again
+    page.run()
+    assert door.tile()._image.src == b"frame-108"
+    asyncio.run(previous.on_click(None))                    # and stepping goes on from it
+    assert door.tile()._image.src == b"frame-107"
+
+
+########### #302 a jump to an event lands on the frame its boxes were detected on
+def test_a_jump_lands_on_the_detection_frame_and_an_old_event_on_its_start(page, monkeypatch):
+    start = page.at(NOW - 600)
+    detected = {**event(5, 2, start, start + 40, "face", "3 people detected"), "frames": 15, "detected_at": start + 3.2}
+    old = {**event(6, 2, start + 100, start + 104), "frames": 15}
+    page.loaded = Loader([detected, old])
+
+    def get_frames(cls, event_id):
+        at = start if event_id == 5 else start + 100
+        return [{"id": event_id * 100 + i, "at": at + (i - 5)} for i in range(15)]
+
+    monkeypatch.setattr(Hub, "get_camera_event_frames", classmethod(get_frames))
+    monkeypatch.setattr(Hub, "get_camera_event_frame", classmethod(lambda cls, e, f: f"frame-{f}".encode()))
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    line = cameras.timeline()
+    door = cameras.timeline_cells()[1]
+    line.seek(NOW)
+    page.run()
+    assert line.prev_event() and line.current()["id"] == 6 and line.position() == start + 100
+    page.run()
+    assert door.tile()._image.src == b"frame-605"                    # stored before: its start
+    assert line.prev_event() and line.current()["id"] == 5 and line.position() == start + 3.2
+    page.run()
+    assert door.tile()._image.src == b"frame-508"                    # the clip frame nearest to 3.2 s after the start
+    assert not door.tile().boxes_overlay()._faded
+    line.seek(start + 3.2 + 0.5)                                     # moved on: the playhead's frame, boxes faded
+    page.run()
+    assert door.tile()._image.src == b"frame-508" or door.tile()._image.src == b"frame-509"
+    line.seek(start)
+    page.run()
+    assert door.tile()._image.src == b"frame-505" and door.tile().boxes_overlay()._faded
+
+
+########### #302 events going on, and markers at the detection time
+def test_an_event_going_on_is_drawn_up_to_now():
+    line = loaded([event(1, 1, NOW - 300, kind="person", message="person detected")])      # no end yet
+    asyncio.run(line.set_preset("15m"))
+    span = line.event_spans()[0]
+    assert span["ended_at"] == NOW
+    left, width = line.span_bounds(span)
+    assert width > CameraTimeline.MARKER_WIDTH * 10
+    drawn = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
+    assert len(drawn) == 1 and drawn[0].width == width
+
+
+def test_markers_are_at_the_detection_time_and_at_the_start_without_one():
+    detected = {**event(1, 1, NOW - 600, NOW - 540, "face", "2 people detected"), "detected_at": NOW - 580}
+    old = event(2, 1, NOW - 300, NOW - 290)
+    line = loaded([detected, old])
+    half = CameraTimeline.MARKER_WIDTH / 2
+    assert line.marker_left(detected) == line._x(NOW - 580) - half
+    assert line.marker_left(old) == line._x(NOW - 300) - half
+    markers = [c for c in line._markers.controls if c.bottom == 0]
+    assert [m.left for m in markers] == [line._x(NOW - 580) - half, line._x(NOW - 300) - half]
+    spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
+    assert spans[0].left == line._x(NOW - 600) - half                   # the bar still begins at the start
+
+
+
+########### #301 the clip's sound plays along with it
+import io
+import wave
+
+from rueckgrat_client.utils.clip_audio_player import ClipAudioPlayer
+
+
+def wav(seconds: float, rate: int = 16000) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as data:
+        data.setnchannels(1)
+        data.setsampwidth(2)
+        data.setframerate(rate)
+        data.writeframes(b"".join(int(i).to_bytes(2, "little", signed=True) for i in range(int(seconds * rate))))
+    return out.getvalue()
+
+
+class FakeStream:
+    """sounddevice's RawOutputStream: started, stopped, what it was made with"""
+    made = []
+
+    def __init__(self, **kwargs):
+        self.kwargs, self.started, self.stopped = kwargs, False, False
+        FakeStream.made.append(self)
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def close(self):
+        pass
+
+
+def test_the_clip_sound_plays_from_a_frames_moment_and_is_silence_after_its_end():
+    player = ClipAudioPlayer(wav(1.0, 8000), 100.0, stream=FakeStream)
+    assert player.has_sound() and not player.is_playing()
+    assert player.play(100.5) and player.is_playing() and player.position() == 100.5
+    stream = FakeStream.made[-1]
+    assert stream.started and stream.kwargs["samplerate"] == 8000 and stream.kwargs["dtype"] == "int16"
+    chunk = player.fill(4)
+    assert chunk == (4000).to_bytes(2, "little") + (4001).to_bytes(2, "little")          # the samples of 100.5 s on
+    assert len(player.fill(20000)) == 20000 and player.fill(4) == bytes(4)               # past its end: silence
+    player.stop()
+    assert stream.stopped and not player.is_playing()
+    assert not player.play(102.0) and not player.is_playing()                           # after the sound: nothing
+    assert player.play(90.0) and player.position() == 100.0                             # before it: from its start
+    assert not ClipAudioPlayer(b"no wav", 100.0, stream=FakeStream).has_sound()
+
+
+class SoundClip(FakeClip):
+    def get_camera_event_audio(self, event_id):
+        return wav(4.0, 8000)
+
+
+def test_a_clip_with_sound_plays_it_while_playing_and_stepping_silences_it(page, monkeypatch):
+    monkeypatch.setattr(CameraEventDialog, "page", property(lambda self: page), raising=False)
+    monkeypatch.setattr(CameraEventDialog, "PLAY_SECONDS", 0)
+    monkeypatch.setattr(ClipAudioPlayer, "_open", lambda self: FakeStream(samplerate=self._rate))
+    mute = CameraEventDialog("Door", {**event(5, 2, NOW - 5, NOW - 3), "frames": 3}, b"snap", clip=FakeClip())
+    asyncio.run(mute.load_clip())
+    assert mute.sound() is None                                     # no audio_at: a camera without a microphone
+    dialog = CameraEventDialog("Door", {**event(5, 2, NOW - 5, NOW - 3), "frames": 3, "audio_at": NOW - 10.5}, b"snap",
+                               clip=SoundClip())
+    beginning, previous, play, following, label = dialog.content.controls[1].controls
+    asyncio.run(dialog.load_clip())
+    sound = dialog.sound()
+    assert sound is not None and sound.has_sound()
+    dialog.open = True
+    FakeStream.made.clear()
+    asyncio.run(play.on_click(None))                                # plays to the end, then stops
+    assert len(FakeStream.made) == 1 and FakeStream.made[0].started and FakeStream.made[0].stopped
+    assert sound.position() == NOW - 10 and not sound.is_playing()  # from the first frame shown on
+    dialog.open = True
+    sound.play(NOW - 9)                                             # playing again ...
+    asyncio.run(previous.on_click(None))                            # ... stepping: silent
+    assert not sound.is_playing()
+    sound.play(NOW - 9)
+    dialog.follow_playhead(NOW - 9, True)                           # the playhead moved: silent too
+    assert not sound.is_playing()
+
+
+########### #301 what was said in a clip's sound
+def test_an_events_transcript_is_shown_with_its_details():
+    assert ("Said", '"come here"') in CameraEventDialog._detection_details({"transcript": "come here"})
+    assert not any(name == "Said" for name, _ in CameraEventDialog._detection_details({}))
+    assert not any(name == "Said" for name, _ in CameraEventDialog._detection_details({"transcript": ""}))
+
+
+def test_jump_to_beginning_stops_the_clip_and_its_sound_and_shows_the_first_frame(page, monkeypatch):
+    monkeypatch.setattr(CameraEventDialog, "page", property(lambda self: page), raising=False)
+    monkeypatch.setattr(ClipAudioPlayer, "_open", lambda self: FakeStream(samplerate=self._rate))
+    dialog = CameraEventDialog("Door", {**event(5, 2, NOW - 5, NOW - 3), "frames": 3, "audio_at": NOW - 10.5}, b"snap",
+                               clip=SoundClip())
+    beginning, previous, play, following, label = dialog.content.controls[1].controls
+    asyncio.run(dialog.load_clip())
+    sound = dialog.sound()
+    dialog.open = True
+    asyncio.run(following.on_click(None))
+    asyncio.run(following.on_click(None))
+    assert dialog.frame_index() == 1
+    sound.play(NOW - 9)                                             # playing ...
+    asyncio.run(beginning.on_click(None))                           # ... jump to beginning: first frame, silent
+    assert dialog.frame_index() == 0 and dialog.content.controls[0].src == b"frame-11"
+    assert not sound.is_playing() and play.icon == ft.Icons.PLAY_ARROW
+
+
+########### #302 a long event: detected after its clip stopped at the cap, the snapshot is the detection's frame
+def long_event(page, monkeypatch, detected_offset):
+    """a Door event of 5 minutes whose clip has 15 frames (a second apart, from 5 s before its start: ids 100 .. 114),
+    detected detected_offset s after its start"""
+    start = page.at(NOW - 600)
+    page.start = start
+    page.loaded = Loader([{**event(5, 2, start, start + 300, "face", "face detected"), "frames": 15,
+                           "detected_at": start + detected_offset}])
+    monkeypatch.setattr(Hub, "get_camera_event_frames",
+                        classmethod(lambda cls, e: [{"id": 100 + i, "at": start + (i - 5)} for i in range(15)]))
+    monkeypatch.setattr(Hub, "get_camera_event_frame", classmethod(lambda cls, e, f: f"frame-{f}".encode()))
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    line = cameras.timeline()
+    line.seek(NOW)
+    page.run()
+    assert line.prev_event() and line.current()["id"] == 5
+    page.run()
+    return cameras, cameras.timeline_cells()[1]
+
+
+def test_a_jump_to_an_event_detected_after_its_clip_shows_the_snapshot(page, monkeypatch):
+    cameras, door = long_event(page, monkeypatch, 200)
+    start = page.start
+    assert cameras.timeline().position() == start + 200
+    assert door.tile()._image.src == b"jpeg-5"                       # the stored snapshot, not the clip's last frame
+    assert door.shown_at() is None and not door.tile().boxes_overlay()._faded
+    assert shown_at(page, cameras, door, start + 3) == b"frame-108"  # scrubbing inside the clip: its frames as before
+    assert door.shown_at() == start + 3
+    assert shown_at(page, cameras, door, start + 200) == b"jpeg-5"   # back at the detection: the snapshot again
+
+
+def test_a_jump_to_an_event_detected_after_its_clip_fetches_the_snapshot(page, monkeypatch):
+    start = page.at(NOW - 600)
+    cameras, door = long_event(page, monkeypatch, 200)
+    cameras._images.pop(5, None)                                    # not kept any more
+    cameras.timeline().seek(start + 3)
+    page.run()
+    cameras._images.pop(5, None)
+    before = page.images.count(5)
+    cameras.timeline().jump(page.loaded.events[0])
+    page.run()
+    assert page.images.count(5) == before + 1                       # the snapshot came from the hub
+    assert door.tile()._image.src == b"jpeg-5" and door.shown_at() is None
+
+
+def test_a_jump_to_an_event_detected_in_its_clip_still_shows_that_clip_frame(page, monkeypatch):
+    cameras, door = long_event(page, monkeypatch, 3.2)
+    assert door.tile()._image.src == b"frame-108" and not door.tile().boxes_overlay()._faded
+
+
+def test_the_clip_controls_follow_the_playhead_to_the_snapshot_after_the_clip(page, monkeypatch):
+    cameras, door = long_event(page, monkeypatch, 200)
+    start = page.start
+    door._clicked(None)                                             # on its own, at the detection
+    page.run()
+    dialog = cameras._timeline_dialog
+    beginning, previous, play, following, label = timeline_body(cameras)[3].controls
+    assert dialog.frame_index() == -1 and door.tile()._image.src == b"jpeg-5"
+    asyncio.run(following.on_click(None))                           # stepping starts from the snapshot: the first frame
+    assert dialog.frame_index() == 0 and door.tile()._image.src == b"frame-100"
+    asyncio.run(cameras.timeline().refresh())                       # the stepped frame stays over a refresh
+    page.run()
+    assert door.tile()._image.src == b"frame-100"
+    asyncio.run(play.on_click(None))                                # plays on from there
+    page.run()
+    assert door.tile()._image.src == b"frame-114"
+    asyncio.run(beginning.on_click(None))
+    assert dialog.frame_index() == 0 and door.tile()._image.src == b"frame-100"
+    cameras.timeline().seek(start + 3)                              # the playhead moved: the clip follows it again
+    page.run()
+    assert door.tile()._image.src == b"frame-108"
+    cameras.timeline().seek(start + 200)                            # ... to the detection: the snapshot
+    page.run()
+    assert dialog.frame_index() == -1 and door.tile()._image.src == b"jpeg-5" and door.shown_at() is None
+    assert not door.tile().boxes_overlay()._faded
+
+
+########### a long event's clip grows while it goes on (the hub stores it chunk by chunk)
+def test_the_clip_cache_fetches_a_frame_list_again_once_the_event_has_more_frames():
+    class Source:
+        def __init__(self):
+            self.lists = [[{"id": 1, "at": 10.0}, {"id": 2, "at": 10.2}], [{"id": 1, "at": 10.0}, {"id": 2, "at": 10.2}, {"id": 3, "at": 10.4}]]
+
+        def get_camera_event_frames(self, event_id):
+            return self.lists.pop(0)
+    cache = CameraClipCache(Source())
+    assert cache.claim_frames(5, 2) and asyncio.run(cache.fetch_frames(5)) and len(cache.frames(5)) == 2
+    assert not cache.claim_frames(5) and not cache.claim_frames(5, 2) and not cache.claim_frames(5, 1)
+    assert cache.claim_frames(5, 3) and not cache.claim_frames(5, 3)          # on its way: claimed once
+    assert asyncio.run(cache.fetch_frames(5)) and [f["id"] for f in cache.frames(5)] == [1, 2, 3]
+    assert not cache.claim_frames(5, 3)
+
+
+def test_a_long_events_clip_that_grew_is_fetched_again_and_its_controls_go_on(page, monkeypatch):
+    cameras, door = clip_events(page, monkeypatch)
+    start = page.start
+    cameras.timeline().seek(start + 1)
+    page.run()
+    door._clicked(None)
+    page.run()
+    dialog = cameras._timeline_dialog
+    assert len(dialog.clip_frames()) == 15
+    asked = len(page.frames_asked)
+
+    def grown(cls, event_id):
+        page.frames_asked.append(event_id)
+        return [{"id": 100 + i, "at": start + (i - 5)} for i in range(20)]
+    monkeypatch.setattr(Hub, "get_camera_event_frames", classmethod(grown))
+    page.loaded.events[0] = {**page.loaded.events[0], "ended_at": start + 9, "frames": 20}
+    asyncio.run(cameras.timeline().refresh())
+    page.run()
+    assert cameras._timeline_dialog is dialog and len(dialog.clip_frames()) == 20     # the same controls, more frames
+    assert shown_at(page, cameras, door, start + 13) == b"frame-118"                 # a frame of the new chunk
+    assert len(page.frames_asked) == asked + 2                  # the cells' cache and the clip controls, once each
+    shown_at(page, cameras, door, start + 14)
+    assert len(page.frames_asked) == asked + 2
+
+
+class GrowingClip(SoundClip):
+    def __init__(self):
+        super().__init__()
+        self.count = 3
+
+    def get_camera_event_frames(self, event_id):
+        return [{"id": 11 + i, "at": NOW - 10 + i} for i in range(self.count)]
+
+
+def test_a_grown_clip_keeps_the_frame_shown_and_gets_its_new_frames_and_sound(page, monkeypatch):
+    monkeypatch.setattr(CameraEventDialog, "page", property(lambda self: page), raising=False)
+    monkeypatch.setattr(CameraEventDialog, "PLAY_SECONDS", 0)
+    monkeypatch.setattr(ClipAudioPlayer, "_open", lambda self: FakeStream(samplerate=self._rate))
+    clip = GrowingClip()
+    dialog = CameraEventDialog("Door", {**event(5, 2, NOW - 5), "frames": 3, "audio_at": NOW - 10.5}, b"snap", clip=clip)
+    beginning, previous, play, following, label = dialog.content.controls[1].controls
+    asyncio.run(dialog.load_clip())
+    asyncio.run(following.on_click(None))
+    asyncio.run(following.on_click(None))
+    first = dialog.sound()
+    assert dialog.frame_index() == 1 and first is not None
+    clip.count = 5
+    asyncio.run(dialog.grow_clip({**dialog.event(), "frames": 5}))
+    assert len(dialog.clip_frames()) == 5 and dialog.frame_index() == 1 and dialog.event()["frames"] == 5
+    assert dialog.sound() is not first and dialog.sound().has_sound()       # its sound loaded again
+    dialog.open = True
+    asyncio.run(play.on_click(None))                            # plays on into the new frames
+    assert dialog.frame_index() == 4 and label.value.startswith("5/5")

@@ -83,6 +83,8 @@ class SurveillanceJob(TaskJob):
         animals = sorted({box.get("label", "animal") for box in event.get("boxes", []) if box.get("kind") == "animal"})
         if animals:
             lines.append(f"ANIMALS: {', '.join(animals)}")
+        if event.get("transcript"):
+            lines.append(f"SAID: {event['transcript']}")     # #301 what was said in the clip's sound
         if event["kind"] == "fire":
             lines.append("FIRE: " + ", ".join(sorted({box.get("label", "fire") for box in event.get("boxes", [])}) or ["fire"]))
         if event["kind"] in ("feed_interrupted", "camera_down"):

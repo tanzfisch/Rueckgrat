@@ -6,6 +6,7 @@ from app.common import get_logger, ImageRequest
 logger = get_logger()
 
 MAX_IMAGE_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024     # #301 a camera clip's sound: 16 kHz mono, the longest clip about 4 MB
 
 # one lock per image file, shared by everything that generates images (ImageTask and ImageStore.ensure),
 # so the same file is never generated twice at the same time
@@ -100,7 +101,20 @@ class ImageStore:
         extension = self.image_extension(data)
         if not extension:
             raise ValueError("not a png, jpeg or webp image")
+        return self._store(data, extension)
 
+    def store_uploaded_audio(self, data: bytes) -> str:
+        """#301 the WAV of a camera clip's sound as <sha256>.wav in the image dir, like an uploaded image. raises
+        ValueError: 'empty upload', 'audio too large', or 'not a wav'"""
+        if not data:
+            raise ValueError("empty upload")
+        if len(data) > MAX_AUDIO_UPLOAD_BYTES:
+            raise ValueError("audio too large")
+        if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+            raise ValueError("not a wav")
+        return self._store(data, "wav")
+
+    def _store(self, data: bytes, extension: str) -> str:
         file_key = f"{hashlib.sha256(data).hexdigest()}.{extension}"
         path = self.path(file_key)
         if not path.exists():

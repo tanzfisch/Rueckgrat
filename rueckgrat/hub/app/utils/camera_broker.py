@@ -1,7 +1,9 @@
 import base64
+import io
 import os
 import threading
 import time
+import wave
 from array import array
 from typing import Iterable, Optional
 
@@ -11,6 +13,7 @@ from app.common import get_logger, MessageQueue
 from app.common.camera import CameraStream
 from app.utils import clock
 from app.utils.db import ChatDB
+from app.utils.clip_transcriber import ClipTranscriber
 logger = get_logger()
 
 SCAN_SECONDS = 8            # how long the node's discoverers listen
@@ -44,6 +47,7 @@ GROUP_PERSON_IMPORTANCE = 0.6   # #273 several people at once, none of them know
 UNKNOWN_IMPORTANCE = 0.95       # an unknown or ungrouped face
 GROUP_IMPORTANCE = {LOG_IMAGES: 0.8, LOG_TEXT: 0.4, LOG_NONE: 0.1}     # a new group's, unless it is given
 GROUP_COLOR = "#66BB6A"
+TRANSCRIPT_WAIT_SECONDS = 300   # #301 the companions wait this long at most for a clip's transcript (after its end)
 NOTIFY_SECONDS = 3600           # #273 the companions hear only of events that ended this recently (a restarted hub fetches old ones again)
 NOTIFIED_ENDED, NOTIFIED_KNOWN = 1, 2   # camera_events.notified: told it ended, told it with all its faces known
 
@@ -62,6 +66,10 @@ class CameraBroker:
         """image_store: where the events' snapshots go (ImageStore), None: events without them"""
         self._db = db
         self._infrastructure = infrastructure
+        self._transcriber = ClipTranscriber(db, infrastructure, self._transcript_done)   # #301 what was said in the clips' sound
+        self._transcripts_done: set[int] = set()    # #301 events whose clip sound was transcribed (or failed)
+        self._next_chunks: dict[int, int] = {}      # the next chunk of an event's clip to fetch, while it is recorded
+        self._without_clip: set[int] = set()        # events kept without pictures (log_mode): no chunk of their clip
         self._image_store = image_store
         self._boot = ""         # #273 the node's boot of the events fetched last, its revisions count from there
         self._revision = 0
@@ -83,6 +91,16 @@ class CameraBroker:
     def set_wake(self, wake) -> None:
         """#273 called when the companions got a camera event to hear of (CompanionScheduler.wake)"""
         self._wake = wake
+
+    def tell_waiting(self, now: Optional[float] = None) -> int:
+        """#301 the companions are told of the events that waited longer than TRANSCRIPT_WAIT_SECONDS for a transcript
+        that never came (the clip never stored, the hub restarted while waiting): how many"""
+        now = now or time.time()
+        told = 0
+        for event_id in self._db.camera_events_to_tell(now, TRANSCRIPT_WAIT_SECONDS, now - NOTIFY_SECONDS):
+            self._transcripts_done.add(event_id)
+            told += bool(self._notify(event_id, now))
+        return told
 
     def check_feeds(self, now: Optional[float] = None) -> int:
         """#273 the interrupted feeds that go on past their camera's grace time become camera_down events, the companions
@@ -155,7 +173,7 @@ class CameraBroker:
         return path.read_bytes() if path.is_file() else None
 
     def event_frames(self, event_id: int) -> Optional[list[dict]]:
-        """#273 the clip of the event: [{id, at}], one frame a second, oldest first. None for unknown events"""
+        """#273 the clip of the event: [{id, at}], oldest first. None for unknown events"""
         frames = self._db.get_camera_event_frames(event_id)
         return None if frames is None else [{"id": f["id"], "at": f["at"]} for f in frames]
 
@@ -165,6 +183,14 @@ class CameraBroker:
         if frame is None or self._image_store is None:
             return None
         path = self._image_store.path(frame["image_key"])
+        return path.read_bytes() if path.is_file() else None
+
+    def event_audio(self, event_id: int) -> Optional[bytes]:
+        """#301 the WAV of the sound of the event's clip, None for unknown events or without one"""
+        event = self._db.get_camera_event(event_id)
+        if event is None or not event["audio_key"] or self._image_store is None:
+            return None
+        path = self._image_store.path(event["audio_key"])
         return path.read_bytes() if path.is_file() else None
 
     def list_faces(self) -> list[dict]:
@@ -275,6 +301,8 @@ class CameraBroker:
                 "audio": {"enabled": bool(settings.get("audio_enabled", True)),
                           **{name: bool(settings.get(f"{name}_enabled", True)) for name in ChatDB.CAMERA_AUDIO_CATEGORIES}},
                 "smoke_threshold": int(settings.get("smoke_threshold", 60)),
+                "recording_fps": int(settings.get("recording_fps", 5)),
+                "detection_ms": int(settings.get("detection_ms", 1000)),
                 "zones": list(settings.get("ignore_zones") or [])}
 
     @staticmethod
@@ -442,12 +470,13 @@ class CameraBroker:
         self._escalate(event_id)        # an interrupted feed that lasted its camera's grace time is camera_down
         mode = max(self.log_mode(self._db.get_camera_event(event_id)), settings.get("log_mode") or LOG_IMAGES, key=LOG_MODES.index)
         if mode != LOG_IMAGES:
+            self._without_clip.add(event_id)            # its later chunks never bring pictures or sound back
+            self._next_chunks.pop(event_id, None)
             self._forget_images(self._db.reduce_camera_event(event_id, mode == LOG_NONE))
             if mode == LOG_NONE:
                 return True
-        elif event.get("clip_complete") and event.get("clip") and self._image_store is not None and \
-                not self._db.get_camera_event_frames(event_id):
-            self._store_clip(event_id, event["uid"])
+        elif self._image_store is not None and event_id not in self._without_clip:
+            self._store_clips(event_id, event)
         self._alert(event_id)
         self._notify(event_id)
         return True
@@ -478,6 +507,8 @@ class CameraBroker:
             notified = NOTIFIED_KNOWN if all(face["name"] for face in event["faces"]) else NOTIFIED_ENDED
         if event["notified"] >= notified:
             return False
+        if self._waits_for_transcript(event, now):
+            return False                # #301 the companions are not time critical: told once the transcript is known
         self._db.set_camera_event_notified(event_id, notified)
         companions = self._db.surveillance_companions()
         for companion in companions:
@@ -528,20 +559,120 @@ class CameraBroker:
             MessageQueue().send_data({"camera_alert": alert}, user_id=user_id, session=None)
         logger.info(f"camera event {event['id']} ({event['kind']}, {category}): notified")
 
-    def _store_clip(self, event_id: int, uid: str) -> None:
-        """#273 the event's complete clip from the node (GET /cameras/events/{uid}/clip) into the image store, once"""
-        response = self._infrastructure.cameras("get", f"/cameras/events/{uid}/clip", timeout=EVENTS_TIMEOUT)
+    def _store_clips(self, event_id: int, event: dict) -> None:
+        """#273 the event's clip from the node into the image store: each chunk sealed since the last pull (clip_chunks,
+        the node keeps them from clip_first on and forgets each once fetched), the frames after the ones before, the
+        sound joined to the sound before. its sound is transcribed once the last chunk is here (clip_complete). a node
+        from before the chunks (no clip_chunks): its whole clip once it is complete"""
+        chunks = event.get("clip_chunks")
+        if not isinstance(chunks, int):
+            if event.get("clip_complete") and event.get("clip") and not self._db.get_camera_event_frames(event_id) and \
+                    self._store_clip(event_id, event["uid"]):
+                self._transcribe(event_id)
+            return
+        number = max(self._next_chunks.get(event_id, 0), int(event.get("clip_first") or 0))
+        fetched = False
+        while number < chunks and self._store_clip(event_id, event["uid"], number):
+            number, fetched = number + 1, True
+        if event.get("clip_complete") and number >= chunks:
+            self._next_chunks.pop(event_id, None)
+            if fetched:
+                self._transcribe(event_id)
+        else:
+            self._next_chunks[event_id] = number
+
+    def _store_clip(self, event_id: int, uid: str, chunk: Optional[int] = None) -> bool:
+        """#273 a chunk of the event's clip from the node (GET /cameras/events/{uid}/clip?chunk=, without: the whole clip
+        of a node from before the chunks) into the image store, after the frames and the sound before. False: not
+        fetched"""
+        route = f"/cameras/events/{uid}/clip" + (f"?chunk={int(chunk)}" if chunk is not None else "")
+        response = self._infrastructure.cameras("get", route, timeout=EVENTS_TIMEOUT)
         if response is None or response.status_code != 200:
             logger.info(f"clip of camera event {event_id} not fetched: {response.status_code if response is not None else 'no camera relay'}")
-            return
+            return False
         frames = []
         for frame in response.json().get("frames", []):
             try:
                 frames.append((float(frame["at"]), self._image_store.store_uploaded_image(base64.b64decode(frame["image"]))))
             except (KeyError, ValueError) as e:
                 logger.warning(f"a clip frame of camera event {event_id} not stored: {e}")
-        if frames:
-            self._db.save_camera_event_frames(event_id, frames)
+        before = self._db.get_camera_event(event_id) or {}
+        audio = self._store_clip_audio(event_id, response.json().get("audio"), before)
+        if frames or audio:
+            self._db.save_camera_event_frames(event_id, frames, audio)
+        if audio and before.get("audio_key") and before["audio_key"] != audio[1]:
+            self._forget_images([before["audio_key"]])     # the sound joined anew replaced it
+        return True
+
+    def _store_clip_audio(self, event_id: int, audio: Optional[dict], event: dict) -> Optional[tuple[float, str]]:
+        """#301 a chunk's sound from the node ({at, wav (base64)}, None: a camera without a microphone) into the image
+        store, joined to the event's sound before (joined_audio): (when the event's sound begins, its key), None without
+        or when it has it already"""
+        if not audio:
+            return None
+        try:
+            at, wav = float(audio["at"]), base64.b64decode(audio["wav"])
+            if event.get("audio_key") and event.get("audio_at") is not None:
+                path = self._image_store.path(event["audio_key"])
+                before = path.read_bytes() if path.is_file() else b""
+                wav, at = self.joined_audio(before, float(event["audio_at"]), wav, at), float(event["audio_at"])
+                if wav is None:
+                    return None
+            return at, self._image_store.store_uploaded_audio(wav)
+        except (KeyError, TypeError, ValueError) as e:
+            logger.warning(f"the sound of camera event {event_id} not stored: {e}")
+            return None
+
+    @staticmethod
+    def joined_audio(before: bytes, before_at: float, wav: bytes, at: float) -> Optional[bytes]:
+        """#301 the WAV (16 bit mono) of the sound before (beginning at before_at) with a chunk's sound (wav, beginning at
+        at) at its place: a gap between them silence, a part they share the chunk's. None: nothing new (the chunk
+        is in it already, or begins before it) or a chunk that can't be read or has another rate"""
+        rate, pcm = ClipTranscriber.wav_pcm(wav)
+        old_rate, old = ClipTranscriber.wav_pcm(before)
+        if not pcm or (old and old_rate != rate):
+            return None
+        start = round((at - before_at) * rate) * 2
+        if start < 0 or start + len(pcm) <= len(old):
+            return None
+        out = io.BytesIO()
+        with wave.open(out, "wb") as data:
+            data.setnchannels(1)
+            data.setsampwidth(2)
+            data.setframerate(rate)
+            data.writeframes(old[:start] + bytes(max(0, start - len(old))) + pcm)
+        return out.getvalue()
+
+    def _transcribe(self, event_id: int) -> None:
+        """#301 the event's whole clip sound to the speech to text (once its last chunk is stored), the companions told
+        without a transcript when there is no speech to text node. nothing without sound"""
+        event = self._db.get_camera_event(event_id)
+        if event is None or not event["audio_key"] or self._image_store is None:
+            return
+        path = self._image_store.path(event["audio_key"])
+        if not self._transcriber.add(event_id, path.read_bytes() if path.is_file() else b""):
+            self._transcript_done(event_id)         # no speech to text node: the companions are told without it
+
+    def _transcript_done(self, event_id: int) -> None:
+        """#301 the clip's sound was transcribed (or not): the companions that waited for it are told now"""
+        self._transcripts_done.add(event_id)
+        self._notify(event_id)
+
+    def _waits_for_transcript(self, event: dict, now: float) -> bool:
+        """#301 whether the companions wait for the clip's transcript: the event may have sound (its camera records it,
+        a speech to text node is there), the transcript is not known yet, and the event ended less than
+        TRANSCRIPT_WAIT_SECONDS ago (or goes on)"""
+        if event.get("transcript") or event["id"] in self._transcripts_done or not self._transcriber.available():
+            return False
+        if event["ended_at"] and now - event["ended_at"] > TRANSCRIPT_WAIT_SECONDS:
+            return False
+        camera = self._db.get_camera(event["camera_id"])
+        if camera is None or not (camera.get("settings") or {}).get("audio_enabled", True):
+            return False
+        frames = self._db.get_camera_event_frames(event["id"])
+        if frames and event.get("audio_at") is None:
+            return False                                # the clip is stored and has no sound
+        return event["kind"] not in (FEED_INTERRUPTED, CAMERA_DOWN)
 
     def _run(self) -> None:
         while not self._stopped.wait(EVENTS_POLL_SECONDS):
@@ -549,6 +680,7 @@ class CameraBroker:
                 if self.available():
                     self.pull()
                 self.check_feeds()
+                self.tell_waiting()
                 if time.monotonic() - self._last_prune > PRUNE_SECONDS:
                     self._last_prune = time.monotonic()
                     self.prune()

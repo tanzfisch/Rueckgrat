@@ -192,7 +192,7 @@ detect_gpu_backend() {
     local pci
     pci="$(lspci -nn 2>/dev/null || true)"
 
-    GPU_INFO=$(lspci 2>/dev/null | grep -E 'VGA|3D|Display' | sed 's/.*: //' | xargs || echo 'None detected')
+    detect_gpus
     NVIDIA_DRIVER=""
     NVIDIA_CUDA=""
     NVIDIA_COMPUTE_CAP=""
@@ -315,6 +315,114 @@ check_llama_server_backend() {
     esac
 }
 
+# dmi_value - a DMI string from a sysfs file, empty when the file cannot be read or only holds a firmware placeholder
+# Usage: dmi_value <file>
+dmi_value() {
+    local value=""
+    [[ -r "$1" ]] || return 0
+    value=$(tr -d '\0' < "$1" | xargs) || value=""
+    case "${value,,}" in
+        ""|none|unknown|default\ string|not\ specified|not\ applicable|system\ manufacturer|system\ product\ name|\
+        to\ be\ filled*|o.e.m.*) value="" ;;
+    esac
+    printf '%s' "$value"
+}
+
+# size_gb - a size in bytes as GB (GiB, as the memory is sold), whole when it is within 2 % of one, else one decimal
+# Usage: size_gb <bytes>
+size_gb() {
+    awk -v b="$1" 'BEGIN {
+        gb = b / 1073741824
+        whole = int(gb + 0.5)
+        if (whole > 0 && (gb - whole) ^ 2 <= (0.02 * whole) ^ 2) printf "%d", whole
+        else printf "%.1f", gb
+    }'
+}
+
+# detect_mainboard - MAINBOARD_INFO: board vendor and board name from DMI, without the vendor twice when the board
+# name starts with it. without DMI (ARM boards) the device tree model, else "--"
+# Usage: detect_mainboard
+detect_mainboard() {
+    local dmi="${DMI_ID_DIR:-/sys/devices/virtual/dmi/id}"
+    local vendor name
+    vendor=$(dmi_value "$dmi/board_vendor")
+    name=$(dmi_value "$dmi/board_name")
+    if [[ -n "$vendor" && -n "$name" ]]; then
+        if [[ "${name,,}" == "${vendor,,}"* ]]; then MAINBOARD_INFO="$name"
+        else MAINBOARD_INFO="$vendor $name"; fi
+    else
+        MAINBOARD_INFO="${vendor}${name}"
+    fi
+    if [[ -z "$MAINBOARD_INFO" && -r /proc/device-tree/model ]]; then
+        MAINBOARD_INFO=$(tr -d '\0' < /proc/device-tree/model | xargs) || MAINBOARD_INFO=""
+    fi
+    [[ -n "$MAINBOARD_INFO" ]] || MAINBOARD_INFO="--"
+}
+
+# detect_ram - RAM_KB: the memory the kernel has (MemTotal), RAM_GIB: the same in GiB (one decimal, a whole number
+# without .0), RAM_INFO: RAM_GIB with the unit, or -- when MemTotal cannot be read. lsmem is not used: its online
+# memory counts in memory blocks and can be more than the installed memory (130 GiB on a 128 GiB machine)
+# Usage: detect_ram
+detect_ram() {
+    RAM_KB=$(awk '/^MemTotal:/ {print $2; exit}' "${MEMINFO:-/proc/meminfo}" 2>/dev/null) || RAM_KB=""
+    RAM_GIB=""
+    RAM_INFO="--"
+    [[ "$RAM_KB" =~ ^[0-9]+$ ]] || { RAM_KB=""; return 0; }
+    RAM_GIB=$(awk -v kb="$RAM_KB" 'BEGIN {printf "%.1f", kb / 1048576}' | sed 's/\.0$//')
+    RAM_INFO="$RAM_GIB GiB"
+}
+
+# gpu_vram_bytes - the VRAM of one PCI GPU in bytes: its driver's mem_info_vram_total (AMD, and Intel and NVIDIA with
+# their kernel drivers), else nvidia-smi for that bus address. empty when unknown
+# Usage: gpu_vram_bytes <pci address, e.g. 0000:03:00.0>
+gpu_vram_bytes() {
+    local addr="$1" bytes="" line mib
+    local file="${PCI_DEVICES_DIR:-/sys/bus/pci/devices}/$addr/mem_info_vram_total"
+    if [[ -r "$file" ]]; then
+        bytes=$(cat "$file" 2>/dev/null) || bytes=""
+    fi
+    if [[ ! "$bytes" =~ ^[0-9]+$ ]] && command -v nvidia-smi >/dev/null 2>&1; then
+        bytes=""
+        while IFS=, read -r line mib; do
+            line="${line,,}"; line="${line// /}"
+            # nvidia-smi writes the domain with 8 digits (00000000:03:00.0)
+            if [[ "${line: -${#addr}}" == "${addr,,}" ]]; then
+                mib="${mib//[!0-9]/}"
+                [[ -n "$mib" ]] && bytes=$(( mib * 1048576 ))
+                break
+            fi
+        done < <(nvidia-smi --query-gpu=pci.bus_id,memory.total --format=csv,noheader,nounits 2>/dev/null || true)
+    fi
+    [[ "$bytes" =~ ^[0-9]+$ ]] && (( bytes > 0 )) && printf '%s' "$bytes"
+    return 0
+}
+
+GPUS=() GPU_VRAM_BYTES=() GPU_VRAM_GB=()    # filled by detect_gpus
+
+# detect_gpus - GPUS: the name of every display GPU (VGA, 3D or Display controller), GPU_VRAM_BYTES and GPU_VRAM_GB
+# the same GPU's VRAM in bytes and GB (empty when unknown). GPU_INFO: the names in one line, as before
+# Usage: detect_gpus
+detect_gpus() {
+    local line addr bytes
+    GPUS=()
+    GPU_VRAM_BYTES=()
+    GPU_VRAM_GB=()
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        addr="${line%% *}"
+        GPUS+=("$(echo "${line#*: }" | xargs)")
+        bytes=$(gpu_vram_bytes "$addr")
+        GPU_VRAM_BYTES+=("$bytes")
+        if [[ -n "$bytes" ]]; then GPU_VRAM_GB+=("$(size_gb "$bytes")")
+        else GPU_VRAM_GB+=(""); fi
+    done < <(lspci -D 2>/dev/null | grep -E 'VGA|3D|Display' || true)
+    if (( ${#GPUS[@]} )); then
+        GPU_INFO=$(printf '%s\n' "${GPUS[@]}" | xargs)
+    else
+        GPU_INFO="None detected"
+    fi
+}
+
 # get_info - collect some generall information
 # Usage: get_info
 # No arguments
@@ -323,6 +431,8 @@ get_info() {
     HOST_ADDR=$(hostname -I | awk '{print $1}')
 
     CPU_INFO=$(lscpu | grep 'Model name' | awk -F: '{print $2}' | xargs || true)    # some ARM lscpu have no 'Model name'
+    detect_mainboard
+    detect_ram
     
 
     if [[ -f /etc/os-release ]]; then
@@ -435,8 +545,20 @@ print_info_block() {
     info_line "Host           $HOSTNAME"
     info_line "IP             $HOST_ADDR"
     info_line "OS             $PRETTY_NAME"
+    info_line "Mainboard      ${MAINBOARD_INFO:---}"
     info_line "CPU            $CPU_INFO"
-    info_line "GPU            $GPU_INFO"
+    info_line "RAM            ${RAM_INFO:---}"
+    local i
+    for (( i = 0; i < ${#GPUS[@]}; i++ )); do
+        if [[ -n "${GPU_VRAM_GB[i]:-}" ]]; then
+            info_line "GPU            ${GPUS[i]} (${GPU_VRAM_GB[i]} GB VRAM)"
+        else
+            info_line "GPU            ${GPUS[i]}"
+        fi
+    done
+    if (( i == 0 )); then
+        info_line "GPU            ${GPU_INFO:-None detected}"
+    fi
     info_line "GPU Vendor     $GPU_VENDOR"
     info_line "Torch Backend  $TORCH_BACKEND"
     if [ "${GPU_VENDOR:-}" = "nvidia" ]; then

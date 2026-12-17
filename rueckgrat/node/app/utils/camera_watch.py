@@ -8,6 +8,7 @@ from PIL import Image
 
 from app.common import get_logger
 from .camera_event import CameraEvent
+from .clip_audio import ClipAudio
 from .detection_settings import DetectionSettings
 from .feed_check import FeedCheck
 from .fire_detector import FireDetector
@@ -22,10 +23,11 @@ class CameraWatch:
     FaceDetector at a sharp frame (the main stream through go2rtc, CameraDetector.sharp_frame; the frame itself if there
     is none). each change goes to the CameraDetector (publish). ffmpeg ending (the stream went, go2rtc restarted) ends
     the open event, it reads again after RESTART_SECONDS.
-    the clips (CameraEvent.add_frame): it keeps the frames of the last PRE_ROLL_SECONDS, one a second, for the start of
+    the clips (CameraEvent.add_frame): it keeps the frames of the last PRE_ROLL_SECONDS, 5 a second (#302), for the start of
     the next event (seed_clip). every frame goes to the open event and to the ended ones still in their post roll
     (closing), a new event does not wait for them. one whose post roll is over is published once more with its complete
-    clip, so the hub fetches it.
+    clip, so the hub fetches it. a long event is published each time a chunk of its clip was sealed (full), so the hub
+    fetches that chunk while the event goes on.
     the feed: a camera whose picture is gone is a FEED_INTERRUPTED event: no frame at all, or frames that are black or one
     flat colour (FeedCheck), for FEED_SECONDS (a dropped frame is no event). no frames is noticed by tick (the CameraDetector's
     watchdog calls it: the thread that reads the frames may sit in a blocked read). the event starts when the picture went
@@ -52,18 +54,19 @@ class CameraWatch:
     RESTART_SECONDS = 10.0
     FEED_SECONDS = 10.0
     STREAM_LOST = "stream lost"
+    ANIMAL_OVERLAP = 0.3    # #304 an animal seen again overlapping the one of the analysis before by more than this
 
     def __init__(self, camera: str, grabber, detector, gate: MotionGate | None = None, clock=time.time, audio=None,
                  fire: FireDetector | None = None):
         """camera: its name at the relay, grabber: FrameGrabber of its stream, detector: the CameraDetector it reports to,
-        audio: AudioGrabber of its sound (None: never listened to), fire: its FireDetector (tests)"""
+        audio: AudioGrabber of its sound (None: never listened to), fire: its FireDetector (tests, else the detector's)"""
         self._camera = camera
         self._grabber = grabber
         self._detector = detector
         self._gate = gate or MotionGate()
         self._clock = clock
         self._settings = DetectionSettings()
-        self._fire = fire or FireDetector()
+        self._fire = fire or detector.fire_detector()
         self._fire_event: CameraEvent | None = None
         self._last_fire = float("-inf")
         self._audio = audio
@@ -72,9 +75,11 @@ class CameraWatch:
         self._said_no_audio = False
         self._latest = b""                                        # the last frame, a sound's snapshot
         self._event: CameraEvent | None = None
-        self._recent: deque[tuple[float, bytes]] = deque()     # the last PRE_ROLL_SECONDS, one frame a second
+        self._recent: deque[tuple[float, bytes]] = deque()     # the last PRE_ROLL_SECONDS, 5 frames a second (#302)
+        self._recent_audio: deque[tuple[float, bytes]] = deque()   # #301 the sound of the last PRE_ROLL_SECONDS
         self._closing: list[CameraEvent] = []                   # ended, still in their post roll
         self._last_analysis = self._last_face = float("-inf")     # never yet
+        self._last_animals: list[dict] = []                      # #304 the animals of the analysis before, of this event
         self._feed_check: FeedCheck | None = FeedCheck()          # None: the hub wants no feed events of this camera
         self._feed_event: CameraEvent | None = None
         self._last_frame = clock()                                # a camera that never sends one is lost too
@@ -82,7 +87,9 @@ class CameraWatch:
         self._feed_lock = threading.Lock()                        # the frames' thread and the watchdog's
         self._clip_lock = threading.RLock()                       # the clips: the frames' thread, the audio's, the hub's settings
         self._stopped = threading.Event()
+        self._restart = threading.Event()       # #302 the grabber's rate changed: start it again without the restart wait
         self._thread: threading.Thread | None = None
+        self._grabber.set_fps(self._settings.grab_fps())
 
     def camera(self) -> str:
         return self._camera
@@ -122,8 +129,15 @@ class CameraWatch:
         return self._settings
 
     def set_settings(self, settings: DetectionSettings) -> None:
-        """what the hub wants detected on this camera now: a detector switched off ends its open event"""
+        """what the hub wants detected on this camera now: a detector switched off ends its open event. #302 the
+        grabber gets the frames a second the clips and the detection need, the clips the recording fps"""
         self._settings = settings
+        if self._grabber.set_fps(settings.grab_fps()):
+            self._restart.set()
+        with self._clip_lock:
+            for event in [self._event, self._fire_event, *self._audio_events.values(), *self._closing]:
+                if event is not None:
+                    event.set_clip_seconds(settings.clip_seconds())
         if hasattr(self._gate, "set_zones"):
             self._gate.set_zones(settings.zones())
         now = self._clock()
@@ -182,7 +196,7 @@ class CameraWatch:
         self._latest = jpeg
         moving = self._gate.feed(image, now)
         self._record(jpeg, now)
-        if self._settings.enabled("fire") and now - self._last_fire >= self.FIRE_SECONDS:
+        if self._settings.enabled("fire") and now - self._last_fire >= self._settings.detection_seconds():
             self._last_fire = now
             self._check_fire(image, jpeg, now)
         if self._event is not None and not moving:
@@ -191,15 +205,17 @@ class CameraWatch:
             return
         if self._event is None:
             self._event = CameraEvent(self._camera, now, jpeg, self._gate.region())
-            self._event.seed_clip(list(self._recent))
+            self._event.set_clip_seconds(self._settings.clip_seconds())
+            self._event.seed_clip(list(self._recent), list(self._recent_audio))
             self._last_analysis = self._last_face = float("-inf")
+            self._last_animals = []
             self._publish(self._event)
         was_short = self._event.is_short_motion()
         if self._gate.moved():
             self._event.touch(now)
         if was_short and not self._event.is_short_motion():
             self._publish(self._event)          # #288 a plain motion long enough now
-        if now - self._last_analysis >= self.ANALYSE_SECONDS:
+        if now - self._last_analysis >= self._settings.detection_seconds():
             self._last_analysis = now
             self._analyse(image, jpeg, now)
 
@@ -243,15 +259,30 @@ class CameraWatch:
         zones = settings.zones()
         people = zones.keep("person", found["people"]) if settings.enabled("person") else []
         animals = zones.keep("animal", found["animals"]) if settings.enabled("animal") else []
-        changed = self._event.found_people(people, jpeg, animals)
+        animals, self._last_animals = self._confirmed_animals(animals, self._last_animals), animals     # #304
+        changed = self._event.found_people(people, jpeg, animals, now)
         if people and settings.enabled("face") and now - self._last_face >= self.FACE_SECONDS and \
                 self._detector.face_detector().available():
             self._last_face = now
             sharp, sharp_jpeg = self._sharp(image, jpeg)
             faces = self._detector.face_detector().detect(np.asarray(sharp.convert("RGB")), people)
-            changed = self._event.found_faces(faces, people, sharp_jpeg) or changed
+            changed = self._event.found_faces(faces, people, sharp_jpeg, now) or changed      # #302 this frame's time
         if changed:
             self._publish(self._event)
+
+    @classmethod
+    def _confirmed_animals(cls, animals: list[dict], before: list[dict]) -> list[dict]:
+        """#304 the animals of this analysis that were there in the one before too: one of the same kind overlapping it
+        by more than ANIMAL_OVERLAP (a single frame's false animal does not count). people count at once"""
+        return [a for a in animals if any(b.get("label") == a.get("label") and cls._iou(a["box"], b["box"]) > cls.ANIMAL_OVERLAP
+                                          for b in before)]
+
+    @staticmethod
+    def _iou(a: list[float], b: list[float]) -> float:
+        """intersection over union of two boxes [x0, y0, x1, y1]"""
+        inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+        union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+        return inter / union if union > 0 else 0.0
 
     def _sharp(self, image: Image.Image, jpeg: bytes) -> tuple[Image.Image, bytes]:
         """the main stream's frame now (the boxes are shares of the picture, they fit it too), else this frame"""
@@ -274,14 +305,14 @@ class CameraWatch:
         FIRE_QUIET_SECONDS without them end it"""
         found = self._settings.keep_fire(self._fire.detect(image, self._settings.zones()))     # smoke from its threshold on
         event = self._fire_event
-        if found and (event is None or event.is_too_long(now)):
-            self._end_fire(now)
+        if found and event is None:                 # #288 a fire is one event until it stops, however long
             self._fire_event = CameraEvent.detected(self._camera, CameraEvent.FIRE, now, jpeg, found)
-            self._fire_event.seed_clip(list(self._recent))
+            self._fire_event.seed_clip(list(self._recent), list(self._recent_audio))
+            self._fire_event.set_clip_seconds(self._settings.clip_seconds())
             self._detector.publish(self._fire_event)
         elif found:
             event.touch(now)
-            if event.set_detected(found, jpeg):
+            if event.set_detected(found, jpeg, at=now):
                 self._detector.publish(event)
         elif event is not None and now - event.last_seen() > self.FIRE_QUIET_SECONDS:
             self._end_fire(now)
@@ -304,11 +335,10 @@ class CameraWatch:
             if category not in self._settings.audio_categories():
                 continue
             event = self._audio_events.get(category)
-            if event is None or event.is_too_long(now):
-                if event is not None:
-                    self._close(event, now)
+            if event is None:                       # #288 a sound is one event until it stops, however long
                 event = CameraEvent.detected(self._camera, category, now, self._latest, detail=sound.get("label", ""))
-                event.seed_clip(list(self._recent))
+                event.seed_clip(list(self._recent), list(self._recent_audio))
+                event.set_clip_seconds(self._settings.clip_seconds())
                 self._audio_events[category] = event
                 self._detector.publish(event)
             else:
@@ -317,21 +347,43 @@ class CameraWatch:
             if category not in heard and now - event.last_seen() > self.AUDIO_QUIET_SECONDS:
                 self._close(self._audio_events.pop(category), now)
 
+    def _listening(self, audio_detector) -> bool:
+        """the sound is listened for anything: categories wanted and the AudioDetector has its model"""
+        return bool(self._settings.audio_categories()) and audio_detector is not None and audio_detector.available()
+
+    def record_audio(self, pcm: bytes, at: float) -> None:
+        """#301 a piece of the camera's sound heard from at on: into the recent sound (the last PRE_ROLL_SECONDS, for
+        the start of the next event) and the clips of the open events and of the ended ones in their post roll. an event
+        whose clip sealed a chunk is published"""
+        with self._clip_lock:
+            self._recent_audio.append((at, pcm))
+            while self._recent_audio and \
+                    self._recent_audio[0][0] + ClipAudio.piece_seconds(self._recent_audio[0][1]) < at - CameraEvent.PRE_ROLL_SECONDS:
+                self._recent_audio.popleft()
+            for event in [self._event, self._fire_event, *self._audio_events.values(), *self._closing]:
+                if event is not None and event.add_audio(pcm, at):
+                    self._publish(event)
+
     def _run_audio(self) -> None:
         """listens to the camera while its settings want anything heard and the AudioDetector has its model"""
         while not self._stopped.is_set():
             audio_detector = self._detector.audio_detector()
-            if not self._settings.audio_categories() or audio_detector is None or not audio_detector.available():
+            if not self._listening(audio_detector) and not self._settings.records_audio():
                 self._stopped.wait(self.AUDIO_IDLE_SECONDS)
                 continue
             started = self._clock()
             if self._audio.start():
                 try:
                     for samples in self._audio.chunks():
-                        categories = self._settings.audio_categories()
-                        if self._stopped.is_set() or not categories:
+                        listening = self._listening(audio_detector)
+                        if self._stopped.is_set() or not (listening or self._settings.records_audio()):
                             break
-                        self.process_audio(audio_detector.detect(samples, categories), self._clock())
+                        now = self._clock()
+                        if self._settings.records_audio():      # #301 the sound into the clips
+                            pcm = self._audio.hop()
+                            self.record_audio(pcm, now - ClipAudio.piece_seconds(pcm))
+                        if listening:
+                            self.process_audio(audio_detector.detect(samples, self._settings.audio_categories()), now)
                 except Exception as e:
                     logger.error(f"listening to camera {self._camera} failed: {e!r}")
                 self._audio.stop()
@@ -350,19 +402,20 @@ class CameraWatch:
         return out.getvalue()
 
     def _record(self, jpeg: bytes, now: float) -> None:
-        """the frame into the recent ones (one a second, the last PRE_ROLL_SECONDS), the open events' clips (movement,
+        """the frame into the recent ones (5 a second, the last PRE_ROLL_SECONDS), the open events' clips (movement,
         fire, sounds) and the clips of the ended ones in their post roll. one whose post roll is over is published with
-        its complete clip"""
+        its complete clip, one whose clip sealed a chunk too"""
         with self._clip_lock:
-            if CameraEvent.is_clip_time(self._recent[-1][0] if self._recent else None, now):
+            if CameraEvent.is_clip_time(self._recent[-1][0] if self._recent else None, now, self._settings.clip_seconds()):
                 self._recent.append((now, jpeg))
             while self._recent and self._recent[0][0] < now - CameraEvent.PRE_ROLL_SECONDS:
                 self._recent.popleft()
             for event in [self._event, self._fire_event, *self._audio_events.values()]:
-                if event is not None:
-                    event.add_frame(jpeg, now)
+                if event is not None and event.add_frame(jpeg, now):
+                    self._publish(event)
             for event in list(self._closing):
-                event.add_frame(jpeg, now)
+                if event.add_frame(jpeg, now):
+                    self._publish(event)
                 if event.clip_due(now):
                     self._complete(event)
 
@@ -413,7 +466,11 @@ class CameraWatch:
                 except Exception as e:
                     logger.error(f"camera detection of {self._camera} failed: {e!r}")
                 self._grabber.stop()
-                self._end(self._clock())
-                with self._clip_lock:
-                    self._flush()
-            self._stopped.wait(self.RESTART_SECONDS)
+                if not self._restart.is_set():      # #302 a new rate is no lost stream: the open events and clips go on
+                    self._end(self._clock())
+                    with self._clip_lock:
+                        self._flush()
+            if self._restart.is_set():
+                self._restart.clear()
+            else:
+                self._stopped.wait(self.RESTART_SECONDS)

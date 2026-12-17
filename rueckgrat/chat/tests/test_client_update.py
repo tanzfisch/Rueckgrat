@@ -363,3 +363,40 @@ def test_the_apk_brings_the_installer_extension_and_its_permission():
     assert "USER_ACTION_NOT_REQUIRED" in java and "setRequestUpdateOwnership(true)" in java
     for method in ("can_install", "open_install_settings", "install"):
         assert f'"{method}"' in (extension / "flet_apk_installer" / "apk_installer.py").read_text()
+
+
+class DialogPage:
+    """a page that answers the first dialog it gets with the button labelled answer"""
+
+    def __init__(self, answer: str):
+        self.answer, self.dialogs = answer, []
+
+    def show_dialog(self, dialog):
+        self.dialogs.append(dialog)
+        button = next(b for b in dialog.actions if b.content == self.answer)
+        asyncio.get_running_loop().call_soon(button.on_click, None)
+
+    def pop_dialog(self):
+        pass
+
+
+def windows_install(monkeypatch, tmp_path, answer: str):
+    import rueckgrat_client.utils.windows_installer as windows
+    started, exited = [], []
+    monkeypatch.setattr(windows.subprocess, "Popen", lambda args, **kw: started.append(args))
+    monkeypatch.setattr(windows.os, "_exit", exited.append)
+    page = DialogPage(answer)
+    taken = asyncio.run(WindowsInstaller(tmp_path / "rueckgrat-chat.exe", page=page).install(tmp_path / "setup.exe"))
+    return taken, started, exited, page
+
+
+def test_windows_asks_before_the_setup_closes_the_window_later_keeps_it_for_the_next_look(monkeypatch, tmp_path):
+    """#291 the quiet update closed the window and opened a new one without a word"""
+    taken, started, exited, page = windows_install(monkeypatch, tmp_path, "Later")
+    assert len(page.dialogs) == 1 and taken is False and started == [] and exited == []
+
+
+def test_windows_restart_now_runs_the_setup_and_quits(monkeypatch, tmp_path):
+    taken, started, exited, page = windows_install(monkeypatch, tmp_path, "Restart now")
+    assert started[0][0] == str(tmp_path / "setup.exe") and "/RELAUNCH=1" in started[0] and exited == [0]
+

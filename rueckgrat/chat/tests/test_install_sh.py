@@ -296,3 +296,117 @@ def test_the_install_says_all_done_when_every_host_was_installed():
     ok = _bash(_main_with_stubs(False))
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "All done" in ok.stdout
+
+
+# ---- the info block's mainboard, RAM and GPUs with their VRAM ----
+
+def _fake_bin(tmp_path: Path, tools: dict[str, str]) -> dict:
+    """tools on PATH that print the given output instead of asking the hardware"""
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir(exist_ok=True)
+    for name, body in tools.items():
+        tool = bin_dir / name
+        tool.write_text("#!/bin/bash\n" + body + "\n")
+        tool.chmod(0o755)
+    return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+def _dmi(tmp_path: Path, vendor: str | None, name: str | None) -> Path:
+    dmi = tmp_path / "dmi"
+    dmi.mkdir(exist_ok=True)
+    if vendor is not None:
+        (dmi / "board_vendor").write_text(vendor + "\n")
+    if name is not None:
+        (dmi / "board_name").write_text(name + "\n")
+    return dmi
+
+
+@pytest.mark.parametrize("vendor, name, expected", [
+    ("ASRock", "Z590 Extreme WiFi 6E", "ASRock Z590 Extreme WiFi 6E"),
+    ("ASUSTeK COMPUTER INC.", "ASUSTeK COMPUTER INC. PRIME B650", "ASUSTeK COMPUTER INC. PRIME B650"),
+    ("Gigabyte Technology Co., Ltd.", "Default string", "Gigabyte Technology Co., Ltd."),
+    ("To be filled by O.E.M.", "To Be Filled By O.E.M.", "--"),
+    (None, None, "--"),
+    ("", "X570", "X570"),
+])
+def test_the_mainboard_is_vendor_and_board_name_without_placeholders(tmp_path, vendor, name, expected):
+    dmi = _dmi(tmp_path, vendor, name)
+    result = _bash(f'DMI_ID_DIR="{dmi}"\ndetect_mainboard\necho "[$MAINBOARD_INFO]"')
+    assert result.stdout == f"[{expected}]\n", result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("kb, expected", [
+    (131776188, "125.7"),    # .39: lsmem says 130 GiB online, MemTotal is 125.7 GiB
+    (16305432, "15.6"),
+    (16777216, "16"),
+])
+def test_the_ram_is_memtotal_in_gib(tmp_path, kb, expected):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemTotal:       {kb} kB\nMemFree: 1 kB\n")
+    # lsmem's online memory is not used, even when it is there
+    env = _fake_bin(tmp_path, {"lsmem": "echo 'Total online memory:                139586437120'"})
+    result = _bash(f'MEMINFO="{meminfo}"\ndetect_ram\necho "$RAM_KB|$RAM_GIB|$RAM_INFO"', env)
+    assert result.stdout == f"{kb}|{expected}|{expected} GiB\n", result.stdout + result.stderr
+
+
+def test_the_ram_is_unknown_without_meminfo(tmp_path):
+    missing = _bash(f'MEMINFO="{tmp_path}/none"\ndetect_ram\necho "$RAM_KB|$RAM_GIB|$RAM_INFO"')
+    assert missing.stdout == "||--\n", missing.stdout + missing.stderr
+
+
+LSPCI_TWO_GPUS = """cat <<'EOF'
+0000:01:00.0 VGA compatible controller: NVIDIA Corporation GA102 [GeForce RTX 3090] (rev a1)
+0000:03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XTX] (rev c8)
+0000:00:1f.3 Audio device: Intel Corporation something
+EOF"""
+
+
+def _pci_vram(tmp_path: Path, addr: str, size: int) -> Path:
+    devices = tmp_path / "pci"
+    (devices / addr).mkdir(parents=True, exist_ok=True)
+    (devices / addr / "mem_info_vram_total").write_text(f"{size}\n")
+    return devices
+
+
+def test_every_gpu_is_listed_with_its_own_vram(tmp_path):
+    devices = _pci_vram(tmp_path, "0000:03:00.0", 25753026560)
+    env = _fake_bin(tmp_path, {
+        "lspci": LSPCI_TWO_GPUS,
+        "nvidia-smi": "echo '00000000:01:00.0, 24576'",
+    })
+    result = _bash(f'PCI_DEVICES_DIR="{devices}"\ndetect_gpus\ndeclare -p GPUS GPU_VRAM_BYTES GPU_VRAM_GB GPU_INFO', env)
+    assert 'GPUS=([0]="NVIDIA Corporation GA102 [GeForce RTX 3090] (rev a1)" [1]="Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XTX] (rev c8)")' in result.stdout, result.stdout + result.stderr
+    assert 'GPU_VRAM_BYTES=([0]="25769803776" [1]="25753026560")' in result.stdout, result.stdout
+    assert 'GPU_VRAM_GB=([0]="24" [1]="24")' in result.stdout, result.stdout
+    assert 'GPU_INFO="NVIDIA Corporation GA102 [GeForce RTX 3090] (rev a1) Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XTX] (rev c8)"' in result.stdout
+
+
+def test_a_gpu_without_known_vram_is_listed_without_it(tmp_path):
+    env = _fake_bin(tmp_path, {
+        "lspci": "echo '0000:00:02.0 VGA compatible controller: Intel Corporation UHD Graphics 630'",
+        "nvidia-smi": "exit 1",
+    })
+    result = _bash(f'PCI_DEVICES_DIR="{tmp_path}/pci"\ndetect_gpus\ndeclare -p GPUS GPU_VRAM_GB\nget_info\nprint_info_block', env)
+    assert 'GPU_VRAM_GB=([0]="")' in result.stdout, result.stdout + result.stderr
+    assert "GPU            Intel Corporation UHD Graphics 630\n" in result.stdout, result.stdout
+
+
+def test_no_gpu_is_still_none_detected(tmp_path):
+    env = _fake_bin(tmp_path, {"lspci": "exit 1"})
+    result = _bash("detect_gpus\necho \"$GPU_INFO ${#GPUS[@]}\"\nget_info\nprint_info_block", env)
+    assert result.stdout.startswith("None detected 0\n"), result.stdout + result.stderr
+    assert "GPU            None detected\n" in result.stdout
+
+
+def test_the_info_block_shows_mainboard_ram_and_each_gpu_with_its_vram(tmp_path):
+    devices = _pci_vram(tmp_path, "0000:03:00.0", 25753026560)
+    env = _fake_bin(tmp_path, {"lspci": LSPCI_TWO_GPUS, "nvidia-smi": "echo '00000000:01:00.0, 24576'"})
+    result = _bash(f'PCI_DEVICES_DIR="{devices}"\nCOLUMNS=200\nget_info\ndetect_gpus\nprint_info_block', {**env, "COLUMNS": "200"})
+    lines = result.stdout.splitlines()
+    assert "Mainboard      ASRock Z590 Extreme WiFi 6E" in lines, result.stdout + result.stderr
+    assert any(line.startswith("RAM            ") and line.endswith(" GiB") for line in lines), result.stdout
+    gpus = [line for line in lines if line.startswith("GPU            ")]
+    assert gpus == ["GPU            NVIDIA Corporation GA102 [GeForce RTX 3090] (rev a1) (24 GB VRAM)",
+                    "GPU            Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XTX] (rev c8) (24 GB VRAM)"], result.stdout
+    assert lines.index(next(l for l in lines if l.startswith("Mainboard"))) < lines.index(next(l for l in lines if l.startswith("CPU")))
+

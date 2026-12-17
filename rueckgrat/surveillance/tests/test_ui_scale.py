@@ -42,7 +42,7 @@ def test_the_settings_buttons_and_back_button_follow_the_text_size(scale):
 
 
 def test_the_theme_icons_follow_the_text_size(scale):
-    page = type("Page", (), {})()
+    page = type("Page", (), {"fonts": None})()
     scale(0.8)
     theme.apply_theme(page, theme.DARK)
     assert page.theme.icon_theme.size == 19 and page.theme.icon_button_theme.style.icon_size == 19
