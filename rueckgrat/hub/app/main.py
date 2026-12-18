@@ -1632,6 +1632,36 @@ def delete_camera(camera_id: int, username: str = Depends(get_surveillance_manag
             raise HTTPException(status_code=404, detail="camera not found")
         return {"status": "ok"}
 
+
+class CameraZoomRequest(BaseModel):
+    """#309 zoom in or out one step (direction), or to a position (0.0 wide to 1.0 tele)"""
+    direction: Literal["in", "out"] | None = None
+    position: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+@app.get("/cameras/{camera_id}/zoom")
+def get_camera_zoom(camera_id: int, username: str = Depends(get_camera_user)):
+    """#309 whether the camera has an optical zoom and where it is: {"supported", "position"} (0.0 wide to 1.0 tele)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        zoom = app.state.cameras.zoom(camera_id)
+        if zoom is None:
+            raise HTTPException(status_code=404, detail="camera not found or no camera relay")
+        return zoom
+
+@app.post("/cameras/{camera_id}/zoom")
+def set_camera_zoom(camera_id: int, request: CameraZoomRequest, username: str = Depends(get_camera_user)):
+    """#309 moves the camera's optical zoom in or out one step, or to a position: {"supported", "position"} afterwards"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if request.direction is None and request.position is None:
+            raise HTTPException(status_code=400, detail="direction or position needed")
+        zoom = app.state.cameras.zoom(camera_id, request.direction or "", request.position)
+        if zoom is None:
+            raise HTTPException(status_code=404, detail="camera not found or no camera relay")
+        return zoom
+
+
 @app.get("/cameras/{camera_id}/stream")
 def camera_stream(camera_id: int, kind: str = "sub", username: str = Depends(get_camera_user)):
     """#273 the camera's live main or sub stream as fragmented MP4, from the node's go2rtc through the hub"""

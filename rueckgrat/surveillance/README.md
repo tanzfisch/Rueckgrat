@@ -3,6 +3,7 @@
 The cameras on your network, live, through your Rückgrat hub (#273). The app is only a remote control and view:
 it asks the hub to scan for cameras, lists them, lets you name them and enter their logins, and plays their streams.
 Finding cameras, looking up their streams and relaying them happen on a node with the camera_relay module.
+How to prepare Reolink, Tapo and other IP cameras for Rückgrat is in [docs/cameras.md](../../docs/cameras.md).
 
 ## How it fits together
 

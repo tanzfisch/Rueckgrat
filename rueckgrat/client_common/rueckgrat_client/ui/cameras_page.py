@@ -51,6 +51,11 @@ class CamerasPage(ft.Container):
         self._single_tile: CameraTile | None = None
         self._talk: TalkButton | None = None
         self._mute = ft.IconButton(ft.Icons.VOLUME_OFF, tooltip="Listen", on_click=self._mute_clicked)
+        # #309 the optical zoom of the camera on its own, a slider from wide to tele, shown only when it has one (ONVIF PTZ zoom)
+        self._zoom_slider = ft.Slider(min=0.0, max=1.0, value=0.0, width=180, tooltip="Zoom", visible=False,
+                                      on_change_end=self._zoom_changed)
+        self._zoom_wide = ft.Icon(ft.Icons.ZOOM_OUT, size=18, visible=False)
+        self._zoom_tele = ft.Icon(ft.Icons.ZOOM_IN, size=18, visible=False)
         self._info = ft.Text("")
         self._scan = ft.Button("Scan", icon=ft.Icons.RADAR, on_click=self._scan_clicked) if self._change else None
         # #273 the known people and their groups (CameraPeopleDialog)
@@ -195,6 +200,7 @@ class CamerasPage(ft.Container):
         self._single = None
         self._single_tile = None
         self._talk = None       # unmounted with the single view: it stops talking itself
+        self._show_zoom(None)
         self._grid.show([self._tile(camera, "sub", lambda e, c=camera: self._show_single(c)) for camera in self._cameras])
         if not self._cameras:
             self._show_info(self._info.value or self._no_cameras_text())
@@ -556,11 +562,54 @@ class CamerasPage(ft.Container):
         self._talk = TalkButton(camera["id"], self._single_tile, self._show_info, on_error=self._show_error)
         self._show_mute()
         bar = ft.Row([ft.IconButton(ft.Icons.ARROW_BACK, tooltip="All cameras", on_click=lambda e: self._show_grid()),
-                      ft.Text(camera.get("name", ""), size=18), ft.Container(expand=True), self._mute, self._talk])
+                      ft.Text(camera.get("name", ""), size=18), ft.Container(expand=True), self._zoom_wide, self._zoom_slider, self._zoom_tele,
+                      self._mute, self._talk])
         if self._change:
             bar.controls.append(ft.IconButton(ft.Icons.EDIT, tooltip="Name and login", on_click=lambda e: self._edit(camera)))
         self._single_tile.expand = True
         self._body.content = ft.Column([bar, self._zoomable(self._single_tile)], expand=True)
+        self._update()
+        self.page.run_task(self._load_zoom, camera["id"])
+
+    def zoom_slider(self) -> ft.Slider:
+        """#309 the zoom slider of the camera on its own (visible only when it has an optical zoom)"""
+        return self._zoom_slider
+
+    async def _load_zoom(self, camera_id: int):
+        """#309 asks the hub whether the camera on its own has an optical zoom and where it is, and shows the zoom
+        slider if it has"""
+        zoom = await asyncio.to_thread(Hub.get_camera_zoom, camera_id)
+        if self._single is not None and self._single.get("id") == camera_id:
+            self._show_zoom(zoom if zoom and zoom.get("supported") else None)
+
+    def _show_zoom(self, zoom: dict | None):
+        """the slider with the zoom's position (wide, 0.0, if it is not known), or hidden for None"""
+        visible = zoom is not None
+        self._zoom_slider.visible = self._zoom_wide.visible = self._zoom_tele.visible = visible
+        if visible:
+            position = zoom.get("position")
+            self._zoom_slider.value = 0.0 if position is None else min(1.0, max(0.0, float(position)))
+        self._update()
+
+    async def _zoom_changed(self, e):
+        """#309 the slider was released: the optical zoom moves to its position (0.0 wide to 1.0 tele). the slider is
+        disabled until the camera is there, then shows where the zoom is"""
+        if self._single is None:
+            return
+        camera_id = self._single["id"]
+        position = min(1.0, max(0.0, float(self._zoom_slider.value)))
+        self._zoom_slider.disabled = True
+        self._update()
+        zoom = await asyncio.to_thread(lambda: Hub.set_camera_zoom(camera_id, position=position))
+        self._zoom_slider.disabled = False
+        if self._single is None or self._single.get("id") != camera_id:
+            return
+        if zoom is None:
+            self._show_error("the zoom could not be changed")
+        elif not zoom.get("supported"):
+            self._show_zoom(None)
+        elif zoom.get("position") is not None:
+            self._zoom_slider.value = min(1.0, max(0.0, float(zoom["position"])))
         self._update()
 
     @staticmethod

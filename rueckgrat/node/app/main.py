@@ -165,6 +165,13 @@ class CameraResolveRequest(BaseModel):
     username: str = ""
     password: str = ""
 
+
+class CameraZoomRequest(CameraResolveRequest):
+    """#309 direction "in" or "out" (a step), or position 0.0 wide to 1.0 tele. neither: only where the zoom is"""
+    direction: str = ""
+    position: Optional[float] = None
+
+
 class CameraSyncRequest(BaseModel):
     cameras: List[Dict[str, Any]]
 
@@ -186,6 +193,18 @@ def scan_cameras(request: CameraScanRequest):
 def resolve_camera(request: CameraResolveRequest):
     """#273 a camera's streams with its login: {"streams": [CameraStream.to_dict]}, the urls without credentials"""
     return {"streams": _cameras().resolve(request.camera, request.username, request.password)}
+
+@app.post("/cameras/zoom")
+def camera_zoom(request: CameraZoomRequest):
+    """#309 the camera's zoom (ONVIF PTZ): {"supported", "position"}, moved if a direction or position is given. 404 if
+    the camera has no ONVIF, 400 for a direction other than in or out"""
+    if request.direction not in ("", "in", "out"):
+        raise HTTPException(status_code=400, detail="direction must be in or out")
+    position = None if request.position is None else min(max(request.position, 0.0), 1.0)
+    zoom = _cameras().zoom(request.camera, request.username, request.password, request.direction, position)
+    if zoom is None:
+        raise HTTPException(status_code=404, detail="the camera has no ONVIF")
+    return zoom
 
 @app.put("/cameras/streams")
 def sync_cameras(request: CameraSyncRequest):
