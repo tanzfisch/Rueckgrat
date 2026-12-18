@@ -66,7 +66,7 @@ def naming_dialog(page, groups):
     asyncio.run(door._name_clicked(None))
     dialog = page.dialogs[-1]
     name, group, new_group = dialog.content.controls
-    name.value = "Ann"
+    name.text = "Ann"
     return dialog, group, new_group
 
 

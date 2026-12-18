@@ -154,7 +154,7 @@ cd rueckgrat/surveillance
 ./run.sh
 ```
 
-See [rueckgrat/surveillance](rueckgrat/surveillance/README.md) for how the parts fit together.
+See [rueckgrat/surveillance](rueckgrat/surveillance/README.md) for how the parts fit together, and [Cameras](docs/cameras.md) for how to add Reolink, Tapo and other IP cameras.
 
 Alternatively clone first and then install:
 

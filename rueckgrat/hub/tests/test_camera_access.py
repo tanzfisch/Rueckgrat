@@ -194,10 +194,11 @@ def test_events_clips_and_known_people_are_shared(tmp_path):
     assert [e["camera_id"] for e in events] == [a, b]      # every camera's events, whoever found the camera
     clip = broker.event_frames(events[1]["id"])
     assert len(clip) == 1 and broker.event_frame(events[1]["id"], clip[0]["id"]) == JPEG_A
-    # ann's and bob's names for the same person are one person with two samples; a known person names the next events
+    # ann's and bob's names for the same person are one person; #308 the same event face named again as the same person
+    # stays one sample (before: two). a known person names the next events
     first = broker.add_face(ann, "Ann", events[0]["faces"][0]["id"])
     second = broker.add_face(bob, "Ann", events[0]["faces"][0]["id"])
-    assert first["id"] == second["id"] and [(f["name"], f["samples"]) for f in broker.list_faces()] == [("Ann", 2)]
+    assert first["id"] == second["id"] and [(f["name"], f["samples"]) for f in broker.list_faces()] == [("Ann", 1)]
     node.events = [node_event("uc", b, "face", started=3000.0, faces=[ANN_FACE], revision=3)]
     broker.pull()
     assert broker.list_events(2500, 3500)[0]["message"] == "Ann detected"

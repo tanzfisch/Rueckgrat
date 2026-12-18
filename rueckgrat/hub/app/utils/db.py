@@ -5,6 +5,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 import sqlite_vec
 
 from app.common import get_logger
@@ -587,6 +588,15 @@ class ChatDB:
             category TEXT PRIMARY KEY,
             alarms TEXT NOT NULL DEFAULT '[]'
         )""")
+        # #313 surveillance map: one background image (image_key in /hub/images, ImageStore) and its dimensions
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_map (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            image_key TEXT NOT NULL DEFAULT '',
+            width INTEGER NOT NULL DEFAULT 0,
+            height INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )""")
         # sqlite does not index foreign keys by itself: the lookups by conversation, contact and message
         for index, table_columns in (
             ("idx_messages_conversation", "messages(conversation_id)"),
@@ -625,7 +635,20 @@ class ChatDB:
                   ("camera_events", "detected_at", "REAL"),
                   ("camera_events", "audio_key", "TEXT NOT NULL DEFAULT ''"),          # #301 the clip's sound (WAV) in the image dir
                   ("camera_events", "audio_at", "REAL"),
-                  ("camera_events", "transcript", "TEXT NOT NULL DEFAULT ''")]            # #301 what was said in the clip's sound                               # #301 when that sound begins                            # #302 when the frame of its snapshot and boxes was taken
+                  ("camera_events", "transcript", "TEXT NOT NULL DEFAULT ''")]
+        added += [("cameras", "mac", "TEXT NOT NULL DEFAULT ''")]
+        # #313 each camera's placement on the surveillance map (normalized x, y in 0..1; angle 0..360 deg where 0=up/north; fov 10..180 deg)
+        added += [("cameras", "map_x", "REAL"), ("cameras", "map_y", "REAL"),
+                  ("cameras", "map_angle", "REAL"), ("cameras", "map_fov", "REAL")]
+        # #313 how far the camera's FOV cone reaches on the map, in shares of the map image's shorter side (0.03 - 1.0).
+        # NULL: no range set, the apps draw the cone at their default size
+        added += [("cameras", "map_range", "REAL")]
+        # whether the camera is enabled (1) or disabled (0): disabled cameras are not relayed or watched
+        added += [("cameras", "enabled", "INTEGER NOT NULL DEFAULT 1")]
+        # #308 which event face a known person's features came from (camera_event_faces), so a face named wrong can be
+        # corrected: its features go from the person it was named as. NULL for the features named before
+        added += [("camera_face_embeddings", "event_face_id", "INTEGER")]
+        # the camera's hardware address, to find it again at a new IP            # #301 what was said in the clip's sound                               # #301 when that sound begins                            # #302 when the frame of its snapshot and boxes was taken
         added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
@@ -2100,40 +2123,78 @@ class ChatDB:
     CAMERA_KIND_CATEGORIES = {"fire": "critical", "alarm": "critical", "glass_break": "important",
                               "camera_down": "important", "baby_cry": "important", "person": "important",
                               "face": "important", "motion": "normal", "feed_interrupted": "normal",
-                              "animal": "not_important", "barking": "not_important"}
+                              "animal": "not_important", "barking": "not_important",
+                              "camera_disabled": "not_important", "camera_enabled": "not_important"}
     CAMERA_CATEGORY_ALARMS = {"critical": ["notify"]}
 
-    def save_cameras(self, user_id: int, cameras: list[dict]) -> list[int]:
-        """#273 what a scan found (Camera.to_dict): a known camera (same uid, else same host, whoever found it) gets what
-        was found now, the label and login stay. a new one is the user's (its cameras are shared by all who may use them).
-        returns the ids, in order"""
+    def save_cameras(self, user_id: int, cameras: list[dict], add_new: bool = True) -> list[int]:
+        """#273 what a scan found (Camera.to_dict): a known camera gets what was found now, the label and login stay. a known
+        camera is the one with the same uid, else (the scan has its mac) the one with the same mac, else the one at the same
+        host (unless both have a mac and they differ: then it is another camera at that address). a new one is the user's
+        (its cameras are shared by all who may use them), unless add_new is False (the automatic recheck only relocates
+        known cameras). a known camera found at another address moved there (relocate_camera). returns the ids, in order,
+        without the ones not added"""
         ids = []
         with self.get_connection() as conn:
             try:
                 for camera in cameras:
                     found_by = ",".join(camera.get("found_by") or [])
-                    row = conn.execute("SELECT id, uid FROM cameras WHERE uid = ?", (camera["uid"],)).fetchone() \
-                        or conn.execute("SELECT id, uid FROM cameras WHERE host = ? ORDER BY id LIMIT 1", (camera["host"],)).fetchone()
+                    mac = camera.get("mac") or ""
+                    row = conn.execute("SELECT * FROM cameras WHERE uid = ? ORDER BY id LIMIT 1", (camera["uid"],)).fetchone()
+                    if row is None and mac:
+                        row = conn.execute("SELECT * FROM cameras WHERE mac = ? ORDER BY id LIMIT 1", (mac,)).fetchone()
                     if row is None:
-                        cursor = conn.execute(f"""INSERT INTO cameras (user_id, {', '.join(self.CAMERA_FIELDS)}, found_by)
-                                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                                              (user_id, *(camera.get(f) or ("" if f != "rtsp_port" else 0) for f in self.CAMERA_FIELDS), found_by))
+                        same_host = conn.execute("SELECT * FROM cameras WHERE host = ? ORDER BY id LIMIT 1", (camera["host"],)).fetchone()
+                        if same_host is not None and not (mac and same_host["mac"] and same_host["mac"] != mac):
+                            row = same_host
+                    if row is None:
+                        if not add_new:
+                            continue
+                        cursor = conn.execute(f"""INSERT INTO cameras (user_id, {', '.join(self.CAMERA_FIELDS)}, found_by, mac)
+                                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                              (user_id, *(camera.get(f) or ("" if f != "rtsp_port" else 0) for f in self.CAMERA_FIELDS), found_by, mac))
                         ids.append(cursor.lastrowid)
                         continue
+                    if row["host"] != camera["host"]:
+                        self._relocate_camera(conn, row, camera["host"])
                     # an address based uid gives way to the camera's own (ONVIF), never the other way round
                     uid = row["uid"] if camera["uid"].startswith("host:") and not row["uid"].startswith("host:") else camera["uid"]
+                    if uid.startswith("host:") and uid != f"host:{camera['host']}":
+                        uid = f"host:{camera['host']}"      # the address based uid of where it is now
                     conn.execute("""UPDATE cameras SET uid = ?, host = ?, name = COALESCE(NULLIF(?, ''), name),
                                     vendor = COALESCE(NULLIF(?, ''), vendor), model = COALESCE(NULLIF(?, ''), model),
                                     onvif_url = COALESCE(NULLIF(?, ''), onvif_url), rtsp_port = COALESCE(NULLIF(?, 0), rtsp_port),
+                                    mac = COALESCE(NULLIF(?, ''), mac),
                                     found_by = ?, last_seen = CURRENT_TIMESTAMP WHERE id = ?""",
                                  (uid, camera["host"], camera.get("name", ""), camera.get("vendor", ""), camera.get("model", ""),
-                                  camera.get("onvif_url", ""), int(camera.get("rtsp_port") or 0), found_by, row["id"]))
+                                  camera.get("onvif_url", ""), int(camera.get("rtsp_port") or 0), mac, found_by, row["id"]))
                     ids.append(row["id"])
                 conn.commit()
             except Exception as e:
                 logger.error(f"failed saving the cameras of user {user_id}: {e}")
                 return []
         return ids
+
+    @staticmethod
+    def _relocate_camera(conn, row, host: str) -> None:
+        """the camera row moved from its host to host: its ONVIF url and its stream urls that name the old host name the
+        new one, so the relay reaches it there. id, label, login, settings, zones and events stay"""
+        old = row["host"]
+        if row["onvif_url"]:
+            conn.execute("UPDATE cameras SET onvif_url = ? WHERE id = ?", (ChatDB._with_host(row["onvif_url"], old, host), row["id"]))
+        for stream in conn.execute("SELECT id, url FROM camera_streams WHERE camera_id = ?", (row["id"],)).fetchall():
+            conn.execute("UPDATE camera_streams SET url = ? WHERE id = ?", (ChatDB._with_host(stream["url"], old, host), stream["id"]))
+        logger.info(f"camera {row['id']} moved from {old} to {host}")
+
+    @staticmethod
+    def _with_host(url: str, old: str, new: str) -> str:
+        """url with its host old replaced by new (the port, path and query stay), unchanged if it names another host"""
+        parts = urlsplit(url)
+        if parts.hostname != old:
+            return url
+        userinfo = parts.netloc[:parts.netloc.rfind("@") + 1] if "@" in parts.netloc else ""
+        port = f":{parts.port}" if parts.port else ""
+        return urlunsplit((parts.scheme, f"{userinfo}{new}{port}", parts.path, parts.query, parts.fragment))
 
     @staticmethod
     def _camera(conn, row) -> dict:
@@ -2143,7 +2204,8 @@ class ChatDB:
         return {"id": row["id"], "name": row["label"] or row["name"] or row["host"], "label": row["label"],
                 "host": row["host"], "vendor": row["vendor"], "model": row["model"],
                 "found_by": [f for f in row["found_by"].split(",") if f], "status": row["status"],
-                "has_login": bool(row["username"]), "last_seen": row["last_seen"], "streams": [dict(s) for s in streams],
+                "enabled": bool(row["enabled"]), "has_login": bool(row["username"]),
+                "last_seen": row["last_seen"], "streams": [dict(s) for s in streams],
                 "settings": ChatDB.camera_settings(row)}
 
     @classmethod
@@ -2197,7 +2259,8 @@ class ChatDB:
         with self.get_connection() as conn:
             try:
                 rows = conn.execute("""SELECT c.*, s.kind, s.url FROM cameras c
-                                       JOIN camera_streams s ON s.camera_id = c.id ORDER BY c.id""").fetchall()
+                                       JOIN camera_streams s ON s.camera_id = c.id
+                                       WHERE c.enabled = 1 ORDER BY c.id""").fetchall()
             except Exception as e:
                 logger.error(f"failed reading the cameras to relay: {e}")
                 return []
@@ -2211,9 +2274,11 @@ class ChatDB:
         return list(cameras.values())
 
     def update_camera(self, camera_id: int, label: str | None = None, username: str | None = None,
-                      password: str | None = None) -> bool:
-        """#273 the label and the camera's login, None: stays as it is. False for an unknown camera"""
+                      password: str | None = None, enabled: bool | None = None) -> bool:
+        """#273 the label, login and enabled state, None: stays as it is. False for an unknown camera"""
         changes = {key: value for key, value in (("label", label), ("username", username), ("password", password)) if value is not None}
+        if enabled is not None:
+            changes["enabled"] = int(bool(enabled))
         with self.get_connection() as conn:
             try:
                 if not conn.execute("SELECT 1 FROM cameras WHERE id = ?", (camera_id,)).fetchone():
@@ -2341,7 +2406,8 @@ class ChatDB:
         with self.get_connection() as conn:
             try:
                 rows = conn.execute("""SELECT * FROM camera_events WHERE started_at <= ? AND suppressed = 0
-                                       AND COALESCE(ended_at, started_at) >= ? AND (? IS NULL OR camera_id = ?)
+                                       AND ((ended_at IS NULL AND kind = 'camera_disabled') OR COALESCE(ended_at, started_at) >= ?)
+                                       AND (? IS NULL OR camera_id = ?)
                                        ORDER BY started_at, id LIMIT ?""",
                                     (until, since, camera_id, camera_id, limit)).fetchall()
                 return [self._camera_event(conn, row) for row in rows]
@@ -2355,6 +2421,23 @@ class ChatDB:
             row = conn.execute("SELECT * FROM camera_events WHERE id = ?", (event_id,)).fetchone()
             return {**self._camera_event(conn, row), "image_key": row["image_key"], "audio_key": row["audio_key"], "notified": row["notified"],
                     "alerted": row["alerted"]} if row else None
+
+    def close_open_camera_events(self, camera_id: int, ended_at: float, kinds: tuple[str, ...] | None = None) -> int:
+        """ends open events (ended_at IS NULL) of camera_id at ended_at, optionally only of kinds. returns how many"""
+        with self.get_connection() as conn:
+            if kinds:
+                placeholders = ", ".join("?" for _ in kinds)
+                cursor = conn.execute(
+                    f"UPDATE camera_events SET ended_at = ? WHERE camera_id = ? AND ended_at IS NULL AND suppressed = 0 AND kind IN ({placeholders})",
+                    (float(ended_at), camera_id, *kinds),
+                )
+            else:
+                cursor = conn.execute(
+                    "UPDATE camera_events SET ended_at = ? WHERE camera_id = ? AND ended_at IS NULL AND suppressed = 0",
+                    (float(ended_at), camera_id),
+                )
+            conn.commit()
+            return cursor.rowcount
 
     def open_feed_events(self) -> list[int]:
         """#273 the ids of the interrupted feeds that go on and are not camera_down yet (CameraBroker.check_feeds)"""
@@ -2540,11 +2623,12 @@ class ChatDB:
 
     @staticmethod
     def _camera_image_used(conn, image_key: str) -> bool:
-        """an event's snapshot, a frame of a clip (the same JPEG is the same key) or a clip's sound (#301)"""
+        """an event's snapshot, a frame of a clip (the same JPEG is the same key), a clip's sound (#301), or the map (#313)"""
         return conn.execute("SELECT 1 FROM camera_events WHERE image_key = ? OR audio_key = ? UNION ALL "
                             "SELECT 1 FROM camera_event_frames WHERE image_key = ? UNION ALL "
+                            "SELECT 1 FROM camera_map WHERE image_key = ? UNION ALL "
                             "SELECT 1 FROM attachments WHERE file_name = ? LIMIT 1",
-                            (image_key, image_key, image_key, image_key)).fetchone() is not None
+                            (image_key, image_key, image_key, image_key, image_key)).fetchone() is not None
 
     def match_camera_face(self, embedding: bytes, max_distance: float) -> tuple[int, str] | None:
         """#273 the known person whose features are nearest to embedding (float32 bytes, by cosine distance,
@@ -2646,12 +2730,17 @@ class ChatDB:
         None for an unknown face"""
         with self.get_connection() as conn:
             try:
-                face = conn.execute("SELECT id, event_id, embedding FROM camera_event_faces WHERE id = ?", (event_face_id,)).fetchone()
+                face = conn.execute("SELECT id, event_id, embedding, face_id FROM camera_event_faces WHERE id = ?", (event_face_id,)).fetchone()
                 if face is None:
                     return None
                 known = conn.execute("SELECT id FROM camera_faces WHERE name = ?", (name,)).fetchone()
                 face_id = known["id"] if known else conn.execute("INSERT INTO camera_faces (user_id, name) VALUES (?, ?)", (user_id, name)).lastrowid
-                conn.execute("INSERT INTO camera_face_embeddings (face_id, embedding) VALUES (?, ?)", (face_id, face["embedding"]))
+                # #308 named before as somebody else (or again as the same): what that naming saved goes first
+                self._forget_camera_event_face_samples(conn, event_face_id, face["face_id"], face["embedding"], face_id)
+                if not conn.execute("""SELECT 1 FROM camera_face_embeddings WHERE face_id = ? AND (event_face_id = ?
+                                      OR (event_face_id IS NULL AND embedding = ?))""", (face_id, event_face_id, face["embedding"])).fetchone():
+                    conn.execute("INSERT INTO camera_face_embeddings (face_id, embedding, event_face_id) VALUES (?, ?, ?)",
+                                 (face_id, face["embedding"], event_face_id))
                 conn.execute("UPDATE camera_event_faces SET face_id = ? WHERE id = ?", (face_id, event_face_id))
                 if group_id is not None:
                     conn.execute("UPDATE camera_faces SET group_id = ? WHERE id = ?", (group_id, face_id))
@@ -2661,12 +2750,109 @@ class ChatDB:
                 logger.error(f"failed naming face {event_face_id}: {e}")
         return None
 
+    @staticmethod
+    def _forget_camera_event_face_samples(conn, event_face_id: int, old_face_id: int | None, embedding: bytes,
+                                          keep_face_id: int | None = None) -> None:
+        """#308 the features an event's face gave the person it was named as (old_face_id) go: the ones saved from it
+        (event_face_id), and for a naming before #308 (event_face_id NULL) one with the same features for that person.
+        keep_face_id: the person it is named as again, their features from it stay"""
+        if old_face_id is None:
+            return
+        kept = "" if keep_face_id is None else " AND face_id != ?"
+        args = () if keep_face_id is None else (keep_face_id,)
+        conn.execute(f"DELETE FROM camera_face_embeddings WHERE event_face_id = ?{kept}", (event_face_id, *args))
+        if old_face_id != keep_face_id:
+            conn.execute("""DELETE FROM camera_face_embeddings WHERE id = (SELECT id FROM camera_face_embeddings
+                            WHERE event_face_id IS NULL AND face_id = ? AND embedding = ? LIMIT 1)""", (old_face_id, embedding))
+
+    def clear_camera_event_face(self, event_face_id: int) -> int | None:
+        """#308 the face of an event (camera_event_faces) is nobody known again: the features it gave the person it was
+        named as go, the event's face has no name. returns the event's id, None for an unknown face"""
+        with self.get_connection() as conn:
+            try:
+                face = conn.execute("SELECT id, event_id, embedding, face_id FROM camera_event_faces WHERE id = ?",
+                                    (event_face_id,)).fetchone()
+                if face is None:
+                    return None
+                self._forget_camera_event_face_samples(conn, event_face_id, face["face_id"], face["embedding"])
+                conn.execute("UPDATE camera_event_faces SET face_id = NULL WHERE id = ?", (event_face_id,))
+                conn.commit()
+                return face["event_id"]
+            except Exception as e:
+                logger.error(f"failed clearing the name of face {event_face_id}: {e}")
+        return None
+
     def delete_camera_face(self, face_id: int) -> bool:
         """#273 forgets a known person and their features (their events keep the faces, without the name)"""
         with self.get_connection() as conn:
             deleted = conn.execute("DELETE FROM camera_faces WHERE id = ?", (face_id,)).rowcount
             conn.commit()
             return deleted > 0
+
+    def get_camera_map(self) -> dict:
+        """#313 the surveillance map background metadata and all cameras with their optional placement"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT image_key, width, height FROM camera_map WHERE id = 1").fetchone()
+            cams = conn.execute("SELECT id, label, name, host, map_x, map_y, map_angle, map_fov, map_range FROM cameras ORDER BY id").fetchall()
+        cameras = [{"id": c["id"], "name": c["label"] or c["name"] or c["host"],
+                    "x": c["map_x"], "y": c["map_y"], "angle": c["map_angle"], "fov": c["map_fov"],
+                    "range": c["map_range"]} for c in cams]
+        return {"image_key": row["image_key"] if row else "",
+                "width": row["width"] if row else 0,
+                "height": row["height"] if row else 0,
+                "cameras": cameras}
+
+    def set_camera_map_image(self, image_key: str, width: int = 0, height: int = 0) -> str:
+        """#313 sets the surveillance map background image key and dimensions, returning the previous image_key (or '')"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT image_key FROM camera_map WHERE id = 1").fetchone()
+            previous = row["image_key"] if row else ""
+            conn.execute("""INSERT INTO camera_map (id, image_key, width, height, updated_at)
+                            VALUES (1, ?, ?, ?, CURRENT_TIMESTAMP)
+                            ON CONFLICT(id) DO UPDATE SET
+                                image_key = excluded.image_key,
+                                width = excluded.width,
+                                height = excluded.height,
+                                updated_at = CURRENT_TIMESTAMP""", (image_key, int(width), int(height)))
+            conn.commit()
+            return previous
+
+    def clear_camera_map_image(self) -> str:
+        """#313 removes the surveillance map background image, returning the previous image_key (or '')"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT image_key FROM camera_map WHERE id = 1").fetchone()
+            previous = row["image_key"] if row else ""
+            conn.execute("DELETE FROM camera_map WHERE id = 1")
+            conn.commit()
+            return previous
+
+    def set_camera_map_position(self, camera_id: int, x: float, y: float, angle: float, fov: float,
+                                range_: float | None = None) -> dict | None:
+        """#313 places or updates a camera on the surveillance map, returning its map entry or None if unknown.
+        range_ None: the camera keeps its range (a client from before the range sends none)"""
+        with self.get_connection() as conn:
+            if range_ is None:
+                cursor = conn.execute("UPDATE cameras SET map_x = ?, map_y = ?, map_angle = ?, map_fov = ? WHERE id = ?",
+                                      (float(x), float(y), float(angle), float(fov), camera_id))
+            else:
+                cursor = conn.execute("UPDATE cameras SET map_x = ?, map_y = ?, map_angle = ?, map_fov = ?, map_range = ? WHERE id = ?",
+                                      (float(x), float(y), float(angle), float(fov), float(range_), camera_id))
+            if cursor.rowcount <= 0:
+                return None
+            row = conn.execute("SELECT id, label, name, host, map_x, map_y, map_angle, map_fov, map_range FROM cameras WHERE id = ?",
+                               (camera_id,)).fetchone()
+            conn.commit()
+        return {"id": row["id"], "name": row["label"] or row["name"] or row["host"],
+                "x": row["map_x"], "y": row["map_y"], "angle": row["map_angle"], "fov": row["map_fov"],
+                "range": row["map_range"]}
+
+    def clear_camera_map_position(self, camera_id: int) -> bool:
+        """#313 unplaces a camera from the surveillance map. False if the camera does not exist"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("UPDATE cameras SET map_x = NULL, map_y = NULL, map_angle = NULL, map_fov = NULL, map_range = NULL WHERE id = ?",
+                                  (camera_id,))
+            conn.commit()
+            return cursor.rowcount > 0
 
     def conversations_to_summarize(self, user_id: int | None = None, limit: int | None = None) -> list[dict]:
         """conversations without a summary, with messages newer than their summary or without a vector, oldest change first.

@@ -787,6 +787,19 @@ class Hub:
         return cls._json(requests.delete, f"/cameras/{camera_id}") is not None
 
     @classmethod
+    def get_camera_zoom(cls, camera_id: int) -> dict | None:
+        """#309 whether the camera has an optical zoom and where it is: {"supported", "position"} (0.0 wide to 1.0 tele),
+        None on an error"""
+        return cls._json(requests.get, f"/cameras/{camera_id}/zoom", timeout=30)
+
+    @classmethod
+    def set_camera_zoom(cls, camera_id: int, direction: str | None = None, position: float | None = None) -> dict | None:
+        """#309 moves the camera's optical zoom one step in or out (direction "in" / "out"), or to position (0.0 to 1.0):
+        {"supported", "position"} afterwards, None on an error"""
+        body = {k: v for k, v in (("direction", direction), ("position", position)) if v is not None}
+        return cls._json(requests.post, f"/cameras/{camera_id}/zoom", timeout=30, json=body)
+
+    @classmethod
     def camera_stream_url(cls, camera_id: int, kind: str = "sub") -> str:
         """#273 where the camera's main or sub stream plays as MP4 (with auth_headers, trusting server_cert)"""
         return f"{cls.url}/cameras/{camera_id}/stream?kind={kind}"
@@ -881,6 +894,12 @@ class Hub:
         return data.get("face") if data else None
 
     @classmethod
+    def clear_camera_event_face(cls, event_face_id: int) -> bool:
+        """#308 an event's face (its faces[].id) named wrong is nobody known again, the features it gave that person go.
+        False on an error"""
+        return cls._json(requests.delete, f"/cameras/event-faces/{event_face_id}") is not None
+
+    @classmethod
     def update_camera_face(cls, face_id: int, **changes) -> bool:
         """#273 a known person's name and group_id (0: no group)"""
         return cls._json(requests.patch, f"/cameras/faces/{face_id}", json=changes) is not None
@@ -920,6 +939,57 @@ class Hub:
     @classmethod
     def delete_camera_face(cls, face_id: int) -> bool:
         return cls._json(requests.delete, f"/cameras/faces/{face_id}") is not None
+
+    @classmethod
+    def get_camera_map(cls) -> dict | None:
+        """#313 surveillance map metadata and camera placements: {image, width, height, cameras}, None on error"""
+        return cls._json(requests.get, "/cameras/map")
+
+    @classmethod
+    def get_camera_map_image(cls) -> bytes | None:
+        """#313 uploaded surveillance map background image bytes, None if absent or on error"""
+        try:
+            response = requests.get(f"{cls.url}/cameras/map/image", headers=cls.auth_headers(), timeout=15,
+                                    verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.content
+        except Exception as e:
+            logger.debug(f"camera map image failed {repr(e)}")
+        return None
+
+    @classmethod
+    def upload_camera_map_image(cls, data: bytes) -> dict | None:
+        """#313 uploads PNG/JPEG/WebP bytes as the surveillance map background image, returning updated map metadata"""
+        try:
+            response = requests.put(f"{cls.url}/cameras/map/image", data=data,
+                                    headers={**cls.auth_headers(), "Content-Type": "application/octet-stream"},
+                                    timeout=30, verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.json()
+        except Exception as e:
+            logger.debug(f"upload camera map image failed {repr(e)}")
+        return None
+
+    @classmethod
+    def delete_camera_map_image(cls) -> dict | None:
+        """#313 removes the surveillance map background image, returning updated map metadata"""
+        return cls._json(requests.delete, "/cameras/map/image")
+
+    @classmethod
+    def set_camera_map_position(cls, camera_id: int, x: float, y: float, angle: float, fov: float,
+                                range: float | None = None) -> dict | None:
+        """#313 places or updates a camera on the surveillance map, returning its map entry or None. range (#313): how far
+        its FOV cone reaches, in shares of the map image's shorter side, None: the hub keeps the camera's range"""
+        request = {"x": float(x), "y": float(y), "angle": float(angle), "fov": float(fov)}
+        if range is not None:
+            request["range"] = float(range)
+        data = cls._json(requests.put, f"/cameras/{camera_id}/map", json=request)
+        return data.get("camera") if data else None
+
+    @classmethod
+    def clear_camera_map_position(cls, camera_id: int) -> bool:
+        """#313 removes a camera's placement from the surveillance map"""
+        return cls._json(requests.delete, f"/cameras/{camera_id}/map") is not None
 
     @classmethod
     def create_transcript(cls, language: str = "") -> int:

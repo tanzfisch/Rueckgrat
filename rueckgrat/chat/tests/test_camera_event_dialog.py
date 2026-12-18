@@ -114,11 +114,15 @@ def test_the_details_and_naming_an_unknown_face(page):
         assert value in shown
     assert dialog.content.controls[-1] is dialog._details
     buttons = [c for c in dialog.content.controls[-1].controls if isinstance(c, ft.TextButton)]
-    assert len(buttons) == 1                                  # only the unknown face can be named
+    assert len(buttons) == 2                                  # the unknown face can be named, #308 the named one changed
     button = buttons[0]
     assert isinstance(button, ft.TextButton) and button.content == "Who is this?"
     asyncio.run(button.on_click(None))
     assert named == [7] and not dialog.open
+    assert buttons[1].content == "Change"                     # #308 a face named wrong
+    dialog.open = True
+    asyncio.run(buttons[1].on_click(None))
+    assert named == [7, 8] and not dialog.open
     dialog._close_clicked(None)
     assert not dialog.open
 

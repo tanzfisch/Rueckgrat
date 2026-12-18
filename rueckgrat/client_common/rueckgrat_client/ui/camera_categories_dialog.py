@@ -16,7 +16,8 @@ class CameraCategoriesDialog(AppDialog):
     WIDTH = 520
     HEIGHT_SHARE = 0.8                  # of the window's height, at most
     KINDS = {"fire": "Fire and smoke", "person": "People", "face": "Faces", "animal": "Animals", "motion": "Movement",
-             **CameraDialog.SOUNDS, "feed_interrupted": "Feed interrupted", "camera_down": "Camera down"}
+             **CameraDialog.SOUNDS, "feed_interrupted": "Feed interrupted", "camera_down": "Camera down",
+             "camera_disabled": "Camera disabled", "camera_enabled": "Camera enabled"}
     ALARMS = {"notify": "Notify"}       # what an alarm is called, the hub's alarm kinds (only notify so far)
 
     def __init__(self, hub, read_only: bool = False, **kwargs):

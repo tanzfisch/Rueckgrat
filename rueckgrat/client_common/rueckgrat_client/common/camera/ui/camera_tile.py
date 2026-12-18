@@ -19,7 +19,8 @@ class CameraTile(ft.Container):
     NO_STILL_STATUS = ("needs login", "no stream found")    # the camera has no stream the hub could take a still from
 
     def __init__(self, title: str, stream_url: str = "", headers: dict | None = None, ca_file: str = "",
-                 snapshot: Callable[[], bytes | None] | None = None, on_click=None, status: str = "", **kwargs):
+                 snapshot: Callable[[], bytes | None] | None = None, on_click=None, status: str = "",
+                 camera_disabled: bool = False, **kwargs):
         self._stream_url = stream_url
         self._headers = dict(headers or {})
         self._ca_file = ca_file
@@ -29,21 +30,27 @@ class CameraTile(ft.Container):
         self._mounted = False
         self._failures = 0             # failed stills in a row
         self._status_text = status
+        self._camera_disabled = bool(camera_disabled)
         self._muted = True
         # positioned on all sides by the Stack below: tight constraints, so CONTAIN scales the still up to the tile
         self._image = ft.Image(src=b"", fit=ft.BoxFit.CONTAIN, gapless_playback=True, visible=False,
                                left=0, top=0, right=0, bottom=0)
         self._boxes = CameraBoxes()        # #273 what the detection found in the still, toggled (show_boxes)
         self._status = ft.Text(status, size=12, color=ft.Colors.WHITE_70, visible=bool(status))
-        self._video = self._make_video() if stream_url else None
+        self._video = self._make_video() if (stream_url and not self._camera_disabled) else None
         # a Stack gives its children loose constraints, so each layer is positioned on all sides to fill the tile:
         # otherwise a still image stays at its own pixel size in the top-left corner when the tile is larger
         fill = dict(left=0, top=0, right=0, bottom=0)
+        self._disabled_overlay = ft.Container(
+            ft.Icon(ft.Icons.VIDEOCAM_OFF, size=64, color=ft.Colors.GREY_500),
+            alignment=ft.Alignment.CENTER, visible=self._camera_disabled, **fill,
+        )
         layers = [ft.Container(bgcolor=ft.Colors.BLACK, **fill)]
         if self._video:
             self._video.left = self._video.top = self._video.right = self._video.bottom = 0
             layers.append(self._video)
         layers += [
+            self._disabled_overlay,        # shown instead of stream/still when the camera is disabled
             self._image,                   # no Container with alignment: it would loosen the constraints again
             self._boxes,                   # over the still, positioned on all sides like it
             ft.Container(
@@ -112,9 +119,22 @@ class CameraTile(ft.Container):
         if self._page():
             self.update()
 
+    def is_camera_disabled(self) -> bool:
+        return self._camera_disabled
+
+    def set_camera_disabled(self, disabled: bool) -> None:
+        """shows or hides the large centered disabled icon on this tile"""
+        self._camera_disabled = bool(disabled)
+        self._disabled_overlay.visible = self._camera_disabled
+        if self._camera_disabled:
+            self._polling = False
+            self._image.visible = False
+        if self._page():
+            self.update()
+
     def _has_no_stills(self) -> bool:
-        """the camera's status says it gives no picture (no login, no stream found): no stills are asked for"""
-        return self._status_text in self.NO_STILL_STATUS
+        """the camera is disabled or its status says it gives no picture: no stills are asked for"""
+        return self._camera_disabled or self._status_text in self.NO_STILL_STATUS
 
     def did_mount(self):
         self._mounted = True

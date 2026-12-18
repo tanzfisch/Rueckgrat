@@ -18,7 +18,7 @@ def test_the_surveillance_app_has_the_people_button(monkeypatch):
     cameras = CamerasPage(lambda: None)
     monkeypatch.setattr(CamerasPage, "page", property(lambda self: type("Page", (), {"show_dialog": lambda s, d: shown.append(d)})()),
                         raising=False)
-    assert cameras._people is not None and cameras._people.content == "People"
+    assert cameras._people is not None and any(item.content == "People" for item in cameras._menu.items)
     cameras._people_clicked(None)
     assert isinstance(shown[-1], CameraPeopleDialog)
     assert CameraGroupFields({"name": "family", "log_mode": "none"}).values() == {"name": "family", "log_mode": "none", "color": "#66BB6A"}
