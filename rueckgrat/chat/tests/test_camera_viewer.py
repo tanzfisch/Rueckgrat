@@ -84,6 +84,8 @@ def icons(control) -> list:
     def walk(c):
         if isinstance(c, (ft.IconButton, ft.Button)) and getattr(c, "icon", None) is not None:
             found.append(c.icon)
+        if isinstance(c, ft.PopupMenuButton):
+            found.extend(item.icon for item in c.items or [] if item.icon is not None)   # Scan in the menu
         for child in (getattr(c, "controls", None) or []) + ([c.content] if isinstance(getattr(c, "content", None), ft.Control) else []):
             walk(child)
     walk(control)
@@ -128,7 +130,7 @@ def test_viewer_without_cameras_does_not_offer_a_scan(hub, page, monkeypatch):
     monkeypatch.setattr(Hub, "get_cameras", classmethod(lambda cls: ([], True)))
     viewer = CamerasPage(manage=False)
     asyncio.run(viewer.reload())
-    assert "surveillance app" in bar(viewer).controls[0].value
+    assert "surveillance app" in viewer._status_bar.content.value      # in the status bar at the bottom
 
 
 def test_viewer_single_camera_listens_and_talks_but_does_not_edit(hub, page):

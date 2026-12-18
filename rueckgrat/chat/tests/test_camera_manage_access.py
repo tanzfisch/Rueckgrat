@@ -18,6 +18,10 @@ def icons(control) -> list:
     found = [control.icon] if isinstance(control, ft.IconButton) else []
     if isinstance(control, ft.Button):
         found.append(control.icon)
+    if isinstance(control, ft.PopupMenuButton):
+        found += [item.icon for item in control.items or []] + icons(control.content)
+    if isinstance(control, ft.PopupMenuItem):
+        found.append(control.icon)
     for name in ("content", "controls"):
         child = getattr(control, name, None)
         for c in child if isinstance(child, list) else [child] if isinstance(child, ft.Control) else []:

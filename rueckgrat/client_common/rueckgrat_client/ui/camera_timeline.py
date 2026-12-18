@@ -6,6 +6,8 @@ from typing import Callable
 import flet as ft
 
 from .camera_clip_cache import CameraClipCache
+from .camera_categories_dialog import CameraCategoriesDialog
+from .camera_event_dialog import CameraEventDialog
 from rueckgrat_client.ui import theme
 
 
@@ -20,7 +22,17 @@ class CameraTimeline(ft.Container):
     playhead goes to on_show(events): of each camera the latest event that started at or before it and ended at most
     HOLD_SECONDS before (a short one would only flash by), every time that changes. an event with a clip (frames) is
     there from the clip's start, PRE_ROLL before its own, and on_show runs on every move of the playhead while one is
-    shown, so its cell can go on to the frame of that second. close() stops it for good"""
+    shown, so its cell can go on to the frame of that second. close() stops it for good.
+    #305 one slim lane for each camera, stacked, with the camera's name on its left: its merged episodes as the lane's
+    background and its events' markers on the lane's lower edge, one playhead down through all lanes, the time axis
+    above and below them over the lanes only. the cameras are the ones set_cameras() got (CamerasPage's), and a camera
+    only its events know of. "Cameras" in the toolbar chooses which cameras' lanes show: the others' events are left out
+    of previous / next, the EVENTS mode and on_show too. the lanes scroll when they are more than fit the height, which
+    the divider under the timeline changes by dragging.
+    #293 "Types" beside "Cameras" chooses which kinds of events show, in the lanes, previous / next, the EVENTS mode and
+    on_show. set_view(LIST) (CamerasPage's List mode) shows the list of the range's events that show instead of the lanes
+    and the playback (newest first: when, which camera, its kind's colour, what and how long), as high as it has room,
+    a click on one calls on_open_event(event). the range and both filters are the same in both views"""
 
     REAL_TIME, EVENTS = "realtime", "events"
     PRESETS = {"15m": 900, "1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600, "7d": 7 * 24 * 3600}
@@ -30,21 +42,33 @@ class CameraTimeline(ft.Container):
     EVENT_SECONDS = 3.0
     HOLD_SECONDS = 10.0
     TIME_FORMAT = "%Y-%m-%d %H:%M"
-    TRACK_HEIGHT = 50
+    LANE_HEIGHT = 26                    # #305 one camera's lane
+    LABEL_WIDTH = 112                   # #305 the cameras' names on the left of the lanes
+    DEFAULT_LANES = 4                   # #305 lanes shown at most before the height was dragged
+    MAX_LANES = 12                      # #305 lanes the dragged height shows at most
+    DIVIDER_HEIGHT = 10
+    PAN_FRACTION = 0.1                  # the range moved back or forth by this share of its length
+    RESIZE_SETTLE_SECONDS = 0.15        # the lanes are drawn for a new width once the track kept it this long
+    LANES, LIST = "lanes", "list"        # #293 the views
+    LIST_ROW_HEIGHT = 30
+    LIST_TIME_WIDTH = 170
+    LIST_CAMERA_WIDTH = 120
     CONTROL_HEIGHT = 40                 # the height of the segmented buttons, the speed pill matches it
     RANGE_FIELD_WIDTH = 230             # From / To: the whole "YYYY-MM-DD HH:MM" beside the calendar icon
     TOOLBAR_RUN_SPACING = 12             # between the rows of controls when they wrap in a narrow window
     POSITION_LABEL_WIDTH = 148
     POSITION_STRIP_HEIGHT = 20
-    SPAN_TOP = 6
+    SPAN_TOP = 2                        # #305 the episode as the lane's background
     SPAN_HEIGHT = 22
-    MARKER_HEIGHT = 12
+    MARKER_HEIGHT = 10                  # the events of all cameras together in the strip above the lanes
+    EVENTS_STRIP_HEIGHT = 14
     MARKER_WIDTH = 6
     MAX_MARKERS = 1000
     SPAN_MERGE_GAP = 30.0               # events within this gap (or overlapping) merge into one top-lane episode
     REFRESH_SECONDS = 5.0               # the events are loaded anew this often while the timeline shows
     NOW_SECONDS = 60.0                  # a range ending this close to now counts as ending at now and moves on with it
-    PRIORITY = {"motion": 0, "animal": 0.5, "barking": 0.8, "person": 1, "face": 2, "feed_interrupted": 2, "camera_down": 2.5,
+    PRIORITY = {"motion": 0, "camera_disabled": 0.2, "camera_enabled": 0.2, "animal": 0.5, "barking": 0.8, "person": 1,
+                "face": 2, "feed_interrupted": 2, "camera_down": 2.5,
                 "baby_cry": 3.5, "alarm": 4.6, "glass_break": 4.8, "fire": 5}      # #273 fire, glass and alarms above all
     GROUP_PRIORITY, UNKNOWN_PRIORITY = 3, 4     # #273 people of a group, above them anybody unknown or in no group
     # #273 a camera whose feed is interrupted (no picture): vivid magenta; one interrupted for its grace time (camera down):
@@ -54,10 +78,12 @@ class CameraTimeline(ft.Container):
     # crying rose: none of them like another kind's
     COLORS = {"motion": ft.Colors.AMBER_400, "person": ft.Colors.ORANGE_600, "face": ft.Colors.LIGHT_BLUE_300,
               "feed_interrupted": ft.Colors.PURPLE_ACCENT_400, "camera_down": ft.Colors.DEEP_PURPLE_700,
+              "camera_disabled": ft.Colors.GREY_500, "camera_enabled": ft.Colors.GREY_400,
               "animal": ft.Colors.TEAL_400, "fire": "#FF3D00", "glass_break": "#D50000", "alarm": "#FFEA00",
               "barking": ft.Colors.BROWN_300, "baby_cry": ft.Colors.PINK_200}
     SPAN_COLORS = {"motion": ft.Colors.AMBER_100, "person": ft.Colors.ORANGE_100, "face": ft.Colors.LIGHT_BLUE_100,
                    "feed_interrupted": ft.Colors.PURPLE_100, "camera_down": ft.Colors.DEEP_PURPLE_200,
+                   "camera_disabled": ft.Colors.GREY_700, "camera_enabled": ft.Colors.GREY_300,
                    "animal": ft.Colors.TEAL_100, "fire": ft.Colors.DEEP_ORANGE_100, "glass_break": ft.Colors.RED_200,
                    "alarm": ft.Colors.YELLOW_100, "barking": ft.Colors.BROWN_100, "baby_cry": ft.Colors.PINK_50}
     KNOWN_COLOR = ft.Colors.GREEN_400           # a group without a colour of its own
@@ -65,10 +91,13 @@ class CameraTimeline(ft.Container):
     GROUP_SPAN_OPACITY = 0.35
 
     def __init__(self, load_events: Callable[[float, float], list | None], on_show: Callable[[list[dict]], None],
-                 now: Callable[[], float] = time.time, on_error: Callable[[str], None] | None = None, **kwargs):
+                 now: Callable[[], float] = time.time, on_error: Callable[[str], None] | None = None,
+                 cameras: list[dict] | None = None, on_open_event: Callable[[dict], object] | None = None,
+                 on_info: Callable[[str], None] | None = None, **kwargs):
         self._load_events = load_events
         self._on_show = on_show
         self._on_error = on_error               # an error as a message box (CamerasPage), None: in the info text
+        self._on_info = on_info                 # the info text (loading ...) for the page's status bar, None: in the toolbar
         self._now = now
         self._until = now()
         self._since = self._until - self.PRESETS[self.DEFAULT_PRESET]
@@ -82,20 +111,52 @@ class CameraTimeline(ft.Container):
         self._speed = self.SPEEDS[0]
         self._dwell = 0.0
         self._width = 800.0
+        self._width_known = False               # the track's width came from its layout
+        self._resize_waiting = False            # a redraw for a new width is waiting for the width to settle
+        self._resize_changed = 0.0              # when the width changed last (time.monotonic)
         self._preset: str | None = self.DEFAULT_PRESET
         self._refreshing = False
         self._pick_field: ft.TextField | None = None     # the From or To field whose date and time are being picked
         self._pick_date: date | None = None
         self._range_dialog: ft.AlertDialog | None = None  # the custom range dialog, while it is open
         self._range_dialog_shown: ft.AlertDialog | None = None   # the one shown last (closed, it may still be mounted)
+        self._cameras: list[dict] = []          # #305 the cameras (id, name), in their order
+        self._hidden: set[int] = set()          # #305 the cameras unchecked in "Cameras"
+        self._lanes_height: float | None = None  # #305 the lanes' height dragged to, None: the default
+        self._on_open_event = on_open_event     # #293 a click on an event in the list
+        self._hidden_kinds: set[str] = set()    # #293 the kinds unchecked in "Types"
+        self._view = self.LANES                 # #293
 
-        self._markers = ft.Stack([], expand=True)
+        self._markers = ft.Stack([])            # #305 every lane's episodes and markers, as drawn (for the tests)
         self._playhead = ft.Container(width=2, top=0, bottom=0, left=0, bgcolor=ft.Colors.RED_400)
+        self._labels = ft.Column([], spacing=0, width=theme.scaled(self.LABEL_WIDTH))
+        self._lanes = ft.Column([], spacing=0)
+        # #305 the names and the lanes side by side in one scrolling column: they scroll together, the playhead with them.
+        # only a horizontal drag scrubs, so a vertical one scrolls the lanes
+        # the lanes are a child of the stack that is not placed, so they give the stack its height and width (placed from
+        # the left and right only they gave it no height, and with every child placed the stack is as high as its parent
+        # allows, inside the scrolling view nothing: the lanes vanished). the playhead, placed, is as high as the stack
+        self._lanes_wide = ft.Container(self._lanes, width=float("inf"))   # as wide as the track
+        self._lanes_stack = ft.Stack([self._lanes_wide, self._playhead], expand=True)
         self._track = ft.GestureDetector(
-            content=ft.Container(ft.Stack([self._markers, self._playhead], expand=True), height=theme.scaled(self.TRACK_HEIGHT),
-                                 bgcolor=ft.Colors.GREY_900, border_radius=4),
+            content=ft.Container(self._lanes_stack, bgcolor=ft.Colors.GREY_900, border_radius=4, expand=True),
             on_tap_down=self._track_tapped, on_horizontal_drag_update=self._track_dragged,
-            on_size_change=self._track_resized, mouse_cursor=ft.MouseCursor.CLICK)
+            on_size_change=self._track_resized, mouse_cursor=ft.MouseCursor.CLICK, expand=True)
+        self._lanes_view = ft.Column([ft.Row([self._labels, self._track], spacing=0, vertical_alignment=ft.CrossAxisAlignment.START)],
+                                     spacing=0, scroll=ft.ScrollMode.AUTO)
+        # the events of all shown cameras together, in a fixed strip above the lanes: its own playhead at the same place
+        self._strip_markers = ft.Stack([], expand=True)
+        self._strip_playhead = ft.Container(width=2, top=0, bottom=0, left=0, bgcolor=ft.Colors.RED_400)
+        self._events_strip = ft.GestureDetector(
+            content=ft.Container(ft.Stack([self._strip_markers, self._strip_playhead], expand=True),
+                                 height=theme.scaled(self.EVENTS_STRIP_HEIGHT), bgcolor=ft.Colors.GREY_900, border_radius=4,
+                                 expand=True),
+            on_tap_down=self._track_tapped, on_horizontal_drag_update=self._track_dragged,
+            mouse_cursor=ft.MouseCursor.CLICK, expand=True)
+        self._events_row = ft.Row([
+            ft.Container(ft.Text("Events", size=11, color=ft.Colors.GREY_400), width=theme.scaled(self.LABEL_WIDTH),
+                         padding=ft.Padding.only(left=4, right=8), alignment=ft.Alignment.CENTER_LEFT),
+            self._events_strip], spacing=0)
         self._start_label = ft.Text("", size=11, color=ft.Colors.GREY_500)
         self._middle_label = ft.Text("", size=11, color=ft.Colors.GREY_500)
         self._end_label = ft.Text("", size=11, color=ft.Colors.GREY_500)
@@ -103,7 +164,11 @@ class CameraTimeline(ft.Container):
         self._position_badge = ft.Container(self._position_label, width=theme.scaled(self.POSITION_LABEL_WIDTH), left=0, top=0,
                                             alignment=ft.Alignment.CENTER)
         self._position_strip = ft.Container(ft.Stack([self._position_badge], expand=True),
-                                            height=self.POSITION_STRIP_HEIGHT)
+                                            height=self.POSITION_STRIP_HEIGHT, expand=True)
+        label_space = ft.Container(width=theme.scaled(self.LABEL_WIDTH))      # #305 over the names' column
+        self._position_row = ft.Row([label_space, self._position_strip], spacing=0)
+        self._axis_row = ft.Row([ft.Container(width=theme.scaled(self.LABEL_WIDTH)), self._start_label, ft.Container(expand=True),
+                                 self._middle_label, ft.Container(expand=True), self._end_label], spacing=0)
         self._info = ft.Text("", size=12, color=ft.Colors.GREY_500)
         self._play_button = ft.IconButton(ft.Icons.PLAY_ARROW, tooltip="Play", on_click=lambda e: self.toggle_play())
         self._mode_buttons = ft.SegmentedButton(
@@ -122,6 +187,23 @@ class CameraTimeline(ft.Container):
             items=[ft.PopupMenuItem(content=f"{s}x", height=theme.scaled(40), checked=s == self._speed,
                                     on_click=lambda e, speed=s: self.set_speed(speed)) for s in self.SPEEDS],
             tooltip="Playback speed", menu_position=ft.PopupMenuPosition.UNDER)
+        # "Filter v": one pill for which cameras' lanes and which kinds of events show, highlighted while filtered
+        self._filter_label = ft.Text("Filter", size=14)
+        self._filter_icon = ft.Icon(ft.Icons.FILTER_LIST, size=18)
+        self._filter_pill = ft.Container(
+            ft.Row([self._filter_icon, self._filter_label, ft.Icon(ft.Icons.ARROW_DROP_DOWN, size=18)], spacing=4, tight=True,
+                   alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            height=theme.scaled(self.CONTROL_HEIGHT), padding=ft.Padding.only(left=12, right=8),
+            border_radius=theme.scaled(self.CONTROL_HEIGHT) / 2, ink=True)
+        self._filter_menu = ft.PopupMenuButton(content=self._filter_pill, items=[], tooltip="Cameras and types of events shown",
+                                               menu_position=ft.PopupMenuPosition.UNDER)
+        self._list = ft.Column([], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)   # #293
+        # #305 the divider under the timeline: dragged down, more lanes show, dragged up, fewer
+        grip = ft.Container(width=theme.scaled(40), height=4, bgcolor=ft.Colors.GREY_600, border_radius=2)
+        self._divider = ft.GestureDetector(
+            content=ft.Container(grip, height=self.DIVIDER_HEIGHT, alignment=ft.Alignment.CENTER),
+            on_vertical_drag_update=self._divider_dragged,
+            mouse_cursor=ft.MouseCursor.RESIZE_UP_DOWN, drag_interval=16)
         self._presets = ft.SegmentedButton(
             segments=[ft.Segment(key, label=key) for key in self.PRESETS], selected=[self.DEFAULT_PRESET],
             allow_empty_selection=True, show_selected_icon=False, on_change=self._preset_changed)
@@ -133,28 +215,38 @@ class CameraTimeline(ft.Container):
         self._end_field = ft.TextField(label="To", width=theme.scaled(self.RANGE_FIELD_WIDTH), dense=True, on_submit=self._range_submitted,
                                        on_click=self._pick_clicked, tooltip="Click to pick the date and time",
                                        suffix_icon=ft.Icons.EDIT_CALENDAR, mouse_cursor=ft.MouseCursor.CLICK)
-        # tight, non-scrolling groups inside one wrapping row: side by side in wide mode, wrapping cleanly when narrow
+        # tight, non-scrolling controls inside one wrapping row: side by side in wide mode, wrapping cleanly when narrow
         # (never put an expanding or scrolling child inside a wrapping row: flutter cannot lay that out)
-        playback = ft.Row([
-            self._play_button, self._mode_buttons, self._speed_menu,
-            ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous event", on_click=lambda e: self.prev_event()),
-            ft.IconButton(ft.Icons.SKIP_NEXT, tooltip="Next event", on_click=lambda e: self.next_event()),
-            self._info,
-        ], spacing=8, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        self._previous_button = ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous event", on_click=lambda e: self.prev_event())
+        self._next_button = ft.IconButton(ft.Icons.SKIP_NEXT, tooltip="Next event", on_click=lambda e: self.next_event())
         # a custom range is set in a dialog, opened by the calendar button after the presets (highlighted while one shows)
         self._custom_button = ft.IconButton(ft.Icons.DATE_RANGE, selected_icon=ft.Icons.DATE_RANGE, selected=False,
                                             tooltip="Custom date range", on_click=self._custom_clicked)
-        presets = ft.Row([
+        # all controls in one wrapping row: side by side in a wide window, each going on to the next line when the window
+        # is too narrow (a group row of its own would be clipped there, a wrapping one would take the whole width)
+        # the range moved back and forth by a tenth of its length, not past now
+        self._back_button = ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Range back by a tenth of its length",
+                                          on_click=self._back_clicked)
+        self._forward_button = ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Range forward by a tenth of its length",
+                                             on_click=self._forward_clicked)
+        self._toolbar = toolbar = ft.Row([
+            self._play_button, self._mode_buttons, self._speed_menu,
+            self._previous_button, self._next_button,
+            self._filter_menu,
             self._presets, self._custom_button,
-        ], spacing=8, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        toolbar = ft.Row([playback, presets], wrap=True, spacing=16, run_spacing=self.TOOLBAR_RUN_SPACING,
-                         vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        super().__init__(padding=ft.Padding.only(left=8, right=8, top=6, bottom=12), content=ft.Column([
-            self._position_strip,
-            self._track,
-            ft.Row([self._start_label, ft.Container(expand=True), self._middle_label, ft.Container(expand=True), self._end_label]),
+            self._back_button, self._forward_button,
+        ] + ([] if on_info is not None else [self._info]), spacing=8, wrap=True, run_spacing=self.TOOLBAR_RUN_SPACING, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        self._column = ft.Column([
+            self._position_row,
+            self._events_row,
+            self._lanes_view,
+            self._divider,          # right below the lanes
+            self._list,
+            self._axis_row,
             toolbar,
-        ], spacing=4, tight=True), **kwargs)
+        ], spacing=4, tight=True)
+        super().__init__(padding=ft.Padding.only(left=8, right=8, top=6, bottom=2), content=self._column, **kwargs)
+        self.set_cameras(cameras or [])
         self._fill_range_fields()
         self._draw()
 
@@ -187,11 +279,21 @@ class CameraTimeline(ft.Container):
         at = event.get("detected_at")
         return float(at) if isinstance(at, (int, float)) else event["started_at"]
 
+    def _visible_events(self) -> list[dict]:
+        """#305 the loaded events of the cameras whose lanes show, #293 of the kinds that show"""
+        return [e for e in self._events if e["camera_id"] not in self._hidden and e.get("kind") not in self._hidden_kinds]
+
     def active_events(self) -> list[dict]:
         """of each camera the latest event at the playhead (started at or before it, ended at most HOLD_SECONDS before;
-        one with a clip from its PRE_ROLL before)"""
+        one with a clip from its PRE_ROLL before). #305 only of the cameras whose lanes show"""
         latest: dict[int, dict] = {}
-        for event in self._events:
+        for event in self._visible_events():
+            if event.get("kind") == "camera_disabled":
+                start = event["started_at"]
+                ended = event.get("ended_at")
+                if (ended is None and start <= self._position) or (ended is not None and start <= self._position < ended):
+                    latest[event["camera_id"]] = event
+                continue
             end = (event.get("ended_at") or event["started_at"]) + self.HOLD_SECONDS
             start = event["started_at"] - (CameraClipCache.PRE_ROLL if event.get("frames") else 0.0)
             if start <= self._position <= end:
@@ -213,7 +315,7 @@ class CameraTimeline(ft.Container):
     async def load(self, show_latest: bool = True) -> bool:
         """the range's events from the hub, False if it did not answer. show_latest: when nothing is at the playhead,
         it goes to the latest event, so there is something to see right away"""
-        self._info.value = "loading ..."
+        self._show_info("loading ...")
         self._update()
         events = await asyncio.to_thread(self._load_events, self._since, self._until)
         if self._closed:
@@ -224,22 +326,29 @@ class CameraTimeline(ft.Container):
         self._events = sorted(events, key=lambda e: (e["started_at"], e["id"]))
         if self._current is not None:
             self._current = next((e for e in self._events if e["id"] == self._current["id"]), None)
-        self._info.value = ""
+        self._show_info("")
         self._position = min(max(self._position, self._since), self._until)
         self._draw()
-        if show_latest and self._events and self._current is None and not self.active_events():
-            self.jump(self._events[-1])
+        visible = self._visible_events()
+        if show_latest and visible and self._current is None and not self.active_events():
+            self.jump(visible[-1])
         else:
             self._show_active(force=True)
         return True
 
+    def _show_info(self, text: str) -> None:
+        """the info text (loading ...): in the page's status bar (on_info), else at the end of the toolbar"""
+        self._info.value = text
+        if self._on_info is not None:
+            self._on_info(text)
+
     def _show_error(self, text: str) -> None:
         """an error: the loading text goes, the error shows as a message box (on_error)"""
-        self._info.value = ""
+        self._show_info("")
         if self._on_error is not None:
             self._on_error(text)
         else:
-            self._info.value = text
+            self._show_info(text)
         self._update()
 
     def remove_event(self, event_id: int) -> bool:
@@ -284,7 +393,7 @@ class CameraTimeline(ft.Container):
             self._events = events
             if self._current is not None:
                 self._current = next((e for e in self._events if e["id"] == self._current["id"]), None)
-            self._info.value = ""
+            self._show_info("")
             self._position = self._until if at_end and self.ends_at_now() else min(max(position, self._since), self._until)
             if self._current is not None and self.jump_time(self._current) != self._position:
                 self._current = None
@@ -403,6 +512,20 @@ class CameraTimeline(ft.Container):
         self._position = self._until
         return await self.load()
 
+    async def shift(self, fraction: float) -> bool:
+        """the range moved by fraction of its length (negative: back in time), not past now"""
+        span = self._until - self._since
+        until = min(self._until + fraction * span, self._now())
+        if until == self._until:
+            return True
+        return await self.set_range(until - span, until)
+
+    async def _back_clicked(self, e) -> None:
+        await self.shift(-self.PAN_FRACTION)
+
+    async def _forward_clicked(self, e) -> None:
+        await self.shift(self.PAN_FRACTION)
+
     async def set_range(self, since: float, until: float) -> bool:
         if until <= since:
             self._start_field.error_text = self._end_field.error_text = None
@@ -444,22 +567,24 @@ class CameraTimeline(ft.Container):
         self._show_active()
 
     def next_event(self) -> bool:
+        events = self._visible_events()
         index = self._current_index()
         if index is not None:
-            following = self._events[index + 1] if index + 1 < len(self._events) else None
+            following = events[index + 1] if index + 1 < len(events) else None
         else:
-            following = next((e for e in self._events if e["started_at"] > self._position), None)
+            following = next((e for e in events if e["started_at"] > self._position), None)
         if following is None:
             return False
         self.jump(following)
         return True
 
     def prev_event(self) -> bool:
+        events = self._visible_events()
         index = self._current_index()
         if index is not None:
-            previous = self._events[index - 1] if index > 0 else None
+            previous = events[index - 1] if index > 0 else None
         else:
-            previous = next((e for e in reversed(self._events) if e["started_at"] < self._position), None)
+            previous = next((e for e in reversed(events) if e["started_at"] < self._position), None)
         if previous is None:
             return False
         self.jump(previous)
@@ -528,7 +653,7 @@ class CameraTimeline(ft.Container):
     def _current_index(self) -> int | None:
         if self._current is None or self.jump_time(self._current) != self._position:
             return None
-        return next((i for i, e in enumerate(self._events) if e["id"] == self._current["id"]), None)
+        return next((i for i, e in enumerate(self._visible_events()) if e["id"] == self._current["id"]), None)
 
     def _show_active(self, force: bool = False) -> None:
         active = self.active_events()
@@ -564,7 +689,8 @@ class CameraTimeline(ft.Container):
                 end = event["ended_at"] if event["ended_at"] > start else start
             else:                               # #302 going on: drawn up to now
                 end = max(start, self._now())
-            if spans and start <= spans[-1]["ended_at"] + self.SPAN_MERGE_GAP:
+            same_disabled = bool(spans) and (spans[-1]["lead"].get("kind") == "camera_disabled") == (event.get("kind") == "camera_disabled")
+            if spans and same_disabled and start <= spans[-1]["ended_at"] + self.SPAN_MERGE_GAP:
                 cur = spans[-1]
                 cur["ended_at"] = max(cur["ended_at"], end)
                 cur["events"].append(event)
@@ -583,9 +709,225 @@ class CameraTimeline(ft.Container):
         right = min(self._width, self._x(end))
         return left, max(float(self.MARKER_WIDTH), right - left)
 
-    def _draw(self) -> None:
+    # ---------------------------------------------------------------- #305 the cameras' lanes
+    def add_toolbar_control(self, control: ft.Control) -> None:
+        """a control of the page (the detection boxes toggle) at the end of the toolbar, once"""
+        if control not in self._toolbar.controls:
+            self._toolbar.controls.append(control)
+
+    def set_cameras(self, cameras: list[dict]) -> None:
+        """the cameras (id, name) in their order. a camera unchecked in "Cameras" stays unchecked, a new one shows"""
+        self._cameras = [{"id": c["id"], "name": c.get("name") or f"Camera {c['id']}"} for c in cameras]
+        self._draw()
+
+    def cameras(self) -> list[dict]:
+        """the cameras with a lane: the ones set, then any camera only the loaded events know of"""
+        cameras = list(self._cameras)
+        known = {c["id"] for c in cameras}
+        for event in self._events:
+            if event["camera_id"] not in known:
+                known.add(event["camera_id"])
+                cameras.append({"id": event["camera_id"], "name": f"Camera {event['camera_id']}"})
+        return cameras
+
+    def visible_cameras(self) -> list[dict]:
+        """the cameras whose lanes show (checked in "Cameras")"""
+        return [c for c in self.cameras() if c["id"] not in self._hidden]
+
+    def set_camera_visible(self, camera_id: int, visible: bool) -> None:
+        if visible:
+            self._hidden.discard(camera_id)
+        else:
+            self._hidden.add(camera_id)
+        self._cameras_changed()
+
+    def show_all_cameras(self) -> None:
+        self._hidden.clear()
+        self._cameras_changed()
+
+    def _cameras_changed(self) -> None:
+        if self._current is not None and all(e["id"] != self._current["id"] for e in self._visible_events()):
+            self._current = None
+        self._draw()
+        self._show_active(force=True)
+
+    def _lane_height(self) -> float:
+        return theme.scaled(self.LANE_HEIGHT)
+
+    def _lanes_bounds(self) -> tuple[float, float]:
+        """(lowest, highest) height of the lanes' view: one lane, and all lanes up to MAX_LANES"""
+        lane = self._lane_height()
+        return lane, max(1, min(len(self.visible_cameras()), self.MAX_LANES)) * lane
+
+    def lanes_height(self) -> float:
+        low, high = self._lanes_bounds()
+        if self._lanes_height is None:
+            wanted = max(1, min(len(self.visible_cameras()), self.DEFAULT_LANES)) * self._lane_height()
+        else:
+            wanted = self._lanes_height
+        return min(max(wanted, low), high)
+
+    def set_lanes_height(self, height: float) -> None:
+        low, high = self._lanes_bounds()
+        self._lanes_height = min(max(height, low), high)
+        self._lanes_view.height = self.lanes_height()
+        self._update_control(self._lanes_view)  # only the lanes' view, the lanes themselves stay as they are
+
+
+    def _divider_dragged(self, e) -> None:
+        delta = getattr(e, "primary_delta", None)                  # since the update before
+        if delta is not None:
+            self.set_lanes_height(self.lanes_height() + delta)     # the divider is under the lanes: down shows more
+
+    def _draw_lanes(self) -> None:
         shown = self._events[-self.MAX_MARKERS:]
-        self._markers.controls = [self._span(s) for s in self.event_spans(shown)] + [self._marker(e) for e in shown]
+        cameras = self.visible_cameras()
+        lane_height = self._lane_height()
+        labels, lanes, drawn = [], [], []
+        divider = ft.Border.only(bottom=ft.BorderSide(1, ft.Colors.GREY_800))
+        for camera in cameras:
+            events = [e for e in shown if e["camera_id"] == camera["id"] and e.get("kind") not in self._hidden_kinds]
+            controls = [self._span(s) for s in self.event_spans(events)]
+            drawn += controls
+            lanes.append(ft.Container(ft.Stack(controls, expand=True), height=lane_height, border=divider, data=camera["id"]))
+            labels.append(ft.Container(
+                ft.Text(camera["name"], size=11, color=ft.Colors.GREY_400, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                        no_wrap=True),
+                height=lane_height, border=divider, padding=ft.Padding.only(left=4, right=8),
+                alignment=ft.Alignment.CENTER_LEFT, tooltip=camera["name"]))
+        if not cameras:
+            lanes.append(ft.Container(ft.Text("no cameras selected", size=11, color=ft.Colors.GREY_500),
+                                      height=lane_height, alignment=ft.Alignment.CENTER))
+        strip = [self._marker(e) for c in cameras
+                 for e in shown if e["camera_id"] == c["id"] and e.get("kind") not in self._hidden_kinds]
+        self._strip_markers.controls = strip
+        self._labels.controls = labels
+        self._lanes.controls = lanes
+        self._markers.controls = drawn + strip
+        self._playhead.visible = self._strip_playhead.visible = bool(cameras)
+        self._lanes_view.height = self.lanes_height()
+        self._fill_filter_menu()
+        listing = self._view == self.LIST
+        self._list.visible = listing
+        self._lanes_view.visible = self._position_row.visible = self._axis_row.visible = not listing
+        self._events_row.visible = not listing
+        self._divider.visible = not listing
+        for control in (self._play_button, self._mode_buttons, self._previous_button, self._next_button):
+            control.visible = not listing
+        self._speed_menu.visible = not listing and self._mode == self.REAL_TIME
+        self.expand = True if listing else None         # the list takes the room it has
+        self._column.tight = not listing
+        if listing:
+            self._draw_list()
+
+    # ---------------------------------------------------------------- #293 the kinds of events, the list
+    def kinds(self) -> list[str]:
+        """the kinds of events "Types" lists: the ones the Alarms dialog names, then any other kind loaded"""
+        kinds = list(CameraCategoriesDialog.KINDS)
+        return kinds + sorted({e["kind"] for e in self._events if e.get("kind") and e["kind"] not in kinds})
+
+    def set_kind_visible(self, kind: str, visible: bool) -> None:
+        if visible:
+            self._hidden_kinds.discard(kind)
+        else:
+            self._hidden_kinds.add(kind)
+        self._cameras_changed()
+
+    def show_all_kinds(self) -> None:
+        self._hidden_kinds.clear()
+        self._cameras_changed()
+
+
+    def view(self) -> str:
+        """LANES (the timeline) or LIST"""
+        return self._view
+
+    def set_view(self, view: str) -> None:
+        self._view = view
+        if view == self.LIST:
+            self.pause()
+        self._draw()
+
+    def list_events(self) -> list[dict]:
+        """the events the list shows: the loaded ones of the cameras and kinds that show, newest first"""
+        return sorted(self._visible_events(), key=lambda e: (e["started_at"], e["id"]), reverse=True)
+
+    def _list_row(self, event: dict) -> ft.Container:
+        names = {c["id"]: c["name"] for c in self.cameras()}
+        color, _ = self._event_colors(event)
+        grey = ft.Colors.GREY_500
+        return ft.Container(
+            ft.Row([
+                ft.Text(self.format_time(event["started_at"], seconds=True), size=12, width=theme.scaled(self.LIST_TIME_WIDTH),
+                        color=grey, no_wrap=True),
+                ft.Text(names.get(event["camera_id"], ""), size=12, width=theme.scaled(self.LIST_CAMERA_WIDTH), max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS, no_wrap=True),
+                ft.Container(width=10, height=10, border_radius=5, bgcolor=color),
+                ft.Text(event.get("message") or "event", size=13, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                ft.Text(CameraEventDialog.duration_text(event), size=12, color=grey, no_wrap=True),
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            height=theme.scaled(self.LIST_ROW_HEIGHT), padding=ft.Padding.symmetric(horizontal=8),
+            border=ft.Border.only(bottom=ft.BorderSide(1, ft.Colors.GREY_800)), data=event, ink=True,
+            on_click=lambda e, ev=event: self._list_clicked(ev), tooltip="Show this event")
+
+    def _list_clicked(self, event: dict):
+        if self._on_open_event is None:
+            return None
+        result = self._on_open_event(event)
+        if asyncio.iscoroutine(result):
+            page = self._page()
+            if page is not None:
+                async def open_event():
+                    await result
+                page.run_task(open_event)
+            else:
+                return result           # not on a page (tests): the caller runs it
+        return None
+
+    def _draw_list(self) -> None:
+        events = self.list_events()
+        self._list.controls = [self._list_row(e) for e in events] or [
+            ft.Container(ft.Text("no events", size=12, color=ft.Colors.GREY_500), padding=8)]
+
+    def _fill_filter_menu(self) -> None:
+        """the Filter menu: the cameras (All and each), then the kinds of events (All and each, with its colour)"""
+        cameras = self.cameras()
+        shown_cameras = len(self.visible_cameras())
+        kinds = self.kinds()
+        shown_kinds = [k for k in kinds if k not in self._hidden_kinds]
+        hidden = (len(cameras) - shown_cameras) + (len(kinds) - len(shown_kinds))
+        self._filter_label.value = "Filter" if hidden == 0 else f"Filter ({hidden})"
+        colour = None if hidden == 0 else ft.Colors.LIGHT_BLUE_300
+        self._filter_label.color = self._filter_icon.color = colour
+        height = theme.scaled(40)
+
+        def header(text: str) -> ft.PopupMenuItem:
+            return ft.PopupMenuItem(content=ft.Text(text, size=12, color=ft.Colors.GREY_500), height=theme.scaled(30),
+                                    disabled=True)
+
+        items = [header("Cameras"),
+                 ft.PopupMenuItem(content="All", height=height, checked=shown_cameras == len(cameras),
+                                  on_click=lambda e: self.show_all_cameras())]
+        for camera in cameras:
+            items.append(ft.PopupMenuItem(
+                content=camera["name"], height=height, checked=camera["id"] not in self._hidden,
+                on_click=lambda e, c=camera["id"]: self.set_camera_visible(c, c in self._hidden)))
+        items += [header("Types"),
+                  ft.PopupMenuItem(content="All", height=height, checked=len(shown_kinds) == len(kinds),
+                                   on_click=lambda e: self.show_all_kinds())]
+        for kind in kinds:
+            items.append(ft.PopupMenuItem(
+                content=ft.Row([ft.Container(width=10, height=10, border_radius=5,
+                                             bgcolor=self.COLORS.get(kind, ft.Colors.GREY_400)),
+                                ft.Text(CameraCategoriesDialog.KINDS.get(kind, kind))], spacing=8, tight=True),
+                height=height, checked=kind not in self._hidden_kinds,
+                on_click=lambda e, k=kind: self.set_kind_visible(k, k in self._hidden_kinds)))
+        self._filter_menu.items = items
+
+
+    def _draw(self) -> None:
+        self._draw_lanes()
+        self._forward_button.disabled = self._until >= self._now()
         self._start_label.value = self.format_time(self._since)
         self._middle_label.value = self.format_time((self._since + self._until) / 2)
         self._end_label.value = self.format_time(self._until)
@@ -596,7 +938,7 @@ class CameraTimeline(ft.Container):
         return min(max(0.0, self._x(self._position) - half), max(0.0, self._width - theme.scaled(self.POSITION_LABEL_WIDTH)))
 
     def _draw_playhead(self) -> None:
-        self._playhead.left = self.playhead_left()
+        self._playhead.left = self._strip_playhead.left = self.playhead_left()
         self._position_badge.left = self.position_label_left()
         self._position_label.value = self.format_time(self._position, seconds=True)
         self._update()
@@ -661,6 +1003,14 @@ class CameraTimeline(ft.Container):
         except RuntimeError:
             return None
 
+    def _update_control(self, control) -> None:
+        if self._page() is None:
+            return
+        try:
+            control.update()
+        except RuntimeError:
+            pass
+
     def _update(self) -> None:
         if self._page() is None:
             return
@@ -670,8 +1020,32 @@ class CameraTimeline(ft.Container):
             pass
 
     def _track_resized(self, e) -> None:
-        if getattr(e, "width", 0):
-            self._width = float(e.width)
+        """the track's size changed. only another width needs the lanes drawn anew (the divider changes the height
+        only). the first width draws at once, a later one once it settled (RESIZE_SETTLE_SECONDS), so dragging the
+        window edge does not draw all lanes again for every pixel"""
+        width = float(getattr(e, "width", 0) or 0)
+        if not width or (self._width_known and abs(width - self._width) < 0.5):
+            return
+        page = self._page()
+        if not self._width_known or page is None:
+            self._width_known = True
+            self._width = width
+            self._draw()
+            return
+        self._width = width
+        self._resize_changed = time.monotonic()
+        if not self._resize_waiting:
+            self._resize_waiting = True
+            page.run_task(self._draw_when_width_settled)
+
+    async def _draw_when_width_settled(self) -> None:
+        while not self._closed:
+            left = self.RESIZE_SETTLE_SECONDS - (time.monotonic() - self._resize_changed)
+            if left <= 0:
+                break
+            await asyncio.sleep(left)
+        self._resize_waiting = False
+        if not self._closed:
             self._draw()
 
     def _track_tapped(self, e) -> None:

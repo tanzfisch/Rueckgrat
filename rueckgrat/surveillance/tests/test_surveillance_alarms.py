@@ -11,7 +11,7 @@ def test_the_surveillance_app_has_the_alarms_button(monkeypatch):
     cameras = CamerasPage(lambda: None)
     monkeypatch.setattr(CamerasPage, "page", property(lambda self: type("Page", (), {"show_dialog": lambda s, d: shown.append(d)})()),
                         raising=False)
-    assert cameras._alarms is not None and cameras._alarms.content == "Alarms"
+    assert cameras._alarms is not None and any(item.content == "Alarms" for item in cameras._menu.items)
     cameras._alarms_clicked(None)
     assert isinstance(shown[-1], CameraCategoriesDialog)
 

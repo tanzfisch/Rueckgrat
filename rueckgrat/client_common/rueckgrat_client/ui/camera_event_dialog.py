@@ -28,6 +28,7 @@ class CameraEventDialog(AppDialog):
     """#273 one event of the camera detection, looked at closely (a click on its cell in the timeline): its snapshot
     large and everything the hub knows about it: what was detected, which camera, when it started and ended, how
     long it went on and its faces. a face nobody named yet gets a button to name it: on_name(event, face), async.
+    #308 a face named already gets "Change" instead, to correct it.
     the dialog closes before the naming dialog opens. an event with a clip (frames: 5 a second (#302, before: one) from 5 s before its
     start to 5 s after its end) gets buttons to step through it and play it in real time, the frames come from clip
     (Hub: get_camera_event_frames, get_camera_event_frame) as they are shown. #301 a clip with sound (audio_at) plays it
@@ -260,6 +261,15 @@ class CameraEventDialog(AppDialog):
                                            ft.Text(self.interruption_text(self._event), color=ft.Colors.WHITE_54)],
                                           tight=True, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
                                 width=width, height=height, bgcolor=ft.Colors.BLACK, alignment=ft.Alignment.CENTER)
+        if not image and self._event.get("kind") in ("camera_disabled", "camera_enabled"):
+            disabled = self._event.get("kind") == "camera_disabled"
+            return ft.Container(ft.Column([ft.Icon(ft.Icons.VIDEOCAM_OFF if disabled else ft.Icons.VIDEOCAM,
+                                                   size=64, color=ft.Colors.GREY_500),
+                                           ft.Text(self._event.get("message") or ("camera disabled" if disabled else "camera enabled"),
+                                                   size=18, color=ft.Colors.WHITE_70),
+                                           ft.Text(self.summary(self._event), color=ft.Colors.WHITE_54)],
+                                          tight=True, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                                width=width, height=height, bgcolor=ft.Colors.BLACK, alignment=ft.Alignment.CENTER)
         if not image:
             return ft.Container(ft.Text("no snapshot", color=ft.Colors.WHITE_70), width=width, height=height,
                                 bgcolor=ft.Colors.BLACK, alignment=ft.Alignment.CENTER)
@@ -335,12 +345,15 @@ class CameraEventDialog(AppDialog):
         controls = [ft.Text("Face:" if number == 1 else "", color=ft.Colors.GREY_500),
                     ft.Text(f"{face['name']} ({face['group']})" if face.get("name") and face.get("group")
                             else face.get("name") or f"unknown person {number}")]
-        if not face.get("name") and self._on_name is not None:
+        if self._on_name is not None:
             async def name_clicked(e, face=face):
                 self.open = False
                 self._refresh()     # #302 not on a page itself under a camera on its own: its details are shown there
                 await self._on_name(self._event, face)
-            controls.append(ft.TextButton("Who is this?", icon=ft.Icons.PERSON_ADD, on_click=name_clicked))
+            # #308 a face named already (wrong) can be named anew or made unknown again too
+            controls.append(ft.TextButton("Who is this?", icon=ft.Icons.PERSON_ADD, on_click=name_clicked) if not face.get("name")
+                            else ft.TextButton("Change", icon=ft.Icons.EDIT, tooltip="Named wrong? Say who it is, or nobody known",
+                                               on_click=name_clicked))
         return controls
 
     def _close_clicked(self, e) -> None:

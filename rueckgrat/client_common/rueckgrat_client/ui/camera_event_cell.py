@@ -134,6 +134,9 @@ class CameraEventCell(ft.Container):
     def tile(self) -> CameraTile:
         return self._tile
 
+    def is_camera_disabled(self) -> bool:
+        return self._tile.is_camera_disabled()
+
     def unnamed_face(self) -> dict | None:
         """the first face of the event nobody named yet"""
         return next((face for face in (self._event or {}).get("faces", []) if not face.get("name")), None)
@@ -159,7 +162,9 @@ class CameraEventCell(ft.Container):
         self._name_button.visible = self._on_name is not None and self.unnamed_face() is not None
         self._delete_button.visible = self._on_delete is not None and event is not None
         self.tooltip = None if self.is_zoomable() else self.SHOW_ON_ITS_OWN
-        self._tile.show_still(self._image)
+        is_disabled = event is not None and event.get("kind") == "camera_disabled"
+        self._tile.set_camera_disabled(is_disabled)
+        self._tile.show_still(None if is_disabled else self._image)
         self._show_boxes()
         try:
             self.update()

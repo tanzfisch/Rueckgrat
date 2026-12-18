@@ -123,26 +123,22 @@ def test_the_range_has_short_presets():
 
 
 def test_the_controls_wrap_side_by_side_without_expanding_or_scrolling_children():
-    """wide windows put playback and scope side by side; no expanding or scrolling child inside the wrapping row"""
+    """wide windows put playback, filters and scope side by side; in a narrow one each goes on to the next line instead
+    of being clipped. no expanding or scrolling child inside the wrapping row"""
     line = loaded()
     column = line.content
     rows = [c for c in column.controls if isinstance(c, ft.Row)]
-    assert len(rows) == 2 and not rows[0].wrap and rows[1].wrap
-    toolbar = rows[1]
-    assert len(toolbar.controls) == 2
-    all_items = []
-    for group in toolbar.controls:
-        assert isinstance(group, ft.Row) and group.tight and not group.wrap and not group.scroll
-        assert not getattr(group, "expand", None)
-        for item in group.controls:
-            assert not getattr(item, "expand", None) and not getattr(item, "scroll", None)
-            all_items.append(item)
-    assert line._play_button in all_items and line._presets in all_items
-    assert line._start_field not in all_items and line._end_field not in all_items   # in the custom range dialog
-    presets = toolbar.controls[1]
-    assert presets.controls == [line._presets, line._custom_button]                  # the calendar button after 7d
+    assert len(rows) == 4 and not rows[0].wrap and rows[3].wrap      # #305 the position and the events strip are rows too
+    toolbar = rows[3]
+    assert toolbar.wrap and not toolbar.scroll
+    for item in toolbar.controls:
+        assert not isinstance(item, ft.Row)                          # no group that would be clipped as a whole
+        assert not getattr(item, "expand", None) and not getattr(item, "scroll", None)
+    assert line._play_button in toolbar.controls and line._filter_menu in toolbar.controls
+    assert line._start_field not in toolbar.controls and line._end_field not in toolbar.controls   # in the custom range dialog
+    at = toolbar.controls.index(line._presets)
+    assert toolbar.controls[at + 1] is line._custom_button           # the calendar button after 7d
     assert line._custom_button.tooltip == "Custom date range" and not line._custom_button.selected
-    assert not any(isinstance(c, ft.Icon) for c in presets.controls)
 
 
 def test_a_hub_that_does_not_answer_keeps_the_events():
@@ -466,7 +462,7 @@ def test_an_unnamed_face_can_be_named(page):
     assert door._name_button.visible and door.unnamed_face()["id"] == 7
     asyncio.run(door._name_clicked(None))
     dialog = page.dialogs[-1]
-    dialog.content.controls[0].value = "  Ann "
+    dialog.content.controls[0].text = "  Ann "
     asyncio.run(dialog.actions[1].on_click(None))
     assert page.named == [("Ann", 7)] and not dialog.open
     assert len(page.loaded.asked) == 2                    # the events again, with the name
@@ -567,7 +563,9 @@ def test_camera_down_has_its_own_colour_and_wins_an_episode_over_an_interrupted_
 
 def test_position_label_sits_above_track_and_follows_playhead():
     line = loaded()
-    assert line.content.controls[0] is line._position_strip and line.content.controls[1] is line._track
+    assert line.content.controls[0] is line._position_row and line._position_strip in line._position_row.controls
+    assert line.content.controls[1] is line._events_row and line.content.controls[2] is line._lanes_view
+    assert line._track in line._lanes_view.controls[0].controls
     line._track_resized(SimpleNamespace(width=1000))
     line.seek(NOW - 86400)
     assert line._position_badge.left == 0.0
@@ -1283,3 +1281,345 @@ def test_a_grown_clip_keeps_the_frame_shown_and_gets_its_new_frames_and_sound(pa
     dialog.open = True
     asyncio.run(play.on_click(None))                            # plays on into the new frames
     assert dialog.frame_index() == 4 and label.value.startswith("5/5")
+
+
+########### #305 one lane for each camera
+CAMERAS_3 = CAMERAS + [{"id": 3, "name": "Garden gate with a long name", "status": "ok", "streams": []}]
+
+
+def lanes_line(cameras=CAMERAS_3, events=EVENTS):
+    shown = []
+    line = CameraTimeline(Loader(events), lambda active: shown.append(sorted(e["id"] for e in active)), now=lambda: NOW,
+                          cameras=cameras)
+    line.shown = shown
+    assert asyncio.run(line.load(show_latest=False))
+    line._track_resized(SimpleNamespace(width=1000))
+    return line
+
+
+def lane_spans(lane):
+    return [c for c in lane.content.controls if c.top == CameraTimeline.SPAN_TOP]
+
+
+def lane_markers(lane):
+    return [c for c in lane.content.controls if c.bottom == 0]
+
+
+def test_each_camera_has_its_own_lane_with_its_name_and_its_events():
+    line = lanes_line()
+    lanes = line._lanes.controls
+    assert [lane.data for lane in lanes] == [1, 2, 3]
+    assert [label.content.value for label in line._labels.controls] == ["Master", "Door", "Garden gate with a long name"]
+    assert all(lane.height == CameraTimeline.LANE_HEIGHT for lane in lanes)
+    assert all(lane_markers(lane) == [] for lane in lanes)                     # the events are together above the lanes
+    assert lane_spans(lanes[2]) == []                                           # a camera without events: an empty lane
+    assert len(lane_spans(lanes[0])) == 1 and len(lane_spans(lanes[1])) == 2
+    strip = line._strip_markers.controls
+    assert sorted(m.data["id"] for m in strip) == [1, 2, 3]                     # all cameras' events together
+    # aligned to the shared range
+    assert strip[-1].left == pytest.approx(line.marker_left(line.events()[2]))
+    # one playhead over all lanes, the axis over the lanes only (after the names)
+    assert line._playhead in line._lanes_stack.controls and line._playhead.top == 0 and line._playhead.bottom == 0
+    assert line._axis_row.controls[1] is line._start_label and line._axis_row.controls[0].width == CameraTimeline.LABEL_WIDTH
+    strip[-1].on_click(None)
+    assert line.current()["id"] == 3
+    assert line._strip_playhead.left == line._playhead.left                     # the playhead in the strip and the lanes alike
+    line.set_camera_visible(2, False)
+    assert [m.data["id"] for m in line._strip_markers.controls] == [1]
+    line.show_all_cameras()
+    line.set_kind_visible("motion", False)
+    assert sorted(m.data["id"] for m in line._strip_markers.controls) == [2, 3]
+
+
+def test_episodes_merge_within_a_cameras_lane_only():
+    events = [event(1, 1, NOW - 600, NOW - 590), event(2, 2, NOW - 585, NOW - 580)]
+    line = lanes_line(CAMERAS, events)
+    assert [len(lane_spans(lane)) for lane in line._lanes.controls] == [1, 1]
+
+
+def test_without_cameras_given_the_lanes_are_the_events_cameras():
+    line = loaded()
+    assert [c["id"] for c in line.cameras()] == [1, 2] and [lane.data for lane in line._lanes.controls] == [1, 2]
+
+
+def test_the_cameras_menu_hides_lanes_and_scopes_events_and_what_shows():
+    line = lanes_line()
+    items = line._filter_menu.items
+    assert line._filter_label.value == "Filter" and items[0].content.value == "Cameras"
+    assert [i.content for i in items[1:5]] == ["All", "Master", "Door", "Garden gate with a long name"]
+    items[3].on_click(None)                                                    # Door off
+    assert [lane.data for lane in line._lanes.controls] == [1, 3]
+    assert line._filter_label.value == "Filter (1)" and line._filter_menu.items[3].checked is False
+    line.seek(NOW - 3600)
+    assert line.shown[-1] == [1]                                               # Door's face event not shown
+    line.seek(NOW - 86400)
+    assert line.next_event() and line.current()["id"] == 1
+    assert not line.next_event()                                               # Door's events skipped
+    assert not line.prev_event()
+    line._filter_menu.items[1].on_click(None)                                  # All cameras
+    assert [lane.data for lane in line._lanes.controls] == [1, 2, 3] and line._filter_label.value == "Filter"
+    for item in line._filter_menu.items[2:5]:
+        item.on_click(None)
+    assert line._lanes.controls[0].content.value == "no cameras selected" and not line._playhead.visible
+    assert line.shown[-1] == [] and not line.next_event()
+
+
+def test_the_events_mode_only_steps_through_the_shown_cameras():
+    line = lanes_line()
+    line.set_camera_visible(2, False)
+    line.seek(NOW - 86400)
+    line.set_mode(CameraTimeline.EVENTS)
+    line.play()
+    assert line.current()["id"] == 1
+    line.tick(CameraTimeline.EVENT_SECONDS)
+    assert not line.is_playing() and line.current()["id"] == 1
+
+
+def test_cameras_set_again_keep_the_choice_and_a_new_camera_shows():
+    line = lanes_line(CAMERAS)
+    line.set_camera_visible(2, False)
+    line.set_cameras(CAMERAS_3)
+    assert [lane.data for lane in line._lanes.controls] == [1, 3]
+
+
+def test_the_lanes_height_shows_up_to_four_lanes_and_the_divider_changes_it_within_bounds():
+    many = [{"id": i, "name": f"Cam {i}"} for i in range(1, 7)]
+    line = lanes_line(many, [])
+    lane = CameraTimeline.LANE_HEIGHT
+    assert line.lanes_height() == 4 * lane and line._lanes_view.height == 4 * lane
+    assert line._lanes_view.scroll == ft.ScrollMode.AUTO
+    line._divider.on_vertical_drag_update(SimpleNamespace(primary_delta=lane))
+    assert line.lanes_height() == 5 * lane
+    line._divider.on_vertical_drag_update(SimpleNamespace(primary_delta=100 * lane))
+    assert line.lanes_height() == 6 * lane                                     # all lanes, no more
+    line._divider.on_vertical_drag_update(SimpleNamespace(primary_delta=-100 * lane))
+    assert line.lanes_height() == lane                                         # never less than one lane
+    line._divider.on_vertical_drag_update(SimpleNamespace(primary_delta=2 * lane))
+    assert line.lanes_height() == 3 * lane
+    line.set_camera_visible(1, False)
+    for camera in many[2:]:
+        line.set_camera_visible(camera["id"], False)
+    assert line.lanes_height() == lane                                         # one lane shown: no empty room
+
+
+def test_the_timeline_page_gives_the_timeline_its_cameras(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    assert [label.content.value for label in cameras.timeline()._labels.controls] == ["Master", "Door"]
+
+
+########### #293 the types of events, and the list of the events
+def spans_and_markers(line):
+    return ([c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP],
+            [c for c in line._markers.controls if c.bottom == 0])
+
+
+def test_the_types_menu_hides_kinds_in_the_lanes_and_scopes_events_and_what_shows():
+    line = lanes_line()
+    kinds = line.kinds()
+    items = line._filter_menu.items
+    types_at = next(n for n, i in enumerate(items) if isinstance(i.content, ft.Text) and i.content.value == "Types")
+    assert kinds[:3] == ["fire", "person", "face"] and line._filter_label.value == "Filter"
+    assert items[types_at + 1].content == "All" and len(items) == types_at + 2 + len(kinds)
+    assert all(i.checked for i in items[1:types_at] + items[types_at + 1:])
+    line.set_kind_visible("face", False)
+    line.set_kind_visible("person", False)
+    assert line._filter_label.value == "Filter (2)"
+    spans, markers = spans_and_markers(line)
+    assert [m.data["id"] for m in markers] == [1] and [s.data["id"] for s in spans] == [1]
+    line.seek(NOW - 86400)
+    assert line.next_event() and line.current()["id"] == 1
+    assert not line.next_event()
+    line.seek(NOW - 3600)
+    assert line.shown[-1] == [1]                                  # the unknown face of camera 2 hidden
+    line.set_camera_visible(1, False)                             # with the camera filter: nothing left
+    assert spans_and_markers(line)[1] == [] and not line.next_event()
+    line.show_all_cameras()
+    items = line._filter_menu.items
+    items[next(n for n, i in enumerate(items) if isinstance(i.content, ft.Text) and i.content.value == "Types") + 1].on_click(None)   # All types
+    assert line._filter_label.value == "Filter" and sorted(m.data["id"] for m in spans_and_markers(line)[1]) == [1, 2, 3]
+
+
+def test_the_events_mode_only_steps_through_the_shown_types():
+    line = lanes_line()
+    line.set_kind_visible("person", False)
+    line.seek(NOW - 86400)
+    line.set_mode(CameraTimeline.EVENTS)
+    line.play()
+    assert line.current()["id"] == 1
+    line.tick(CameraTimeline.EVENT_SECONDS)
+    assert line.current()["id"] == 2                              # event 3 (person) skipped
+    line.tick(CameraTimeline.EVENT_SECONDS)
+    assert not line.is_playing()
+
+
+def test_the_list_shows_the_filtered_events_newest_first_and_follows_the_range():
+    line = lanes_line()
+    line.set_view(CameraTimeline.LIST)
+    assert line.view() == CameraTimeline.LIST and line._list.visible and not line._lanes_view.visible
+    assert not line._position_row.visible and not line._axis_row.visible and not line._divider.visible
+    assert not line._play_button.visible and not line._previous_button.visible and line._presets.visible is not False
+    assert line.expand is True
+    rows = line._list.controls
+    assert [r.data["id"] for r in rows] == [3, 2, 1]
+    texts = [c.value for c in rows[0].content.controls if isinstance(c, ft.Text)]
+    assert texts[0] == line.format_time(NOW - 600, seconds=True) and texts[1] == "Door" and texts[2] == "person detected"
+    assert texts[3] == "10 s"
+    line.set_camera_visible(2, False)
+    assert [r.data["id"] for r in line._list.controls] == [1]
+    line.show_all_cameras()
+    line.set_kind_visible("motion", False)
+    assert [r.data["id"] for r in line._list.controls] == [3, 2]
+    line.show_all_kinds()
+    asyncio.run(line.set_preset("15m"))
+    assert [r.data["id"] for r in line._list.controls] == [3]
+    line.set_kind_visible("person", False)
+    assert line._list.controls[0].content.value == "no events"
+    line.set_view(CameraTimeline.LANES)
+    assert line._lanes_view.visible and not line._list.visible and line._play_button.visible and line.expand is None
+
+
+def test_the_page_switches_between_live_timeline_and_list_keeping_range_and_filters(page):
+    cameras = managed(page)
+    assert [s.value for s in cameras._modes.segments] == [CamerasPage.LIVE, CamerasPage.TIMELINE, CamerasPage.LIST, CamerasPage.MAP]
+    cameras.show_timeline()
+    page.run()
+    line = cameras.timeline()
+    asyncio.run(line.set_preset("1h"))
+    line.set_camera_visible(1, False)
+    line.set_kind_visible("motion", False)
+    asyncio.run(cameras._mode_changed(SimpleNamespace(control=SimpleNamespace(selected=[CamerasPage.LIST]))))
+    page.run()
+    assert cameras.mode() == CamerasPage.LIST and cameras.timeline() is line and line.view() == CameraTimeline.LIST
+    assert body(cameras) is line and cameras.timeline_cells() == []
+    assert line.time_range()[1] - line.time_range()[0] == 3600
+    assert [lane.data for lane in line._lanes.controls] == [2] and "person" not in line._hidden_kinds
+    assert [r.data["id"] for r in line._list.controls] == [3, 2]
+    cameras.show_timeline()
+    page.run()
+    assert line.view() == CameraTimeline.LANES and [r.data["id"] for r in line._list.controls] == [3, 2]
+    assert line._filter_label.value == "Filter (2)"                  # one camera and one kind hidden
+    cameras.show_list()
+    page.run()
+    row = line._list.controls[0]
+    pending = row.on_click(None)                                  # the timeline is not on a page here
+    if asyncio.iscoroutine(pending):
+        asyncio.run(pending)
+    page.run()
+    dialog = page.dialogs[-1]
+    assert isinstance(dialog, CameraEventDialog) and dialog.event()["id"] == 3
+    asyncio.run(cameras._mode_changed(SimpleNamespace(control=SimpleNamespace(selected=[CamerasPage.LIVE]))))
+    assert cameras.mode() == CamerasPage.LIVE and cameras.timeline() is None
+
+
+def test_the_lanes_give_the_track_its_height_and_width():
+    """#305 the lanes and the playhead showed nothing: every child of the lanes' stack was placed, and inside the
+    scrolling view such a stack is 0 high. the lanes are not placed, so they give it its height, and as wide as the track"""
+    line = lanes_line()
+    stack = line._lanes_stack
+    sizing = [c for c in stack.controls if c.top is None and c.bottom is None and c.left is None and c.right is None]
+    assert sizing == [line._lanes_wide] and line._lanes_wide.content is line._lanes
+    assert line._lanes_wide.width == float("inf") and len(line._lanes.controls) == 3
+    assert line._playhead in stack.controls and line._playhead.top == 0 and line._playhead.bottom == 0
+    line.set_view(CameraTimeline.LIST)
+    line.set_view(CameraTimeline.LANES)
+    assert line._lanes_stack.controls[0] is line._lanes_wide and len(line._lanes.controls) == 3
+
+
+def test_the_top_bar_wraps_in_a_narrow_window(page):
+    cameras = managed(page)
+    assert cameras._bar_controls.wrap and cameras._bar_controls in cameras._bar.controls
+    assert cameras._modes in cameras._bar_controls.controls
+    assert not any(getattr(c, "expand", None) for c in cameras._bar_controls.controls)
+    assert cameras._bar.controls[-1].icon == ft.Icons.LOGOUT          # stays at the right
+
+
+def test_resizing_the_lanes_height_and_width_does_not_redraw_the_lanes_again_and_again(monkeypatch):
+    line = lanes_line()
+    draws = []
+    draw = line._draw
+    monkeypatch.setattr(line, "_draw", lambda: (draws.append(1), draw()))
+    lanes = list(line._lanes.controls)
+    line._track_resized(SimpleNamespace(width=1000, height=104))     # the width lanes_line() already laid out
+    assert draws == []
+    # the divider: only the lanes' view gets its new height, the lanes and the events strip are not drawn again
+    updates = []
+    monkeypatch.setattr(line, "_update", lambda: updates.append("timeline"))
+    monkeypatch.setattr(line, "_update_control", lambda control: updates.append(control))
+    for _ in range(5):
+        line._divider.on_vertical_drag_update(SimpleNamespace(primary_delta=-3))
+    line._track_resized(SimpleNamespace(width=1000, height=80))       # the height changed, the width not
+    assert draws == [] and updates == [line._lanes_view] * 5
+    assert line._lanes.controls == lanes
+
+    # a window dragged narrower: one redraw once the width settled, not one per pixel
+    page = FakePage()
+    monkeypatch.setattr(CameraTimeline, "page", property(lambda self: page), raising=False)
+    monkeypatch.setattr(CameraTimeline, "RESIZE_SETTLE_SECONDS", 0.05)
+    for width in range(999, 900, -1):
+        line._track_resized(SimpleNamespace(width=width, height=80))
+    assert draws == [] and len(page.tasks) == 1 and line._width == 901
+    page.run()
+    assert len(draws) == 1
+    assert line._lanes.controls[0] is not lanes[0]                   # drawn for the new width
+
+
+def test_the_filter_menu_holds_cameras_and_types_and_shows_when_filtered():
+    line = lanes_line()
+    items = line._filter_menu.items
+    headers = [i for i in items if isinstance(i.content, ft.Text) and i.disabled]
+    assert [h.content.value for h in headers] == ["Cameras", "Types"]
+    assert line._filter_label.color is None and line._filter_icon.color is None
+    line.set_kind_visible("motion", False)
+    line.set_camera_visible(1, False)
+    assert line._filter_label.value == "Filter (2)" and line._filter_label.color == ft.Colors.LIGHT_BLUE_300
+    line.show_all_kinds()
+    line.show_all_cameras()
+    assert line._filter_label.value == "Filter" and line._filter_label.color is None
+
+
+def test_the_range_moves_back_and_forth_by_a_tenth_of_its_length_not_past_now():
+    line = loaded()
+    assert asyncio.run(line.set_preset("1h")) and line.time_range() == (NOW - 3600, NOW)
+    assert line._forward_button.disabled and line._forward_button in line._toolbar.controls
+    assert line._toolbar.controls.index(line._back_button) == line._toolbar.controls.index(line._custom_button) + 1
+    asyncio.run(line._back_button.on_click(None))
+    assert line.time_range() == (NOW - 3960, NOW - 360) and not line._forward_button.disabled
+    assert line._presets.selected == [] and line._custom_button.selected
+    asyncio.run(line._back_button.on_click(None))
+    assert line.time_range() == (NOW - 4320, NOW - 720)
+    asyncio.run(line._forward_button.on_click(None))
+    assert line.time_range() == (NOW - 3960, NOW - 360)
+    asyncio.run(line._forward_button.on_click(None))
+    assert line.time_range() == (NOW - 3600, NOW) and line._forward_button.disabled
+    asyncio.run(line._forward_button.on_click(None))                  # at now: stays
+    assert line.time_range() == (NOW - 3600, NOW)
+    line.set_view(CameraTimeline.LIST)                                 # the same in List mode
+    assert line._back_button.visible is not False
+    asyncio.run(line._back_button.on_click(None))
+    assert line.time_range() == (NOW - 3960, NOW - 360)
+
+
+def test_the_divider_sits_right_below_the_lanes():
+    line = lanes_line()
+    controls = line.content.controls
+    assert controls.index(line._divider) == controls.index(line._lanes_view) + 1
+    assert controls.index(line._divider) < controls.index(line._axis_row)
+
+
+def test_the_status_text_is_in_a_status_bar_at_the_bottom(page):
+    cameras = managed(page)
+    assert cameras.content.controls[-1] is cameras._status_bar
+    assert cameras._status_bar.content is cameras._info
+    assert cameras._info not in cameras._bar_controls.controls
+    cameras.show_timeline()
+    line = cameras.timeline()
+    assert line._info not in line._toolbar.controls                  # its "loading ..." goes to the status bar too
+    line._show_info("loading ...")
+    assert cameras._info.value == "loading ..."
+
+
+def test_chat_cameras_have_the_status_bar_at_the_bottom_and_no_top_bar():
+    viewer = CamerasPage(manage=False)
+    assert not viewer._bar.visible and viewer._bar.controls == []
+    assert viewer.content.controls[-1] is viewer._status_bar and viewer._status_bar.content is viewer._info

@@ -1333,6 +1333,7 @@ class UpdateCameraRequest(BaseModel):
     label: str | None = Field(default=None, max_length=CAMERA_LABEL_MAX)
     username: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
     password: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
+    enabled: bool | None = None
 CAMERA_EVENTS_DEFAULT_SECONDS = 24 * 3600
 
 CameraLogMode = Literal["images", "text", "none"]
@@ -1359,6 +1360,15 @@ class CameraCategoriesRequest(BaseModel):
     ones given"""
     kinds: dict[str, str] | None = None
     alarms: dict[str, list[str]] | None = None
+
+class CameraMapPositionRequest(BaseModel):
+    """#313 a camera's placement on the surveillance map: normalized x, y in 0..1, compass angle 0..360 (0=up/north), fov 10..180.
+    range: how far its FOV cone reaches, in shares of the map image's shorter side (0.03..1). omitted: the range stays"""
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+    angle: float = Field(ge=0.0, lt=360.0)
+    fov: float = Field(default=90.0, ge=10.0, le=180.0)
+    range: float | None = Field(default=None, ge=0.03, le=1.0)
 
 class CameraIgnoreZone(BaseModel):
     """#273 a part of a camera's picture the detection leaves alone (the node's IgnoreZones): box [x0, y0, x1, y1] in
@@ -1470,7 +1480,8 @@ def get_camera_faces(username: str = Depends(get_surveillance_user)):
 @app.post("/cameras/faces")
 def add_camera_face(request: AddCameraFaceRequest, username: str = Depends(get_surveillance_manager)):
     """#273 names the face of an event (event_face_id: an event's faces[].id): {"face": {id, name, event_id}}. the
-    person's next events are named by it"""
+    person's next events are named by it. #308 a face named before is named anew (corrected): the features it gave the
+    person before go from them"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
         name = request.name.strip()[:CAMERA_LABEL_MAX]
@@ -1488,6 +1499,16 @@ def add_camera_face(request: AddCameraFaceRequest, username: str = Depends(get_s
         if face is None:
             raise HTTPException(status_code=404, detail="face not found")
         return {"face": face}
+
+@app.delete("/cameras/event-faces/{event_face_id}")
+def clear_camera_event_face(event_face_id: int, username: str = Depends(get_surveillance_manager)):
+    """#308 an event's face (an event's faces[].id) named wrong is nobody known again: {"status": "ok"}. the features it
+    gave that person go from them, the event says its faces' names now"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.clear_face(event_face_id):
+            raise HTTPException(status_code=404, detail="face not found")
+        return {"status": "ok"}
 
 @app.patch("/cameras/faces/{face_id}")
 def update_camera_face(face_id: int, request: UpdateCameraFaceRequest, username: str = Depends(get_surveillance_manager)):
@@ -1571,6 +1592,62 @@ def delete_camera_face(face_id: int, username: str = Depends(get_surveillance_ma
             raise HTTPException(status_code=404, detail="face not found")
         return {"status": "ok"}
 
+@app.get("/cameras/map")
+def get_camera_map(username: str = Depends(get_surveillance_user)):
+    """#313 surveillance map metadata and camera placements"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.camera_map()
+
+@app.get("/cameras/map/image")
+def get_camera_map_image(username: str = Depends(get_surveillance_user)):
+    """#313 the uploaded surveillance map background image, 404 if none"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        result = app.state.cameras.map_image()
+        if result is None:
+            raise HTTPException(status_code=404, detail="no map image")
+        data, media_type = result
+        return Response(content=data, media_type=media_type, headers={"Cache-Control": "no-store"})
+
+@app.put("/cameras/map/image")
+async def upload_camera_map_image(request: Request, username: str = Depends(get_surveillance_manager)):
+    """#313 uploads a PNG, JPEG or WebP image as the surveillance map background (raw bytes in body)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        try:
+            return app.state.cameras.set_map_image(await request.body())
+        except ValueError as e:
+            detail = str(e)
+            raise HTTPException(status_code=413 if detail == "image too large" else 400, detail=detail)
+
+@app.delete("/cameras/map/image")
+def delete_camera_map_image(username: str = Depends(get_surveillance_manager)):
+    """#313 removes the surveillance map background image"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.delete_map_image()
+
+@app.put("/cameras/{camera_id}/map")
+def set_camera_map_position(camera_id: int, request: CameraMapPositionRequest, username: str = Depends(get_surveillance_manager)):
+    """#313 sets a camera's position, orientation, FOV and range on the surveillance map"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        camera = app.state.cameras.set_camera_map_position(camera_id, request.x, request.y, request.angle, request.fov,
+                                                          request.range)
+        if camera is None:
+            raise HTTPException(status_code=404, detail="camera not found")
+        return {"camera": camera}
+
+@app.delete("/cameras/{camera_id}/map")
+def clear_camera_map_position(camera_id: int, username: str = Depends(get_surveillance_manager)):
+    """#313 removes a camera's placement from the surveillance map"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.clear_camera_map_position(camera_id):
+            raise HTTPException(status_code=404, detail="camera not found")
+        return {"status": "ok"}
+
 @app.get("/cameras")
 def get_cameras(username: str = Depends(get_camera_user)):
     """#273 the cameras (ChatDB.get_cameras, without their logins) and whether the camera relay is there now"""
@@ -1598,7 +1675,7 @@ def update_camera(camera_id: int, request: UpdateCameraRequest, username: str = 
         label = None if request.label is None else request.label.strip()[:CAMERA_LABEL_MAX]
         login_name = None if request.username is None else request.username.strip()[:CAMERA_LOGIN_MAX]
         password = None if request.password is None else request.password[:CAMERA_LOGIN_MAX]
-        camera = app.state.cameras.update(camera_id, label, login_name, password)
+        camera = app.state.cameras.update(camera_id, label, login_name, password, request.enabled)
         if camera is None:
             raise HTTPException(status_code=404, detail="camera not found")
         return {"camera": camera}

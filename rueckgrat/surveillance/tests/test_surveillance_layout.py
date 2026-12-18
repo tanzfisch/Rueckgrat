@@ -49,10 +49,11 @@ def test_the_top_bar_of_a_user_who_may_only_look_holds_no_empty_place(monkeypatc
     for allowed in (False, True):
         monkeypatch.setattr(Hub, "surveillance_manage_allowed", allowed)
         cameras = CamerasPage(lambda: None)
-        bar = cameras.content.controls[0]
-        assert None not in bar.controls
-        assert (cameras._scan in bar.controls) == allowed
-        assert cameras._people in bar.controls
+        bar = cameras._bar_controls          # the top bar's controls, which wrap in a narrow window
+        assert None not in bar.controls and None not in cameras.content.controls[0].controls
+        items = cameras._menu.items
+        assert (any(item.content == "Scan" for item in items)) == allowed
+        assert cameras._menu in bar.controls and any(item.content == "People" for item in items)
         assert holes(sent(cameras)) == []
 
 
