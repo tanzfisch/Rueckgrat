@@ -787,6 +787,19 @@ class Hub:
         return cls._json(requests.delete, f"/cameras/{camera_id}") is not None
 
     @classmethod
+    def get_camera_zoom(cls, camera_id: int) -> dict | None:
+        """#309 whether the camera has an optical zoom and where it is: {"supported", "position"} (0.0 wide to 1.0 tele),
+        None on an error"""
+        return cls._json(requests.get, f"/cameras/{camera_id}/zoom", timeout=30)
+
+    @classmethod
+    def set_camera_zoom(cls, camera_id: int, direction: str | None = None, position: float | None = None) -> dict | None:
+        """#309 moves the camera's optical zoom one step in or out (direction "in" / "out"), or to position (0.0 to 1.0):
+        {"supported", "position"} afterwards, None on an error"""
+        body = {k: v for k, v in (("direction", direction), ("position", position)) if v is not None}
+        return cls._json(requests.post, f"/cameras/{camera_id}/zoom", timeout=30, json=body)
+
+    @classmethod
     def camera_stream_url(cls, camera_id: int, kind: str = "sub") -> str:
         """#273 where the camera's main or sub stream plays as MP4 (with auth_headers, trusting server_cert)"""
         return f"{cls.url}/cameras/{camera_id}/stream?kind={kind}"

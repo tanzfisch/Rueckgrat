@@ -186,6 +186,7 @@ def test_close_without_talking_schedules_nothing(hub, page):
     viewer = CamerasPage(manage=False)
     asyncio.run(viewer.reload())
     viewer._show_single(CAMERAS[0])
+    page.tasks.clear()      # #309 showing the camera asks whether it has an optical zoom
     viewer.close()
     assert page.tasks == []
 

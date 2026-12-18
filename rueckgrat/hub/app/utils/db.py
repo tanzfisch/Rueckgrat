@@ -5,6 +5,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 import sqlite_vec
 
 from app.common import get_logger
@@ -625,7 +626,9 @@ class ChatDB:
                   ("camera_events", "detected_at", "REAL"),
                   ("camera_events", "audio_key", "TEXT NOT NULL DEFAULT ''"),          # #301 the clip's sound (WAV) in the image dir
                   ("camera_events", "audio_at", "REAL"),
-                  ("camera_events", "transcript", "TEXT NOT NULL DEFAULT ''")]            # #301 what was said in the clip's sound                               # #301 when that sound begins                            # #302 when the frame of its snapshot and boxes was taken
+                  ("camera_events", "transcript", "TEXT NOT NULL DEFAULT ''")]
+        added += [("cameras", "mac", "TEXT NOT NULL DEFAULT ''")]
+        # the camera's hardware address, to find it again at a new IP            # #301 what was said in the clip's sound                               # #301 when that sound begins                            # #302 when the frame of its snapshot and boxes was taken
         added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
@@ -2103,37 +2106,74 @@ class ChatDB:
                               "animal": "not_important", "barking": "not_important"}
     CAMERA_CATEGORY_ALARMS = {"critical": ["notify"]}
 
-    def save_cameras(self, user_id: int, cameras: list[dict]) -> list[int]:
-        """#273 what a scan found (Camera.to_dict): a known camera (same uid, else same host, whoever found it) gets what
-        was found now, the label and login stay. a new one is the user's (its cameras are shared by all who may use them).
-        returns the ids, in order"""
+    def save_cameras(self, user_id: int, cameras: list[dict], add_new: bool = True) -> list[int]:
+        """#273 what a scan found (Camera.to_dict): a known camera gets what was found now, the label and login stay. a known
+        camera is the one with the same uid, else (the scan has its mac) the one with the same mac, else the one at the same
+        host (unless both have a mac and they differ: then it is another camera at that address). a new one is the user's
+        (its cameras are shared by all who may use them), unless add_new is False (the automatic recheck only relocates
+        known cameras). a known camera found at another address moved there (relocate_camera). returns the ids, in order,
+        without the ones not added"""
         ids = []
         with self.get_connection() as conn:
             try:
                 for camera in cameras:
                     found_by = ",".join(camera.get("found_by") or [])
-                    row = conn.execute("SELECT id, uid FROM cameras WHERE uid = ?", (camera["uid"],)).fetchone() \
-                        or conn.execute("SELECT id, uid FROM cameras WHERE host = ? ORDER BY id LIMIT 1", (camera["host"],)).fetchone()
+                    mac = camera.get("mac") or ""
+                    row = conn.execute("SELECT * FROM cameras WHERE uid = ? ORDER BY id LIMIT 1", (camera["uid"],)).fetchone()
+                    if row is None and mac:
+                        row = conn.execute("SELECT * FROM cameras WHERE mac = ? ORDER BY id LIMIT 1", (mac,)).fetchone()
                     if row is None:
-                        cursor = conn.execute(f"""INSERT INTO cameras (user_id, {', '.join(self.CAMERA_FIELDS)}, found_by)
-                                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                                              (user_id, *(camera.get(f) or ("" if f != "rtsp_port" else 0) for f in self.CAMERA_FIELDS), found_by))
+                        same_host = conn.execute("SELECT * FROM cameras WHERE host = ? ORDER BY id LIMIT 1", (camera["host"],)).fetchone()
+                        if same_host is not None and not (mac and same_host["mac"] and same_host["mac"] != mac):
+                            row = same_host
+                    if row is None:
+                        if not add_new:
+                            continue
+                        cursor = conn.execute(f"""INSERT INTO cameras (user_id, {', '.join(self.CAMERA_FIELDS)}, found_by, mac)
+                                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                              (user_id, *(camera.get(f) or ("" if f != "rtsp_port" else 0) for f in self.CAMERA_FIELDS), found_by, mac))
                         ids.append(cursor.lastrowid)
                         continue
+                    if row["host"] != camera["host"]:
+                        self._relocate_camera(conn, row, camera["host"])
                     # an address based uid gives way to the camera's own (ONVIF), never the other way round
                     uid = row["uid"] if camera["uid"].startswith("host:") and not row["uid"].startswith("host:") else camera["uid"]
+                    if uid.startswith("host:") and uid != f"host:{camera['host']}":
+                        uid = f"host:{camera['host']}"      # the address based uid of where it is now
                     conn.execute("""UPDATE cameras SET uid = ?, host = ?, name = COALESCE(NULLIF(?, ''), name),
                                     vendor = COALESCE(NULLIF(?, ''), vendor), model = COALESCE(NULLIF(?, ''), model),
                                     onvif_url = COALESCE(NULLIF(?, ''), onvif_url), rtsp_port = COALESCE(NULLIF(?, 0), rtsp_port),
+                                    mac = COALESCE(NULLIF(?, ''), mac),
                                     found_by = ?, last_seen = CURRENT_TIMESTAMP WHERE id = ?""",
                                  (uid, camera["host"], camera.get("name", ""), camera.get("vendor", ""), camera.get("model", ""),
-                                  camera.get("onvif_url", ""), int(camera.get("rtsp_port") or 0), found_by, row["id"]))
+                                  camera.get("onvif_url", ""), int(camera.get("rtsp_port") or 0), mac, found_by, row["id"]))
                     ids.append(row["id"])
                 conn.commit()
             except Exception as e:
                 logger.error(f"failed saving the cameras of user {user_id}: {e}")
                 return []
         return ids
+
+    @staticmethod
+    def _relocate_camera(conn, row, host: str) -> None:
+        """the camera row moved from its host to host: its ONVIF url and its stream urls that name the old host name the
+        new one, so the relay reaches it there. id, label, login, settings, zones and events stay"""
+        old = row["host"]
+        if row["onvif_url"]:
+            conn.execute("UPDATE cameras SET onvif_url = ? WHERE id = ?", (ChatDB._with_host(row["onvif_url"], old, host), row["id"]))
+        for stream in conn.execute("SELECT id, url FROM camera_streams WHERE camera_id = ?", (row["id"],)).fetchall():
+            conn.execute("UPDATE camera_streams SET url = ? WHERE id = ?", (ChatDB._with_host(stream["url"], old, host), stream["id"]))
+        logger.info(f"camera {row['id']} moved from {old} to {host}")
+
+    @staticmethod
+    def _with_host(url: str, old: str, new: str) -> str:
+        """url with its host old replaced by new (the port, path and query stay), unchanged if it names another host"""
+        parts = urlsplit(url)
+        if parts.hostname != old:
+            return url
+        userinfo = parts.netloc[:parts.netloc.rfind("@") + 1] if "@" in parts.netloc else ""
+        port = f":{parts.port}" if parts.port else ""
+        return urlunsplit((parts.scheme, f"{userinfo}{new}{port}", parts.path, parts.query, parts.fragment))
 
     @staticmethod
     def _camera(conn, row) -> dict:

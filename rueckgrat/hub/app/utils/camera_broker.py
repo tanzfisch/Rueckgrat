@@ -1,7 +1,9 @@
 import base64
+import ipaddress
 import io
 import os
 import threading
+from urllib.parse import urlsplit
 import time
 import wave
 from array import array
@@ -22,10 +24,12 @@ SYNC_TIMEOUT = 30
 STREAM_TIMEOUT = (5, 30)    # connect, then the longest gap between two pieces of a live stream
 TALK_START_TIMEOUT = 30     # the node's go2rtc connects to the camera and asks for its backchannel
 TALK_TIMEOUT = (5, 60)      # connect, then the longest wait for the node's answer after the talk's audio ended
+ZOOM_TIMEOUT = 30           # #309 the node asks the camera over ONVIF and waits for the lens to arrive
 EVENTS_POLL_SECONDS = 5     # #273 how often the hub fetches the detection's events from the node
 EVENTS_TIMEOUT = 30
 EVENT_DAYS = float(os.getenv("HUB_CAMERA_EVENT_DAYS", "14"))   # events (and their snapshots) older than this are deleted
 PRUNE_SECONDS = 3600
+RECHECK_SECONDS = 300       # at most one automatic scan for moved cameras in this time (a camera that is off never makes scans in a row)
 FACE_MATCH_DISTANCE = 1 - 0.363     # SFace's cosine threshold as sqlite-vec's cosine distance
 FEED_INTERRUPTED = "feed_interrupted"       # #273 the camera's picture is gone (stream lost, black or flat colour screen)
 CAMERA_DOWN = "camera_down"                 # #273 an interrupted feed that lasted its camera's grace time (escalated here)
@@ -77,6 +81,8 @@ class CameraBroker:
         self._wake = None       # #273 CompanionScheduler.wake: a camera event row for the companions is due
         self._stopped = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._recheck_lock = threading.Lock()    # one automatic scan for moved cameras at a time
+        self._rechecked_at: Optional[float] = None   # time.monotonic of the last one
 
     def start(self) -> None:
         """#273 fetches the detection's events every EVENTS_POLL_SECONDS (while there is a camera relay) and deletes old
@@ -316,19 +322,62 @@ class CameraBroker:
     def scan(self, user_id: int) -> Optional[list[dict]]:
         """looks for cameras now (the node's discoverers, all at once), keeps them, resolves the streams of the ones that
         have none yet and relays them. new ones are the user's. all cameras afterwards, None if the node could not scan"""
+        found = self._scan_node()
+        if found is None:
+            return None
+        ids = self._db.save_cameras(user_id, found)
+        self._refresh(ids)
+        logger.info(f"camera scan: {len(found)} found, {len(ids)} kept")
+        return self._db.get_cameras()
+
+    def _scan_node(self) -> Optional[list[dict]]:
+        """what the node's discoverers find now (Camera.to_dict, with mac), None if the node could not scan"""
         response = self._infrastructure.cameras("post", "/cameras/scan", timeout=SCAN_SECONDS + 60, json={"timeout": SCAN_SECONDS})
         if response is None or response.status_code != 200:
             logger.error(f"camera scan failed: {response.status_code if response is not None else 'no camera relay'}")
             return None
-        found = response.json().get("cameras", [])
-        ids = self._db.save_cameras(user_id, found)
-        streamless = {camera["id"] for camera in self._db.get_cameras() if not camera["streams"]}
+        return response.json().get("cameras", [])
+
+    def _refresh(self, ids: list[int]) -> None:
+        """the streams of the cameras ids that have none yet, resolved, then the relay gets every camera (sync)"""
+        hosts = {camera["id"]: camera["host"] for camera in self._db.get_cameras()}
+        streams = {camera["id"]: camera["streams"] for camera in self._db.relay_cameras()}
         for camera_id in ids:
-            if camera_id in streamless:
+            # none yet, or still at another address (a camera moved before its mac was known, found again by its uid)
+            if not streams.get(camera_id) or any(self._url_host(url) not in ("", hosts.get(camera_id))
+                                                and self._is_address(self._url_host(url)) for url in streams[camera_id].values()):
                 self._resolve(camera_id)
         self.sync()
-        logger.info(f"camera scan: {len(found)} found, {len(ids)} kept")
-        return self._db.get_cameras()
+
+    def recheck_later(self) -> None:
+        """an automatic scan for moved cameras (recheck) in a thread of its own, so the caller (an event, a failed stream
+        or snapshot) does not wait for it"""
+        if self._recheck_due():
+            threading.Thread(target=self.recheck, name="camera-recheck", daemon=True).start()
+
+    def _recheck_due(self) -> bool:
+        return self._rechecked_at is None or time.monotonic() - self._rechecked_at >= RECHECK_SECONDS
+
+    def recheck(self) -> list[int]:
+        """a camera is unreachable (its feed interrupted, its stream or snapshot failed): looks for the cameras again (the
+        node's scan) and keeps what it finds for the known cameras only (ChatDB.save_cameras, add_new False), so a camera
+        found at another address by its uid or its mac is moved there with its streams, and relays them again. at most once
+        in RECHECK_SECONDS, and one at a time. the ids of the known cameras found, [] if none or not due"""
+        if not self._recheck_lock.acquire(blocking=False):
+            return []
+        try:
+            if not self._recheck_due():
+                return []
+            self._rechecked_at = time.monotonic()
+            found = self._scan_node()
+            if not found:
+                return []
+            ids = self._db.save_cameras(0, found, add_new=False)
+            self._refresh(ids)
+            logger.info(f"camera recheck: {len(found)} found, {len(ids)} known cameras kept")
+            return ids
+        finally:
+            self._recheck_lock.release()
 
     def update(self, camera_id: int, label: Optional[str] = None, username: Optional[str] = None,
                password: Optional[str] = None) -> Optional[dict]:
@@ -367,6 +416,8 @@ class CameraBroker:
         if response is None or response.status_code != 200:
             if response is not None:
                 response.close()
+            if response is not None:
+                self.recheck_later()      # the relay is there but has no picture of it
             return None
         return response
 
@@ -407,7 +458,31 @@ class CameraBroker:
         response = self._infrastructure.cameras("get", route, timeout=15)
         if response is not None and response.status_code == 404 and self.sync():
             response = self._infrastructure.cameras("get", route, timeout=15)
+        if response is not None and response.status_code != 200:
+            self.recheck_later()
         return response.content if response is not None and response.status_code == 200 else None
+
+    def zoom(self, camera_id: int, direction: str = "", position: Optional[float] = None) -> Optional[dict]:
+        """#309 the camera's optical zoom: {"supported", "position"} (position 0.0 wide to 1.0 tele, None if unknown), moved
+        in or out a step (direction) or to position if given. the node asks the camera over ONVIF with its login, which
+        the hub keeps (camera_source). supported False for a camera without ONVIF or without a zoom. None for unknown
+        cameras or no camera relay, or if the node refused"""
+        source = self._db.camera_source(camera_id)
+        if source is None:
+            return None
+        if not source["camera"].get("onvif_url"):
+            return {"supported": False, "position": None}
+        response = self._infrastructure.cameras("post", "/cameras/zoom", timeout=ZOOM_TIMEOUT,
+                                                json={**source, "direction": direction, "position": position})
+        if response is None:
+            return None
+        if response.status_code == 404:
+            return {"supported": False, "position": None}
+        if response.status_code != 200:
+            logger.info(f"zoom of camera {camera_id} failed: {response.status_code}")
+            return None
+        answer = response.json()
+        return {"supported": bool(answer.get("supported")), "position": answer.get("position")}
 
     def sync(self) -> bool:
         """the relay gets every camera with streams, with their logins"""
@@ -419,6 +494,18 @@ class CameraBroker:
             logger.error(f"camera relay sync failed: {response.status_code if response is not None else 'no camera relay'}")
             return False
         return True
+
+    @staticmethod
+    def _url_host(url: str) -> str:
+        return urlsplit(url).hostname or ""
+
+    @staticmethod
+    def _is_address(host: str) -> bool:
+        try:
+            ipaddress.ip_address(host)
+            return True
+        except ValueError:
+            return False
 
     @staticmethod
     def stream_name(camera_id: int) -> str:
@@ -463,6 +550,8 @@ class CameraBroker:
         if saved is None:
             return False
         event_id, old_key = saved
+        if event.get("kind") == FEED_INTERRUPTED and not event.get("ended_at"):
+            self.recheck_later()        # the camera may have got another address
         self._forget_images([old_key] if old_key else [])
         if event["kind"] in (FEED_INTERRUPTED, CAMERA_DOWN) and not settings["feed_interrupted_enabled"]:
             self._forget_images(self._db.reduce_camera_event(event_id, True))       # switched off: forgotten for good

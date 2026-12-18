@@ -1,6 +1,12 @@
 Changelog
 =========
 
+0.48.0
+------
+
+- #309 a camera with an optical zoom (e.g. a Reolink P437) can be zoomed in the surveillance app and chat's cameras tool: the camera on its own has a zoom slider from wide to tele in its bar, shown only when the camera has a zoom, and releasing it moves the zoom there. the hub asks the camera relay node, which moves the zoom over ONVIF (PTZ) with the camera's login (GET and POST /cameras/{id}/zoom, for everyone who may use the cameras, like listening and talking). a camera that can move its zoom to a position gets it directly, a camera that can only zoom in or out continuously (a Reolink P437, which does not tell where its zoom is) zooms for a share of the time from wide to tele, from where the camera relay node left it. the ends are reached by zooming there long enough from anywhere, and a position while that place is not known yet (e.g. after the node started) first zooms all the way wide
+- a camera that got another address from the router is found again on its own: every scan also notes the camera's hardware address (MAC) from the camera relay node's ARP table (not the router's, so a camera behind a router gets none). when a camera's feed is interrupted, or its stream or snapshot fails, the hub scans again (at most once in 5 minutes) and a known camera found at a new address, by its ONVIF id or else by its MAC, is moved there with its ONVIF and stream urls, keeping its name, login, settings, ignore zones and events, and is relayed again. a scan by the user does the same. before, a camera without an ONVIF id (e.g. a Tapo) showed up a second time at its new address, and a camera with one kept its old stream urls and stayed black until its streams were looked up again
+
 0.47.1
 ------
 
