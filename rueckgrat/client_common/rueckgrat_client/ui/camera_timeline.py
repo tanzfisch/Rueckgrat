@@ -7,6 +7,8 @@ import flet as ft
 
 from .camera_clip_cache import CameraClipCache
 from .camera_categories_dialog import CameraCategoriesDialog
+from .camera_filter_dialog import CameraFilterDialog
+from ..common.camera_alarm_rules import CameraAlarmRules
 from .camera_event_dialog import CameraEventDialog
 from rueckgrat_client.ui import theme
 
@@ -32,7 +34,10 @@ class CameraTimeline(ft.Container):
     #293 "Types" beside "Cameras" chooses which kinds of events show, in the lanes, previous / next, the EVENTS mode and
     on_show. set_view(LIST) (CamerasPage's List mode) shows the list of the range's events that show instead of the lanes
     and the playback (newest first: when, which camera, its kind's colour, what and how long), as high as it has room,
-    a click on one calls on_open_event(event). the range and both filters are the same in both views"""
+    a click on one calls on_open_event(event). the range and both filters are the same in both views.
+    #294 "Filter" opens the Filter dialog (CameraFilterDialog): three columns of checkboxes, the cameras, the kinds of
+    events and the importance (the alarm category of the first alarm rule that matches an event, Unmatched when no rule
+    matches). an event shows when its camera, its kind and its importance all show"""
 
     REAL_TIME, EVENTS = "realtime", "events"
     PRESETS = {"15m": 900, "1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600, "7d": 7 * 24 * 3600}
@@ -125,7 +130,9 @@ class CameraTimeline(ft.Container):
         self._lanes_height: float | None = None  # #305 the lanes' height dragged to, None: the default
         self._on_open_event = on_open_event     # #293 a click on an event in the list
         self._hidden_kinds: set[str] = set()    # #293 the kinds unchecked in "Types"
+        self._hidden_importances: set[str] = set()   # #294 the importance levels unchecked in the Filter dialog
         self._view = self.LANES                 # #293
+        self._rules = CameraAlarmRules()       # #294 the priority-ordered alarm rules, red for an event no rule matches
 
         self._markers = ft.Stack([])            # #305 every lane's episodes and markers, as drawn (for the tests)
         self._playhead = ft.Container(width=2, top=0, bottom=0, left=0, bgcolor=ft.Colors.RED_400)
@@ -187,16 +194,17 @@ class CameraTimeline(ft.Container):
             items=[ft.PopupMenuItem(content=f"{s}x", height=theme.scaled(40), checked=s == self._speed,
                                     on_click=lambda e, speed=s: self.set_speed(speed)) for s in self.SPEEDS],
             tooltip="Playback speed", menu_position=ft.PopupMenuPosition.UNDER)
-        # "Filter v": one pill for which cameras' lanes and which kinds of events show, highlighted while filtered
+        # "Filter": one pill that opens the Filter dialog, for which cameras' lanes, which kinds of events and which
+        # importance levels show, highlighted while filtered
         self._filter_label = ft.Text("Filter", size=14)
         self._filter_icon = ft.Icon(ft.Icons.FILTER_LIST, size=18)
-        self._filter_pill = ft.Container(
-            ft.Row([self._filter_icon, self._filter_label, ft.Icon(ft.Icons.ARROW_DROP_DOWN, size=18)], spacing=4, tight=True,
+        self._filter_button = ft.Container(
+            ft.Row([self._filter_icon, self._filter_label], spacing=4, tight=True,
                    alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            height=theme.scaled(self.CONTROL_HEIGHT), padding=ft.Padding.only(left=12, right=8),
-            border_radius=theme.scaled(self.CONTROL_HEIGHT) / 2, ink=True)
-        self._filter_menu = ft.PopupMenuButton(content=self._filter_pill, items=[], tooltip="Cameras and types of events shown",
-                                               menu_position=ft.PopupMenuPosition.UNDER)
+            height=theme.scaled(self.CONTROL_HEIGHT), padding=ft.Padding.symmetric(horizontal=12),
+            border_radius=theme.scaled(self.CONTROL_HEIGHT) / 2, ink=True, on_click=self._filter_clicked,
+            tooltip="Cameras, types of events and importance shown")
+        self._filter_dialog: CameraFilterDialog | None = None   # #294 the one opened last
         self._list = ft.Column([], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)   # #293
         # #305 the divider under the timeline: dragged down, more lanes show, dragged up, fewer
         grip = ft.Container(width=theme.scaled(40), height=4, bgcolor=ft.Colors.GREY_600, border_radius=2)
@@ -232,7 +240,7 @@ class CameraTimeline(ft.Container):
         self._toolbar = toolbar = ft.Row([
             self._play_button, self._mode_buttons, self._speed_menu,
             self._previous_button, self._next_button,
-            self._filter_menu,
+            self._filter_button,
             self._presets, self._custom_button,
             self._back_button, self._forward_button,
         ] + ([] if on_info is not None else [self._info]), spacing=8, wrap=True, run_spacing=self.TOOLBAR_RUN_SPACING, vertical_alignment=ft.CrossAxisAlignment.CENTER)
@@ -280,8 +288,9 @@ class CameraTimeline(ft.Container):
         return float(at) if isinstance(at, (int, float)) else event["started_at"]
 
     def _visible_events(self) -> list[dict]:
-        """#305 the loaded events of the cameras whose lanes show, #293 of the kinds that show"""
-        return [e for e in self._events if e["camera_id"] not in self._hidden and e.get("kind") not in self._hidden_kinds]
+        """#305 the loaded events of the cameras whose lanes show, #293 of the kinds that show, #294 of the importance
+        levels that show"""
+        return [e for e in self._events if e["camera_id"] not in self._hidden and self._event_shown(e)]
 
     def active_events(self) -> list[dict]:
         """of each camera the latest event at the playhead (started at or before it, ended at most HOLD_SECONDS before;
@@ -730,6 +739,9 @@ class CameraTimeline(ft.Container):
                 cameras.append({"id": event["camera_id"], "name": f"Camera {event['camera_id']}"})
         return cameras
 
+    def camera_visible(self, camera_id: int) -> bool:
+        return camera_id not in self._hidden
+
     def visible_cameras(self) -> list[dict]:
         """the cameras whose lanes show (checked in "Cameras")"""
         return [c for c in self.cameras() if c["id"] not in self._hidden]
@@ -786,7 +798,7 @@ class CameraTimeline(ft.Container):
         labels, lanes, drawn = [], [], []
         divider = ft.Border.only(bottom=ft.BorderSide(1, ft.Colors.GREY_800))
         for camera in cameras:
-            events = [e for e in shown if e["camera_id"] == camera["id"] and e.get("kind") not in self._hidden_kinds]
+            events = [e for e in shown if e["camera_id"] == camera["id"] and self._event_shown(e)]
             controls = [self._span(s) for s in self.event_spans(events)]
             drawn += controls
             lanes.append(ft.Container(ft.Stack(controls, expand=True), height=lane_height, border=divider, data=camera["id"]))
@@ -799,14 +811,14 @@ class CameraTimeline(ft.Container):
             lanes.append(ft.Container(ft.Text("no cameras selected", size=11, color=ft.Colors.GREY_500),
                                       height=lane_height, alignment=ft.Alignment.CENTER))
         strip = [self._marker(e) for c in cameras
-                 for e in shown if e["camera_id"] == c["id"] and e.get("kind") not in self._hidden_kinds]
+                 for e in shown if e["camera_id"] == c["id"] and self._event_shown(e)]
         self._strip_markers.controls = strip
         self._labels.controls = labels
         self._lanes.controls = lanes
         self._markers.controls = drawn + strip
         self._playhead.visible = self._strip_playhead.visible = bool(cameras)
         self._lanes_view.height = self.lanes_height()
-        self._fill_filter_menu()
+        self._fill_filter_button()
         listing = self._view == self.LIST
         self._list.visible = listing
         self._lanes_view.visible = self._position_row.visible = self._axis_row.visible = not listing
@@ -823,8 +835,59 @@ class CameraTimeline(ft.Container):
     # ---------------------------------------------------------------- #293 the kinds of events, the list
     def kinds(self) -> list[str]:
         """the kinds of events "Types" lists: the ones the Alarms dialog names, then any other kind loaded"""
-        kinds = list(CameraCategoriesDialog.KINDS)
-        return kinds + sorted({e["kind"] for e in self._events if e.get("kind") and e["kind"] not in kinds})
+        # #294 faces as known and unknown faces
+        kinds = [k for kind in CameraCategoriesDialog.KINDS
+                 for k in ((CameraAlarmRules.KNOWN_FACE, CameraAlarmRules.UNKNOWN_FACE) if kind == "face" else (kind,))]
+        return kinds + sorted({CameraAlarmRules.kind_of(e) for e in self._events
+                               if e.get("kind") and CameraAlarmRules.kind_of(e) not in kinds})
+
+    def _kind_shown(self, event: dict) -> bool:
+        """#293 the event's kind is checked in the Filter dialog"""
+        return self.kind_visible(CameraAlarmRules.kind_of(event))
+
+    def kind_visible(self, kind: str) -> bool:
+        return kind not in self._hidden_kinds
+
+    def kind_text(self, kind: str) -> str:
+        return self._kind_text(kind)
+
+    def kind_color(self, kind: str) -> str:
+        """the colour dot of a kind in the Filter dialog"""
+        return self._rules.kind_color(kind, self._events)
+
+    def _event_shown(self, event: dict) -> bool:
+        """#293 the event's kind and #294 its importance are checked in the Filter dialog"""
+        return self._kind_shown(event) and self.importance_visible(self.importance_of(event))
+
+    # ---------------------------------------------------------------- #294 the importance of the events
+    def importance_of(self, event: dict) -> str:
+        """the event's importance: the alarm category of the first alarm rule that matches it, UNMATCHED when no rule
+        matches (red)"""
+        rule = self._rules.matching_rule(event)
+        if rule is None:
+            return CameraFilterDialog.UNMATCHED
+        return rule.get("category") or "normal"
+
+    def importance_visible(self, level: str) -> bool:
+        return level not in self._hidden_importances
+
+    def set_importance_visible(self, level: str, visible: bool) -> None:
+        if visible:
+            self._hidden_importances.discard(level)
+        else:
+            self._hidden_importances.add(level)
+        self._cameras_changed()
+
+    def show_all_importances(self) -> None:
+        self._hidden_importances.clear()
+        self._cameras_changed()
+
+    def reset_filters(self) -> None:
+        """every camera, kind and importance level shows again"""
+        self._hidden.clear()
+        self._hidden_kinds.clear()
+        self._hidden_importances.clear()
+        self._cameras_changed()
 
     def set_kind_visible(self, kind: str, visible: bool) -> None:
         if visible:
@@ -889,41 +952,34 @@ class CameraTimeline(ft.Container):
         self._list.controls = [self._list_row(e) for e in events] or [
             ft.Container(ft.Text("no events", size=12, color=ft.Colors.GREY_500), padding=8)]
 
-    def _fill_filter_menu(self) -> None:
-        """the Filter menu: the cameras (All and each), then the kinds of events (All and each, with its colour)"""
+    def _fill_filter_button(self) -> None:
+        """the Filter button: how many cameras, kinds and importance levels are unchecked, highlighted while any is"""
         cameras = self.cameras()
-        shown_cameras = len(self.visible_cameras())
-        kinds = self.kinds()
-        shown_kinds = [k for k in kinds if k not in self._hidden_kinds]
-        hidden = (len(cameras) - shown_cameras) + (len(kinds) - len(shown_kinds))
+        hidden = (len(cameras) - len(self.visible_cameras())) + len([k for k in self.kinds() if not self.kind_visible(k)]) \
+            + len([level for level in CameraFilterDialog.LEVELS if not self.importance_visible(level)])
         self._filter_label.value = "Filter" if hidden == 0 else f"Filter ({hidden})"
         colour = None if hidden == 0 else ft.Colors.LIGHT_BLUE_300
         self._filter_label.color = self._filter_icon.color = colour
-        height = theme.scaled(40)
 
-        def header(text: str) -> ft.PopupMenuItem:
-            return ft.PopupMenuItem(content=ft.Text(text, size=12, color=ft.Colors.GREY_500), height=theme.scaled(30),
-                                    disabled=True)
+    # ---------------------------------------------------------------- #294 the Filter dialog
+    def filter_dialog(self) -> CameraFilterDialog | None:
+        """the Filter dialog while it is open"""
+        return self._filter_dialog
 
-        items = [header("Cameras"),
-                 ft.PopupMenuItem(content="All", height=height, checked=shown_cameras == len(cameras),
-                                  on_click=lambda e: self.show_all_cameras())]
-        for camera in cameras:
-            items.append(ft.PopupMenuItem(
-                content=camera["name"], height=height, checked=camera["id"] not in self._hidden,
-                on_click=lambda e, c=camera["id"]: self.set_camera_visible(c, c in self._hidden)))
-        items += [header("Types"),
-                  ft.PopupMenuItem(content="All", height=height, checked=len(shown_kinds) == len(kinds),
-                                   on_click=lambda e: self.show_all_kinds())]
-        for kind in kinds:
-            items.append(ft.PopupMenuItem(
-                content=ft.Row([ft.Container(width=10, height=10, border_radius=5,
-                                             bgcolor=self.COLORS.get(kind, ft.Colors.GREY_400)),
-                                ft.Text(CameraCategoriesDialog.KINDS.get(kind, kind))], spacing=8, tight=True),
-                height=height, checked=kind not in self._hidden_kinds,
-                on_click=lambda e, k=kind: self.set_kind_visible(k, k in self._hidden_kinds)))
-        self._filter_menu.items = items
+    def _filter_clicked(self, e) -> None:
+        self.open_filter_dialog()
 
+    def open_filter_dialog(self) -> None:
+        page = self._page()
+        if page is None or (self._filter_dialog is not None and self._filter_dialog.open):
+            return
+        self._filter_dialog = CameraFilterDialog(self, on_dismiss=self._filter_dismissed)
+        page.show_dialog(self._filter_dialog)
+
+    def _filter_dismissed(self, e) -> None:
+        """closed by Done, Escape or a tap beside it"""
+        if getattr(e, "control", None) is self._filter_dialog:
+            self._filter_dialog = None
 
     def _draw(self) -> None:
         self._draw_lanes()
@@ -944,16 +1000,21 @@ class CameraTimeline(ft.Container):
         self._update()
 
     def _event_colors(self, event: dict) -> tuple[str, str]:
-        """(marker / border, episode fill): red for anybody unknown or in no group, else the colour of the group of its
-        most important face, without faces by its kind"""
-        faces = event.get("faces", [])
-        if self._uncategorized(event):
-            return self.UNKNOWN_COLOR, self.UNKNOWN_SPAN_COLOR
-        if faces:
-            color = max(faces, key=lambda face: face.get("importance") or 0).get("color") or self.KNOWN_COLOR
-            return color, ft.Colors.with_opacity(self.GROUP_SPAN_OPACITY, color)
-        kind = event.get("kind")
-        return self.COLORS.get(kind, ft.Colors.GREY_400), self.SPAN_COLORS.get(kind, ft.Colors.GREY_200)
+        """(marker / border, episode fill): the colour of the first alarm rule that matches the event, red when none
+        does (#294)"""
+        color = self._rules.color(event)
+        return color, ft.Colors.with_opacity(self.GROUP_SPAN_OPACITY, color)
+
+    def set_alarm_rules(self, rules: list[dict] | None) -> None:
+        """#294 the priority-ordered alarm rules from the hub, drawn anew"""
+        self._rules = CameraAlarmRules(rules)
+        self._draw()
+
+    @staticmethod
+    def _kind_text(kind: str) -> str:
+        """#293 what "Types" calls a kind, #294 known and unknown faces"""
+        return {CameraAlarmRules.KNOWN_FACE: "Known faces", CameraAlarmRules.UNKNOWN_FACE: "Unknown faces"}.get(
+            kind, CameraCategoriesDialog.KINDS.get(kind, kind))
 
     def _event_tooltip(self, event: dict) -> str:
         return f"{self.format_time(event['started_at'], seconds=True)} {event.get('message', '')}"

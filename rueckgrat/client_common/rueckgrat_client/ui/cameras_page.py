@@ -1,4 +1,7 @@
 import asyncio
+import json
+from datetime import datetime
+from pathlib import Path
 from collections import OrderedDict
 
 import flet as ft
@@ -14,8 +17,12 @@ from .camera_event_dialog import CameraEventDialog
 from .camera_group_fields import CameraGroupFields
 from .camera_people_dialog import CameraPeopleDialog
 from .camera_categories_dialog import CameraCategoriesDialog
+from .camera_settings_export_dialog import CameraSettingsExportDialog
+from .camera_settings_import_dialog import CameraSettingsImportDialog
 from .camera_timeline import CameraTimeline
 from .camera_map import CameraMap
+from .camera_priority_layout import CameraPriorityLayout
+from ..ui import theme
 from .app_dialog import AppDialog
 from .talk_button import TalkButton
 
@@ -39,12 +46,21 @@ class CamerasPage(ft.Container):
     IMAGE_CACHE = 64                    # event snapshots kept while playing back
     NO_GROUP, NEW_GROUP = "0", "new"    # #273 "Who is this?": no group, a new group
 
-    def __init__(self, on_logout=None, manage: bool = True, on_settings=None, **kwargs):
+    def __init__(self, on_logout=None, manage: bool = True, on_settings=None, priority_cameras=None,
+                 on_priority_change=None, **kwargs):
         """on_logout: async, None: no log out button. manage: Scan and a camera's name and login (CameraDialog).
-        on_settings: #286 shows a settings button instead of the log out one (the logout is in the settings' Account)"""
+        on_settings: #286 shows a settings button instead of the log out one (the logout is in the settings' Account).
+        priority_cameras: #312 the ids of the cameras shown bigger (this device's choice), on_priority_change(ids) is
+        told when the user changes them, to keep them"""
+        self._priority: set[int] = {int(i) for i in (priority_cameras or [])}
+        self._on_priority_change = on_priority_change
+        self._live_tiles: list[tuple[int, CameraTile]] = []
+        self._live_layout: CameraPriorityLayout | None = None
+        self._timeline_layout: CameraPriorityLayout | None = None
         self._on_logout = on_logout
         self._on_settings = on_settings
         self._manage = manage
+        self._settings_picker: ft.FilePicker | None = None
         self._change = manage and Hub.surveillance_manage_allowed      # COD-95: may change the surveillance
         self._closed = False
         self._cameras: list[dict] = []
@@ -65,6 +81,9 @@ class CamerasPage(ft.Container):
         self._alarms = ft.Button("Alarms", icon=ft.Icons.NOTIFICATIONS_ACTIVE, on_click=self._alarms_clicked) if manage else None
         self._grid = CameraGrid()
         self._body = ft.Container(self._grid, expand=True)
+        # #312 which cameras show bigger in the Live and Timeline grids: a menu of the cameras, checked ones priority
+        self._priority_menu = ft.PopupMenuButton(icon=ft.Icons.DASHBOARD_CUSTOMIZE, items=[], tooltip="Priority cameras", visible=False,
+                                                 menu_position=ft.PopupMenuPosition.UNDER)
         self._mode = self.LIVE
         self._timeline: CameraTimeline | None = None
         self._map: CameraMap | None = None
@@ -101,6 +120,11 @@ class CamerasPage(ft.Container):
                      if self._scan is not None else [])
             items += [ft.PopupMenuItem(content="People", icon=ft.Icons.GROUPS, on_click=self._people_clicked),
                       ft.PopupMenuItem(content="Alarms", icon=ft.Icons.NOTIFICATIONS_ACTIVE, on_click=self._alarms_clicked)]
+            if self._change:        # the surveillance settings as a json file, only for a user who may change them
+                items += [ft.PopupMenuItem(content="Export settings", icon=ft.Icons.DOWNLOAD,
+                                           on_click=self._export_settings_clicked),
+                          ft.PopupMenuItem(content="Import settings", icon=ft.Icons.UPLOAD,
+                                           on_click=self._import_settings_clicked)]
             self._scan_item = items[0] if self._scan is not None else None
             self._menu = ft.PopupMenuButton(
                 icon=ft.Icons.MENU,     # a plain icon button, like Settings on the right
@@ -110,7 +134,7 @@ class CamerasPage(ft.Container):
         # the controls wrap onto another line in a narrow window instead of being clipped. the spacer pushing the
         # settings / log out button to the right cannot be in a wrapping row, so the controls wrap in a row of their own
         self._bar_controls = ft.Row(menu + reload +
-                                    ([self._modes] if self._modes else []),
+                                    ([self._modes] if self._modes else []) + [self._priority_menu],
                                     wrap=True, run_spacing=8, expand=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         bar = ft.Row([self._bar_controls], vertical_alignment=ft.CrossAxisAlignment.START)
         if on_settings is not None:
@@ -237,11 +261,77 @@ class CamerasPage(ft.Container):
         self._single_tile = None
         self._talk = None       # unmounted with the single view: it stops talking itself
         self._show_zoom(None)
-        self._grid.show([self._tile(camera, "sub", lambda e, c=camera: self._show_single(c)) for camera in self._cameras])
+        self._live_tiles = [(camera["id"], self._tile(camera, "sub", lambda e, c=camera: self._show_single(c)))
+                            for camera in self._cameras]
+        self._body.content = self._live_grid()
         if not self._cameras:
             self._show_info(self._info.value or self._no_cameras_text())
-        self._body.content = self._grid
         self._update()
+
+    def _live_grid(self) -> ft.Control:
+        """#312 the live tiles: the plain grid while none or all of them are priority cameras, otherwise the layout with
+        the priority cameras bigger"""
+        self._refresh_priority_menu()
+        if CameraPriorityLayout.plan([i for i, _ in self._live_tiles], self._priority, 0)["uniform"]:
+            self._live_layout = None
+            self._grid.show([tile for _, tile in self._live_tiles])
+            return self._grid
+        if self._live_layout is None:
+            self._live_layout = CameraPriorityLayout()
+        self._live_layout.show(self._live_tiles, self._priority)
+        return self._live_layout
+
+    # ---- #312 priority cameras
+
+    def priority_menu(self) -> ft.PopupMenuButton:
+        """#312 the menu to pick the priority cameras (chat's cameras tool shows it in its header)"""
+        return self._priority_menu
+
+    def set_priority_cameras(self, ids, on_change=None) -> None:
+        """#312 the priority cameras kept by the app, and where a change of them is kept (on_change(ids))"""
+        self._priority = {int(i) for i in (ids or [])}
+        self._on_priority_change = on_change
+
+    def priority_cameras(self) -> list[int]:
+        return sorted(self._priority)
+
+    def set_priority(self, camera_id: int, priority: bool) -> None:
+        """#312 a camera becomes a priority camera (shown bigger) or not: the grids anew, and kept by the app"""
+        if priority:
+            self._priority.add(int(camera_id))
+        else:
+            self._priority.discard(int(camera_id))
+        self._priority_changed()
+
+    def clear_priority(self) -> None:
+        """#312 no priority cameras any more: the plain grid"""
+        self._priority.clear()
+        self._priority_changed()
+
+    def _priority_changed(self) -> None:
+        if self._on_priority_change is not None:
+            self._on_priority_change(sorted(self._priority))
+        if self._mode == self.LIVE and self._single is None:
+            self._body.content = self._live_grid()
+        elif self._mode == self.TIMELINE and self._timeline_single is None:
+            self._layout_timeline()
+        self._refresh_priority_menu()
+        self._update()
+
+    def _refresh_priority_menu(self) -> None:
+        height = theme.scaled(40)
+        chosen = sum(1 for camera in self._cameras if camera["id"] in self._priority)
+        items = [ft.PopupMenuItem(content=ft.Text("Priority cameras", size=12, color=ft.Colors.GREY_500),
+                                  height=theme.scaled(30), disabled=True)]
+        for camera in self._cameras:
+            camera_id = camera["id"]
+            items.append(ft.PopupMenuItem(
+                content=camera.get("name", ""), height=height, checked=camera_id in self._priority,
+                on_click=lambda e, c=camera_id: self.set_priority(c, c not in self._priority)))
+        items.append(ft.PopupMenuItem(content="None", height=height, on_click=lambda e: self.clear_priority()))
+        self._priority_menu.items = items
+        self._priority_menu.icon_color = ft.Colors.LIGHT_BLUE_300 if chosen else None
+        self._priority_menu.visible = self._mode in (self.LIVE, self.TIMELINE) and bool(self._cameras)
 
     def _no_cameras_text(self) -> str:
         """the status bar's text while there are no cameras: in the surveillance app by a user who may scan (Scan is there),
@@ -271,6 +361,7 @@ class CamerasPage(ft.Container):
             self._reload.visible = self._mode == self.LIVE
         if self._boxes_button is not None:
             self._boxes_button.visible = self._mode == self.TIMELINE
+        self._priority_menu.visible = self._mode in (self.LIVE, self.TIMELINE) and bool(self._cameras)
 
     def boxes_showing(self) -> bool:
         return self._boxes_showing
@@ -355,6 +446,7 @@ class CamerasPage(ft.Container):
             self._timeline_single = None        # the camera on its own is gone
             self._drop_timeline_dialog()
             self._timeline_details = None
+        self._timeline_layout = None        # #312 its cells are made anew here
         self._cells = [CameraEventCell(camera, on_name=self._name_face if self._change else None, on_open=self._focus_timeline_camera,
                                        on_delete=self._confirm_delete if self._change else None) for camera in self._cameras]
         for cell in self._cells:
@@ -362,6 +454,7 @@ class CamerasPage(ft.Container):
         if self._timeline_single is not None and self._timeline is not None:
             self._show_events(self._timeline.active_events())     # the new cells show their events before the details are taken
         self._timeline.set_view(CameraTimeline.LIST if list_view else CameraTimeline.LANES)
+        self.page.run_task(self._load_alarm_rules)       # #294 the alarm rules set in the Alarms dialog
         if list_view:
             self._body.content = self._timeline
         else:
@@ -494,9 +587,7 @@ class CamerasPage(ft.Container):
         cell = self._timeline_cell()
         if cell is None:
             self._timeline_single = None
-            grid = CameraGrid(aspect_ratio=self.TIMELINE_CELL_RATIO)
-            grid.show(self._cells)
-            self._body.content = ft.Column([self._timeline, grid], expand=True, spacing=0)
+            self._body.content = ft.Column([self._timeline, self._timeline_grid()], expand=True, spacing=0)
         else:
             cell.set_zoomable(True)
             cell.expand = True
@@ -510,6 +601,20 @@ class CamerasPage(ft.Container):
                 rows.append(self._timeline_details)
             self._body.content = ft.Column(rows, expand=True, spacing=0)
         self._update()
+
+    def _timeline_grid(self) -> ft.Control:
+        """#312 the timeline's cells: the plain grid while none or all of them are priority cameras, otherwise the
+        layout with the priority cameras bigger"""
+        self._refresh_priority_menu()
+        if CameraPriorityLayout.plan([cell.camera_id() for cell in self._cells], self._priority, 0)["uniform"]:
+            self._timeline_layout = None
+            grid = CameraGrid(aspect_ratio=self.TIMELINE_CELL_RATIO)
+            grid.show(self._cells)
+            return grid
+        if self._timeline_layout is None:
+            self._timeline_layout = CameraPriorityLayout(aspect_ratio=self.TIMELINE_CELL_RATIO)
+        self._timeline_layout.show([(cell.camera_id(), cell) for cell in self._cells], self._priority)
+        return self._timeline_layout
 
     def _refresh_timeline_details(self):
         """what the camera on its own shows of its event under it: the details the event dialog had (and its clip
@@ -824,13 +929,84 @@ class CamerasPage(ft.Container):
         if camera:
             self._show_single(camera)
 
+    def _export_settings_clicked(self, e):
+        """the surveillance settings as a json file, after the warning about the cameras' passwords"""
+        if self._change:
+            self.page.show_dialog(CameraSettingsExportDialog(self._export_settings))
+
+    async def _export_settings(self):
+        data = await asyncio.to_thread(Hub.export_camera_settings)
+        if data is None:
+            self._show_error("the settings could not be exported")
+            return
+        text = json.dumps(data, indent=2).encode("utf-8")
+        name = f"surveillance_settings_{datetime.now().strftime('%Y-%m-%d')}.json"
+        try:
+            if self._settings_picker is None:
+                self._settings_picker = ft.FilePicker()
+            path = await self._settings_picker.save_file(dialog_title="Export settings", file_name=name,
+                                                         file_type=ft.FilePickerFileType.CUSTOM,
+                                                         allowed_extensions=["json"], src_bytes=text)
+            if path and not getattr(self.page, "web", False) and not Path(path).is_file():
+                await asyncio.to_thread(Path(path).write_bytes, text)      # a desktop that only chose the path
+        except Exception as ex:
+            self._show_error(f"the settings could not be saved: {ex}")
+            return
+        if path or getattr(self.page, "web", False):
+            self._show_info("settings exported")
+
+    async def _import_settings_clicked(self, e):
+        """a surveillance settings json file, then what is in it and Import"""
+        if not self._change:
+            return
+        if self._settings_picker is None:
+            self._settings_picker = ft.FilePicker()
+        files = await self._settings_picker.pick_files(dialog_title="Import settings", file_type=ft.FilePickerFileType.CUSTOM,
+                                                      allowed_extensions=["json"], with_data=True)
+        if not files:
+            return
+        picked = files[0]
+        try:
+            raw = picked.bytes if getattr(picked, "bytes", None) else (
+                await asyncio.to_thread(Path(picked.path).read_bytes) if picked.path else b"")
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            data = None
+        problem = CameraSettingsImportDialog.problem(data)
+        if problem is not None:
+            self._show_error(problem)
+            return
+        self.page.show_dialog(CameraSettingsImportDialog(data, picked.name, on_import=self._import_settings))
+
+    async def _import_settings(self, data: dict):
+        result, why = await asyncio.to_thread(Hub.import_camera_settings, data)
+        if result is None:
+            self._show_error(f"the settings were not imported: {why}")
+            return
+        if self._map is not None:
+            await self._map.load()
+        await self.reload()
+        await self._alarms_changed()
+        self._show_info(f"settings imported: {CameraSettingsImportDialog.summary({'cameras': [None] * result.get('cameras', 0), 'people_groups': [None] * result.get('people_groups', 0), 'alarm_rules': [None] * result.get('alarm_rules', 0)})}")
+
     def _people_clicked(self, e):
         """#273 the known people and their groups"""
         self.page.show_dialog(CameraPeopleDialog(Hub, on_changed=self._people_changed, read_only=not self._change))
 
     def _alarms_clicked(self, e):
         """#287 the categories of the events and their alarms"""
-        self.page.show_dialog(CameraCategoriesDialog(Hub, read_only=not self._change))
+        self.page.show_dialog(CameraCategoriesDialog(Hub, on_changed=self._alarms_changed, read_only=not self._change))
+
+    async def _alarms_changed(self):
+        """#294 a category or an alarm rule changed: the timeline's colours anew"""
+        if self._timeline is not None and self._mode in (self.TIMELINE, self.LIST):
+            await self._load_alarm_rules()
+
+    async def _load_alarm_rules(self) -> None:
+        """#294 the priority-ordered alarm rules of the Alarms dialog, for the timeline's and the list's colours"""
+        rules = await asyncio.to_thread(Hub.get_camera_alarm_rules)
+        if rules is not None and self._timeline is not None:
+            self._timeline.set_alarm_rules(rules.get("rules"))
 
     async def _people_changed(self):
         """a group or a person changed: the timeline's names and colours anew"""

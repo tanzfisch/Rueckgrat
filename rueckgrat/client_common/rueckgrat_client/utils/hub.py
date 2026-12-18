@@ -923,14 +923,54 @@ class Hub:
 
     @classmethod
     def get_camera_categories(cls) -> dict | None:
-        """#287 {kinds: {kind: category}, alarms: {category: [alarm]}, categories, alarm_kinds}, None on an error"""
+        """#287 {kinds: {kind: category}, alarms: {category: [alarm]}, categories, alarm_kinds}, #294 colors:
+        {kind: "#RRGGBB"} of the kinds whose colour was set, None on an error"""
         return cls._json(requests.get, "/cameras/categories")
 
     @classmethod
-    def update_camera_categories(cls, kinds: dict | None = None, alarms: dict | None = None) -> dict | None:
-        """#287 the categories of the kinds given and the alarms of the categories given: the same as
-        get_camera_categories, None when the hub refused it"""
-        return cls._json(requests.patch, "/cameras/categories", json={"kinds": kinds, "alarms": alarms})
+    def update_camera_categories(cls, kinds: dict | None = None, alarms: dict | None = None,
+                                 colors: dict | None = None) -> dict | None:
+        """#287 the categories of the kinds given and the alarms of the categories given, #294 and the colours of the
+        kinds given ({kind: "#RRGGBB"}, None: the kind's own colour again): the same as get_camera_categories, None when
+        the hub refused it"""
+        return cls._json(requests.patch, "/cameras/categories", json={"kinds": kinds, "alarms": alarms, "colors": colors})
+
+    @classmethod
+    def export_camera_settings(cls) -> dict | None:
+        """the surveillance settings as one json object (cameras with their logins in plain text, the map image,
+        groups of people, categories, alarm rules), None on an error or without the permission to change them"""
+        return cls._json(requests.get, "/cameras/settings/export", timeout=60)
+
+    @classmethod
+    def import_camera_settings(cls, data: dict) -> tuple[dict | None, str]:
+        """stores exported surveillance settings: ({cameras, cameras_added, people_groups, alarm_rules}, ""), or
+        (None, why) when the hub refused it or did not answer"""
+        try:
+            response = requests.post(f"{cls.url}/cameras/settings/import", headers=cls.auth_headers(), timeout=60,
+                                     verify=cls.server_cert, json=data)
+            if response.status_code == 200:
+                return response.json(), ""
+            logger.error(f"/cameras/settings/import - {response.status_code} {response.reason}")
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            return None, str(detail) if detail else f"the hub refused it ({response.status_code})"
+        except Exception as e:
+            logger.error(f"failed to reach /cameras/settings/import {repr(e)}")
+        return None, "the hub did not answer"
+
+    @classmethod
+    def get_camera_alarm_rules(cls) -> dict | None:
+        """#294 {rules: [{id, enabled, kind, group_id, camera_id, time_start, time_end, days, category, color}], kinds,
+        categories, days}: the priority-ordered alarm rules, None on an error"""
+        return cls._json(requests.get, "/cameras/alarm-rules")
+
+    @classmethod
+    def update_camera_alarm_rules(cls, rules: list[dict]) -> dict | None:
+        """#294 all alarm rules, in their order (the old ones go): the same as get_camera_alarm_rules, None when the hub
+        refused it"""
+        return cls._json(requests.put, "/cameras/alarm-rules", json={"rules": rules})
 
     @classmethod
     def delete_camera_face_group(cls, group_id: int) -> bool:

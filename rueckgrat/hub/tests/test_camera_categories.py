@@ -5,6 +5,7 @@ from test_camera_access import client, hub, GUARD, WATCHER      # noqa: F401  (a
 from test_camera_face_groups import broker, pull, companion, surveillance_job      # noqa: F401  (fixtures)
 from test_camera_detection_settings import event_of
 from app.utils import camera_broker
+from app.common.camera_alarm_rules import CameraAlarmRules
 
 
 class Sent:
@@ -84,3 +85,83 @@ def test_viewers_read_the_categories_and_managers_change_them(client):
     assert client.patch("/cameras/categories", json={"kinds": {"fire": "critical"}}).status_code == 403
     client.user["name"] = WATCHER
     assert client.get("/cameras/categories").status_code == 403
+
+
+# ---------------------------------------------------------------- #294 the colours of the event kinds
+def test_no_kind_has_a_colour_until_one_is_set_and_it_can_be_set_back(broker):
+    assert broker.categories()["colors"] == {}
+    changed = broker.update_categories(colors={"fire": "#42A5F5", "motion": "#ab47bc"})
+    assert changed["colors"] == {"fire": "#42A5F5", "motion": "#AB47BC"}
+    assert broker.update_categories({"animal": "critical"})["colors"] == changed["colors"]   # a category keeps the colours
+    assert broker.update_categories(colors={"fire": None})["colors"] == {"motion": "#AB47BC"}
+
+
+def test_an_unknown_kind_or_a_colour_that_is_not_hex_stores_nothing(broker):
+    broker.update_categories({"animal": "critical"}, colors={"fire": "#42A5F5"})
+    assert broker.update_categories({"animal": "normal"}, colors={"unicorn": "#42A5F5"}) is None
+    assert broker.update_categories({"animal": "normal"}, colors={"motion": "blue"}) is None
+    assert broker.update_categories(colors={"motion": "#12345"}) is None
+    assert broker.categories()["kinds"]["animal"] == "critical" and broker.categories()["colors"] == {"fire": "#42A5F5"}
+
+
+def test_the_colours_are_read_by_viewers_and_changed_by_managers(client):
+    client.db.create_user("viewer", "x", surveillance_allowed=True)
+    assert client.get("/cameras/categories").json()["colors"] == {}
+    assert client.patch("/cameras/categories", json={"colors": {"person": "#26A69A"}}).json()["colors"] == {"person": "#26A69A"}
+    assert client.patch("/cameras/categories", json={"colors": {"person": "teal"}}).status_code == 422
+    assert client.patch("/cameras/categories", json={"colors": {"unicorn": "#26A69A"}}).status_code == 400
+    assert client.patch("/cameras/categories", json={"colors": {"person": None}}).json()["colors"] == {}
+    client.patch("/cameras/categories", json={"colors": {"person": "#26A69A"}})
+    client.user["name"] = "viewer"
+    assert client.get("/cameras/categories").json()["colors"] == {"person": "#26A69A"}
+    assert client.patch("/cameras/categories", json={"colors": {"person": "#42A5F5"}}).status_code == 403
+
+
+def test_colours_are_stored_in_upper_case_and_several_kinds_can_share_one(client):
+    changed = client.patch("/cameras/categories", json={"colors": {"fire": "#FF6600", "motion": "#ff6600", "animal": "#FF6600"}})
+    assert changed.json()["colors"] == {"fire": "#FF6600", "motion": "#FF6600", "animal": "#FF6600"}
+    assert client.patch("/cameras/categories", json={"colors": {"person": "#ABCDEF"}}).json()["colors"]["person"] == "#ABCDEF"
+
+
+# ---------------------------------------------------------------- #294 the priority-ordered alarm rules
+DEFAULTS = CameraAlarmRules.DEFAULTS      # a new db's alarm rules
+
+RULE = {"enabled": True, "kind": None, "group_id": None, "camera_id": None, "time_start": None, "time_end": None,
+        "days": [], "category": "normal", "color": None}
+
+
+def test_a_new_db_has_the_default_alarm_rules_in_their_order(broker):
+    rules = broker.alarm_rules()
+    assert [(r["kind"], r["category"], r["color"]) for r in rules["rules"]] == list(DEFAULTS) and "known_face" in rules["kinds"] and "unknown_face" in rules["kinds"]
+    assert rules["categories"] == ["critical", "important", "normal", "not_important"]
+    family = {**RULE, "kind": "known_face", "group_id": 3, "color": "group", "category": "not_important"}
+    night = {**RULE, "kind": "unknown_face", "camera_id": 2, "time_start": "22:00", "time_end": "06:00",
+             "days": ["sat", "fri"], "category": "critical", "color": "#d32f2f"}
+    stored = broker.update_alarm_rules([family, night])["rules"]
+    assert [r["kind"] for r in stored] == ["known_face", "unknown_face"]
+    assert stored[1]["color"] == "#D32F2F" and stored[1]["days"] == ["fri", "sat"] and stored[0]["group_id"] == 3
+    reordered = broker.update_alarm_rules([night, family])["rules"]
+    assert [r["kind"] for r in reordered] == ["unknown_face", "known_face"]
+    assert [r["kind"] for r in broker.alarm_rules()["rules"]] == ["unknown_face", "known_face"]
+    assert broker.update_alarm_rules([])["rules"] == []
+
+
+def test_an_invalid_alarm_rule_stores_nothing(broker):
+    broker.update_alarm_rules([{**RULE, "kind": "fire", "color": "#FF6600"}])
+    for bad in ({"kind": "face"}, {"category": "urgent"}, {"color": "red"}, {"time_start": "22:00"},
+                {"time_start": "25:00", "time_end": "06:00"}, {"days": ["monday"]}):
+        assert broker.update_alarm_rules([RULE, {**RULE, **bad}]) is None
+    assert [r["kind"] for r in broker.alarm_rules()["rules"]] == ["fire"]
+
+
+def test_the_alarm_rules_are_read_by_viewers_and_changed_by_managers(client):
+    assert [(r["kind"], r["category"], r["color"]) for r in client.get("/cameras/alarm-rules").json()["rules"]] == list(DEFAULTS)
+    rules = [{**RULE, "kind": "motion", "color": "#ff6600"}, {**RULE, "kind": "animal", "color": "#FF6600", "enabled": False}]
+    stored = client.put("/cameras/alarm-rules", json={"rules": rules}).json()["rules"]
+    assert [r["color"] for r in stored] == ["#FF6600", "#FF6600"] and stored[1]["enabled"] is False   # shared colours
+    assert client.put("/cameras/alarm-rules", json={"rules": [{**RULE, "kind": "face"}]}).status_code == 400
+    assert client.get("/cameras/categories").status_code == 200                                   # unchanged
+    client.db.create_user("viewer", "x", surveillance_allowed=True)
+    client.user["name"] = "viewer"
+    assert [r["kind"] for r in client.get("/cameras/alarm-rules").json()["rules"]] == ["motion", "animal"]
+    assert client.put("/cameras/alarm-rules", json={"rules": []}).status_code == 403

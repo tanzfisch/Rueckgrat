@@ -483,6 +483,21 @@ class RueckgratConfig:
         self._set("chat", "translate_languages", ",".join(value))
 
     @property
+    def priority_cameras(self) -> list[int]:
+        """#312 the cameras shown bigger in the Live and Timeline grids, picked on this device (ids, comma separated)"""
+        ids = []
+        for part in self._get("chat", "priority_cameras", "").split(","):
+            try:
+                ids.append(int(part.strip()))
+            except ValueError:
+                pass
+        return ids
+
+    @priority_cameras.setter
+    def priority_cameras(self, value):
+        self._set("chat", "priority_cameras", ",".join(str(int(i)) for i in value))
+
+    @property
     def theme(self) -> str:
         """"dark" (default) or "light", this device only"""
         return self._get("chat", "theme", "dark")

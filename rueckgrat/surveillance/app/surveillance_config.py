@@ -99,6 +99,21 @@ class SurveillanceConfig:
         self._set("app", "font_scale", value)
 
     @property
+    def priority_cameras(self) -> list[int]:
+        """#312 the cameras shown bigger in the Live and Timeline grids, picked on this device (ids, comma separated)"""
+        ids = []
+        for part in self.config.get("app", "priority_cameras", fallback="").split(","):
+            try:
+                ids.append(int(part.strip()))
+            except ValueError:
+                pass
+        return ids
+
+    @priority_cameras.setter
+    def priority_cameras(self, value):
+        self._set("app", "priority_cameras", ",".join(str(int(i)) for i in value))
+
+    @property
     def log_level(self) -> str:
         return self.config.get("app", "log_level", fallback="INFO")
 
