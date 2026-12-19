@@ -116,3 +116,39 @@ def test_rules_are_checked_and_normalized():
     assert n({"days": ["monday"]}) is None and n({"group_id": "3"}) is None
     assert n({"time_start": "22:00", "time_end": "06:00"})["time_end"] == "06:00"
     assert calendar.day_name[0] == "Monday" and CameraAlarmRules.DAYS[0] == "mon"
+
+
+# ---------------------------------------------------------------- #316 the rules' times in a given timezone
+
+def utc(day, hour, minute=0):
+    """unix seconds of a UTC time in December 2026"""
+    from datetime import datetime, timezone
+    return datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc).timestamp()
+
+
+def test_a_given_timezone_decides_the_time_window_instead_of_the_local_time(monkeypatch):
+    from zoneinfo import ZoneInfo
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        night = [rule(time_start="22:00", time_end="04:00", color="#AB47BC")]
+        at_2220_nz = utc(19, 9, 20)                                       # 09:20 UTC = 22:20 NZDT
+        assert CameraAlarmRules(night, ZoneInfo("Pacific/Auckland")).color(event(started=at_2220_nz)) == "#AB47BC"
+        assert CameraAlarmRules(night, ZoneInfo("UTC")).color(event(started=at_2220_nz)) == "#EF5350"
+        assert CameraAlarmRules(night).color(event(started=at_2220_nz)) == "#EF5350"      # no tz: the local time (UTC)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_a_given_timezone_decides_the_weekday_too():
+    from zoneinfo import ZoneInfo
+    sunday = CameraAlarmRules([rule(days=["sun"], color="#8D6E63")], ZoneInfo("Pacific/Auckland"))
+    saturday_utc = utc(19, 12)                                            # Saturday 12:00 UTC = Sunday 01:00 NZDT
+    assert sunday.color(event(started=saturday_utc)) == "#8D6E63"
+    assert CameraAlarmRules([rule(days=["sun"], color="#8D6E63")], ZoneInfo("UTC")).color(
+        event(started=saturday_utc)) == "#EF5350"
+    friday_night = CameraAlarmRules([rule(time_start="22:00", time_end="06:00", days=["fri"], color="#AB47BC")],
+                                    ZoneInfo("Pacific/Auckland"))
+    assert friday_night.color(event(started=utc(18, 14))) == "#AB47BC"     # Saturday 03:00 NZDT: Friday night
+    assert friday_night.color(event(started=utc(17, 14))) == "#EF5350"     # Friday 03:00 NZDT: Thursday night

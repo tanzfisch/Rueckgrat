@@ -19,6 +19,7 @@ RESULT = {"title": "Traditional Champagne Ham | Online MeatsManuka Smoked Half C
 def _tool(monkeypatch, pages):
     """a PriceFinderTool whose _extract_page answers from pages (url -> list of answers, one per call) and counts calls"""
     tool = PriceFinderTool.__new__(PriceFinderTool)
+    tool.db, tool._user_id = None, None      # no user: the answer finding takes clock.DEFAULT_TIMEZONE
     calls = {}
 
     def extract(url):
@@ -57,7 +58,7 @@ class _OfferTask:
     """stands in for FindOfferTask: answers with the offer the test gives for the page's information"""
     seen = []
 
-    def __init__(self, question, information, infrastructure):
+    def __init__(self, question, information, infrastructure, timezone=None):
         self.information = information
         _OfferTask.seen.append(information)
 

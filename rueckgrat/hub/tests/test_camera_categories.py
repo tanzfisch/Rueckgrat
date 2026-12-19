@@ -4,10 +4,11 @@ import sqlite3
 import time
 
 from test_camera_access import client, hub, GUARD, WATCHER      # noqa: F401  (app.main with its stubs first)
-from test_camera_face_groups import broker, pull, companion, surveillance_job      # noqa: F401  (fixtures)
+from test_camera_face_groups import broker, pull, companion, surveillance_job, rows      # noqa: F401  (fixtures)
 from test_camera_detection_settings import event_of
 from app.utils import camera_broker
 from app.common.camera_alarm_rules import CameraAlarmRules
+from app.companion import prompts
 
 
 class Sent:
@@ -196,3 +197,118 @@ def test_the_alarm_rules_are_read_by_viewers_and_changed_by_managers(client):
     client.user["name"] = "viewer"
     assert [r["kinds"] for r in client.get("/cameras/alarm-rules").json()["rules"]] == [["animal", "motion"], ["barking"]]
     assert client.put("/cameras/alarm-rules", json={"rules": []}).status_code == 403
+
+
+# ---------------------------------------------------------------- #316 the companion and not important events
+
+
+def category_rule(kind, category):
+    return {"kinds": [kind], "category": category, "color": None, "enabled": True}
+
+
+def test_not_important_events_do_not_reach_the_companions_normal_and_above_do(broker):
+    broker.update_settings(broker.cam, audio_enabled=False)
+    mia = companion(broker.db, GUARD)
+    now = time.time()
+    pull(broker, event_of("m1", broker.cam, "motion", ended=now - 5))                  # not important by the default rules
+    assert rows(broker.db, mia) == [] and broker.woken == []
+    pull(broker, event_of("p1", broker.cam, "person", ended=now - 5, revision=2))      # normal
+    assert len(rows(broker.db, mia)) == 1 and broker.woken == [1]
+    broker.update_alarm_rules([category_rule("person", "important"), category_rule("motion", "normal")])
+    pull(broker, event_of("m2", broker.cam, "motion", ended=now - 5, revision=3))      # normal now
+    pull(broker, event_of("p2", broker.cam, "person", ended=now - 5, revision=4))      # important
+    pull(broker, event_of("f1", broker.cam, "fire", ended=now - 5, revision=5))        # unmatched: critical
+    assert len(rows(broker.db, mia)) == 4
+    broker.update_alarm_rules([category_rule("person", "not_important")])
+    pull(broker, event_of("p3", broker.cam, "person", ended=now - 5, revision=6))
+    assert len(rows(broker.db, mia)) == 4
+
+
+def test_a_not_important_event_stays_untold_when_its_rules_change_later(broker):
+    broker.update_settings(broker.cam, audio_enabled=False)
+    mia = companion(broker.db, GUARD)
+    now = time.time()
+    pull(broker, event_of("m1", broker.cam, "motion", ended=now - 5))
+    broker.update_alarm_rules([category_rule("motion", "normal")])
+    pull(broker, event_of("m1", broker.cam, "motion", ended=now - 5, revision=2))
+    assert rows(broker.db, mia) == []
+
+
+def test_the_surveillance_job_stays_quiet_for_an_event_that_is_not_important_now(broker):
+    broker.update_alarm_rules([category_rule("person", "normal")])
+    pull(broker, event_of("p1", broker.cam, "person", started=5000.0, ended=5010.0, revision=300))
+    mia = companion(broker.db, GUARD)
+    broker.update_alarm_rules([category_rule("person", "not_important")])           # the rule changed after the row
+    job = surveillance_job(broker, mia, 12)
+    job.step()
+    assert job.prompts == [] and job.outcome == {"result": "not important", "message_id": None}
+
+
+def test_the_surveillance_prompt_defaults_to_silent_for_normal_and_names_no_scores(broker):
+    pull(broker, event_of("p1", broker.cam, "person", started=5000.0, ended=5010.0, revision=300))
+    mia = companion(broker.db, GUARD)
+    job = surveillance_job(broker, mia, 12, reply=prompts.TASK_SILENT)
+    job.step()
+    prompt = job.prompts[0]
+    assert "IMPORTANCE" not in prompt and "CATEGORY: normal" in prompt
+    assert "normal: routine. SILENT is the default" in prompt
+    assert "critical: something serious" in prompt and "important: " in prompt
+    assert "never write a message just to say that an event is routine" in prompt
+    assert "reply with exactly SILENT and nothing else" in prompt
+    assert "never mention or quote CATEGORY" in prompt
+
+
+# ---------------------------------------------------------------- #316 the alarm rules' times in the users' timezone
+
+def window_around(moment, minutes=60):
+    """(time_start, time_end) as HH:MM, the hour around moment's time of day"""
+    start = (moment.hour * 60 + moment.minute - minutes // 2) % 1440
+    end = (start + minutes) % 1440
+    return f"{start // 60:02d}:{start % 60:02d}", f"{end // 60:02d}:{end % 60:02d}"
+
+
+def test_the_hub_checks_the_alarm_rules_times_in_the_surveillance_users_timezone(broker, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    monkeypatch.setenv("TZ", "UTC")                                        # the hub container runs in UTC
+    time.tzset()
+    try:
+        sent = alerts(monkeypatch)
+        broker.db.set_device_timezone(broker.guard, "Pacific/Auckland")
+        assert str(broker.db.surveillance_timezone()) == "Pacific/Auckland"
+        now = time.time()
+        nz, utc_now = datetime.fromtimestamp(now, ZoneInfo("Pacific/Auckland")), datetime.fromtimestamp(now, ZoneInfo("UTC"))
+        start, end = window_around(nz)          # around now in NZ, 12-14 h away from now in UTC: not around it there
+        assert not (window_around(utc_now) == (start, end))
+        broker.update_alarm_rules([{**category_rule("person", "critical"), "time_start": start, "time_end": end},
+                                   category_rule("person", "normal"), category_rule("motion", "not_important")])
+        broker.update_settings(broker.cam, audio_enabled=False)
+        mia = companion(broker.db, GUARD)
+        pull(broker, event_of("p1", broker.cam, "person", started=now - 20, ended=now - 10))
+        event = broker.db.get_camera_event(broker.list_events(0, 10 ** 10)[-1]["id"])
+        assert broker.db.camera_event_category(event) == "critical"        # in UTC the window would not match: normal
+        assert [m[1]["camera_alert"]["category"] for m in sent] == ["critical"]
+        assert len(rows(broker.db, mia)) == 1
+        job = surveillance_job(broker, mia, 12)
+        assert "CATEGORY: critical" in job.event_text(event)
+        start, end = window_around(utc_now)     # around now in UTC, not in NZ: the UTC window does not count
+        broker.update_alarm_rules([{**category_rule("person", "critical"), "time_start": start, "time_end": end},
+                                   category_rule("person", "normal")])
+        pull(broker, event_of("p2", broker.cam, "person", started=now - 20, ended=now - 10, revision=2))
+        event = broker.db.get_camera_event(broker.list_events(0, 10 ** 10)[-1]["id"])
+        assert broker.db.camera_event_category(event) == "normal"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_the_surveillance_timezone_prefers_the_managers_and_falls_back_to_the_default(broker, monkeypatch):
+    db = broker.db
+    monkeypatch.setattr("app.utils.clock.DEFAULT_TIMEZONE", "UTC")
+    assert str(db.surveillance_timezone()) == "UTC"                       # nobody has a timezone
+    db.set_device_timezone(db.get_user_id(WATCHER), "Europe/Berlin")       # no surveillance tool: does not count
+    assert str(db.surveillance_timezone()) == "UTC"
+    db.set_device_timezone(broker.guard, "Pacific/Auckland")
+    assert str(db.surveillance_timezone()) == "Pacific/Auckland"
+    db.set_user_timezone(broker.guard, "Pacific/Chatham")                 # the chosen one before the device's
+    assert str(db.surveillance_timezone()) == "Pacific/Chatham"

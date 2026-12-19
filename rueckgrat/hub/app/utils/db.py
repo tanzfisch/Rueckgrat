@@ -675,6 +675,9 @@ class ChatDB:
         added += [("cameras", "map_range", "REAL")]
         # whether the camera is enabled (1) or disabled (0): disabled cameras are not relayed or watched
         added += [("cameras", "enabled", "INTEGER NOT NULL DEFAULT 1")]
+        # what the camera tells about itself when its streams are resolved (OnvifClient.camera_info and its streams:
+        # firmware, serial, hardware id, MAC, services, video sources, profiles), as JSON, for its settings. '' until read
+        added += [("cameras", "info", "TEXT NOT NULL DEFAULT ''")]
         # #308 which event face a known person's features came from (camera_event_faces), so a face named wrong can be
         # corrected: its features go from the person it was named as. NULL for the features named before
         added += [("camera_face_embeddings", "event_face_id", "INTEGER")]
@@ -2246,7 +2249,16 @@ class ChatDB:
                 "found_by": [f for f in row["found_by"].split(",") if f], "status": row["status"],
                 "enabled": bool(row["enabled"]), "has_login": bool(row["username"]),
                 "last_seen": row["last_seen"], "streams": [dict(s) for s in streams],
-                "settings": ChatDB.camera_settings(row)}
+                "settings": ChatDB.camera_settings(row), "info": ChatDB._camera_info(row)}
+
+    @staticmethod
+    def _camera_info(row) -> dict:
+        """what the camera told about itself (cameras.info, JSON), {} if nothing was read yet"""
+        try:
+            info = json.loads(row["info"] or "{}")
+        except (ValueError, IndexError):
+            return {}
+        return info if isinstance(info, dict) else {}
 
     @classmethod
     def camera_settings(cls, row) -> dict:
@@ -2345,6 +2357,17 @@ class ChatDB:
                 return True
             except Exception as e:
                 logger.error(f"failed updating the settings of camera {camera_id}: {e}")
+        return False
+
+    def set_camera_info(self, camera_id: int, info: dict) -> bool:
+        """what the camera told about itself (JSON), for its settings. False for an unknown camera"""
+        with self.get_connection() as conn:
+            try:
+                changed = conn.execute("UPDATE cameras SET info = ? WHERE id = ?", (json.dumps(info), camera_id)).rowcount
+                conn.commit()
+                return changed > 0
+            except Exception as e:
+                logger.error(f"failed saving the info of camera {camera_id}: {e}")
         return False
 
     def set_camera_streams(self, camera_id: int, streams: list[dict], status: str) -> bool:
@@ -2632,10 +2655,25 @@ class ChatDB:
             })
         return result
 
+    def surveillance_timezone(self):
+        """#316 the timezone the alarm rules' times of day and days are in: the one of the users who may change the
+        surveillance (chosen, else their device's), else of the users who may use it, else clock.DEFAULT_TIMEZONE. the hub
+        runs in UTC, the rules are set in the users' local time"""
+        from app.utils import clock
+        with self.get_connection() as conn:
+            rows = conn.execute("""SELECT id, surveillance_manage_allowed FROM users
+                                   WHERE surveillance_allowed = 1 OR surveillance_manage_allowed = 1
+                                   ORDER BY surveillance_manage_allowed DESC, id""").fetchall()
+        for row in rows:
+            if clock.user_timezone_name(self, row["id"])[1] != "default":
+                return clock.user_timezone(self, row["id"])
+        return clock.ZoneInfo(clock.DEFAULT_TIMEZONE) if clock.valid_timezone(clock.DEFAULT_TIMEZONE) else clock.ZoneInfo("UTC")
+
     def camera_event_category(self, event: dict) -> str:
-        """the urgency category of an event from the priority-ordered alarm rules (critical when unmatched)"""
+        """the urgency category of an event from the priority-ordered alarm rules (critical when unmatched), their times
+        in the surveillance timezone (surveillance_timezone)"""
         from app.common.camera_alarm_rules import CameraAlarmRules
-        return CameraAlarmRules(self.get_camera_alarm_rules()).event_category(event)
+        return CameraAlarmRules(self.get_camera_alarm_rules(), self.surveillance_timezone()).event_category(event)
 
     def set_camera_alarm_rules(self, rules: list[dict]) -> bool:
         """#294 the alarm rules, all of them in this order (the old ones go). False (nothing stored) for a rule that is not

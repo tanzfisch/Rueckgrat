@@ -424,6 +424,7 @@ class CamerasPage(ft.Container):
         """all cameras above the timeline (the same range and playhead as the last time), its events loaded anew.
         list_view: #293 the list of the events instead (show_list)"""
         self._mode = self.LIST if list_view else self.TIMELINE
+        first_time = self._timeline is None
         if self._modes is not None:
             self._modes.selected = [self._mode]
         if list_view:
@@ -462,7 +463,7 @@ class CamerasPage(ft.Container):
             self._layout_timeline()
         self._update()
         if not self._closed:
-            self.page.run_task(self._timeline.load)
+            self.page.run_task(self._timeline.load, first_time)  # the first time the latest event, later where the playhead was
             if not self._refreshing and isinstance(self.page, ft.Page):
                 self._refreshing = True
                 self.page.run_task(self._auto_refresh)

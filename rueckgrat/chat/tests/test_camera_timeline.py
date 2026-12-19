@@ -1864,3 +1864,254 @@ def test_the_filter_dialog_content_scrolls_as_a_whole_in_a_low_window():
     dialog.fit_window()
     assert dialog.content.scroll == ft.ScrollMode.AUTO
     assert dialog.content.height == 400 - CameraFilterDialog.CHROME_HEIGHT < dialog.columns_height()
+
+
+########### previous / next beyond the range
+class HistoryLoader(Loader):
+    """the hub: at most `limit` events of the asked stretch, oldest first"""
+
+    def __init__(self, events, limit=2000, fail=False):
+        super().__init__(events)
+        self.limit, self.fail = limit, fail
+
+    def __call__(self, since, until):
+        if self.fail:
+            self.asked.append((since, until))
+            return None
+        return super().__call__(since, until)[:self.limit]
+
+
+def history(events, **kwargs):
+    line = CameraTimeline(HistoryLoader(events, **kwargs), lambda active: None, now=lambda: NOW)
+    line.loader = line._load_events
+    return line
+
+
+def test_next_past_the_end_of_a_past_range_moves_the_range_to_the_next_event():
+    events = [event(1, 1, NOW - 30 * 3600), event(2, 1, NOW - 20 * 3600), event(3, 1, NOW - 2 * 3600)]
+    line = history(events)
+    asyncio.run(line.set_range(NOW - 31 * 3600, NOW - 25 * 3600))         # 6h, in the past
+    line.jump(line.events()[0])
+    assert line.current()["id"] == 1 and not line.next_event()           # nothing loaded after it
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 2
+    since, until = line.time_range()
+    assert until - since == pytest.approx(6 * 3600)                       # the length stays
+    assert since < NOW - 20 * 3600 < until and line.position() == NOW - 20 * 3600
+    assert line._preset is None
+
+
+def test_previous_before_the_start_of_the_range_moves_the_range_back_over_empty_stretches():
+    events = [event(1, 1, NOW - 5 * 86400), event(2, 1, NOW - 3600)]
+    line = history(events)
+    line.seek(NOW - 86400)
+    assert not line.prev_event()
+    asked = len(line.loader.asked)
+    assert asyncio.run(line.step_event(False)) and line.current()["id"] == 1
+    since, until = line.time_range()
+    assert until - since == pytest.approx(86400) and since == pytest.approx(NOW - 5 * 86400 - 86400 / 20)  # 5% inside
+    assert len(line.loader.asked) - asked < 10                             # widening stretches back, then the range around it
+
+
+def test_next_beyond_the_range_keeps_the_filters_and_stops_at_now():
+    events = [event(1, 1, NOW - 30 * 3600), event(2, 2, NOW - 20 * 3600, kind="person"),
+              event(3, 1, NOW - 19 * 3600, kind="person"), event(4, 1, NOW - 3600, kind="person")]
+    line = history(events)
+    asyncio.run(line.set_range(NOW - 31 * 3600, NOW - 25 * 3600))
+    line.set_camera_visible(2, False)
+    line.set_kind_visible("motion", False)
+    line.seek(NOW - 25 * 3600)
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 3   # Door's and the motion skipped
+    line.seek(line.time_range()[1])
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 4
+    since, until = line.time_range()
+    assert until <= NOW and since < NOW - 3600 < until                    # not past now, the event in view
+    line.seek(line.time_range()[1])
+    before = line.time_range()
+    assert not asyncio.run(line.step_event(True)) and line.time_range() == before and line.position() == before[1]
+
+
+def test_nothing_beyond_the_range_or_no_hub_leaves_the_range_as_it_was():
+    line = history([event(1, 1, NOW - 3600)])
+    before = line.time_range()
+    line.seek(NOW - 86400)
+    assert not asyncio.run(line.step_event(False)) and line.time_range() == before
+    line = history([event(1, 1, NOW - 3 * 86400), event(2, 1, NOW - 3600)])
+    line.seek(NOW - 86400)
+    line.loader.fail = True
+    assert not asyncio.run(line.step_event(False)) and line.time_range() == before
+
+
+def test_next_inside_the_range_does_not_ask_the_hub():
+    line = loaded()
+    line.seek(NOW - 86400)
+    asked = len(line.loader.asked)
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 1
+    assert len(line.loader.asked) == asked
+
+
+def test_previous_with_no_earlier_event_asks_the_hub_only_a_few_times():
+    real_now = 1_766_000_000.0
+    loader = HistoryLoader([event(1, 1, real_now - 600)])
+    line = CameraTimeline(loader, lambda active: None, now=lambda: real_now)
+    asyncio.run(line.set_preset("1h"))
+    line.seek(real_now - 3600)
+    before = line.time_range()
+    asked = len(loader.asked)
+    assert not asyncio.run(line.step_event(False)) and line.time_range() == before
+    assert len(loader.asked) - asked < 25
+    assert loader.asked[-1][0] == 0.0                                      # looked back to the beginning
+
+
+def test_previous_finds_an_event_days_earlier_across_widened_stretches():
+    real_now = 1_766_000_000.0
+    loader = HistoryLoader([event(1, 1, real_now - 9 * 86400), event(2, 1, real_now - 600)])
+    line = CameraTimeline(loader, lambda active: None, now=lambda: real_now)
+    asyncio.run(line.set_preset("1h"))
+    line.seek(real_now - 3600)
+    asked = len(loader.asked)
+    assert asyncio.run(line.step_event(False)) and line.current()["id"] == 1
+    assert len(loader.asked) - asked < 25
+    since, until = line.time_range()
+    assert until - since == pytest.approx(3600) and since < real_now - 9 * 86400 < until
+
+
+def test_previous_over_a_widened_stretch_cut_at_the_hubs_limit_finds_the_nearest_event():
+    real_now = 1_766_000_000.0
+    # older motion events fill the hub's oldest-first answer, the nearest person event before the range comes after them
+    old = [event(i, 1, real_now - 20 * 86400 + i * 60) for i in range(1, 2101)]
+    near = event(5000, 1, real_now - 3 * 86400, kind="person")
+    loader = HistoryLoader(old + [near, event(5001, 1, real_now - 600)], limit=CameraTimeline.EVENTS_LIMIT)
+    line = CameraTimeline(loader, lambda active: None, now=lambda: real_now)
+    asyncio.run(line.set_preset("1h"))
+    line.set_kind_visible("motion", False)
+    line.seek(real_now - 3600)
+    assert asyncio.run(line.step_event(False)) and line.current()["id"] == 5000
+
+
+def test_next_beyond_the_range_moves_it_by_a_tenth_when_the_event_is_near_its_end():
+    span = 6 * 3600
+    events = [event(1, 1, NOW - 30 * 3600), event(2, 1, NOW - 25 * 3600 + 600)]    # 10 min past the end
+    line = history(events)
+    asyncio.run(line.set_range(NOW - 31 * 3600, NOW - 25 * 3600))
+    line.seek(NOW - 27 * 3600)                                            # not near the edge
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 2
+    assert line.time_range() == pytest.approx((NOW - 31 * 3600 + span / 10, NOW - 25 * 3600 + span / 10))
+
+
+def test_previous_beyond_the_range_moves_it_by_a_tenth_when_the_event_is_near_its_start():
+    span = 6 * 3600
+    events = [event(1, 1, NOW - 31 * 3600 - 300), event(2, 1, NOW - 26 * 3600)]
+    line = history(events)
+    asyncio.run(line.set_range(NOW - 31 * 3600, NOW - 25 * 3600))
+    line.seek(NOW - 28 * 3600)
+    assert asyncio.run(line.step_event(False)) and line.current()["id"] == 1
+    assert line.time_range() == pytest.approx((NOW - 31 * 3600 - span / 10, NOW - 25 * 3600 - span / 10))
+
+
+def test_a_far_event_beyond_the_range_moves_it_just_far_enough_to_have_it_inside():
+    span = 6 * 3600
+    events = [event(1, 1, NOW - 30 * 3600), event(2, 1, NOW - 20 * 3600)]    # 5h past the end
+    line = history(events)
+    asyncio.run(line.set_range(NOW - 31 * 3600, NOW - 25 * 3600))
+    line.seek(NOW - 30 * 3600)
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 2
+    assert line.time_range()[1] == pytest.approx(NOW - 20 * 3600 + span / 20)
+    assert line.time_range()[1] - line.time_range()[0] == pytest.approx(span)
+    line = history([event(1, 1, NOW - 40 * 3600), event(2, 1, NOW - 26 * 3600)])
+    asyncio.run(line.set_range(NOW - 31 * 3600, NOW - 25 * 3600))
+    line.seek(NOW - 26 * 3600)
+    assert asyncio.run(line.step_event(False)) and line.current()["id"] == 1
+    assert line.time_range()[0] == pytest.approx(NOW - 40 * 3600 - span / 20)
+
+
+def test_next_and_previous_go_by_where_the_event_is_jumped_to():
+    start = NOW - 7200
+    # detected 20 min after it started: started before the playhead, jumped to after it
+    late = {**event(2, 1, start, start + 1500, "face"), "detected_at": start + 1200}
+    line = loaded([event(1, 1, start - 600), late, event(3, 1, start + 3000)])
+    line.seek(start + 600)
+    assert line.next_event() and line.current()["id"] == 2 and line.position() == start + 1200
+    line.seek(start + 900)
+    assert line.prev_event() and line.current()["id"] == 1
+
+
+def test_a_refresh_does_not_push_a_playhead_near_the_start_of_a_range_ending_at_now():
+    clock = [NOW]
+    line = ticking(loaded(), clock)
+    asyncio.run(line.set_preset("1h"))
+    line.seek(NOW - 3500)
+    before = line.time_range()
+    clock[0] = NOW + 600
+    asyncio.run(line.refresh())
+    assert line.time_range() == before and line.position() == NOW - 3500
+    line.seek(NOW - 1800)                                                 # stays in view when it moves on
+    asyncio.run(line.refresh())
+    assert line.time_range() == (NOW + 600 - 3600, NOW + 600) and line.position() == NOW - 1800
+
+
+def test_the_timeline_shown_again_keeps_the_playhead_where_it_was(page):
+    cameras = managed(page)
+    cameras.show_timeline()
+    page.run()
+    line = cameras.timeline()
+    at = line.time_range()[0] + 3600                        # nothing at the playhead there
+    line.seek(at)
+    cameras.show_live()
+    cameras.show_timeline()
+    page.run()
+    assert cameras.timeline().position() == at and cameras.timeline().current() is None
+
+
+def _at(h, m, s):
+    from datetime import datetime
+    return datetime(2026, 12, 20, h, m, s).timestamp()
+
+
+def test_previous_at_the_left_edge_reaches_an_event_that_began_before_the_range_and_goes_on():
+    since, until = _at(3, 27, 0), _at(4, 27, 0)
+    straddling = {**event(2, 1, _at(3, 26, 40), _at(3, 28, 0)), "detected_at": _at(3, 26, 47)}
+    line = history([event(1, 1, _at(3, 10, 0), _at(3, 10, 5)), straddling, event(3, 1, _at(3, 50, 0))])
+    line._now = lambda: until
+    asyncio.run(line.set_range(since, until))
+    line.seek(_at(3, 27, 14))                                              # the playhead on the left edge
+    assert asyncio.run(line.step_event(False)) and line.current()["id"] == 2
+    assert line.position() == _at(3, 26, 47)                              # not clamped to the edge
+    assert line.time_range()[0] <= _at(3, 26, 47) and line.time_range()[1] - line.time_range()[0] == pytest.approx(3600)
+    assert asyncio.run(line.step_event(False)) and line.current()["id"] == 1   # on past it
+    assert line.position() == _at(3, 10, 0) and line.time_range()[0] <= _at(3, 10, 0)
+    before = line.time_range()
+    assert not asyncio.run(line.step_event(False)) and line.time_range() == before
+
+
+def test_next_at_the_right_edge_reaches_an_event_detected_after_the_range():
+    since, until = _at(1, 0, 0), _at(2, 0, 0)
+    straddling = {**event(2, 1, _at(1, 59, 0), _at(2, 5, 0), "face"), "detected_at": _at(2, 0, 30)}
+    line = history([event(1, 1, _at(1, 30, 0)), straddling, event(3, 1, _at(2, 20, 0))])
+    line._now = lambda: _at(4, 0, 0)
+    asyncio.run(line.set_range(since, until))
+    line.seek(_at(1, 59, 50))
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 2
+    assert line.position() == _at(2, 0, 30) and line.time_range()[1] >= _at(2, 0, 30)
+    assert line.time_range()[1] - line.time_range()[0] == pytest.approx(3600)
+    assert asyncio.run(line.step_event(True)) and line.current()["id"] == 3
+    assert line.position() == _at(2, 20, 0) and line.time_range()[1] >= _at(2, 20, 0)
+
+
+def test_next_with_no_later_event_ends_although_the_clock_goes_on_and_previous_still_works():
+    from datetime import datetime
+    at = lambda h, m, s: datetime(2026, 12, 20, h, m, s).timestamp()
+    clock = [at(5, 38, 0)]
+    def now():                                  # the wall clock, a little later on every call
+        clock[0] += 0.05
+        return clock[0]
+    loader = HistoryLoader([event(1, 1, at(4, 58, 0)), event(2, 2, at(5, 14, 15), at(5, 14, 31)),
+                            event(3, 1, at(5, 14, 16), at(5, 14, 24))])
+    line = CameraTimeline(loader, lambda a: None, now=now)
+    asyncio.run(line.set_range(at(4, 31, 0), at(5, 31, 0)))          # a custom range ending before now
+    line.jump(next(e for e in line.events() if e["id"] == 3))
+    asked = len(loader.asked)
+    async def bounded(forward):
+        return await asyncio.wait_for(line.step_event(forward), 5)
+    assert not asyncio.run(bounded(True)) and not line._stepping
+    assert len(loader.asked) - asked == 1
+    assert asyncio.run(bounded(False)) and line.current()["id"] == 2 and not line._stepping

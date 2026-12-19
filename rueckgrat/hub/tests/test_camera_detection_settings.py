@@ -114,7 +114,7 @@ def test_the_companions_hear_of_a_fire_at_once_while_it_goes_on(broker):
     pull(broker, event_of("b1", broker.cam, "barking", detail="bark", revision=3))
     assert len(rows(broker.db, mia)) == 1                                # barking: once it ended
     pull(broker, event_of("b1", broker.cam, "barking", ended=time.time(), detail="bark", revision=4))
-    assert len(rows(broker.db, mia)) == 2
+    assert len(rows(broker.db, mia)) == 1                                # #316 barking is not important by the default rules
 
 
 def test_the_companion_reads_what_happened_where_in_one_line(broker):

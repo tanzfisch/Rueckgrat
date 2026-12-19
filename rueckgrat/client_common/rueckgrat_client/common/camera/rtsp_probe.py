@@ -12,7 +12,8 @@ logger = get_logger()
 
 class RtspProbe:
     """asks an RTSP server what it is (OPTIONS) and whether a path is a stream (DESCRIBE), with Basic or Digest login.
-    a DESCRIBE answer also tells the stream's video codec (its SDP)"""
+    a DESCRIBE answer also tells the stream's video codec, and its size and sound if its SDP
+    has them"""
 
     def __init__(self, host: str, port: int = 554, credentials: CameraCredentials | None = None, timeout: float = 3.0):
         self._host = host
@@ -32,6 +33,18 @@ class RtspProbe:
     def describe(self, path: str) -> tuple[int, str]:
         """(the status, the video codec, e.g. "H264") of DESCRIBE path, (0, "") if there was no RTSP answer. a 401 is
         answered once with the credentials, if there are any"""
+        status, body = self._describe(path)
+        return status, self._sdp(body).get("codec", "") if status == 200 else ""
+
+    def describe_stream(self, path: str) -> tuple[int, dict]:
+        """like describe, but with what the stream's SDP tells: {"codec", "width", "height", "audio"} (the audio codec),
+        each only if it is in it"""
+        status, body = self._describe(path)
+        return status, self._sdp(body) if status == 200 else {}
+
+    def _describe(self, path: str) -> tuple[int, str]:
+        """(the status, the SDP) of DESCRIBE path, (0, "") if there was no RTSP answer. a 401 is answered once with the
+        credentials, if there are any"""
         url = self.url(path)
         answer = self._request("DESCRIBE", url, {"Accept": "application/sdp"})
         if answer and answer[0] == 401 and self._credentials.is_set():
@@ -40,9 +53,28 @@ class RtspProbe:
                                                     "Authorization": self._authorization("DESCRIBE", url, challenge)})
         if answer is None:
             return 0, ""
-        status, _, body = answer
-        match = re.search(r"m=video.*?a=rtpmap:\d+ ([A-Za-z0-9-]+)/", body, re.S) if status == 200 else None
-        return status, match.group(1).upper() if match else ""
+        return answer[0], answer[2]
+
+    @staticmethod
+    def _sdp(body: str) -> dict:
+        """what an SDP tells about a stream: its video codec, its size (a=framesize or a=x-dimensions, if it has one) and
+        its audio codec (if it has sound)"""
+        found = {}
+        sections = re.split(r"(?m)^(?=m=)", body.replace(chr(13), ""))
+        video = next((s for s in sections if s.startswith("m=video")), "")
+        if video:
+            match = re.search(r"a=rtpmap:\d+ ([A-Za-z0-9-]+)/", video)
+            if match:
+                found["codec"] = match.group(1).upper()
+            size = (re.search(r"a=framesize:\d+ (\d+)-(\d+)", video)
+                    or re.search(r"a=x-dimensions:\s*(\d+)\s*,\s*(\d+)", video))
+            if size:
+                found["width"], found["height"] = int(size.group(1)), int(size.group(2))
+        audio = next((s for s in sections if s.startswith("m=audio")), "")
+        if audio:
+            match = re.search(r"a=rtpmap:\d+ ([A-Za-z0-9-]+)/", audio)
+            found["audio"] = match.group(1).upper() if match else "yes"
+        return found
 
     def _authorization(self, method: str, url: str, challenge: str) -> str:
         username, password = self._credentials.username(), self._credentials.password()

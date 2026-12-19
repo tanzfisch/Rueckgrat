@@ -191,8 +191,14 @@ def scan_cameras(request: CameraScanRequest):
 
 @app.post("/cameras/resolve")
 def resolve_camera(request: CameraResolveRequest):
-    """#273 a camera's streams with its login: {"streams": [CameraStream.to_dict]}, the urls without credentials"""
-    return {"streams": _cameras().resolve(request.camera, request.username, request.password)}
+    """#273 a camera's streams with its login: {"streams": [CameraStream.to_dict]}, the urls without credentials, and
+    {"info": ...} what the camera tells about itself for its settings (CameraRelay.info), {} if it tells nothing"""
+    streams = _cameras().resolve(request.camera, request.username, request.password)
+    try:
+        info = _cameras().info(request.camera, request.username, request.password, streams)
+    except Exception:
+        info = {}       # the streams are what matters: a camera whose info fails still gets them
+    return {"streams": streams, "info": info}
 
 @app.post("/cameras/zoom")
 def camera_zoom(request: CameraZoomRequest):

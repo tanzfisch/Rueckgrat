@@ -1,10 +1,11 @@
 from .task_queue import Task
 from . import prompts
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from zoneinfo import ZoneInfo
 import random
-import datetime
 
 from app.common import get_logger, Utils
+from ..utils import clock
 logger = get_logger()
 
 # the prompt must fit one llama slot: LLAMA_SERVER_MAX_CONTEXT 8192 / LLAMA_SERVER_N_PARALLEL 2 (compose.yml, the node's .env,
@@ -34,12 +35,21 @@ def fit_tokens(text: str, max_tokens: float) -> str:
 class FindAnswerTask(Task):
     PROMPT = prompts.FIND_ANSWER_PROMPT     # information, question, today
 
-    def __init__(self, question: str, information: str, infrastructure):
+    def __init__(self, question: str, information: str, infrastructure, timezone: Optional[ZoneInfo] = None):
         super().__init__()
         self.question = question
         self.information = information
         self.infrastructure = infrastructure
         self.answer = None
+        # the user's timezone (clock.user_timezone), told by the tool that runs it. None: clock.DEFAULT_TIMEZONE
+        self._timezone = timezone
+
+    def _today(self) -> str:
+        """today in the user's timezone, like "Wednesday, 28 October 2026"""
+        tz = self._timezone
+        if tz is None:
+            tz = ZoneInfo(clock.DEFAULT_TIMEZONE) if clock.valid_timezone(clock.DEFAULT_TIMEZONE) else ZoneInfo("UTC")
+        return clock.now().astimezone(tz).strftime("%A, %d %B %Y")
 
     def execute(self) -> None:
         try:
@@ -55,7 +65,7 @@ class FindAnswerTask(Task):
             messages = []
             information = fit_tokens(self.information, CONTEXT_TOKENS - REPLY_TOKENS - PROMPT_TOKENS - estimate_tokens(self.question))
             query = self.PROMPT.format(information=information, question=self.question,
-                                       today=datetime.date.today().strftime("%A, %d %B %Y"))
+                                       today=self._today())
             
             #logger.debug(f"find answer query:\n{query}")
 

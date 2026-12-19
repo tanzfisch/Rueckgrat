@@ -5,7 +5,7 @@ class CameraStream:
     KINDS = (MAIN, SUB, SNAPSHOT)
     MP4_CODECS = ("H264", "H265")    # what go2rtc puts into the fragmented MP4 the apps play (not MJPEG, which some cameras use for the sub stream)
 
-    def __init__(self, kind: str, url: str, codec: str = "", width: int = 0, height: int = 0):
+    def __init__(self, kind: str, url: str, codec: str = "", width: int = 0, height: int = 0, audio: str = ""):
         if kind not in self.KINDS:
             raise ValueError(f"unknown stream kind {kind!r}")
         self._kind = kind
@@ -13,6 +13,7 @@ class CameraStream:
         self._codec = codec or ""
         self._width = int(width or 0)
         self._height = int(height or 0)
+        self._audio = audio or ""        # its sound's codec, if the RTSP probe saw one (the camera info)
 
     def kind(self) -> str:
         return self._kind
@@ -33,8 +34,12 @@ class CameraStream:
     def height(self) -> int:
         return self._height
 
+    def audio(self) -> str:
+        return self._audio
+
     def to_dict(self) -> dict:
-        return {"kind": self._kind, "url": self._url, "codec": self._codec, "width": self._width, "height": self._height}
+        stream = {"kind": self._kind, "url": self._url, "codec": self._codec, "width": self._width, "height": self._height}
+        return stream | {"audio": self._audio} if self._audio else stream
 
     @classmethod
     def from_dict(cls, data: dict) -> "CameraStream":
