@@ -114,6 +114,16 @@ class SurveillanceConfig:
         self._set("app", "priority_cameras", ",".join(str(int(i)) for i in value))
 
     @property
+    def software_video_rendering(self) -> bool:
+        """the camera streams are drawn by the CPU instead of the GPU (media_kit's S/W rendering), for machines whose GPU
+        or driver shows them black or flickering. off by default, this device only"""
+        return self.config.get("app", "software_video_rendering", fallback="false") == "true"
+
+    @software_video_rendering.setter
+    def software_video_rendering(self, value: bool):
+        self._set("app", "software_video_rendering", "true" if value else "false")
+
+    @property
     def log_level(self) -> str:
         return self.config.get("app", "log_level", fallback="INFO")
 

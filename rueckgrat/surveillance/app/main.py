@@ -62,6 +62,8 @@ class SurveillanceApp:
         cameras = CamerasPage(on_settings=self._open_settings)
         if hasattr(cameras, "set_priority_cameras"):     # the tests put a stand-in here
             cameras.set_priority_cameras(getattr(self._config, "priority_cameras", []), self._save_priority_cameras)
+        if hasattr(cameras, "set_software_video_rendering"):
+            cameras.set_software_video_rendering(getattr(self._config, "software_video_rendering", False))
         return cameras
 
     def _save_priority_cameras(self, ids: list[int]):
