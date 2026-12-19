@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.49.0
+------
+
+- #316 companion was too chatty on surveillance events
+
 0.48.0
 ------
 
