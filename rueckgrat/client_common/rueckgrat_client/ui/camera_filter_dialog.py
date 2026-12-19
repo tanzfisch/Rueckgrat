@@ -1,6 +1,6 @@
 """#294 the surveillance timeline's filter as a dialog: which cameras, which kinds of events (known and unknown faces
 apart) and which importance levels (the alarm category of the first alarm rule that matches an event, Unmatched when
-no rule matches) show, in three columns of checkboxes. a change shows at once, the timeline draws anew"""
+no rule matches) show, in three columns of checkboxes, as tall as their entries. a change shows at once, the timeline draws anew"""
 import flet as ft
 
 from .app_dialog import AppDialog
@@ -15,7 +15,12 @@ class CameraFilterDialog(AppDialog):
 
     WIDTH = 660
     COLUMN_WIDTH = 200                  # a column, the columns wrap in a narrower window
-    LIST_HEIGHT = 300                   # a column's checkboxes scroll when they are more
+    ROW_HEIGHT = 40                     # a checkbox
+    HEAD_HEIGHT = 48                    # a column's title with All and None
+    COLUMN_SPACING = 16                 # between the columns beside each other
+    RUN_SPACING = 12                    # between the columns' rows when they wrap
+    CHROME_HEIGHT = 180                 # the window and the dialog around its content: insets, title, actions, paddings
+    MIN_CONTENT_HEIGHT = 120
     UNMATCHED = "unmatched"             # an event no alarm rule matches (red)
     LEVELS = CameraAlarmRules.CATEGORIES + (UNMATCHED,)
 
@@ -51,8 +56,8 @@ class CameraFilterDialog(AppDialog):
     def _column(self, title: str, boxes: list[ft.Checkbox], show_all, show_none) -> ft.Container:
         head = ft.Row([ft.Text(title, size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY_500, expand=True),
                        ft.TextButton("All", on_click=show_all), ft.TextButton("None", on_click=show_none)], spacing=0)
-        return ft.Container(ft.Column([head, ft.Column(boxes, spacing=0, scroll=ft.ScrollMode.AUTO,
-                                                       height=self.LIST_HEIGHT)], spacing=0, tight=True),
+        # the checkboxes as tall as they are: the dialog's content scrolls as a whole when the window is too low
+        return ft.Container(ft.Column([head, ft.Column(boxes, spacing=0, tight=True)], spacing=0, tight=True),
                             width=self.COLUMN_WIDTH)
 
     def columns(self) -> list[ft.Container]:
@@ -78,7 +83,34 @@ class CameraFilterDialog(AppDialog):
             self._column("Event types", kinds, lambda e: self._kinds_all(True), lambda e: self._kinds_all(False)),
             self._column("Importance", levels, lambda e: self._importances_all(True), lambda e: self._importances_all(False)),
         ]
+        self._fit_height()
         self._refresh()
+
+    def _columns_per_row(self) -> int:
+        """how many of the columns fit beside each other in the content's width"""
+        width = self.content.width or self.WIDTH
+        per = 1
+        while per < len(self._columns.controls) and \
+                (per + 1) * self.COLUMN_WIDTH + per * self.COLUMN_SPACING <= width:
+            per += 1
+        return per
+
+    def columns_height(self) -> float:
+        """the height of the columns as laid out: each row of them as high as its longest column"""
+        heights = [self.HEAD_HEIGHT + self.ROW_HEIGHT * len(self.boxes(n)) for n in range(len(self._columns.controls))]
+        per = self._columns_per_row()
+        rows = [max(heights[i:i + per]) for i in range(0, len(heights), per)]
+        return sum(rows) + self.RUN_SPACING * max(0, len(rows) - 1)
+
+    def _fit_height(self) -> None:
+        """the content as high as the columns, so the dialog is as tall as they need and no taller (a scrollable
+        content would otherwise take all the height the window leaves), less in a lower window, where it scrolls"""
+        limit = max(self.MIN_CONTENT_HEIGHT, self.window_size()[1] - self.CHROME_HEIGHT)
+        self._content.height = min(self.columns_height(), limit)
+
+    def _fit_window(self) -> None:
+        super()._fit_window()           # the width, which decides whether the columns wrap
+        self._fit_height()
 
     # ---------------------------------------------------------------- changes, shown at once
     @staticmethod

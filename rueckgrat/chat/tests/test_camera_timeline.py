@@ -1835,3 +1835,32 @@ def test_the_filter_dialog_columns_wrap_in_a_narrow_window():
     assert dialog.content.controls[0].wrap and dialog.content.scroll == ft.ScrollMode.AUTO
     dialog.fit_window()
     assert dialog.content.width == CameraFilterDialog.WIDTH
+
+
+def test_the_filter_dialog_columns_are_as_tall_as_their_entries_and_the_dialog_no_taller():
+    line = importance_line()
+    dialog = CameraFilterDialog(line)
+    lists = [column.content.controls[1] for column in dialog.columns()]
+    assert all(boxes.scroll is None and boxes.height is None for boxes in lists)    # no column scrolls on its own
+    assert len(dialog.boxes(1)) >= 11                                               # every event type
+    tallest = max(len(dialog.boxes(n)) for n in range(3))
+    needed = CameraFilterDialog.HEAD_HEIGHT + CameraFilterDialog.ROW_HEIGHT * tallest
+    dialog.fit_window()                                                            # not on a page: 1280 x 800
+    assert dialog.content.height == dialog.columns_height() == needed              # as tall as the columns
+    assert dialog.content.height < 800 - CameraFilterDialog.CHROME_HEIGHT          # no empty space below them
+    dialog.window_size = lambda: (700, 1400)                                       # two columns a row, the third below
+    dialog.fit_window()
+    assert dialog.content.height == needed + CameraFilterDialog.RUN_SPACING + \
+        CameraFilterDialog.HEAD_HEIGHT + CameraFilterDialog.ROW_HEIGHT * len(dialog.boxes(2))
+    dialog.window_size = lambda: (400, 1600)                                       # one column a row
+    dialog.fit_window()
+    assert dialog.content.height == sum(CameraFilterDialog.HEAD_HEIGHT + CameraFilterDialog.ROW_HEIGHT *
+                                        len(dialog.boxes(n)) for n in range(3)) + 2 * CameraFilterDialog.RUN_SPACING
+
+
+def test_the_filter_dialog_content_scrolls_as_a_whole_in_a_low_window():
+    dialog = CameraFilterDialog(importance_line())
+    dialog.window_size = lambda: (400, 400)
+    dialog.fit_window()
+    assert dialog.content.scroll == ft.ScrollMode.AUTO
+    assert dialog.content.height == 400 - CameraFilterDialog.CHROME_HEIGHT < dialog.columns_height()
