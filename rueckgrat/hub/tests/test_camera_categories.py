@@ -312,3 +312,33 @@ def test_the_surveillance_timezone_prefers_the_managers_and_falls_back_to_the_de
     assert str(db.surveillance_timezone()) == "Pacific/Auckland"
     db.set_user_timezone(broker.guard, "Pacific/Chatham")                 # the chosen one before the device's
     assert str(db.surveillance_timezone()) == "Pacific/Chatham"
+
+
+# ---------------------------------------------------------------- critical events and the companion's quiet hours
+
+def test_a_critical_event_gets_through_the_quiet_hours_normal_and_important_do_not(broker):
+    mia = companion(broker.db, GUARD)
+    broker.update_alarm_rules([category_rule("person", "normal"), category_rule("animal", "important")])
+    pull(broker, event_of("p1", broker.cam, "person", started=5000.0, ended=5010.0, revision=300))
+    normal = surveillance_job(broker, mia, 23)
+    normal.step()
+    assert normal.prompts == [] and normal.outcome == {"result": "quiet hours", "message_id": None}
+    pull(broker, event_of("a1", broker.cam, "animal", started=5000.0, ended=5010.0, revision=301))
+    important = surveillance_job(broker, mia, 23)
+    important.step()
+    assert important.prompts == [] and important.outcome == {"result": "quiet hours", "message_id": None}
+    pull(broker, event_of("f1", broker.cam, "fire", started=5000.0, ended=5010.0, revision=302))    # unmatched: critical
+    critical = surveillance_job(broker, mia, 23)
+    critical.step()
+    assert len(critical.prompts) == 1 and "CATEGORY: critical" in critical.prompts[0]
+    assert critical.outcome["message_id"] is not None
+
+
+def test_a_not_important_event_stays_untold_in_the_quiet_hours(broker):
+    mia = companion(broker.db, GUARD)
+    broker.update_alarm_rules([category_rule("person", "normal")])
+    pull(broker, event_of("p1", broker.cam, "person", started=5000.0, ended=5010.0, revision=300))
+    broker.update_alarm_rules([category_rule("person", "not_important")])
+    job = surveillance_job(broker, mia, 23)
+    job.step()
+    assert job.prompts == [] and job.outcome == {"result": "not important", "message_id": None}
