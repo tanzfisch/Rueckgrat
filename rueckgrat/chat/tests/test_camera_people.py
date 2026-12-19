@@ -37,8 +37,9 @@ def test_people_of_a_group_show_in_its_colour_anybody_else_in_red():
                    event(3, 1, NOW - 1000, NOW - 990, "face", faces=[face(3, "Cy")]),          # known, no group
                    event(4, 1, NOW - 500, NOW - 490, "face", faces=[FRIEND, face(4)]),          # a stranger next to Bob
                    event(5, 1, NOW - 100, NOW - 90, "person", "person detected")])
-    assert [m.bgcolor for m in markers(line)] == ["#AB47BC", "#42A5F5", CameraTimeline.UNKNOWN_COLOR,
-                                                   CameraTimeline.UNKNOWN_COLOR, CameraTimeline.COLORS["person"]]
+    # #294 rules: the known faces in their group's colour, everything else unmatched and so red
+    line.set_alarm_rules([{"kind": "known_face", "color": "group", "category": "normal"}])
+    assert [m.bgcolor for m in markers(line)] == ["#AB47BC", "#42A5F5", "#EF5350", "#EF5350", "#EF5350"]
     assert spans(line)[0].bgcolor == ft.Colors.with_opacity(CameraTimeline.GROUP_SPAN_OPACITY, "#AB47BC")
 
 
@@ -47,7 +48,8 @@ def test_red_wins_an_episode_over_people_of_a_group_and_movement():
                    event(2, 1, NOW - 380, NOW - 370, "face", faces=[face(5)]),
                    event(3, 1, NOW - 360, NOW - 350, "motion")])
     asyncio.run(line.set_preset("15m"))
-    assert len(spans(line)) == 1 and spans(line)[0].bgcolor == CameraTimeline.UNKNOWN_SPAN_COLOR
+    line.set_alarm_rules([{"kind": "known_face", "color": "group", "category": "normal"}])
+    assert len(spans(line)) == 1 and spans(line)[0].bgcolor == ft.Colors.with_opacity(CameraTimeline.GROUP_SPAN_OPACITY, "#EF5350")
     grouped = loaded([event(1, 1, NOW - 400, NOW - 390, "person", "person detected"),
                       event(2, 1, NOW - 380, NOW - 370, "face", faces=[FRIEND])])
     asyncio.run(grouped.set_preset("15m"))
@@ -66,7 +68,7 @@ def naming_dialog(page, groups):
     asyncio.run(door._name_clicked(None))
     dialog = page.dialogs[-1]
     name, group, new_group = dialog.content.controls
-    name.value = "Ann"
+    name.text = "Ann"
     return dialog, group, new_group
 
 

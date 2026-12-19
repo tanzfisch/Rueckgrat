@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import os
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -21,6 +22,13 @@ SECURITY = ('<wsse:Security s:mustUnderstand="1" '
             'oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{digest}</wsse:Password><wsse:Nonce EncodingType='
             '"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">{nonce}</wsse:Nonce>'
             '<wsu:Created>{created}</wsu:Created></wsse:UsernameToken></wsse:Security>')
+PTZ = 'xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"'      # #309 the PTZ service, which also moves the zoom
+ZOOM_SPACES = ("AbsoluteZoomPositionSpace", "RelativeZoomTranslationSpace", "ContinuousZoomVelocitySpace")
+ZOOM_STEP = 0.1             # #309 one zoom in or out: a tenth of the zoom range (continuous zoom: ZOOM_PULSE seconds at full speed)
+ZOOM_PULSE = 0.5
+ZOOM_TRAVEL = 7.0           # #309 continuous zoom: seconds at full speed from wide to tele (a Reolink P437 takes about 5 s),
+                            # and long enough to reach an end whatever the start
+ZOOM_SETTLE = 3.0           # #309 how long a zoom waits at most for the lens to arrive before it reads the position
 STREAM_SETUP = ('<trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol>'
                 '</tt:Transport></trt:StreamSetup>')
 
@@ -36,6 +44,7 @@ class OnvifClient:
         self._timeout = timeout
         self._offset: float | None = None   # the camera's clock minus ours, seconds
         self._media_url = ""
+        self._ptz_url: str | None = None     # #309 the PTZ service's url, "" if the camera has none, None: not asked yet
 
     def system_time_offset(self) -> float | None:
         """the camera's clock minus ours in seconds (GetSystemDateAndTime needs no login), None if it is no ONVIF device"""
@@ -78,6 +87,150 @@ class OnvifClient:
     def snapshot_uri(self, token: str) -> str:
         body = f"<trt:GetSnapshotUri><trt:ProfileToken>{escape(token)}</trt:ProfileToken></trt:GetSnapshotUri>"
         return CameraCredentials.strip(self._text(self._call(self._media(), body), "Uri"))
+
+    def zoom(self) -> dict:
+        """#309 whether the camera's lens can zoom (ONVIF PTZ with a zoom space) and where it is: {"supported", "position"}
+        (position 0.0 wide to 1.0 tele, None if the camera does not tell)"""
+        token = self._zoom_profile()
+        if not token:
+            return {"supported": False, "position": None}
+        return {"supported": True, "position": self._zoom_position(token)}
+
+    def set_zoom(self, direction: str = "", position: float | None = None, estimated: float | None = None) -> dict:
+        """#309 moves the zoom: direction "in" or "out" by ZOOM_STEP, or to position (0.0 wide to 1.0 tele). a camera that
+        can move the zoom to a position gets AbsoluteMove, else a step is RelativeMove, else ContinuousMove for
+        ZOOM_PULSE seconds. a position on a camera with only continuous zoom is reached by ContinuousMove for the share
+        of ZOOM_TRAVEL between where it is and the position, from estimated (where it was left last, None: unknown, then
+        it goes to the wide end first). answers like zoom(), once the lens stopped. a camera without zoom answers
+        supported False"""
+        token = self._zoom_profile()
+        if not token:
+            return {"supported": False, "position": None}
+        spaces = self._zoom_spaces()
+        before = self._zoom_position(token)
+        target = None
+        if position is not None:
+            target = min(1.0, max(0.0, float(position)))
+        elif before is not None and direction in ("in", "out"):
+            target = min(1.0, max(0.0, before + (ZOOM_STEP if direction == "in" else -ZOOM_STEP)))
+        moved = False
+        if target is not None and "AbsoluteZoomPositionSpace" in spaces:
+            moved = self._ptz_call(f"<tptz:AbsoluteMove {PTZ}><tptz:ProfileToken>{escape(token)}</tptz:ProfileToken>"
+                                   f'<tptz:Position><tt:Zoom x="{target:.3f}"/></tptz:Position></tptz:AbsoluteMove>') is not None
+        if not moved and position is None and direction in ("in", "out"):
+            step = ZOOM_STEP if direction == "in" else -ZOOM_STEP
+            if "RelativeZoomTranslationSpace" in spaces:
+                moved = self._ptz_call(f"<tptz:RelativeMove {PTZ}><tptz:ProfileToken>{escape(token)}</tptz:ProfileToken>"
+                                       f'<tptz:Translation><tt:Zoom x="{step:.3f}"/></tptz:Translation></tptz:RelativeMove>') is not None
+            if not moved and "ContinuousZoomVelocitySpace" in spaces:
+                moved = self._continuous_zoom(token, 1.0 if direction == "in" else -1.0, ZOOM_PULSE)
+        if not moved and position is not None and "ContinuousZoomVelocitySpace" in spaces:
+            return self._continuous_zoom_to(token, target, before if before is not None else estimated)
+        if not moved:
+            logger.info(f"onvif zoom at {self._device_url} not moved")
+        return {"supported": True, "position": self._settled_zoom(token) if moved else before}
+
+    def _continuous_zoom_to(self, token: str, target: float, current: float | None) -> dict:
+        """#309 a position on a camera with only continuous zoom. an end (0.0, 1.0) is reached by moving there for
+        ZOOM_TRAVEL, whatever the start. else it moves from current towards the target, or from the wide end if current
+        is unknown. the answer's position is the target, None if a move failed"""
+        if target <= 0.0 or target >= 1.0:
+            moved = self._continuous_zoom(token, 1.0 if target >= 1.0 else -1.0, ZOOM_TRAVEL)
+        else:
+            if current is None:
+                if not self._continuous_zoom(token, -1.0, ZOOM_TRAVEL):
+                    return {"supported": True, "position": None}
+                current = 0.0
+            seconds = abs(target - current) * ZOOM_TRAVEL
+            moved = seconds < 0.05 or self._continuous_zoom(token, 1.0 if target > current else -1.0, seconds)
+        return {"supported": True, "position": round(target, 3) if moved else None}
+
+    def _continuous_zoom(self, token: str, speed: float, seconds: float) -> bool:
+        """ContinuousMove at speed (-1.0 out to 1.0 in) for seconds, then Stop"""
+        moved = self._ptz_call(f"<tptz:ContinuousMove {PTZ}><tptz:ProfileToken>{escape(token)}</tptz:ProfileToken>"
+                               f'<tptz:Velocity><tt:Zoom x="{speed:.1f}"/></tptz:Velocity></tptz:ContinuousMove>') is not None
+        if moved:
+            time.sleep(seconds)
+            self._ptz_call(f"<tptz:Stop {PTZ}><tptz:ProfileToken>{escape(token)}</tptz:ProfileToken>"
+                           "<tptz:Zoom>true</tptz:Zoom></tptz:Stop>")
+        return moved
+
+    def _zoom_profile(self) -> str:
+        """the token of the media profile that moves the zoom: the one with a PTZ configuration whose node zooms (the
+        first profile, if it names none), "" if the camera has no PTZ service or none of its nodes zooms"""
+        if not self._ptz():
+            return ""
+        root = self._call(self._media(), "<trt:GetProfiles/>")
+        profiles = [p for p in self._all(root, "Profiles") if p.get("token")]
+        with_ptz = [p for p in profiles if self._find(p, "PTZConfiguration") is not None]
+        nodes = self._zoom_nodes()
+        if nodes is None:       # the camera does not tell its nodes: a profile with a PTZ configuration, if it has zoom now
+            for profile in with_ptz:
+                if self._zoom_position(profile.get("token")) is not None:
+                    return profile.get("token")
+            return ""
+        for profile in with_ptz:
+            node = self._text(self._find(profile, "PTZConfiguration"), "NodeToken")
+            if not node or node in nodes:
+                return profile.get("token")
+        if nodes and not with_ptz and profiles:
+            return profiles[0].get("token")
+        return ""
+
+    def _zoom_nodes(self) -> set | None:
+        """the tokens of the PTZ nodes that zoom (they have a zoom space), None if the camera does not answer GetNodes"""
+        root = self._ptz_call(f"<tptz:GetNodes {PTZ}/>")
+        if root is None:
+            return None
+        nodes = set()
+        for node in self._all(root, "PTZNode"):
+            if any(e.tag.rsplit("}", 1)[-1] in ZOOM_SPACES for e in node.iter()):
+                nodes.add(node.get("token") or "")
+        return nodes
+
+    def _zoom_spaces(self) -> set:
+        """the zoom spaces of all the camera's PTZ nodes (ZOOM_SPACES). all of them if it does not answer GetNodes: then
+        each move is tried"""
+        root = self._ptz_call(f"<tptz:GetNodes {PTZ}/>")
+        if root is None:
+            return set(ZOOM_SPACES)
+        return {e.tag.rsplit("}", 1)[-1] for e in root.iter()} & set(ZOOM_SPACES)
+
+    def _zoom_position(self, token: str) -> float | None:
+        return self._status_zoom(self._zoom_status(token))[0]
+
+    def _zoom_status(self, token: str):
+        return self._ptz_call(f"<tptz:GetStatus {PTZ}><tptz:ProfileToken>{escape(token)}</tptz:ProfileToken></tptz:GetStatus>")
+
+    @classmethod
+    def _status_zoom(cls, root) -> tuple[float | None, bool]:
+        """(zoom position, moving) of a GetStatus answer"""
+        zoom = cls._find(root, "Zoom")
+        moving = cls._text(cls._find(root, "MoveStatus"), "Zoom").upper() == "MOVING"
+        try:
+            return (round(float(zoom.get("x")), 3) if zoom is not None else None), moving
+        except (TypeError, ValueError):
+            return None, moving
+
+    def _settled_zoom(self, token: str) -> float | None:
+        """the zoom position once the lens stopped moving (its MoveStatus not MOVING), at most ZOOM_SETTLE seconds"""
+        deadline = time.monotonic() + ZOOM_SETTLE
+        while True:
+            root = self._zoom_status(token)
+            position, moving = self._status_zoom(root)
+            if root is None or not moving or time.monotonic() > deadline:
+                return position
+            time.sleep(0.25)
+
+    def _ptz(self) -> str:
+        """the PTZ service's url (GetCapabilities), "" if the camera names none"""
+        if self._ptz_url is None:
+            root = self._call(self._device_url, "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>")
+            self._ptz_url = self._text(self._find(root, "PTZ"), "XAddr") if root is not None else ""
+        return self._ptz_url
+
+    def _ptz_call(self, body: str):
+        return self._call(self._ptz(), body) if self._ptz() else None
 
     def _media(self) -> str:
         """the media service's url (GetCapabilities), the device service's if it names none"""

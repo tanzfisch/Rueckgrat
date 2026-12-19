@@ -1333,6 +1333,7 @@ class UpdateCameraRequest(BaseModel):
     label: str | None = Field(default=None, max_length=CAMERA_LABEL_MAX)
     username: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
     password: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
+    enabled: bool | None = None
 CAMERA_EVENTS_DEFAULT_SECONDS = 24 * 3600
 
 CameraLogMode = Literal["images", "text", "none"]
@@ -1359,6 +1360,36 @@ class CameraCategoriesRequest(BaseModel):
     ones given"""
     kinds: dict[str, str] | None = None
     alarms: dict[str, list[str]] | None = None
+    colors: dict[str, CameraColor] | None = None  # #294 {kind: "#RRGGBB"}, null: the kind's own colour again
+
+class CameraAlarmRule(BaseModel):
+    """#294 one alarm rule: who (group_id), what (kinds or legacy kind: known_face, unknown_face, etc.), where
+    (camera_ids or legacy camera_id), when (time_start, time_end "HH:MM", days mon..sun), None or empty: any. category
+    and colour ("#RRGGBB", "group": the people's group's colour, "category" or null: the category's colour)"""
+    enabled: bool = True
+    kind: str | None = None
+    kinds: list[str] | None = None
+    group_id: int | None = None
+    camera_id: int | None = None
+    camera_ids: list[int] | None = None
+    time_start: str | None = None
+    time_end: str | None = None
+    days: list[str] = []
+    category: str = "normal"
+    color: str | None = None
+
+class CameraAlarmRulesRequest(BaseModel):
+    """#294 all alarm rules, in their order"""
+    rules: list[CameraAlarmRule]
+
+class CameraMapPositionRequest(BaseModel):
+    """#313 a camera's placement on the surveillance map: normalized x, y in 0..1, compass angle 0..360 (0=up/north), fov 10..180.
+    range: how far its FOV cone reaches, in shares of the map image's shorter side (0.03..1). omitted: the range stays"""
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+    angle: float = Field(ge=0.0, lt=360.0)
+    fov: float = Field(default=90.0, ge=10.0, le=180.0)
+    range: float | None = Field(default=None, ge=0.03, le=1.0)
 
 class CameraIgnoreZone(BaseModel):
     """#273 a part of a camera's picture the detection leaves alone (the node's IgnoreZones): box [x0, y0, x1, y1] in
@@ -1470,7 +1501,8 @@ def get_camera_faces(username: str = Depends(get_surveillance_user)):
 @app.post("/cameras/faces")
 def add_camera_face(request: AddCameraFaceRequest, username: str = Depends(get_surveillance_manager)):
     """#273 names the face of an event (event_face_id: an event's faces[].id): {"face": {id, name, event_id}}. the
-    person's next events are named by it"""
+    person's next events are named by it. #308 a face named before is named anew (corrected): the features it gave the
+    person before go from them"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
         name = request.name.strip()[:CAMERA_LABEL_MAX]
@@ -1488,6 +1520,16 @@ def add_camera_face(request: AddCameraFaceRequest, username: str = Depends(get_s
         if face is None:
             raise HTTPException(status_code=404, detail="face not found")
         return {"face": face}
+
+@app.delete("/cameras/event-faces/{event_face_id}")
+def clear_camera_event_face(event_face_id: int, username: str = Depends(get_surveillance_manager)):
+    """#308 an event's face (an event's faces[].id) named wrong is nobody known again: {"status": "ok"}. the features it
+    gave that person go from them, the event says its faces' names now"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.clear_face(event_face_id):
+            raise HTTPException(status_code=404, detail="face not found")
+        return {"status": "ok"}
 
 @app.patch("/cameras/faces/{face_id}")
 def update_camera_face(face_id: int, request: UpdateCameraFaceRequest, username: str = Depends(get_surveillance_manager)):
@@ -1546,21 +1588,66 @@ def delete_camera_face_group(group_id: int, username: str = Depends(get_surveill
 
 @app.get("/cameras/categories")
 def get_camera_categories(username: str = Depends(get_surveillance_user)):
-    """#287 {"kinds": {kind: category}, "alarms": {category: [alarm]}, "categories": [...], "alarm_kinds": [...]}"""
+    """#287 {"kinds": {kind: category}, "alarms": {category: [alarm]}, "categories": [...], "alarm_kinds": [...]},
+    #294 "colors": {kind: "#RRGGBB"} of the kinds whose colour was set"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
         return app.state.cameras.categories()
 
 @app.patch("/cameras/categories")
 def update_camera_categories(request: CameraCategoriesRequest, username: str = Depends(get_surveillance_manager)):
-    """#287 the categories of the kinds given and the alarms of the categories given, for the next events: the same as
-    GET. 400 for an unknown kind, category or alarm"""
+    """#287 the categories of the kinds given and the alarms of the categories given, #294 and the colours of the kinds
+    given, for the next events: the same as GET. 400 for an unknown kind, category or alarm, 422 for a colour that is
+    not #RRGGBB."""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
-        categories = app.state.cameras.update_categories(request.kinds, request.alarms)
+        categories = app.state.cameras.update_categories(request.kinds, request.alarms, request.colors)
         if categories is None:
             raise HTTPException(status_code=400, detail="unknown event kind, category or alarm")
         return categories
+
+@app.get("/cameras/alarm-rules")
+def get_camera_alarm_rules(username: str = Depends(get_surveillance_user)):
+    """#294 the priority-ordered alarm rules: {"rules": [{id, enabled, kind, group_id, camera_id, time_start, time_end,
+    days, category, color}], "kinds": [...], "categories": [...], "days": [...]}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.alarm_rules()
+
+@app.put("/cameras/alarm-rules")
+def update_camera_alarm_rules(request: CameraAlarmRulesRequest, username: str = Depends(get_surveillance_manager)):
+    """#294 all alarm rules, in their order (the old ones go): the same as GET. 400 for a rule that is not valid"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        rules = app.state.cameras.update_alarm_rules([rule.model_dump() for rule in request.rules])
+        if rules is None:
+            raise HTTPException(status_code=400, detail="invalid alarm rule")
+        return rules
+
+@app.get("/cameras/settings/export")
+def export_camera_settings(username: str = Depends(get_surveillance_manager)):
+    """the surveillance settings as one json object: {version, exported_at, cameras (with their logins in plain text),
+    camera_map (with the background image), people_groups, categories, alarm_rules}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.export_settings()
+
+
+@app.post("/cameras/settings/import")
+async def import_camera_settings(request: Request, username: str = Depends(get_surveillance_manager)):
+    """stores exported surveillance settings (the body of GET /cameras/settings/export): {cameras, cameras_added,
+    people_groups, alarm_rules}. 400 (nothing stored) for a file that is not valid"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        try:
+            data = await request.json()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="not a surveillance settings file")
+        result, problem = app.state.cameras.import_settings(user_id, data)
+        if problem is not None:
+            raise HTTPException(status_code=400, detail=problem)
+        return result
+
 
 @app.delete("/cameras/faces/{face_id}")
 def delete_camera_face(face_id: int, username: str = Depends(get_surveillance_manager)):
@@ -1569,6 +1656,62 @@ def delete_camera_face(face_id: int, username: str = Depends(get_surveillance_ma
     with logger_context(user_id):
         if not app.state.cameras.delete_face(face_id):
             raise HTTPException(status_code=404, detail="face not found")
+        return {"status": "ok"}
+
+@app.get("/cameras/map")
+def get_camera_map(username: str = Depends(get_surveillance_user)):
+    """#313 surveillance map metadata and camera placements"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.camera_map()
+
+@app.get("/cameras/map/image")
+def get_camera_map_image(username: str = Depends(get_surveillance_user)):
+    """#313 the uploaded surveillance map background image, 404 if none"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        result = app.state.cameras.map_image()
+        if result is None:
+            raise HTTPException(status_code=404, detail="no map image")
+        data, media_type = result
+        return Response(content=data, media_type=media_type, headers={"Cache-Control": "no-store"})
+
+@app.put("/cameras/map/image")
+async def upload_camera_map_image(request: Request, username: str = Depends(get_surveillance_manager)):
+    """#313 uploads a PNG, JPEG or WebP image as the surveillance map background (raw bytes in body)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        try:
+            return app.state.cameras.set_map_image(await request.body())
+        except ValueError as e:
+            detail = str(e)
+            raise HTTPException(status_code=413 if detail == "image too large" else 400, detail=detail)
+
+@app.delete("/cameras/map/image")
+def delete_camera_map_image(username: str = Depends(get_surveillance_manager)):
+    """#313 removes the surveillance map background image"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.delete_map_image()
+
+@app.put("/cameras/{camera_id}/map")
+def set_camera_map_position(camera_id: int, request: CameraMapPositionRequest, username: str = Depends(get_surveillance_manager)):
+    """#313 sets a camera's position, orientation, FOV and range on the surveillance map"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        camera = app.state.cameras.set_camera_map_position(camera_id, request.x, request.y, request.angle, request.fov,
+                                                          request.range)
+        if camera is None:
+            raise HTTPException(status_code=404, detail="camera not found")
+        return {"camera": camera}
+
+@app.delete("/cameras/{camera_id}/map")
+def clear_camera_map_position(camera_id: int, username: str = Depends(get_surveillance_manager)):
+    """#313 removes a camera's placement from the surveillance map"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.clear_camera_map_position(camera_id):
+            raise HTTPException(status_code=404, detail="camera not found")
         return {"status": "ok"}
 
 @app.get("/cameras")
@@ -1598,7 +1741,7 @@ def update_camera(camera_id: int, request: UpdateCameraRequest, username: str = 
         label = None if request.label is None else request.label.strip()[:CAMERA_LABEL_MAX]
         login_name = None if request.username is None else request.username.strip()[:CAMERA_LOGIN_MAX]
         password = None if request.password is None else request.password[:CAMERA_LOGIN_MAX]
-        camera = app.state.cameras.update(camera_id, label, login_name, password)
+        camera = app.state.cameras.update(camera_id, label, login_name, password, request.enabled)
         if camera is None:
             raise HTTPException(status_code=404, detail="camera not found")
         return {"camera": camera}
@@ -1631,6 +1774,36 @@ def delete_camera(camera_id: int, username: str = Depends(get_surveillance_manag
         if not app.state.cameras.delete(camera_id):
             raise HTTPException(status_code=404, detail="camera not found")
         return {"status": "ok"}
+
+
+class CameraZoomRequest(BaseModel):
+    """#309 zoom in or out one step (direction), or to a position (0.0 wide to 1.0 tele)"""
+    direction: Literal["in", "out"] | None = None
+    position: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+@app.get("/cameras/{camera_id}/zoom")
+def get_camera_zoom(camera_id: int, username: str = Depends(get_camera_user)):
+    """#309 whether the camera has an optical zoom and where it is: {"supported", "position"} (0.0 wide to 1.0 tele)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        zoom = app.state.cameras.zoom(camera_id)
+        if zoom is None:
+            raise HTTPException(status_code=404, detail="camera not found or no camera relay")
+        return zoom
+
+@app.post("/cameras/{camera_id}/zoom")
+def set_camera_zoom(camera_id: int, request: CameraZoomRequest, username: str = Depends(get_camera_user)):
+    """#309 moves the camera's optical zoom in or out one step, or to a position: {"supported", "position"} afterwards"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if request.direction is None and request.position is None:
+            raise HTTPException(status_code=400, detail="direction or position needed")
+        zoom = app.state.cameras.zoom(camera_id, request.direction or "", request.position)
+        if zoom is None:
+            raise HTTPException(status_code=404, detail="camera not found or no camera relay")
+        return zoom
+
 
 @app.get("/cameras/{camera_id}/stream")
 def camera_stream(camera_id: int, kind: str = "sub", username: str = Depends(get_camera_user)):

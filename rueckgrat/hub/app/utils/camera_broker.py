@@ -1,7 +1,10 @@
 import base64
+import ipaddress
 import io
 import os
 import threading
+import uuid
+from urllib.parse import urlsplit
 import time
 import wave
 from array import array
@@ -22,19 +25,24 @@ SYNC_TIMEOUT = 30
 STREAM_TIMEOUT = (5, 30)    # connect, then the longest gap between two pieces of a live stream
 TALK_START_TIMEOUT = 30     # the node's go2rtc connects to the camera and asks for its backchannel
 TALK_TIMEOUT = (5, 60)      # connect, then the longest wait for the node's answer after the talk's audio ended
+ZOOM_TIMEOUT = 30           # #309 the node asks the camera over ONVIF and waits for the lens to arrive
 EVENTS_POLL_SECONDS = 5     # #273 how often the hub fetches the detection's events from the node
 EVENTS_TIMEOUT = 30
 EVENT_DAYS = float(os.getenv("HUB_CAMERA_EVENT_DAYS", "14"))   # events (and their snapshots) older than this are deleted
 PRUNE_SECONDS = 3600
+RECHECK_SECONDS = 300       # at most one automatic scan for moved cameras in this time (a camera that is off never makes scans in a row)
 FACE_MATCH_DISTANCE = 1 - 0.363     # SFace's cosine threshold as sqlite-vec's cosine distance
 FEED_INTERRUPTED = "feed_interrupted"       # #273 the camera's picture is gone (stream lost, black or flat colour screen)
 CAMERA_DOWN = "camera_down"                 # #273 an interrupted feed that lasted its camera's grace time (escalated here)
+CAMERA_DISABLED = "camera_disabled"         # camera was disabled in settings (ended_at NULL while disabled)
+CAMERA_ENABLED = "camera_enabled"           # camera was re-enabled in settings
 ANIMAL, FIRE = "animal", "fire"             # #273 animals (the node's object detector), flames or smoke (its FireDetector)
 AUDIO_KINDS = ("glass_break", "alarm", "barking", "baby_cry")     # #273 what the cameras' microphones heard (AudioDetector)
 MESSAGES = {"motion": "movement detected", "person": "person detected", "face": "face detected",
             FEED_INTERRUPTED: "feed interrupted", CAMERA_DOWN: "camera down", ANIMAL: "animal detected",
             FIRE: "fire detected", "glass_break": "breaking glass heard", "alarm": "alarm heard",
-            "barking": "barking heard", "baby_cry": "baby crying heard"}
+            "barking": "barking heard", "baby_cry": "baby crying heard",
+            CAMERA_DISABLED: "camera disabled", CAMERA_ENABLED: "camera enabled"}
 URGENT_KINDS = (FIRE, "glass_break", "alarm")   # #273 the companions hear of them at once, not only once they ended
 # #273 what an event keeps: the most detailed its faces' groups ask for (db CAMERA_LOG_MODES, most detailed first),
 # images for an event without faces and for unknown or ungrouped faces; never more than its camera's log_mode allows
@@ -42,7 +50,8 @@ LOG_IMAGES, LOG_TEXT, LOG_NONE = "images", "text", "none"
 LOG_MODES = (LOG_IMAGES, LOG_TEXT, LOG_NONE)
 # #273 how much an event matters to a companion, 0.0 - 1.0: by its kind without faces, else its faces' most important
 KIND_IMPORTANCE = {"motion": 0.1, "person": 0.5, "face": 0.5, FEED_INTERRUPTED: 0.2, CAMERA_DOWN: 0.9, ANIMAL: 0.3,
-                   FIRE: 0.95, "glass_break": 0.9, "alarm": 0.9, "baby_cry": 0.75, "barking": 0.35}
+                   FIRE: 0.95, "glass_break": 0.9, "alarm": 0.9, "baby_cry": 0.75, "barking": 0.35,
+                   CAMERA_DISABLED: 0.1, CAMERA_ENABLED: 0.1}
 GROUP_PERSON_IMPORTANCE = 0.6   # #273 several people at once, none of them known
 UNKNOWN_IMPORTANCE = 0.95       # an unknown or ungrouped face
 GROUP_IMPORTANCE = {LOG_IMAGES: 0.8, LOG_TEXT: 0.4, LOG_NONE: 0.1}     # a new group's, unless it is given
@@ -77,6 +86,8 @@ class CameraBroker:
         self._wake = None       # #273 CompanionScheduler.wake: a camera event row for the companions is due
         self._stopped = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._recheck_lock = threading.Lock()    # one automatic scan for moved cameras at a time
+        self._rechecked_at: Optional[float] = None   # time.monotonic of the last one
 
     def start(self) -> None:
         """#273 fetches the detection's events every EVENTS_POLL_SECONDS (while there is a camera relay) and deletes old
@@ -193,21 +204,113 @@ class CameraBroker:
         path = self._image_store.path(event["audio_key"])
         return path.read_bytes() if path.is_file() else None
 
+    MAP_MEDIA_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+
+    @staticmethod
+    def _image_size(data: bytes) -> tuple[int, int]:
+        """#313 (width, height) of a PNG, JPEG or WebP image from its header, (0, 0) if unrecognized"""
+        if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
+            return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        if data.startswith(b"\xff\xd8"):
+            index = 2
+            sof = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+            while index + 9 < len(data):
+                if data[index] != 0xFF:
+                    index += 1
+                    continue
+                marker = data[index + 1]
+                if marker == 0xFF or marker == 0x01 or 0xD0 <= marker <= 0xD8:
+                    index += 1 if marker == 0xFF else 2
+                    continue
+                if marker in sof:
+                    return int.from_bytes(data[index + 7:index + 9], "big"), int.from_bytes(data[index + 5:index + 7], "big")
+                index += 2 + int.from_bytes(data[index + 2:index + 4], "big")
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
+            chunk = data[12:16]
+            if chunk == b"VP8 " and len(data) >= 30:
+                return int.from_bytes(data[26:28], "little") & 0x3FFF, int.from_bytes(data[28:30], "little") & 0x3FFF
+            if chunk == b"VP8L" and len(data) >= 25:
+                bits = int.from_bytes(data[21:25], "little")
+                return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+            if chunk == b"VP8X" and len(data) >= 30:
+                return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+        return 0, 0
+
+    def camera_map(self) -> dict:
+        """#313 surveillance map metadata and camera placements"""
+        data = self._db.get_camera_map()
+        has_image = bool(data["image_key"]) and self._image_store is not None and self._image_store.path(data["image_key"]).is_file()
+        return {"image": has_image, "width": data["width"] if has_image else 0,
+                "height": data["height"] if has_image else 0, "cameras": data["cameras"]}
+
+    def map_image(self) -> Optional[tuple[bytes, str]]:
+        """#313 (bytes, media_type) of the uploaded surveillance map image, or None if none is stored"""
+        data = self._db.get_camera_map()
+        image_key = data["image_key"]
+        if not image_key or self._image_store is None:
+            return None
+        path = self._image_store.path(image_key)
+        if not path.is_file():
+            return None
+        ext = path.suffix.lstrip(".").lower()
+        return path.read_bytes(), self.MAP_MEDIA_TYPES.get(ext, "application/octet-stream")
+
+    def set_map_image(self, data: bytes) -> dict:
+        """#313 stores a PNG/JPEG/WebP map image via ImageStore, releasing the old one if unreferenced"""
+        if self._image_store is None:
+            raise ValueError("image store unavailable")
+        file_key = self._image_store.store_uploaded_image(data)
+        width, height = self._image_size(data)
+        previous = self._db.set_camera_map_image(file_key, width, height)
+        if previous and previous != file_key:
+            self._image_store.release([previous])
+        return self.camera_map()
+
+    def delete_map_image(self) -> dict:
+        """#313 removes the surveillance map image, releasing the file if unreferenced"""
+        previous = self._db.clear_camera_map_image()
+        if previous and self._image_store is not None:
+            self._image_store.release([previous])
+        return self.camera_map()
+
+    def set_camera_map_position(self, camera_id: int, x: float, y: float, angle: float, fov: float,
+                                range_: Optional[float] = None) -> Optional[dict]:
+        """#313 places or updates a camera on the surveillance map (range_ None: its range stays)"""
+        return self._db.set_camera_map_position(camera_id, x, y, angle, fov, range_)
+
+    def clear_camera_map_position(self, camera_id: int) -> bool:
+        """#313 unplaces a camera from the surveillance map"""
+        return self._db.clear_camera_map_position(camera_id)
+
     def list_faces(self) -> list[dict]:
         return self._db.get_camera_faces()
 
     def add_face(self, user_id: int, name: str, event_face_id: int, group_id: Optional[int] = None) -> Optional[dict]:
         """#273 an event's face is name's (a known person from now on, their next events say so, in group_id when given):
-        {id, name, event_id} with the event named anew, None for unknown faces. the companions hear of the event once more
+        {id, name, event_id} with the event named anew, None for unknown faces. #308 a face named before (wrong) is
+        named anew: the features it gave the person before go from them. the companions hear of the event once more
         when that made all its faces known (_notify). what the event keeps stays: a group counts for the next events"""
         face = self._db.add_camera_face(user_id, name, event_face_id, group_id)
         if face is not None:
-            event = self._db.get_camera_event(face["event_id"])
-            names = sorted({f["name"] for f in event["faces"] if f["name"]})
-            self._db.set_camera_event_label(event["id"], ", ".join(names),
-                                            self.message(event["kind"], names, "", event["boxes"], event["person_count"]))
-            self._notify(event["id"])
+            self._relabel_event(face["event_id"])
         return face
+
+    def clear_face(self, event_face_id: int) -> bool:
+        """#308 an event's face is nobody known again (named wrong): the features it gave that person go, the event
+        named anew without it. what the event keeps stays. False for an unknown face"""
+        event_id = self._db.clear_camera_event_face(event_face_id)
+        if event_id is None:
+            return False
+        self._relabel_event(event_id)
+        return True
+
+    def _relabel_event(self, event_id: int) -> None:
+        """#273 an event named anew by its faces' names now, the companions told (_notify)"""
+        event = self._db.get_camera_event(event_id)
+        names = sorted({f["name"] for f in event["faces"] if f["name"]})
+        self._db.set_camera_event_label(event["id"], ", ".join(names),
+                                        self.message(event["kind"], names, "", event["boxes"], event["person_count"]))
+        self._notify(event["id"])
 
     def update_face(self, face_id: int, name: Optional[str] = None, group_id: Optional[int] = None) -> bool:
         """#273 a known person's name and group (group_id 0: none), for their next events. False for an unknown person,
@@ -316,34 +419,115 @@ class CameraBroker:
     def scan(self, user_id: int) -> Optional[list[dict]]:
         """looks for cameras now (the node's discoverers, all at once), keeps them, resolves the streams of the ones that
         have none yet and relays them. new ones are the user's. all cameras afterwards, None if the node could not scan"""
+        found = self._scan_node()
+        if found is None:
+            return None
+        ids = self._db.save_cameras(user_id, found)
+        self._refresh(ids)
+        logger.info(f"camera scan: {len(found)} found, {len(ids)} kept")
+        return self._db.get_cameras()
+
+    def _scan_node(self) -> Optional[list[dict]]:
+        """what the node's discoverers find now (Camera.to_dict, with mac), None if the node could not scan"""
         response = self._infrastructure.cameras("post", "/cameras/scan", timeout=SCAN_SECONDS + 60, json={"timeout": SCAN_SECONDS})
         if response is None or response.status_code != 200:
             logger.error(f"camera scan failed: {response.status_code if response is not None else 'no camera relay'}")
             return None
-        found = response.json().get("cameras", [])
-        ids = self._db.save_cameras(user_id, found)
-        streamless = {camera["id"] for camera in self._db.get_cameras() if not camera["streams"]}
+        return response.json().get("cameras", [])
+
+    def _refresh(self, ids: list[int]) -> None:
+        """the streams of the enabled cameras ids that have none yet, resolved, then the relay gets every enabled camera (sync)"""
+        all_cameras = self._db.get_cameras()
+        hosts = {camera["id"]: camera["host"] for camera in all_cameras}
+        enabled = {camera["id"] for camera in all_cameras if camera.get("enabled", True)}
+        streams = {camera["id"]: camera["streams"] for camera in self._db.relay_cameras()}
         for camera_id in ids:
-            if camera_id in streamless:
+            if camera_id not in enabled:
+                continue
+            # none yet, or still at another address (a camera moved before its mac was known, found again by its uid)
+            if not streams.get(camera_id) or any(self._url_host(url) not in ("", hosts.get(camera_id))
+                                                and self._is_address(self._url_host(url)) for url in streams[camera_id].values()):
                 self._resolve(camera_id)
         self.sync()
-        logger.info(f"camera scan: {len(found)} found, {len(ids)} kept")
-        return self._db.get_cameras()
+
+    def recheck_later(self) -> None:
+        """an automatic scan for moved cameras (recheck) in a thread of its own, so the caller (an event, a failed stream
+        or snapshot) does not wait for it"""
+        if self._recheck_due():
+            threading.Thread(target=self.recheck, name="camera-recheck", daemon=True).start()
+
+    def _recheck_due(self) -> bool:
+        return self._rechecked_at is None or time.monotonic() - self._rechecked_at >= RECHECK_SECONDS
+
+    def recheck(self) -> list[int]:
+        """a camera is unreachable (its feed interrupted, its stream or snapshot failed): looks for the cameras again (the
+        node's scan) and keeps what it finds for the known cameras only (ChatDB.save_cameras, add_new False), so a camera
+        found at another address by its uid or its mac is moved there with its streams, and relays them again. at most once
+        in RECHECK_SECONDS, and one at a time. the ids of the known cameras found, [] if none or not due"""
+        if not self._recheck_lock.acquire(blocking=False):
+            return []
+        try:
+            if not self._recheck_due():
+                return []
+            self._rechecked_at = time.monotonic()
+            found = self._scan_node()
+            if not found:
+                return []
+            ids = self._db.save_cameras(0, found, add_new=False)
+            self._refresh(ids)
+            logger.info(f"camera recheck: {len(found)} found, {len(ids)} known cameras kept")
+            return ids
+        finally:
+            self._recheck_lock.release()
+
+    def _record_state_event(self, camera_id: int, kind: str, started_at: float, ended_at: Optional[float]) -> Optional[int]:
+        """logs a camera_disabled / camera_enabled event via the existing camera_events table"""
+        user_id = self._db.camera_user(camera_id)
+        if user_id is None:
+            return None
+        event = {"uid": f"{kind}:{camera_id}:{uuid.uuid4().hex}", "kind": kind,
+                 "started_at": started_at, "ended_at": ended_at}
+        saved = self._db.save_camera_event(camera_id, user_id, event, "", MESSAGES[kind], "", [])
+        if saved is None:
+            return None
+        event_id, _ = saved
+        self._db.set_camera_event_notified(event_id, NOTIFIED_ENDED)
+        self._alert(event_id)
+        return event_id
 
     def update(self, camera_id: int, label: Optional[str] = None, username: Optional[str] = None,
-               password: Optional[str] = None) -> Optional[dict]:
-        """the label and the camera's login. a new login resolves the streams again. None for unknown cameras"""
-        if not self._db.update_camera(camera_id, label, username, password):
+               password: Optional[str] = None, enabled: Optional[bool] = None) -> Optional[dict]:
+        """the label, login and enabled state. a new login resolves the streams again. toggling enabled logs
+        camera_disabled / camera_enabled events and syncs the relay. None for unknown cameras"""
+        before = self._db.get_camera(camera_id)
+        if before is None or not self._db.update_camera(camera_id, label, username, password, enabled):
             return None
-        if username is not None or password is not None:
+        was_enabled = bool(before.get("enabled", True))
+        now_enabled = was_enabled if enabled is None else bool(enabled)
+        if was_enabled and not now_enabled:
+            now = time.time()
+            self._db.close_open_camera_events(camera_id, now)
+            self._record_state_event(camera_id, CAMERA_DISABLED, now, None)
+            self.sync()
+        elif not was_enabled and now_enabled:
+            now = time.time()
+            self._db.close_open_camera_events(camera_id, now, (CAMERA_DISABLED,))
+            self._record_state_event(camera_id, CAMERA_ENABLED, now, now)
+            if username is not None or password is not None:
+                self._resolve(camera_id)
+            self.sync()
+        elif now_enabled and (username is not None or password is not None):
             self._resolve(camera_id)
             self.sync()
         return self._db.get_camera(camera_id)
 
     def resolve(self, camera_id: int) -> Optional[dict]:
         """the camera's streams again (e.g. it was set up differently), None for unknown cameras"""
-        if self._db.get_camera(camera_id) is None:
+        camera = self._db.get_camera(camera_id)
+        if camera is None:
             return None
+        if not camera.get("enabled", True):
+            return camera
         self._resolve(camera_id)
         self.sync()
         return self._db.get_camera(camera_id)
@@ -357,7 +541,8 @@ class CameraBroker:
     def stream(self, camera_id: int, kind: str) -> Optional[Response]:
         """the node's open MP4 response of the camera's main or sub stream (the caller passes it on and closes it). a
         stream the relay does not know (the node restarted) is synced once more. None for unknown cameras or no stream"""
-        if kind not in (CameraStream.MAIN, CameraStream.SUB) or self._db.get_camera(camera_id) is None:
+        camera = self._db.get_camera(camera_id)
+        if kind not in (CameraStream.MAIN, CameraStream.SUB) or camera is None or not camera.get("enabled", True):
             return None
         route = f"/cameras/{self.stream_name(camera_id)}/{self._playable_kind(camera_id, kind)}.mp4"
         response = self._infrastructure.cameras("get", route, timeout=STREAM_TIMEOUT, stream=True)
@@ -367,6 +552,8 @@ class CameraBroker:
         if response is None or response.status_code != 200:
             if response is not None:
                 response.close()
+            if response is not None:
+                self.recheck_later()      # the relay is there but has no picture of it
             return None
         return response
 
@@ -383,7 +570,8 @@ class CameraBroker:
         """push-to-talk to the camera's speaker: the token of the node's session the audio goes through (talk), None for
         unknown cameras, a camera that takes no audio (no RTSP backchannel) or no camera relay. a stream the relay does not
         know (the node restarted) is synced once more"""
-        if self._db.get_camera(camera_id) is None:
+        camera = self._db.get_camera(camera_id)
+        if camera is None or not camera.get("enabled", True):
             return None
         route = f"/cameras/{self.stream_name(camera_id)}/talk"
         response = self._infrastructure.cameras("post", route, timeout=TALK_START_TIMEOUT)
@@ -401,13 +589,41 @@ class CameraBroker:
         return response is not None and response.status_code == 200
 
     def snapshot(self, camera_id: int) -> Optional[bytes]:
-        if self._db.get_camera(camera_id) is None:
+        camera = self._db.get_camera(camera_id)
+        if camera is None or not camera.get("enabled", True):
             return None
         route = f"/cameras/{self.stream_name(camera_id)}/snapshot"
         response = self._infrastructure.cameras("get", route, timeout=15)
         if response is not None and response.status_code == 404 and self.sync():
             response = self._infrastructure.cameras("get", route, timeout=15)
+        if response is not None and response.status_code != 200:
+            self.recheck_later()
         return response.content if response is not None and response.status_code == 200 else None
+
+    def zoom(self, camera_id: int, direction: str = "", position: Optional[float] = None) -> Optional[dict]:
+        """#309 the camera's optical zoom: {"supported", "position"} (position 0.0 wide to 1.0 tele, None if unknown), moved
+        in or out a step (direction) or to position if given. the node asks the camera over ONVIF with its login, which
+        the hub keeps (camera_source). supported False for a camera without ONVIF or without a zoom. None for unknown
+        cameras or no camera relay, or if the node refused"""
+        camera = self._db.get_camera(camera_id)
+        if camera is None or not camera.get("enabled", True):
+            return None
+        source = self._db.camera_source(camera_id)
+        if source is None:
+            return None
+        if not source["camera"].get("onvif_url"):
+            return {"supported": False, "position": None}
+        response = self._infrastructure.cameras("post", "/cameras/zoom", timeout=ZOOM_TIMEOUT,
+                                                json={**source, "direction": direction, "position": position})
+        if response is None:
+            return None
+        if response.status_code == 404:
+            return {"supported": False, "position": None}
+        if response.status_code != 200:
+            logger.info(f"zoom of camera {camera_id} failed: {response.status_code}")
+            return None
+        answer = response.json()
+        return {"supported": bool(answer.get("supported")), "position": answer.get("position")}
 
     def sync(self) -> bool:
         """the relay gets every camera with streams, with their logins"""
@@ -419,6 +635,18 @@ class CameraBroker:
             logger.error(f"camera relay sync failed: {response.status_code if response is not None else 'no camera relay'}")
             return False
         return True
+
+    @staticmethod
+    def _url_host(url: str) -> str:
+        return urlsplit(url).hostname or ""
+
+    @staticmethod
+    def _is_address(host: str) -> bool:
+        try:
+            ipaddress.ip_address(host)
+            return True
+        except ValueError:
+            return False
 
     @staticmethod
     def stream_name(camera_id: int) -> str:
@@ -440,7 +668,10 @@ class CameraBroker:
         user_id = self._db.camera_user(camera_id) if camera_id is not None else None
         if user_id is None or self._db.camera_event_suppressed(event.get("uid", "")):
             return False
-        settings = self._db.get_camera(camera_id)["settings"]
+        camera = self._db.get_camera(camera_id)
+        if camera is None or not camera.get("enabled", True):
+            return False
+        settings = camera["settings"]
         if event.get("kind") == "motion" and not settings["motion_enabled"]:
             return False        # #273 a movement alone is no event on this camera (a later person, animal, ... is)
         image_key = ""
@@ -463,6 +694,8 @@ class CameraBroker:
         if saved is None:
             return False
         event_id, old_key = saved
+        if event.get("kind") == FEED_INTERRUPTED and not event.get("ended_at"):
+            self.recheck_later()        # the camera may have got another address
         self._forget_images([old_key] if old_key else [])
         if event["kind"] in (FEED_INTERRUPTED, CAMERA_DOWN) and not settings["feed_interrupted_enabled"]:
             self._forget_images(self._db.reduce_camera_event(event_id, True))       # switched off: forgotten for good
@@ -522,12 +755,63 @@ class CameraBroker:
         """#287 the category of each event kind and the alarms of each category (ChatDB.get_camera_categories), with the
         categories and alarms there are"""
         return {**self._db.get_camera_categories(), "categories": list(self._db.CAMERA_CATEGORIES),
-                "alarm_kinds": list(self._db.CAMERA_ALARMS)}
+                "alarm_kinds": list(self._db.CAMERA_ALARMS), "colors": self._db.get_camera_kind_colors()}
 
-    def update_categories(self, kinds: Optional[dict] = None, alarms: Optional[dict] = None) -> Optional[dict]:
-        """#287 the categories of the kinds given and the alarms of the categories given, for the next events. None for
-        an unknown kind, category or alarm"""
-        return self.categories() if self._db.set_camera_categories(kinds, alarms) else None
+    def update_categories(self, kinds: Optional[dict] = None, alarms: Optional[dict] = None,
+                          colors: Optional[dict] = None) -> Optional[dict]:
+        """#287 the categories of the kinds given and the alarms of the categories given, for the next events. #294 and
+        the colours of the kinds given (None: the kind's own colour again). None for an unknown kind, category or alarm,
+        or a colour that is not "#RRGGBB". checked before anything is stored"""
+        if colors and not self._db._camera_kind_colors_valid(colors):
+            return None
+        if not self._db.set_camera_categories(kinds, alarms):
+            return None
+        return self.categories() if self._db.set_camera_kind_colors(colors or {}) else None
+
+    def alarm_rules(self) -> dict:
+        """#294 the priority-ordered alarm rules, with the kinds, categories and days a rule can have"""
+        from app.common.camera_alarm_rules import CameraAlarmRules
+        return {"rules": self._db.get_camera_alarm_rules(), "kinds": list(CameraAlarmRules.KINDS),
+                "categories": list(self._db.CAMERA_CATEGORIES), "days": list(CameraAlarmRules.DAYS)}
+
+    def update_alarm_rules(self, rules: list[dict]) -> Optional[dict]:
+        """#294 all alarm rules in their order. None for a rule that is not valid"""
+        return self.alarm_rules() if self._db.set_camera_alarm_rules(rules) else None
+
+    def export_settings(self) -> dict:
+        """the surveillance settings as one json object (ChatDB.export_camera_settings), the map background image as
+        base64 in camera_map.image (None: no image). the cameras' logins are in it in plain text"""
+        data = self._db.export_camera_settings()
+        image_key = data["camera_map"].pop("_image_key")
+        image = self.map_image() if image_key else None
+        if image is not None:
+            data["camera_map"]["image"] = base64.b64encode(image[0]).decode("ascii")
+        return data
+
+    def import_settings(self, user_id: int, data) -> tuple[Optional[dict], Optional[str]]:
+        """stores exported surveillance settings (ChatDB.import_camera_settings). (counts, None), or (None, why) for a
+        file that is not valid: then nothing is stored. the map image: stored when the file has one, removed when it
+        has camera_map.image null, kept when the file has no camera_map. the relay hears of the cameras afterwards"""
+        problem = self._db.camera_settings_import_problem(data)
+        if problem is not None:
+            return None, problem
+        camera_map = data.get("camera_map") or {}
+        image = None
+        if camera_map.get("image"):
+            try:
+                image = base64.b64decode(camera_map["image"], validate=True)
+            except ValueError:
+                return None, "the map image is not valid"
+            if self._image_size(image) == (0, 0):
+                return None, "the map image is not a PNG, JPEG or WebP image"
+        result = self._db.import_camera_settings(user_id, data)
+        if image is not None:
+            self.set_map_image(image)
+        elif "image" in camera_map and camera_map["image"] is None and "camera_map" in data:
+            self.delete_map_image()
+        self.sync()
+        result.pop("camera_ids", None)
+        return result, None
 
     def _alert(self, event_id: int, now: Optional[float] = None) -> bool:
         """#287 the alarms of the event's category, once per event, as soon as it is stored (a fire while it burns). not
@@ -537,7 +821,7 @@ class CameraBroker:
         event = self._db.get_camera_event(event_id)
         if event is None or event["alerted"] or now - (event["ended_at"] or now) > self.ALARM_SECONDS:
             return False
-        category = self._db.camera_kind_category(event["kind"])
+        category = self._db.camera_event_category(event)
         alarms = [alarm for alarm in self._db.get_camera_categories()["alarms"].get(category, []) if alarm in self.ALARMS]
         if not alarms or not self._db.set_camera_event_alerted(event_id):
             return False

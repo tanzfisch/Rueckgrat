@@ -3,6 +3,7 @@ from app.ui import theme
 
 from app.ui import BasePage
 from app.utils import Hub
+from app.utils.config import RueckgratConfig
 from app.ui.widgets import Header, SideMenu, CamerasPage
 
 
@@ -24,9 +25,12 @@ class CameraViewerPage(BasePage):
             visible=self._allowed,
             on_click=lambda e: self.reload(),
         )
-        self._header = Header(navigator, selected_contact=False, actions=[self._reload_btn])
+        # #312 the priority cameras picked on this device, kept in its settings, chosen in the header's menu
+        config = RueckgratConfig()
+        self._cameras = CamerasPage(manage=False, priority_cameras=config.priority_cameras,
+                                    on_priority_change=self._save_priority_cameras)
+        self._header = Header(navigator, selected_contact=False, actions=[self._cameras.priority_menu(), self._reload_btn])
         self._header.on_go_back = self.on_go_back
-        self._cameras = CamerasPage(manage=False)
         shown = self._cameras if self._allowed else ft.Container(
             expand=True, alignment=ft.Alignment.CENTER,
             content=ft.Text("Your account has no access to the cameras.", color=theme.TEXT_DIM))
@@ -37,6 +41,10 @@ class CameraViewerPage(BasePage):
             content=ft.Column(expand=True, controls=[self._header, shown]),
         ), build=lambda: self._header.tools_menu("cameras"), on_shown=lambda shown: self._header.show_tools_button(not shown))
         self.controls = [self._side_menu]
+
+    @staticmethod
+    def _save_priority_cameras(ids: list[int]):
+        RueckgratConfig().priority_cameras = ids
 
     def cameras(self) -> CamerasPage:
         return self._cameras

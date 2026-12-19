@@ -90,7 +90,7 @@ class SurveillanceJob(TaskJob):
         if event["kind"] in ("feed_interrupted", "camera_down"):
             minutes = ((event["ended_at"] or time.time()) - event["started_at"]) / 60
             lines.append(f"INTERRUPTED FOR: {minutes:.0f} min{'' if event['ended_at'] else ' and still going on'}")
-        lines.append(f"CATEGORY: {self.db.camera_kind_category(event['kind']).replace('_', ' ')}")     # #287 set by the user
+        lines.append(f"CATEGORY: {self.db.camera_event_category(event).replace('_', ' ')}")     # #294 from alarm rules
         lines.append(f"IMPORTANCE: {CameraBroker.importance(event):.2f}")
         return "\n".join(lines)
 

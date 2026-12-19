@@ -45,6 +45,8 @@ class CameraDialog(AppDialog):
         self._zones: list[dict] = [dict(zone) for zone in self._settings.get("ignore_zones") or []]
         self._zone_list = ft.Column([], spacing=0, tight=True)
         title = camera.get("name", "Camera")
+        self._was_enabled = bool(camera.get("enabled", True))
+        self._enabled = ft.Switch(label="Enabled", value=self._was_enabled)
         self._label = ft.TextField(label="Name", value=camera.get("label") or title, max_length=100, counter="")
         self._username = ft.TextField(label="Camera user", max_length=200, counter="",
                                       hint_text="unchanged" if camera.get("has_login") else "")
@@ -57,7 +59,7 @@ class CameraDialog(AppDialog):
         status = camera.get("status", "")
         if status and status != "ok":
             rows.append(ft.Text(status, size=12, color=ft.Colors.ORANGE_400))
-        rows += [self._label, self._username, self._password]
+        rows += [self._enabled, self._label, self._username, self._password]
         if self._settings:
             rows.append(self._feed_card())
         if "log_mode" in self._settings:
@@ -297,8 +299,10 @@ class CameraDialog(AppDialog):
         return settings
 
     def changes(self) -> dict:
-        """what the user changed: label always, the login only when typed, the settings that differ"""
+        """what the user changed: label always, enabled when toggled, the login only when typed, the settings that differ"""
         changes = {"label": self._label.value.strip()}
+        if bool(self._enabled.value) != self._was_enabled:
+            changes["enabled"] = bool(self._enabled.value)
         if self._username.value or self._password.value:
             changes.update(username=self._username.value, password=self._password.value)
         settings = {key: value for key, value in self.settings().items() if value != self._settings[key]}

@@ -1,10 +1,12 @@
 import asyncio
 import os
+import threading
 
 import requests
 
 from app.common import get_logger
 from app.common.camera import Camera, CameraCredentials, CameraStream
+from app.common.camera.onvif_client import OnvifClient
 from app.common.camera.discovery import DiscoveryManager
 from app.common.camera.http_snapshot import HttpSnapshot
 from app.common.camera.relay import Go2rtcProcess, Go2rtcRelay
@@ -38,6 +40,9 @@ class CameraRelay:
         self._snapshots: dict[str, tuple[str, CameraCredentials]] = {}    # camera name -> (snapshot url, credentials)
         self._sources: dict[str, str] = {}                                  # the last sync, go2rtc gets it again after a restart
         self._talks: dict[str, TalkSession] = {}                            # token -> push-to-talk session, one per camera
+        self._zooms: dict[str, float] = {}                                  # #309 camera (uid or host) -> where its continuous zoom was left
+        self._zoom_locks: dict[str, threading.Lock] = {}                    # #309 one zoom move per camera at a time
+        self._zoom_locks_lock = threading.Lock()
         self._zones: dict[str, IgnoreZones] = {}                            # camera name -> its ignore zones (the last sync)
         self._live: dict[str, set] = {}                                      # camera name -> its open live streams (close())
         self._detector = detector if detector is not None else self._make_detector()
@@ -82,6 +87,35 @@ class CameraRelay:
         """the streams of camera (Camera.to_dict) with the camera's login (CameraStream.to_dict, without credentials)"""
         streams = self._resolver.resolve(Camera.from_dict(camera), CameraCredentials(username, password))
         return [stream.to_dict() for stream in streams]
+
+    def zoom(self, camera: dict, username: str = "", password: str = "", direction: str = "",
+             position: float | None = None) -> dict | None:
+        """#309 the zoom of camera (Camera.to_dict) with the camera's login: where it is (direction "" and no position),
+        or moved in or out a step, or to position (0.0 wide to 1.0 tele). {"supported", "position"} (OnvifClient.zoom).
+        a camera with only continuous zoom (a Reolink P437) does not tell where its zoom is: this relay remembers where
+        it left it (_zooms), so a later position starts from there. None if the camera has no ONVIF (only ONVIF moves a
+        zoom)"""
+        found = Camera.from_dict(camera)
+        if not found.onvif_url():
+            return None
+        key = found.uid()
+        with self._zoom_lock(key):
+            client = OnvifClient(found.onvif_url(), CameraCredentials(username, password))
+            if not direction and position is None:
+                answer = client.zoom()
+            else:
+                answer = client.set_zoom(direction, position, self._zooms.get(key))
+            if answer["supported"] and answer["position"] is not None:
+                self._zooms[key] = answer["position"]
+            elif answer["supported"] and key in self._zooms and (direction or position is not None):
+                del self._zooms[key]        # a move failed: where it is now is unknown
+            elif answer["supported"]:
+                answer = {**answer, "position": self._zooms.get(key)}
+            return answer
+
+    def _zoom_lock(self, key: str) -> threading.Lock:
+        with self._zoom_locks_lock:
+            return self._zoom_locks.setdefault(key, threading.Lock())
 
     def sync(self, cameras: list[dict]) -> bool:
         """the cameras to relay, all of them each time: [{name, username, password, streams: {kind: url}, detect, feed: {enabled, black_threshold},
