@@ -55,6 +55,7 @@ class CamerasPage(ft.Container):
         self._priority: set[int] = {int(i) for i in (priority_cameras or [])}
         self._on_priority_change = on_priority_change
         self._live_tiles: list[tuple[int, CameraTile]] = []
+        self._software_video_rendering = False     # this device draws the streams with the CPU instead of the GPU
         self._live_layout: CameraPriorityLayout | None = None
         self._timeline_layout: CameraPriorityLayout | None = None
         self._on_logout = on_logout
@@ -247,14 +248,16 @@ class CamerasPage(ft.Container):
 
     def _tile(self, camera: dict, kind: str, on_click) -> CameraTile:
         if not camera.get("enabled", True):
-            return CameraTile(camera.get("name", ""), "", on_click=on_click, status="disabled", camera_disabled=True)
+            return CameraTile(camera.get("name", ""), "", on_click=on_click, status="disabled", camera_disabled=True,
+                              software_video_rendering=self._software_video_rendering)
         kinds = {stream["kind"]: stream for stream in camera.get("streams", [])}
         if kind not in kinds or not CameraStream(kind, "", kinds[kind].get("codec", "")).playable():
             kind = "main"       # no such stream, or one the relay cannot serve as MP4 (MJPEG): the main stream
         url = Hub.camera_stream_url(camera["id"], kind) if kind in kinds else ""
         status = "" if camera.get("status") == "ok" else camera.get("status", "")
         return CameraTile(camera.get("name", ""), url, Hub.auth_headers(), Hub.server_cert or "",
-                          snapshot=lambda: Hub.get_camera_snapshot(camera["id"]), on_click=on_click, status=status)
+                          snapshot=lambda: Hub.get_camera_snapshot(camera["id"]), on_click=on_click, status=status,
+                          software_video_rendering=self._software_video_rendering)
 
     def _show_grid(self):
         self._single = None
@@ -291,6 +294,11 @@ class CamerasPage(ft.Container):
         """#312 the priority cameras kept by the app, and where a change of them is kept (on_change(ids))"""
         self._priority = {int(i) for i in (ids or [])}
         self._on_priority_change = on_change
+
+    def set_software_video_rendering(self, software: bool) -> None:
+        """this device's choice (its settings): the camera streams are drawn by the CPU instead of the GPU, for machines
+        whose GPU or driver shows them black or flickering. the tiles made from now on use it"""
+        self._software_video_rendering = bool(software)
 
     def priority_cameras(self) -> list[int]:
         return sorted(self._priority)

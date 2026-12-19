@@ -20,7 +20,7 @@ class CameraTile(ft.Container):
 
     def __init__(self, title: str, stream_url: str = "", headers: dict | None = None, ca_file: str = "",
                  snapshot: Callable[[], bytes | None] | None = None, on_click=None, status: str = "",
-                 camera_disabled: bool = False, **kwargs):
+                 camera_disabled: bool = False, software_video_rendering: bool = False, **kwargs):
         self._stream_url = stream_url
         self._headers = dict(headers or {})
         self._ca_file = ca_file
@@ -32,6 +32,7 @@ class CameraTile(ft.Container):
         self._status_text = status
         self._camera_disabled = bool(camera_disabled)
         self._muted = True
+        self._software_video_rendering = bool(software_video_rendering)   # the CPU draws the stream instead of the GPU
         # positioned on all sides by the Stack below: tight constraints, so CONTAIN scales the still up to the tile
         self._image = ft.Image(src=b"", fit=ft.BoxFit.CONTAIN, gapless_playback=True, visible=False,
                                left=0, top=0, right=0, bottom=0)
@@ -158,7 +159,9 @@ class CameraTile(ft.Container):
             playlist=[ftv.VideoMedia(self._stream_url, http_headers=self._headers)],
             autoplay=True, muted=True, volume=0, controls=None, wakelock=False, expand=True,
             fill_color=ft.Colors.BLACK, fit=ft.BoxFit.CONTAIN,
-            configuration=ftv.VideoConfiguration(mpv_properties=properties),
+            configuration=ftv.VideoConfiguration(
+                mpv_properties=properties,
+                enable_hardware_acceleration=not self._software_video_rendering),   # False: media_kit's S/W rendering
             on_error=self._on_video_error,
         )
 
