@@ -18,7 +18,7 @@ class SurveillanceJob(TaskJob):
     who with their group, its category (#294 the alarm rules'; not important: nothing, CameraBroker._notify makes no row)
     (a camera feed that was interrupted for its camera's grace time: for how long, even while it goes on) and decides
     itself whether it tells the user
-    (TASK_SILENT: no message). its quiet hours count, its chattiness does not. the event's snapshot goes with the message
+    (TASK_SILENT: no message). its quiet hours count except for a critical event, its chattiness does not. the event's snapshot goes with the message
     when the event kept it (its faces' groups log images) and the companion may send photos. like a user's task (TaskJob)
     it waits for a reply being made, its message goes to the contact's latest conversation"""
 
@@ -35,16 +35,17 @@ class SurveillanceJob(TaskJob):
         local = self.now.astimezone(self.tz)
         contact = self.db.get_contact_by_id(contact_id)
         settings = CompanionSettings(contact)
-        if settings.is_quiet(local):
-            self.log["message"] = "quiet: quiet hours"
-            return {"result": "quiet hours", "message_id": None}
         event = self.db.get_camera_event(self.event_id()) if self.event_id() is not None else None
         if event is None:
             self.log["message"] = "quiet: the camera event is gone"
             return {"result": "the camera event is gone", "message_id": None}
-        if self.db.camera_event_category(event) == "not_important":
+        category = self.db.camera_event_category(event)
+        if category == "not_important":
             self.log["message"] = "quiet: not important"      # #316 by the alarm rules now (a row from before, a rule changed)
             return {"result": "not important", "message_id": None}
+        if category != "critical" and settings.is_quiet(local):     # a critical event gets through the quiet hours
+            self.log["message"] = "quiet: quiet hours"
+            return {"result": "quiet hours", "message_id": None}
 
         name = Utils.get_nested_value(contact, ["identity", "name"], "")
         user_name = self.user_name(self.db, user_id)
