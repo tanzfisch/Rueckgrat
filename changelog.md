@@ -5,6 +5,7 @@ Changelog
 ------
 
 - #316 companion was too chatty on surveillance events
+- #318 ignore quiet hours for surveillance critical events
 
 0.48.0
 ------
