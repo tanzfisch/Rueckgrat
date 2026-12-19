@@ -821,7 +821,7 @@ class CameraBroker:
         event = self._db.get_camera_event(event_id)
         if event is None or event["alerted"] or now - (event["ended_at"] or now) > self.ALARM_SECONDS:
             return False
-        category = self._db.camera_kind_category(event["kind"])
+        category = self._db.camera_event_category(event)
         alarms = [alarm for alarm in self._db.get_camera_categories()["alarms"].get(category, []) if alarm in self.ALARMS]
         if not alarms or not self._db.set_camera_event_alerted(event_id):
             return False

@@ -10,17 +10,16 @@ from app.common.camera_alarm_rules import CameraAlarmRules
 
 
 def defaults(db):
-    return [(r["kind"], r["category"], r["color"]) for r in db.get_camera_alarm_rules()]
+    return [(r["kinds"], r["category"], r["color"]) for r in db.get_camera_alarm_rules()]
 
 
 # ---------------------------------------------------------------- default alarm rules
 def test_a_fresh_db_starts_with_the_default_alarm_rules(tmp_path):
     db = ChatDB(str(tmp_path / "fresh.db"))
-    assert defaults(db) == [("fire", "critical", None), ("unknown_face", "important", None),
-                            ("known_face", "normal", "group"), ("person", "normal", None),
-                            ("animal", "not_important", None), ("motion", "not_important", None),
-                            ("barking", "not_important", None)]
-    assert all(r["enabled"] and r["group_id"] is None and r["camera_id"] is None for r in db.get_camera_alarm_rules())
+    assert defaults(db) == list(CameraAlarmRules.DEFAULTS)
+    covered = {kind for kinds, _, _ in defaults(db) for kind in kinds}
+    assert covered == set(CameraAlarmRules.KINDS)
+    assert all(r["enabled"] and r["group_id"] is None and r["camera_ids"] == [] for r in db.get_camera_alarm_rules())
 
 
 def test_deleted_alarm_rules_stay_deleted_when_the_db_is_opened_again(tmp_path):
@@ -30,8 +29,8 @@ def test_deleted_alarm_rules_stay_deleted_when_the_db_is_opened_again(tmp_path):
     for _ in range(2):
         assert ChatDB(str(path)).get_camera_alarm_rules() == []
     # changed rules stay as they are too
-    db.set_camera_alarm_rules([{"kind": "motion", "category": "critical"}])
-    assert defaults(ChatDB(str(path))) == [("motion", "critical", None)]
+    db.set_camera_alarm_rules([{"kinds": ["motion", "animal"], "category": "critical"}])
+    assert defaults(ChatDB(str(path))) == [(["animal", "motion"], "critical", None)]
 
 
 def test_a_db_from_before_the_alarm_rules_gets_the_defaults_once(tmp_path):
@@ -60,10 +59,10 @@ def fill(client):
     db.set_camera_categories({"motion": "important"}, {"normal": ["notify"]})
     db.set_camera_kind_colors({"fire": "#FF6600"})
     db.set_camera_alarm_rules([
-        {"kind": "known_face", "group_id": group["id"], "color": "group", "category": "normal"},
-        {"kind": "unknown_face", "camera_id": b, "time_start": "22:00", "time_end": "06:00", "days": ["fri"],
-         "category": "critical", "color": "#D32F2F"},
-        {"kind": "fire", "category": "critical"}])
+        {"kinds": ["known_face"], "group_id": group["id"], "color": "group", "category": "normal"},
+        {"kinds": ["unknown_face", "person"], "camera_ids": [a, b], "time_start": "22:00", "time_end": "06:00",
+         "days": ["fri"], "category": "critical", "color": "#D32F2F"},
+        {"kinds": ["fire", "alarm"], "category": "critical"}])
     return a, b, group["id"], png
 
 
@@ -88,8 +87,8 @@ def test_the_settings_export_has_everything_and_is_for_managers_only(client):
     assert data["categories"]["colors"] == {"fire": "#FF6600"}
     rules = data["alarm_rules"]
     assert (rules[0]["group_id"], rules[0]["group_name"]) == (group, "Family")
-    assert (rules[1]["camera_id"], rules[1]["camera_uid"], rules[1]["camera_name"]) == (b, "urn:b", "Door")
-    assert rules[2]["camera_name"] is None and rules[2]["group_name"] is None
+    assert (rules[1]["camera_ids"], rules[1]["camera_uids"], rules[1]["camera_names"]) == ([a, b], ["urn:a", "urn:b"], ["Front door", "Door"])
+    assert rules[2]["camera_names"] == [] and rules[2]["group_name"] is None
     client.db.create_user("viewer", "x", surveillance_allowed=True)
     client.user["name"] = "viewer"
     assert client.get("/cameras/settings/export").status_code == 403
@@ -118,6 +117,7 @@ def test_the_settings_import_into_a_fresh_db_restores_them_with_new_ids(client, 
     r = client.post("/cameras/settings/import", json=data)
     assert r.status_code == 200, r.text
     assert r.json() == {"cameras": 2, "cameras_added": 2, "people_groups": 1, "alarm_rules": 3}
+
     cameras = {c["name"]: c for c in fresh.get_cameras()}
     assert set(cameras) == {"Front door", "Door", "10.0.0.9"}
     front, door = cameras["Front door"], cameras["Door"]
@@ -136,14 +136,28 @@ def test_the_settings_import_into_a_fresh_db_restores_them_with_new_ids(client, 
     assert categories["kinds"]["motion"] == "important" and categories["alarms"]["normal"] == ["notify"]
     assert categories["colors"] == {"fire": "#FF6600"}
     rules = fresh.get_camera_alarm_rules()
-    assert [x["kind"] for x in rules] == [x["kind"] for x in exported_rules]
+    assert [x["kinds"] for x in rules] == [x["kinds"] for x in exported_rules]
     assert rules[0]["group_id"] == family["id"] and rules[0]["color"] == "group"
-    assert rules[1]["camera_id"] == door["id"] and rules[1]["days"] == ["fri"] and rules[1]["time_start"] == "22:00"
-    assert rules[2]["camera_id"] is None and rules[2]["group_id"] is None
+    assert rules[1]["camera_ids"] == [front["id"], door["id"]] and rules[1]["days"] == ["fri"] and rules[1]["time_start"] == "22:00"
+    assert rules[2]["camera_ids"] == [] and rules[2]["group_id"] is None
 
     # again: the same cameras are updated, not added twice
     again = client.post("/cameras/settings/import", json=data).json()
     assert again["cameras_added"] == 0 and len(fresh.get_cameras()) == 3
+
+
+def test_legacy_single_kind_and_camera_export_still_imports_cleanly(client):
+    fill(client)
+    data = client.get("/cameras/settings/export").json()
+    data["alarm_rules"] = [
+        {"enabled": True, "kind": "unknown_face", "camera_id": 999, "camera_uid": "urn:b", "camera_name": "Door",
+         "category": "critical", "color": "#D32F2F"},
+    ]
+    r = client.post("/cameras/settings/import", json=data)
+    assert r.status_code == 200, r.text
+    door = next(c for c in client.db.get_cameras() if c["host"] == "10.0.0.6")
+    rules = client.db.get_camera_alarm_rules()
+    assert len(rules) == 1 and rules[0]["kinds"] == ["unknown_face"] and rules[0]["camera_ids"] == [door["id"]]
 
 
 def test_an_invalid_settings_file_is_refused_and_changes_nothing(client):
@@ -156,6 +170,7 @@ def test_an_invalid_settings_file_is_refused_and_changes_nothing(client):
         {**good, "cameras": "none"},
         {**good, "cameras": [{"host": "1.2.3.4"}]},
         {**good, "alarm_rules": [{"kind": "face"}]},
+        {**good, "alarm_rules": [{"kinds": ["face"]}]},
         {**good, "categories": {"kinds": {"unicorn": "critical"}}},
         {**good, "people_groups": [{"name": ""}]},
         {**good, "camera_map": {"image": "not base64!"}},

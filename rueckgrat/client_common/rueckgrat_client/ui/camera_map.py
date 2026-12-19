@@ -5,6 +5,7 @@ from pathlib import Path
 import flet as ft
 import flet.canvas as cv
 
+from .app_dialog import AppDialog
 from rueckgrat_client.utils.hub import Hub
 
 
@@ -478,7 +479,35 @@ class CameraMap(ft.Column):
             await self.upload_image_bytes(data)
 
     async def _remove_image_clicked(self, e) -> None:
-        await self.remove_image()
+        """asks before removing the map background image (Cancel, red Remove)"""
+        page = getattr(self, "page", None)
+        if page is None or not hasattr(page, "show_dialog"):
+            await self.remove_image()
+            return
+
+        async def confirm(ev):
+            dialog.open = False
+            try:
+                dialog.update()
+            except (RuntimeError, AttributeError):
+                pass
+            await self.remove_image()
+
+        def cancel(ev):
+            dialog.open = False
+            try:
+                dialog.update()
+            except (RuntimeError, AttributeError):
+                pass
+
+        dialog = AppDialog(
+            title=ft.Text("Remove map image"),
+            content=ft.Text("Remove the surveillance map background image?", no_wrap=False),
+            actions=[ft.TextButton("Cancel", on_click=cancel),
+                     ft.TextButton("Remove", on_click=confirm, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        page.show_dialog(dialog)
 
     def _canvas_resized(self, e) -> None:
         self.set_canvas_size(e.width, e.height)

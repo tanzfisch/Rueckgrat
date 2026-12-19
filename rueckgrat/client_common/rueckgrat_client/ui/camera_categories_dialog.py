@@ -8,20 +8,18 @@ from ..common.camera_alarm_rules import CameraAlarmRules
 
 
 class CameraCategoriesDialog(AppDialog):
-    """#287 how urgent each kind of surveillance event is (its category: critical, important, normal, not important) and
-    which categories set off an alarm (notify: a notification on the apps of the surveillance users), the surveillance
-    app's Alarms. #294 and each kind's colour on the timeline (the colours of the groups of people, plus the kind's own
-    colour as "Default"). on_changed: async, after a change (the timeline's colours anew). the companions hear the category too. the changes count for the next events. hub: the Hub's
-    get_camera_categories and update_camera_categories. read_only (a user who may look at the surveillance but not
-    change it): as they are, nothing to change"""
+    """#287/#294 the surveillance app's Alarms dialog: the priority-ordered alarm rules (which decide each event's
+    urgency category and colour on the timeline) and which categories trigger alarms (notify: a notification on the
+    apps of the surveillance users). on_changed: async, after a change (the timeline's colours anew). read_only (a
+    user who may look at the surveillance but not change it): as they are, nothing to change"""
 
-    WIDTH = 680                         # #294 with the kinds' colour dropdowns
+    WIDTH = 680
     HEIGHT_SHARE = 0.8                  # of the window's height, at most
     KINDS = {"fire": "Fire and smoke", "person": "People", "face": "Faces", "animal": "Animals", "motion": "Movement",
              **CameraDialog.SOUNDS, "feed_interrupted": "Feed interrupted", "camera_down": "Camera down",
              "camera_disabled": "Camera disabled", "camera_enabled": "Camera enabled"}
     ALARMS = {"notify": "Notify"}       # what an alarm is called, the hub's alarm kinds (only notify so far)
-    CUSTOM_COLOR = "custom"             # #294 the colour dropdown's choice that asks for a colour as #RRGGBB
+    CUSTOM_COLOR = "custom"             # #294 the colour dropdown's choice that opens ColorChooserDialog
 
     def __init__(self, hub, read_only: bool = False, on_changed=None, **kwargs):
         self._hub = hub
@@ -56,18 +54,9 @@ class CameraCategoriesDialog(AppDialog):
         cameras = await asyncio.to_thread(getattr(self._hub, "get_cameras", lambda: None))
         self._cameras = (cameras[0] if isinstance(cameras, tuple) else cameras) or []
         grey = dict(size=12, color=ft.Colors.GREY_500)
-        self._list.controls = self._rule_controls(grey) + \
-            [ft.Divider(), ft.Text("How urgent each event is, for the companion and the alarms", **grey)] + \
-            [self._kind_row(kind) for kind in self._kinds()] + \
-            [ft.Divider(), ft.Text("Alarms of each category", **grey)] + \
-            [self._category_row(category) for category in self._categories["categories"]]
-        self._list.height = min(len(self._list.controls) * 48, round(self.window_size()[1] * self.HEIGHT_SHARE))
+        self._list.controls = self._rule_controls(grey) +             [ft.Divider(), ft.Text("Alarms of each category", **grey)] +             [self._category_row(category) for category in self._categories["categories"]]
+        self._list.height = min(len(self._list.controls) * 52, round(self.window_size()[1] * self.HEIGHT_SHARE))
         self._refresh()
-
-    def _kinds(self) -> list[str]:
-        """the hub's kinds in KINDS' order, a kind KINDS does not name yet last"""
-        kinds = self._categories["kinds"]
-        return [kind for kind in self.KINDS if kind in kinds] + sorted(kind for kind in kinds if kind not in self.KINDS)
 
     @staticmethod
     def category_text(category: str) -> str:
@@ -75,7 +64,7 @@ class CameraCategoriesDialog(AppDialog):
 
     @staticmethod
     def hex_color(text: str | None) -> str | None:
-        """#294 a colour typed as #RRGGBB or RRGGBB, in upper case like the groups' colours, None when it is not one"""
+        """#294 a colour as #RRGGBB or RRGGBB, in upper case like the groups' colours, None when it is not one"""
         text = (text or "").strip().upper()
         text = text if text.startswith("#") else "#" + text
         if len(text) == 7 and all(c in "0123456789ABCDEF" for c in text[1:]):
@@ -87,16 +76,6 @@ class CameraCategoriesDialog(AppDialog):
             control.update()
         except (RuntimeError, AttributeError):
             pass
-
-    def _kind_row(self, kind: str) -> ft.Row:
-        category = ft.Dropdown(value=self._categories["kinds"][kind], width=200, dense=True, disabled=self._read_only,
-                               options=[ft.DropdownOption(key=c, text=self.category_text(c)) for c in self._categories["categories"]])
-
-        async def changed(e):
-            await self._run(kinds={kind: category.value})
-        category.on_select = changed
-        return ft.Row([ft.Text(self.KINDS.get(kind, kind), expand=True), category],   # #294 colours: the rules
-                      spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
     def _category_row(self, category: str) -> ft.Row:
         alarms = self._categories["alarms"].get(category, [])
@@ -120,10 +99,9 @@ class CameraCategoriesDialog(AppDialog):
             AppDialog.show_error(self, "the hub refused it")
         return done
 
-
     # ---------------------------------------------------------------- #294 the priority-ordered alarm rules
     RULE_KINDS = {"known_face": "Known face", "unknown_face": "Unknown face"}
-    NO_RULE_NOTE = "Events not matched by any rule default to red."
+    NO_RULE_NOTE = "Events not matched by any rule default to critical (red)."
 
     def rules(self) -> list[dict]:
         return [dict(rule) for rule in self._rules]
@@ -139,15 +117,18 @@ class CameraCategoriesDialog(AppDialog):
 
     def rule_summary(self, rule: dict) -> str:
         """who, what, where and when of the rule"""
-        kinds = {**self.KINDS, **self.RULE_KINDS}
-        what = kinds.get(rule["kind"], rule["kind"]) if rule.get("kind") else "Any event"
+        kinds_map = {**self.KINDS, **self.RULE_KINDS}
+        rule_kinds = CameraAlarmRules.rule_kinds(rule)
+        what = ", ".join(kinds_map.get(k, k) for k in rule_kinds) if rule_kinds else "Any event"
         group = next((g["name"] for g in self._groups if g["id"] == rule.get("group_id")), None)
         who = f"group {group or rule['group_id']}" if rule.get("group_id") is not None else "anyone"
-        camera = next((c["name"] for c in self._cameras if c["id"] == rule.get("camera_id")), None)
-        where = (camera or f"camera {rule['camera_id']}") if rule.get("camera_id") is not None else "any camera"
+        cam_names = {c["id"]: c["name"] for c in self._cameras}
+        rule_cameras = CameraAlarmRules.rule_camera_ids(rule)
+        where = ", ".join(cam_names.get(cid, f"camera {cid}") for cid in rule_cameras) if rule_cameras else "any camera"
         when = f"{rule['time_start']}-{rule['time_end']}" if rule.get("time_start") and rule.get("time_end") else "always"
-        if rule.get("days"):
-            when += " " + ", ".join(day.capitalize() for day in rule["days"])
+        days = rule.get("days") or []
+        if days and len(days) < len(CameraAlarmRules.DAYS):
+            when += " " + ", ".join(day.capitalize() for day in days)
         return f"{what} · {who} · {where} · {when}"
 
     def _rule_controls(self, grey: dict) -> list:
@@ -183,8 +164,36 @@ class CameraCategoriesDialog(AppDialog):
             ft.IconButton(ft.Icons.EDIT, tooltip="Edit", icon_size=18, disabled=self._read_only,
                           on_click=lambda e, i=index: self._edit_rule(i)),
             ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Delete", icon_size=18, disabled=self._read_only,
-                          on_click=lambda e, i=index: self.page.run_task(self.delete_rule, i)),
+                          on_click=lambda e, i=index: self._confirm_delete_rule(i)),
         ], spacing=2, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def _confirm_delete_rule(self, index: int) -> AppDialog | None:
+        """asks before a rule is deleted (Cancel, red Delete), deletes it only on Delete"""
+        if not 0 <= index < len(self._rules):
+            return None
+        summary = self.rule_summary(self._rules[index])
+
+        async def delete(e):
+            dialog.open = False
+            self._refresh_control(dialog)
+            await self.delete_rule(index)
+
+        def cancel(e):
+            dialog.open = False
+            self._refresh_control(dialog)
+
+        dialog = AppDialog(
+            title=ft.Text("Delete rule"),
+            content=ft.Text(f"Delete rule \"{summary}\"?", no_wrap=False),
+            actions=[ft.TextButton("Cancel", on_click=cancel),
+                     ft.TextButton("Delete", on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        try:
+            self.page.show_dialog(dialog)
+        except (RuntimeError, AttributeError):
+            pass
+        return dialog
 
     async def _store_rules(self, rules: list[dict]) -> bool:
         """the rules at the hub, then everything anew"""

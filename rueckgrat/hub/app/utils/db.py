@@ -608,8 +608,10 @@ class ChatDB:
             position INTEGER NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1,
             kind TEXT,
+            kinds TEXT NOT NULL DEFAULT '[]',
             group_id INTEGER,
             camera_id INTEGER,
+            camera_ids TEXT NOT NULL DEFAULT '[]',
             time_start TEXT,
             time_end TEXT,
             days TEXT NOT NULL DEFAULT '[]',
@@ -677,6 +679,8 @@ class ChatDB:
         # corrected: its features go from the person it was named as. NULL for the features named before
         added += [("camera_face_embeddings", "event_face_id", "INTEGER")]
         # the camera's hardware address, to find it again at a new IP            # #301 what was said in the clip's sound                               # #301 when that sound begins                            # #302 when the frame of its snapshot and boxes was taken
+        added += [("camera_alarm_rules", "kinds", "TEXT NOT NULL DEFAULT '[]'"),
+                  ("camera_alarm_rules", "camera_ids", "TEXT NOT NULL DEFAULT '[]'")]
         added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
@@ -685,9 +689,10 @@ class ChatDB:
         if rules_table_new:
             from app.common.camera_alarm_rules import CameraAlarmRules
             # once only: the table itself says it was made, so rules the user deleted later stay deleted
-            cursor.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, category, color)
-                                  VALUES (?, 1, ?, ?, ?)""",
-                               [(position, *row) for position, row in enumerate(CameraAlarmRules.DEFAULTS)])
+            cursor.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, kinds, category, color)
+                                  VALUES (?, 1, ?, ?, ?, ?)""",
+                               [(position, kinds[0] if len(kinds) == 1 else None, json.dumps(list(kinds)), category, color)
+                                for position, (kinds, category, color) in enumerate(CameraAlarmRules.DEFAULTS)])
 
         cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
@@ -2608,13 +2613,29 @@ class ChatDB:
         return True
 
     def get_camera_alarm_rules(self) -> list[dict]:
-        """#294 the alarm rules in their order [{id, enabled, kind, group_id, camera_id, time_start, time_end, days,
-        category, color}]"""
+        """#294 the alarm rules in their order [{id, enabled, kinds, group_id, camera_ids, time_start, time_end, days,
+        category, color}], reading legacy single kind/camera_id rows transparently"""
         with self.get_connection() as conn:
             rows = conn.execute("SELECT * FROM camera_alarm_rules ORDER BY position, id").fetchall()
-        return [{"id": row["id"], "enabled": bool(row["enabled"]), "kind": row["kind"], "group_id": row["group_id"],
-                 "camera_id": row["camera_id"], "time_start": row["time_start"], "time_end": row["time_end"],
-                 "days": json.loads(row["days"] or "[]"), "category": row["category"], "color": row["color"]} for row in rows]
+        result = []
+        for row in rows:
+            kinds = json.loads(row["kinds"] or "[]")
+            if not kinds and row["kind"]:
+                kinds = [row["kind"]]
+            camera_ids = json.loads(row["camera_ids"] or "[]")
+            if not camera_ids and row["camera_id"] is not None:
+                camera_ids = [row["camera_id"]]
+            result.append({
+                "id": row["id"], "enabled": bool(row["enabled"]), "kinds": kinds, "group_id": row["group_id"],
+                "camera_ids": camera_ids, "time_start": row["time_start"], "time_end": row["time_end"],
+                "days": json.loads(row["days"] or "[]"), "category": row["category"], "color": row["color"],
+            })
+        return result
+
+    def camera_event_category(self, event: dict) -> str:
+        """the urgency category of an event from the priority-ordered alarm rules (critical when unmatched)"""
+        from app.common.camera_alarm_rules import CameraAlarmRules
+        return CameraAlarmRules(self.get_camera_alarm_rules()).event_category(event)
 
     def set_camera_alarm_rules(self, rules: list[dict]) -> bool:
         """#294 the alarm rules, all of them in this order (the old ones go). False (nothing stored) for a rule that is not
@@ -2625,9 +2646,13 @@ class ChatDB:
             return False
         with self.get_connection() as conn:
             conn.execute("DELETE FROM camera_alarm_rules")
-            conn.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, group_id, camera_id, time_start,
-                             time_end, days, category, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                             [(position, int(rule["enabled"]), rule["kind"], rule["group_id"], rule["camera_id"],
+            conn.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, kinds, group_id, camera_id,
+                             camera_ids, time_start, time_end, days, category, color)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                             [(position, int(rule["enabled"]),
+                               rule["kinds"][0] if len(rule["kinds"]) == 1 else None, json.dumps(rule["kinds"]),
+                               rule["group_id"],
+                               rule["camera_ids"][0] if len(rule["camera_ids"]) == 1 else None, json.dumps(rule["camera_ids"]),
                                rule["time_start"], rule["time_end"], json.dumps(rule["days"]), rule["category"],
                                rule["color"]) for position, rule in enumerate(normalized)])
             conn.commit()
@@ -2664,8 +2689,8 @@ class ChatDB:
         rules = []
         for rule in self.get_camera_alarm_rules():
             rule.pop("id", None)
-            rule["camera_uid"] = uids.get(rule["camera_id"]) if rule["camera_id"] is not None else None
-            rule["camera_name"] = names.get(rule["camera_id"]) if rule["camera_id"] is not None else None
+            rule["camera_uids"] = [uids.get(cid) for cid in rule["camera_ids"]]
+            rule["camera_names"] = [names.get(cid) for cid in rule["camera_ids"]]
             rule["group_name"] = group_names.get(rule["group_id"]) if rule["group_id"] is not None else None
             rules.append(rule)
         return {"version": self.SETTINGS_EXPORT_VERSION,
@@ -2815,36 +2840,64 @@ class ChatDB:
 
             if "alarm_rules" in data:
                 rules = []
-                for rule in data["alarm_rules"]:
-                    rule = CameraAlarmRules.normalized(rule)
-                    camera_id = self._imported_camera_id(conn, data["alarm_rules"][len(rules)], camera_ids)
-                    group_id = self._imported_group_id(conn, data["alarm_rules"][len(rules)], group_ids)
-                    rules.append({**rule, "camera_id": camera_id, "group_id": group_id})
+                for raw_rule in data["alarm_rules"]:
+                    rule = CameraAlarmRules.normalized(raw_rule)
+                    remapped_cameras = self._imported_camera_ids(conn, raw_rule, camera_ids)
+                    group_id = self._imported_group_id(conn, raw_rule, group_ids)
+                    rules.append({**rule, "camera_ids": remapped_cameras, "group_id": group_id})
                 conn.execute("DELETE FROM camera_alarm_rules")
-                conn.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, group_id, camera_id, time_start,
-                                 time_end, days, category, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                                 [(position, int(rule["enabled"]), rule["kind"], rule["group_id"], rule["camera_id"],
+                conn.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, kinds, group_id, camera_id,
+                                 camera_ids, time_start, time_end, days, category, color)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                 [(position, int(rule["enabled"]),
+                                   rule["kinds"][0] if len(rule["kinds"]) == 1 else None, json.dumps(rule["kinds"]),
+                                   rule["group_id"],
+                                   rule["camera_ids"][0] if len(rule["camera_ids"]) == 1 else None, json.dumps(rule["camera_ids"]),
                                    rule["time_start"], rule["time_end"], json.dumps(rule["days"]), rule["category"],
                                    rule["color"]) for position, rule in enumerate(rules)])
                 counts["alarm_rules"] = len(rules)
             conn.commit()
         return {**counts, "camera_ids": camera_ids}
 
+    @classmethod
+    def _imported_camera_ids(cls, conn, rule: dict, camera_ids: dict) -> list[int]:
+        """the cameras of an imported rule here: remaps camera_uids / camera_names / camera_ids lists (or legacy
+        single camera_uid / camera_name / camera_id), preserving order and dropping duplicates"""
+        uids = rule.get("camera_uids") if isinstance(rule.get("camera_uids"), list) else None
+        names = rule.get("camera_names") if isinstance(rule.get("camera_names"), list) else None
+        ids = rule.get("camera_ids") if isinstance(rule.get("camera_ids"), list) else None
+        if uids is not None or names is not None or ids is not None:
+            count = max(len(uids or ()), len(names or ()), len(ids or ()))
+            resolved: list[int] = []
+            for idx in range(count):
+                cid = cls._resolve_imported_camera(
+                    conn,
+                    uids[idx] if uids and idx < len(uids) else None,
+                    names[idx] if names and idx < len(names) else None,
+                    ids[idx] if ids and idx < len(ids) else None,
+                    camera_ids,
+                )
+                if cid is not None and cid not in resolved:
+                    resolved.append(cid)
+            return resolved
+        single = cls._resolve_imported_camera(conn, rule.get("camera_uid"), rule.get("camera_name"),
+                                              rule.get("camera_id"), camera_ids)
+        return [single] if single is not None else []
+
     @staticmethod
-    def _imported_camera_id(conn, rule: dict, camera_ids: dict) -> int | None:
-        """the camera of an imported rule here: by its uid, else its name, else the exported id mapped to the imported
-        camera. None (any camera) when the rule has none or it is not here"""
-        if rule.get("camera_id") is None and not rule.get("camera_uid") and not rule.get("camera_name"):
+    def _resolve_imported_camera(conn, uid: str | None, name: str | None, exported_id: int | None,
+                                 camera_ids: dict) -> int | None:
+        if exported_id is None and not uid and not name:
             return None
         row = None
-        if rule.get("camera_uid"):
-            row = conn.execute("SELECT id FROM cameras WHERE uid = ? ORDER BY id LIMIT 1", (rule["camera_uid"],)).fetchone()
-        if row is None and rule.get("camera_name"):
+        if uid:
+            row = conn.execute("SELECT id FROM cameras WHERE uid = ? ORDER BY id LIMIT 1", (uid,)).fetchone()
+        if row is None and name:
             row = conn.execute("""SELECT id FROM cameras WHERE label = ?1 OR (label = '' AND name = ?1)
                                  OR (label = '' AND name = '' AND host = ?1) ORDER BY id LIMIT 1""",
-                               (rule["camera_name"],)).fetchone()
-        if row is None and not rule.get("camera_uid") and not rule.get("camera_name") and rule.get("camera_id") in camera_ids:
-            return camera_ids[rule["camera_id"]]     # a file that names the camera by its exported id only
+                               (name,)).fetchone()
+        if row is None and not uid and not name and exported_id in camera_ids:
+            return camera_ids[exported_id]
         return row["id"] if row else None
 
     @staticmethod

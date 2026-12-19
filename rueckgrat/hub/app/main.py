@@ -1363,13 +1363,15 @@ class CameraCategoriesRequest(BaseModel):
     colors: dict[str, CameraColor] | None = None  # #294 {kind: "#RRGGBB"}, null: the kind's own colour again
 
 class CameraAlarmRule(BaseModel):
-    """#294 one alarm rule: who (group_id), what (kind, known_face or unknown_face), where (camera_id), when (time_start,
-    time_end "HH:MM", days mon..sun), None or empty: any. category and colour ("#RRGGBB", "group": the people's group's
-    colour, "category" or null: the category's colour)"""
+    """#294 one alarm rule: who (group_id), what (kinds or legacy kind: known_face, unknown_face, etc.), where
+    (camera_ids or legacy camera_id), when (time_start, time_end "HH:MM", days mon..sun), None or empty: any. category
+    and colour ("#RRGGBB", "group": the people's group's colour, "category" or null: the category's colour)"""
     enabled: bool = True
     kind: str | None = None
+    kinds: list[str] | None = None
     group_id: int | None = None
     camera_id: int | None = None
+    camera_ids: list[int] | None = None
     time_start: str | None = None
     time_end: str | None = None
     days: list[str] = []

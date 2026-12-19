@@ -1,5 +1,6 @@
-"""#294 the priority-ordered alarm rules (CameraAlarmRules): who, what, where and when give an event its category and
-colour, the first rule that matches wins, an event no rule matches is red"""
+"""#294 the priority-ordered alarm rules (CameraAlarmRules): who, what (one or more kinds), where (one or more
+cameras) and when give an event its category and colour, the first rule that matches wins, an event no rule matches is
+critical and red"""
 import calendar
 import time
 
@@ -12,7 +13,7 @@ def at(day, hour, minute=0):
 
 
 def rule(**changes):
-    return {"enabled": True, "kind": None, "group_id": None, "camera_id": None, "time_start": None, "time_end": None,
+    return {"enabled": True, "kinds": [], "group_id": None, "camera_ids": [], "time_start": None, "time_end": None,
             "days": [], "category": "normal", "color": None, **changes}
 
 
@@ -33,22 +34,35 @@ def test_face_events_are_known_or_unknown_faces():
     assert CameraAlarmRules.kind_of(event("person")) == "person"
 
 
-def test_the_first_matching_rule_wins_and_an_unmatched_event_is_red():
-    rules = CameraAlarmRules([rule(kind="known_face", group_id=4, color="#D32F2F", category="critical"),
-                              rule(kind="known_face", color="group", category="not_important")])
+def test_the_first_matching_rule_wins_and_an_unmatched_event_is_critical_red():
+    rules = CameraAlarmRules([rule(kinds=["known_face"], group_id=4, color="#D32F2F", category="critical"),
+                              rule(kinds=["known_face"], color="group", category="not_important")])
     assert rules.resolve(event("face", faces=[face("Zed", 4, "#AB47BC")])) == ("#D32F2F", "critical")
     assert rules.resolve(event("face", faces=[face("Ann", 3, "#66BB6A")])) == ("#66BB6A", "not_important")
     assert rules.resolve(event("motion")) == ("#EF5350", None)
+    assert rules.event_category(event("motion")) == "critical"
     assert CameraAlarmRules().color(event("fire")) == "#EF5350" == CameraAlarmRules.DEFAULT_COLOR
 
 
-def test_people_groups_and_cameras_must_match():
-    rules = CameraAlarmRules([rule(group_id=3, camera_id=2, color="#66BB6A")])
+def test_multiple_kinds_and_multiple_cameras_match():
+    rules = CameraAlarmRules([
+        rule(kinds=["animal", "motion", "barking"], camera_ids=[1, 3], category="not_important", color="#78909C"),
+        rule(kinds=["fire", "alarm"], category="critical", color="#D32F2F"),
+    ])
+    assert rules.resolve(event("animal", camera_id=1)) == ("#78909C", "not_important")
+    assert rules.resolve(event("barking", camera_id=3)) == ("#78909C", "not_important")
+    assert rules.resolve(event("motion", camera_id=2)) == ("#EF5350", None)          # camera 2 not in [1, 3]
+    assert rules.resolve(event("alarm", camera_id=9)) == ("#D32F2F", "critical")
+    assert rules.kind_color("barking", []) == "#78909C"
+
+
+def test_people_groups_and_cameras_must_match_including_legacy_single_fields():
+    rules = CameraAlarmRules([{"enabled": True, "group_id": 3, "camera_id": 2, "color": "#66BB6A", "category": "normal"}])
     assert rules.color(event("face", camera_id=2, faces=[face("Ann", 3)])) == "#66BB6A"
     assert rules.color(event("face", camera_id=1, faces=[face("Ann", 3)])) == "#EF5350"     # another camera
     assert rules.color(event("face", camera_id=2, faces=[face("Bob", 5)])) == "#EF5350"     # another group
     assert rules.color(event("person", camera_id=2)) == "#EF5350"                          # nobody known
-    assert CameraAlarmRules([rule(camera_id=2, color="#42A5F5")]).color(event("motion", camera_id=2)) == "#42A5F5"
+    assert CameraAlarmRules([rule(camera_ids=[2], color="#42A5F5")]).color(event("motion", camera_id=2)) == "#42A5F5"
 
 
 def test_time_windows_by_day_and_over_midnight():
@@ -73,14 +87,14 @@ def test_days_of_the_week_and_the_night_belongs_to_the_day_it_starts():
 
 
 def test_disabled_rules_are_skipped_and_rules_can_share_a_colour():
-    rules = CameraAlarmRules([rule(kind="motion", color="#123456", enabled=False),
-                              rule(kind="motion", color="#26C6DA"), rule(kind="animal", color="#26C6DA")])
+    rules = CameraAlarmRules([rule(kinds=["motion"], color="#123456", enabled=False),
+                              rule(kinds=["motion"], color="#26C6DA"), rule(kinds=["animal"], color="#26C6DA")])
     assert rules.color(event("motion")) == "#26C6DA" and rules.color(event("animal")) == "#26C6DA"
 
 
 def test_colours_from_the_category_and_the_group():
-    rules = CameraAlarmRules([rule(kind="fire", category="critical"), rule(kind="animal", category="not_important", color="category"),
-                              rule(kind="known_face", color="group")])
+    rules = CameraAlarmRules([rule(kinds=["fire"], category="critical"), rule(kinds=["animal"], category="not_important", color="category"),
+                              rule(kinds=["known_face"], color="group")])
     assert rules.resolve(event("fire")) == ("#EF5350", "critical")
     assert rules.color(event("animal")) == "#78909C"
     assert rules.color(event("face", faces=[face("Cy")])) == "#EF5350"                # known, no group: red
@@ -91,8 +105,13 @@ def test_colours_from_the_category_and_the_group():
 def test_rules_are_checked_and_normalized():
     n = CameraAlarmRules.normalized
     assert n({"kind": "", "color": "#abcdef", "days": ["sun", "mon", "sun"]}) == rule(color="#ABCDEF", days=["mon", "sun"])
+    assert n({"kind": "fire", "camera_id": 2}) == rule(kinds=["fire"], camera_ids=[2])
+    assert n({"kinds": ["barking", "animal", "barking"], "camera_ids": [3, 1, 3]}) == rule(
+        kinds=["animal", "barking"], camera_ids=[3, 1])
     assert n({"color": "GROUP"})["color"] == "group"
-    assert n({"kind": "face"}) is None and n({"category": "urgent"}) is None and n({"color": "red"}) is None
+    assert n({"kind": "face"}) is None and n({"kinds": ["face"]}) is None and n({"kinds": "fire"}) is None
+    assert n({"camera_ids": ["1"]}) is None and n({"camera_ids": [True]}) is None
+    assert n({"category": "urgent"}) is None and n({"color": "red"}) is None
     assert n({"time_start": "22:00"}) is None and n({"time_start": "24:00", "time_end": "06:00"}) is None
     assert n({"days": ["monday"]}) is None and n({"group_id": "3"}) is None
     assert n({"time_start": "22:00", "time_end": "06:00"})["time_end"] == "06:00"

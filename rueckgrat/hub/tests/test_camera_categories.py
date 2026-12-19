@@ -1,4 +1,6 @@
-"""#287 surveillance event categories: how urgent each kind is, what the companion hears and the notify alarm"""
+"""#287/#294 surveillance event categories and priority-ordered alarm rules: how urgent each event is from the rules
+(unmatched -> critical), what the companion hears and the notify alarm"""
+import sqlite3
 import time
 
 from test_camera_access import client, hub, GUARD, WATCHER      # noqa: F401  (app.main with its stubs first)
@@ -53,11 +55,22 @@ def test_a_critical_event_notifies_the_surveillance_users_once(broker, monkeypat
 
 def test_a_category_without_alarms_notifies_nobody_until_it_gets_one(broker, monkeypatch):
     sent = alerts(monkeypatch)
-    pull(broker, event_of("p1", broker.cam, "person"))
+    pull(broker, event_of("g1", broker.cam, "glass_break"))      # default rules: important (no notify yet)
     assert sent == []
     broker.update_categories(alarms={"important": ["notify"]})
-    pull(broker, event_of("p2", broker.cam, "person", revision=2))
+    pull(broker, event_of("g2", broker.cam, "glass_break", revision=2))
     assert len(sent) == 1 and sent[0][1]["camera_alert"]["category"] == "important"
+
+
+def test_unmatched_events_default_to_critical_for_alarms_and_companion(broker, monkeypatch):
+    sent = alerts(monkeypatch)
+    broker.update_alarm_rules([])                                # no rules: everything unmatched -> critical
+    mia = companion(broker.db, GUARD)
+    pull(broker, event_of("m1", broker.cam, "motion"))
+    assert len(sent) == 1 and sent[0][1]["camera_alert"]["category"] == "critical"
+    job = surveillance_job(broker, mia, 12)
+    text = job.event_text(broker.db.get_camera_event(broker.list_events(0, 10 ** 10)[-1]["id"]))
+    assert "CATEGORY: critical" in text
 
 
 def test_an_old_event_fetched_again_sets_off_no_alarm(broker, monkeypatch):
@@ -66,8 +79,8 @@ def test_an_old_event_fetched_again_sets_off_no_alarm(broker, monkeypatch):
     assert sent == []
 
 
-def test_the_companion_hears_the_category(broker):
-    broker.update_categories({"glass_break": "not_important"})
+def test_the_companion_hears_the_category_from_alarm_rules(broker):
+    broker.update_alarm_rules([{**RULE, "kinds": ["glass_break", "barking"], "category": "not_important"}])
     mia = companion(broker.db, GUARD)
     pull(broker, event_of("g1", broker.cam, "glass_break", detail="shatter"))
     job = surveillance_job(broker, mia, 12)
@@ -126,42 +139,60 @@ def test_colours_are_stored_in_upper_case_and_several_kinds_can_share_one(client
 # ---------------------------------------------------------------- #294 the priority-ordered alarm rules
 DEFAULTS = CameraAlarmRules.DEFAULTS      # a new db's alarm rules
 
-RULE = {"enabled": True, "kind": None, "group_id": None, "camera_id": None, "time_start": None, "time_end": None,
+RULE = {"enabled": True, "kinds": [], "group_id": None, "camera_ids": [], "time_start": None, "time_end": None,
         "days": [], "category": "normal", "color": None}
 
 
 def test_a_new_db_has_the_default_alarm_rules_in_their_order(broker):
     rules = broker.alarm_rules()
-    assert [(r["kind"], r["category"], r["color"]) for r in rules["rules"]] == list(DEFAULTS) and "known_face" in rules["kinds"] and "unknown_face" in rules["kinds"]
+    assert [(r["kinds"], r["category"], r["color"]) for r in rules["rules"]] == list(DEFAULTS)
+    assert "known_face" in rules["kinds"] and "unknown_face" in rules["kinds"]
     assert rules["categories"] == ["critical", "important", "normal", "not_important"]
-    family = {**RULE, "kind": "known_face", "group_id": 3, "color": "group", "category": "not_important"}
-    night = {**RULE, "kind": "unknown_face", "camera_id": 2, "time_start": "22:00", "time_end": "06:00",
+    family = {**RULE, "kinds": ["known_face"], "group_id": 3, "color": "group", "category": "not_important"}
+    night = {**RULE, "kinds": ["unknown_face", "person"], "camera_ids": [1, 2], "time_start": "22:00", "time_end": "06:00",
              "days": ["sat", "fri"], "category": "critical", "color": "#d32f2f"}
     stored = broker.update_alarm_rules([family, night])["rules"]
-    assert [r["kind"] for r in stored] == ["known_face", "unknown_face"]
-    assert stored[1]["color"] == "#D32F2F" and stored[1]["days"] == ["fri", "sat"] and stored[0]["group_id"] == 3
+    assert [r["kinds"] for r in stored] == [["known_face"], ["unknown_face", "person"]]
+    assert stored[1]["camera_ids"] == [1, 2] and stored[1]["color"] == "#D32F2F" and stored[1]["days"] == ["fri", "sat"]
+    assert stored[0]["group_id"] == 3
     reordered = broker.update_alarm_rules([night, family])["rules"]
-    assert [r["kind"] for r in reordered] == ["unknown_face", "known_face"]
-    assert [r["kind"] for r in broker.alarm_rules()["rules"]] == ["unknown_face", "known_face"]
+    assert [r["kinds"] for r in reordered] == [["unknown_face", "person"], ["known_face"]]
+    assert [r["kinds"] for r in broker.alarm_rules()["rules"]] == [["unknown_face", "person"], ["known_face"]]
     assert broker.update_alarm_rules([])["rules"] == []
 
 
+def test_legacy_single_kind_and_camera_id_rows_and_payloads_stay_compatible(client):
+    # API accepts legacy single kind / camera_id
+    legacy = {"enabled": True, "kind": "fire", "camera_id": 5, "category": "critical", "color": "#FF6600"}
+    stored = client.put("/cameras/alarm-rules", json={"rules": [legacy]}).json()["rules"]
+    assert stored[0]["kinds"] == ["fire"] and stored[0]["camera_ids"] == [5]
+    # DB reads legacy rows that only populated kind / camera_id columns
+    with sqlite3.connect(client.db.db_path) as conn:
+        conn.execute("DELETE FROM camera_alarm_rules")
+        conn.execute("""INSERT INTO camera_alarm_rules (position, enabled, kind, camera_id, category)
+                        VALUES (0, 1, 'barking', 7, 'not_important')""")
+    read_back = client.db.get_camera_alarm_rules()
+    assert read_back[0]["kinds"] == ["barking"] and read_back[0]["camera_ids"] == [7]
+
+
 def test_an_invalid_alarm_rule_stores_nothing(broker):
-    broker.update_alarm_rules([{**RULE, "kind": "fire", "color": "#FF6600"}])
-    for bad in ({"kind": "face"}, {"category": "urgent"}, {"color": "red"}, {"time_start": "22:00"},
+    broker.update_alarm_rules([{**RULE, "kinds": ["fire"], "color": "#FF6600"}])
+    for bad in ({"kind": "face"}, {"kinds": ["face"]}, {"category": "urgent"}, {"color": "red"}, {"time_start": "22:00"},
                 {"time_start": "25:00", "time_end": "06:00"}, {"days": ["monday"]}):
         assert broker.update_alarm_rules([RULE, {**RULE, **bad}]) is None
-    assert [r["kind"] for r in broker.alarm_rules()["rules"]] == ["fire"]
+    assert [r["kinds"] for r in broker.alarm_rules()["rules"]] == [["fire"]]
 
 
 def test_the_alarm_rules_are_read_by_viewers_and_changed_by_managers(client):
-    assert [(r["kind"], r["category"], r["color"]) for r in client.get("/cameras/alarm-rules").json()["rules"]] == list(DEFAULTS)
-    rules = [{**RULE, "kind": "motion", "color": "#ff6600"}, {**RULE, "kind": "animal", "color": "#FF6600", "enabled": False}]
+    assert [(r["kinds"], r["category"], r["color"]) for r in client.get("/cameras/alarm-rules").json()["rules"]] == list(DEFAULTS)
+    rules = [{**RULE, "kinds": ["motion", "animal"], "camera_ids": [1, 2], "color": "#ff6600"},
+             {**RULE, "kinds": ["barking"], "color": "#FF6600", "enabled": False}]
     stored = client.put("/cameras/alarm-rules", json={"rules": rules}).json()["rules"]
-    assert [r["color"] for r in stored] == ["#FF6600", "#FF6600"] and stored[1]["enabled"] is False   # shared colours
-    assert client.put("/cameras/alarm-rules", json={"rules": [{**RULE, "kind": "face"}]}).status_code == 400
-    assert client.get("/cameras/categories").status_code == 200                                   # unchanged
+    assert [r["color"] for r in stored] == ["#FF6600", "#FF6600"] and stored[1]["enabled"] is False
+    assert stored[0]["kinds"] == ["animal", "motion"] and stored[0]["camera_ids"] == [1, 2]
+    assert client.put("/cameras/alarm-rules", json={"rules": [{**RULE, "kinds": ["face"]}]}).status_code == 400
+    assert client.get("/cameras/categories").status_code == 200
     client.db.create_user("viewer", "x", surveillance_allowed=True)
     client.user["name"] = "viewer"
-    assert [r["kind"] for r in client.get("/cameras/alarm-rules").json()["rules"]] == ["motion", "animal"]
+    assert [r["kinds"] for r in client.get("/cameras/alarm-rules").json()["rules"]] == [["animal", "motion"], ["barking"]]
     assert client.put("/cameras/alarm-rules", json={"rules": []}).status_code == 403
