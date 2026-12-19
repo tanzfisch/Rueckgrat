@@ -1,9 +1,11 @@
 from typing import Dict, Any, Optional
+from zoneinfo import ZoneInfo
 import re
 import json
 from .tool import Tool
 from . import prompts
 from app.tasks.find_answer_task import FindAnswerTask
+from app.utils.clock import user_timezone
 import time
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
@@ -52,6 +54,10 @@ class WebsearchTool(Tool):
     @classmethod
     def name(cls) -> str: 
         return "websearch"
+
+    def _timezone(self) -> Optional[ZoneInfo]:
+        """the user's timezone for the answer finding (FindAnswerTask, FindOfferTask), None without a user or db"""
+        return user_timezone(self.db, self.get_user_id()) if self.db is not None and self.get_user_id() is not None else None
 
     def _online(self) -> bool:
         return self.infrastructure is None or self.infrastructure.available("internet")
@@ -518,7 +524,8 @@ class WebsearchTool(Tool):
         threshold = 5
         jobs = []
         for candidate in candidates:
-            find_answers_task = FindAnswerTask(question=query, information=candidate["information"], infrastructure=self.infrastructure)
+            find_answers_task = FindAnswerTask(question=query, information=candidate["information"], infrastructure=self.infrastructure,
+                                             timezone=self._timezone())
             self.add_sub_task(find_answers_task)
             jobs.append((candidate, find_answers_task))
         if jobs:

@@ -178,13 +178,14 @@ def test_a_grace_time_that_is_over_when_the_event_arrives_tells_at_once_and_a_sh
     assert broker.check_feeds(now + 10 ** 6) == 0
 
 
-def test_the_companion_hears_that_the_camera_is_down_for_how_long_and_its_importance(broker):
+def test_the_companion_hears_that_the_camera_is_down_for_how_long_and_its_category(broker):
     mia = companion(broker.db, GUARD)
     now = time.time()
     pull(broker, feed_event("dead", broker.cam, now - 720))
     job = surveillance_job(broker, mia, 12)
     job.step()
     prompt = job.prompts[0]
-    assert "SEEN: camera_down (camera down: stream lost)" in prompt and "IMPORTANCE: 0.90" in prompt
+    assert "SEEN: camera_down (camera down: stream lost)" in prompt and "CATEGORY: important" in prompt
+    assert "IMPORTANCE" not in prompt
     assert "INTERRUPTED FOR: 12 min and still going on" in prompt and "PEOPLE" not in prompt
     assert job.outcome["message_id"] and job.tool_registry.attached == []                    # no snapshot to send

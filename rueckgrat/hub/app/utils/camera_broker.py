@@ -88,6 +88,7 @@ class CameraBroker:
         self._thread: Optional[threading.Thread] = None
         self._recheck_lock = threading.Lock()    # one automatic scan for moved cameras at a time
         self._rechecked_at: Optional[float] = None   # time.monotonic of the last one
+        self._info_checked: set[int] = set()     # the cameras whose info was read since the hub started (once each)
 
     def start(self) -> None:
         """#273 fetches the detection's events every EVENTS_POLL_SECONDS (while there is a camera relay) and deletes old
@@ -725,7 +726,8 @@ class CameraBroker:
         (kind SURVEILLANCE_KIND, note "<event id>: <message>", SurveillanceJob) once the event ended, and once more when
         all its faces became known later (someone named them). not for events that ended longer than NOTIFY_SECONDS ago.
         only a camera_down event, an interrupted feed that lasted its camera's grace time (going on or ended): a short
-        interruption is no news. True if the companions were told now"""
+        interruption is no news. #316 not for an event that is not important by the alarm rules (it counts as told, so a
+        later rule change or a transcript does not bring it up again). True if the companions were told now"""
         now = now or time.time()
         event = self._db.get_camera_event(event_id)
         if event is None or (event["ended_at"] and now - event["ended_at"] > NOTIFY_SECONDS):
@@ -743,6 +745,8 @@ class CameraBroker:
         if self._waits_for_transcript(event, now):
             return False                # #301 the companions are not time critical: told once the transcript is known
         self._db.set_camera_event_notified(event_id, notified)
+        if self._db.camera_event_category(event) == "not_important":
+            return False                # #316 not important by the alarm rules: the companions hear nothing of it
         companions = self._db.surveillance_companions()
         for companion in companions:
             self._db.add_companion_row(companion["id"], clock.to_db(clock.now()), self._db.SURVEILLANCE_KIND,
@@ -963,6 +967,7 @@ class CameraBroker:
             try:
                 if self.available():
                     self.pull()
+                    self._read_missing_info()
                 self.check_feeds()
                 self.tell_waiting()
                 if time.monotonic() - self._last_prune > PRUNE_SECONDS:
@@ -970,6 +975,17 @@ class CameraBroker:
                     self.prune()
             except Exception as e:
                 logger.error(f"camera events failed: {e!r}")
+
+    def _read_missing_info(self) -> None:
+        """the enabled cameras that have streams but whose info was never read (added before the info was kept), each
+        resolved once more while the hub runs (which reads it), so it shows in their settings without scanning or saving
+        them again"""
+        for camera in self._db.get_cameras():
+            if (camera["id"] in self._info_checked or camera.get("info") or not camera.get("streams")
+                    or not camera.get("enabled", True)):
+                continue
+            self._info_checked.add(camera["id"])
+            self._resolve(camera["id"])
 
     def _resolve(self, camera_id: int) -> None:
         source = self._db.camera_source(camera_id)
@@ -979,9 +995,13 @@ class CameraBroker:
         if response is None or response.status_code != 200:
             logger.error(f"streams of camera {camera_id} not resolved: {response.status_code if response is not None else 'no camera relay'}")
             return
-        streams = response.json().get("streams", [])
+        answer = response.json()
+        streams = answer.get("streams", [])
         if any(s["kind"] in (CameraStream.MAIN, CameraStream.SUB) for s in streams):
             status = "ok"
         else:
             status = "no stream found" if source["username"] else "needs login"
         self._db.set_camera_streams(camera_id, streams, status)
+        info = answer.get("info")       # a node from before does not send it
+        if isinstance(info, dict) and info:
+            self._db.set_camera_info(camera_id, info)

@@ -52,6 +52,8 @@ class CameraTimeline(ft.Container):
     DEFAULT_LANES = 4                   # #305 lanes shown at most before the height was dragged
     MAX_LANES = 12                      # #305 lanes the dragged height shows at most
     DIVIDER_HEIGHT = 10
+    EVENTS_LIMIT = 2000                 # events GET /cameras/events answers at most, oldest first
+    EVENTS_STEP_GROWTH = 4              # previous / next beyond the range: a stretch without events lets the next be this much longer
     PAN_FRACTION = 0.1                  # the range moved back or forth by this share of its length
     RESIZE_SETTLE_SECONDS = 0.15        # the lanes are drawn for a new width once the track kept it this long
     LANES, LIST = "lanes", "list"        # #293 the views
@@ -121,6 +123,7 @@ class CameraTimeline(ft.Container):
         self._resize_changed = 0.0              # when the width changed last (time.monotonic)
         self._preset: str | None = self.DEFAULT_PRESET
         self._refreshing = False
+        self._stepping = False                  # previous / next is looking for an event beyond the range
         self._pick_field: ft.TextField | None = None     # the From or To field whose date and time are being picked
         self._pick_date: date | None = None
         self._range_dialog: ft.AlertDialog | None = None  # the custom range dialog, while it is open
@@ -225,8 +228,8 @@ class CameraTimeline(ft.Container):
                                        suffix_icon=ft.Icons.EDIT_CALENDAR, mouse_cursor=ft.MouseCursor.CLICK)
         # tight, non-scrolling controls inside one wrapping row: side by side in wide mode, wrapping cleanly when narrow
         # (never put an expanding or scrolling child inside a wrapping row: flutter cannot lay that out)
-        self._previous_button = ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous event", on_click=lambda e: self.prev_event())
-        self._next_button = ft.IconButton(ft.Icons.SKIP_NEXT, tooltip="Next event", on_click=lambda e: self.next_event())
+        self._previous_button = ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous event", on_click=self._previous_clicked)
+        self._next_button = ft.IconButton(ft.Icons.SKIP_NEXT, tooltip="Next event", on_click=self._next_clicked)
         # a custom range is set in a dialog, opened by the calendar button after the presets (highlighted while one shows)
         self._custom_button = ft.IconButton(ft.Icons.DATE_RANGE, selected_icon=ft.Icons.DATE_RANGE, selected=False,
                                             tooltip="Custom date range", on_click=self._custom_clicked)
@@ -387,9 +390,12 @@ class CameraTimeline(ft.Container):
         try:
             since, until, position = self._since, self._until, self._position
             at_end = position >= until
-            if self.ends_at_now():
-                self._until = max(self._now(), until)
-                self._since = self._until - (until - since)
+            if self.ends_at_now() and not self._stepping:
+                # a playhead the moving range would push out on the left stays in view: the range stays where it is
+                moved = max(self._now(), until)
+                if at_end or position >= moved - (until - since):
+                    self._until = moved
+                    self._since = moved - (until - since)
             events = await asyncio.to_thread(self._load_events, self._since, self._until)
             if self._closed:
                 return False
@@ -581,7 +587,7 @@ class CameraTimeline(ft.Container):
         if index is not None:
             following = events[index + 1] if index + 1 < len(events) else None
         else:
-            following = next((e for e in events if e["started_at"] > self._position), None)
+            following = next((e for e in events if self._after_playhead(e)), None)
         if following is None:
             return False
         self.jump(following)
@@ -593,11 +599,135 @@ class CameraTimeline(ft.Container):
         if index is not None:
             previous = events[index - 1] if index > 0 else None
         else:
-            previous = next((e for e in reversed(events) if e["started_at"] < self._position), None)
+            previous = next((e for e in reversed(events) if self._before_playhead(e)), None)
         if previous is None:
             return False
         self.jump(previous)
         return True
+
+    def _after_playhead(self, event: dict) -> bool:
+        """the event is jumped to after where the playhead is (by the time a jump puts it, jump_time)"""
+        return self.jump_time(event) > self._position
+
+    def _before_playhead(self, event: dict) -> bool:
+        return self.jump_time(event) < self._position
+
+    async def _previous_clicked(self, e) -> None:
+        await self.step_event(False)
+
+    async def _next_clicked(self, e) -> None:
+        await self.step_event(True)
+
+    async def step_event(self, forward: bool) -> bool:
+        """the previous / next event buttons: the event before / after the playhead among the loaded ones that show
+        (prev_event / next_event). none there: the nearest one before the range's start / after its end on the hub, the
+        range moved to it (the same length, not past now) and the playhead to it. False if there is none, or the hub
+        did not answer"""
+        if self._closed or self._stepping:
+            return False
+        self._stepping = True
+        try:
+            if (self.next_event() if forward else self.prev_event()):
+                event = self._current
+                if self._since <= self.jump_time(event) <= self._until:
+                    return True
+                # a loaded event that began before the range (goes on past its end) is jumped to outside it: the range
+                # moves to it, so the playhead gets there
+            else:
+                since, until = self._since, self._until
+                found = await self._event_beyond(forward)
+                if found is None or self._closed or (self._since, self._until) != (since, until):
+                    return False
+                event = found
+            return await self._show_range_of(event, forward)
+        finally:
+            self._stepping = False
+
+    async def _show_range_of(self, event: dict, forward: bool) -> bool:
+        """the range moved toward the event (_moved_range), its events loaded, the playhead on the event. False if the
+        hub did not answer"""
+        found = await self._range_around(event, forward)
+        if found is None or self._closed:
+            return False
+        self._move_range_to(self.jump_time(event), forward)
+        self._events = sorted(found[1], key=lambda e: (e["started_at"], e["id"]))
+        self._current = None
+        self._show_info("")
+        self._fill_range_fields()
+        self.jump(next((e for e in self._events if e["id"] == event["id"]), event))
+        self._draw()
+        self._show_active(force=True)
+        return True
+
+    async def _event_beyond(self, forward: bool) -> dict | None:
+        """the nearest event that shows before the range (forward: after it, not past now), with the events of the
+        range. the hub is asked for stretches from the range's edge outward, one of the
+        range's length first; a stretch without any event lets the next one be EVENTS_STEP_GROWTH times as long, so
+        even a short range reaches the beginning (or now) in a few requests. None: none, or the hub did not answer"""
+        span = self._until - self._since
+        step = span
+        edge = self._until if forward else self._since
+        loaded = {e["id"] for e in self._events}
+        now = self._now()        # once: the clock goes on while the hub answers, the search would never reach it
+        while True:
+            if forward:
+                start, end = edge, min(edge + step, now)
+                if start >= end:
+                    return None
+            else:
+                start, end = max(0.0, edge - step), edge
+                if end <= 0:
+                    return None
+            events = await asyncio.to_thread(self._load_events, start, end)
+            if events is None:
+                self._show_error("the hub did not answer")
+                return None
+            if self._closed:
+                return None
+            shown = sorted((e for e in events if e["camera_id"] not in self._hidden and self._event_shown(e)),
+                           key=lambda e: (e["started_at"], e["id"]))
+            if forward:
+                # oldest first: the first one after the range is the nearest, also when the answer was cut at the limit
+                found = next((e for e in shown if e["id"] not in loaded and self._after_playhead(e)), None)
+            else:
+                found = next((e for e in reversed(shown) if e["id"] not in loaded and self._before_playhead(e)), None)
+            if found is not None:
+                return found
+            if len(events) >= self.EVENTS_LIMIT and end - start > span:
+                # cut at the limit: backward the newest ones nearest the range may be missing, forward the ones after the
+                # last one that shows may be. a shorter stretch
+                step = max(span, (end - start) / 2)
+                continue
+            if not events:
+                step *= self.EVENTS_STEP_GROWTH
+            edge = end if forward else start
+
+    async def _range_around(self, event: dict, forward: bool) -> tuple[dict, list[dict]] | None:
+        """the event and the events of the range moved to it (_moved_range)"""
+        since, until = self._moved_range(self.jump_time(event), forward)
+        events = await asyncio.to_thread(self._load_events, since, until)
+        if events is None:
+            self._show_error("the hub did not answer")
+            return None
+        return event, events
+
+    def _moved_range(self, at: float, forward: bool) -> tuple[float, float]:
+        """the range of the same length moved toward "at" beyond it: by PAN_FRACTION of its length, like the range
+        buttons, and at least far enough that "at" is PAN_FRACTION / 2 of the length inside its edge. not past now"""
+        span = self._until - self._since
+        if forward:
+            until = min(max(self._until + span * self.PAN_FRACTION, at + span * self.PAN_FRACTION / 2), self._now())
+            until = max(until, self._until)
+            return until - span, until
+        since = min(self._since - span * self.PAN_FRACTION, at - span * self.PAN_FRACTION / 2)
+        return since, since + span
+
+    def _move_range_to(self, at: float, forward: bool) -> None:
+        self._since, self._until = self._moved_range(at, forward)
+        if not self.ends_at_now():
+            self._preset = None
+            self._presets.selected = []
+            self._custom_button.selected = True
 
     def play(self) -> None:
         if self._closed or self._playing:
@@ -660,7 +790,8 @@ class CameraTimeline(ft.Container):
             self.tick(self.TICK_SECONDS)
 
     def _current_index(self) -> int | None:
-        if self._current is None or self.jump_time(self._current) != self._position:
+        # an event jumped to before the range's start (after its end) has the playhead at that edge
+        if self._current is None or min(max(self.jump_time(self._current), self._since), self._until) != self._position:
             return None
         return next((i for i, e in enumerate(self._visible_events()) if e["id"] == self._current["id"]), None)
 

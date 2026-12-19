@@ -85,8 +85,16 @@ class CameraRelay:
 
     def resolve(self, camera: dict, username: str = "", password: str = "") -> list[dict]:
         """the streams of camera (Camera.to_dict) with the camera's login (CameraStream.to_dict, without credentials)"""
-        streams = self._resolver.resolve(Camera.from_dict(camera), CameraCredentials(username, password))
-        return [stream.to_dict() for stream in streams]
+        return [stream.to_dict() for stream in self._resolver.resolve(Camera.from_dict(camera), CameraCredentials(username, password))]
+
+    def info(self, camera: dict, username: str = "", password: str = "", streams: list[dict] | None = None) -> dict:
+        """what camera (Camera.to_dict) tells about itself, with the camera's login (StreamResolver.info): its ONVIF
+        device information, profiles, video sources, services and MAC, and its streams (streams: the ones resolve found,
+        [CameraStream.to_dict], else resolved here). {} if it tells nothing"""
+        found, login = Camera.from_dict(camera), CameraCredentials(username, password)
+        if streams is None:
+            streams = [stream.to_dict() for stream in self._resolver.resolve(found, login)]
+        return self._resolver.info(found, login, streams)
 
     def zoom(self, camera: dict, username: str = "", password: str = "", direction: str = "",
              position: float | None = None) -> dict | None:

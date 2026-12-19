@@ -3,6 +3,7 @@ kinds of event, faces as known or unknown), where (one or more cameras) and when
 decide an event's alarm category and its colour on the timeline. the first rule that matches, from the top, wins; an
 event no rule matches is critical and red. shared by the apps (the timeline's colours) and the hub (checks the rules
 it stores, app/common)"""
+from datetime import datetime, tzinfo
 import re
 import time
 
@@ -33,8 +34,9 @@ class CameraAlarmRules:
     _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
     _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
-    def __init__(self, rules: list[dict] | None = None):
+    def __init__(self, rules: list[dict] | None = None, tz: tzinfo | None = None):
         self._rules = [dict(rule) for rule in rules or []]
+        self._tz = tz       # #316 the timezone the rules' times of day and days are in, None: the local time
 
     def rules(self) -> list[dict]:
         return [dict(rule) for rule in self._rules]
@@ -83,11 +85,15 @@ class CameraAlarmRules:
         return int(hours) * 60 + int(minutes)
 
     @classmethod
-    def _in_time(cls, rule: dict, at: float) -> bool:
-        """the event's local time is in the rule's time of day and days. a window from later to earlier (22:00-06:00)
+    def _in_time(cls, rule: dict, at: float, tz: tzinfo | None = None) -> bool:
+        """the event's local time (in tz, else the local time) is in the rule's time of day and days. a window from later to earlier (22:00-06:00)
         goes over midnight and belongs to the day it starts on; start == end: the whole day"""
-        local = time.localtime(at)
-        minute, weekday = local.tm_hour * 60 + local.tm_min, local.tm_wday
+        if tz is None:
+            local = time.localtime(at)
+            minute, weekday = local.tm_hour * 60 + local.tm_min, local.tm_wday
+        else:
+            local_dt = datetime.fromtimestamp(at, tz)
+            minute, weekday = local_dt.hour * 60 + local_dt.minute, local_dt.weekday()
         start, end = rule.get("time_start"), rule.get("time_end")
         days = rule.get("days") or []
         if start and end:
@@ -105,7 +111,7 @@ class CameraAlarmRules:
         return not days or cls.DAYS[weekday] in days
 
     @classmethod
-    def matches(cls, rule: dict, event: dict) -> bool:
+    def matches(cls, rule: dict, event: dict, tz: tzinfo | None = None) -> bool:
         if not rule.get("enabled", True):
             return False
         kinds = cls.rule_kinds(rule)
@@ -116,11 +122,11 @@ class CameraAlarmRules:
         camera_ids = cls.rule_camera_ids(rule)
         if camera_ids and event.get("camera_id") not in camera_ids:
             return False
-        return cls._in_time(rule, float(event.get("started_at") or 0))
+        return cls._in_time(rule, float(event.get("started_at") or 0), tz)
 
     def matching_rule(self, event: dict) -> dict | None:
         """the first rule, from the top, that matches the event, None for none"""
-        return next((dict(rule) for rule in self._rules if self.matches(rule, event)), None)
+        return next((dict(rule) for rule in self._rules if self.matches(rule, event, self._tz)), None)
 
     @classmethod
     def _group_color(cls, event: dict) -> str | None:

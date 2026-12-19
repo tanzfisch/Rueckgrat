@@ -54,8 +54,19 @@ class CameraDialog(AppDialog):
                                       hint_text="unchanged" if camera.get("has_login") else "")
         rows: list[ft.Control] = []
         subtitle = self._subtitle(camera, title)
-        if subtitle:
+        details = self._details(camera.get("info") or {})
+        if subtitle and details:
+            # what the camera tells about itself, folded away behind an info button next to its vendor and model
+            self._details_box = ft.Container(ft.Column(details, tight=True, spacing=2), visible=False, padding=ft.Padding.only(left=4))
+            rows.append(ft.Row([ft.Text(subtitle, size=12, color=ft.Colors.GREY_500, expand=True),
+                                ft.IconButton(ft.Icons.INFO_OUTLINE, icon_size=18, tooltip="Camera details",
+                                              on_click=self._toggle_details)],
+                               spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            rows.append(self._details_box)
+        elif subtitle:
             rows.append(ft.Text(subtitle, size=12, color=ft.Colors.GREY_500))
+        elif details:
+            rows += details
         status = camera.get("status", "")
         if status and status != "ok":
             rows.append(ft.Text(status, size=12, color=ft.Colors.ORANGE_400))
@@ -84,6 +95,51 @@ class CameraDialog(AppDialog):
             if text and text.strip().lower() != title.strip().lower() and text.strip().lower() not in title.lower().split():
                 return text
         return ""
+
+    def _toggle_details(self, e) -> None:
+        self._details_box.visible = not self._details_box.visible
+        self._refresh()
+
+    @staticmethod
+    def _details(info: dict) -> list[ft.Control]:
+        """what the camera tells about itself (the hub's camera "info"), one small grey line each, only what it told:
+        firmware, serial, hardware id, MAC, sensor, lens, the ONVIF services, its streams and profiles"""
+        lines: list[tuple[str, str]] = []
+        for key, label in (("firmware", "Firmware"), ("serial", "Serial"), ("hardware_id", "Hardware ID"), ("mac", "MAC")):
+            if info.get(key):
+                lines.append((label, str(info[key])))
+        for source in info.get("sources") or []:
+            size = CameraDialog._size(source)
+            if size or source.get("fps"):
+                lines.append(("Sensor", ", ".join(part for part in (size, f"{source['fps']:g} fps" if source.get("fps") else "") if part)))
+            if source.get("lens"):
+                lines.append(("Lens", ", ".join(f"{focal:g} mm" for focal in source["lens"])))
+        if info.get("capabilities"):
+            lines.append(("ONVIF", ", ".join(str(name) for name in info["capabilities"])))
+        for stream in info.get("streams") or []:
+            lines.append((str(stream.get("kind", "stream")).capitalize(), CameraDialog._stream_text(stream)))
+        for profile in info.get("profiles") or []:
+            extra = [f"{profile['fps']:g} fps" if profile.get("fps") else "",
+                     f"{profile['bitrate']} kbit/s" if profile.get("bitrate") else "",
+                     f"audio {profile['audio']}" if profile.get("audio") else "",
+                     "audio out" if profile.get("audio_output") else "", "PTZ" if profile.get("ptz") else ""]
+            text = ", ".join(part for part in (CameraDialog._stream_text(profile, audio=False), *extra) if part)
+            if text:
+                lines.append((f"Profile {profile.get('name', '')}".strip(), text))
+        grey = dict(size=12, color=ft.Colors.GREY_500)
+        return [ft.Row([ft.Text(label, width=110, **grey), ft.Text(value, expand=True, selectable=True, **grey)],
+                       spacing=8, vertical_alignment=ft.CrossAxisAlignment.START) for label, value in lines if value]
+
+    @staticmethod
+    def _size(stream: dict) -> str:
+        return f"{stream['width']}x{stream['height']}" if stream.get("width") and stream.get("height") else ""
+
+    @staticmethod
+    def _stream_text(stream: dict, audio: bool = True) -> str:
+        parts = [str(stream.get("codec", "")), CameraDialog._size(stream)]
+        if audio and stream.get("audio"):
+            parts.append(f"audio {stream['audio']}")
+        return " ".join(part for part in parts if part)
 
     def _feed_card(self) -> ft.Container:
         """the feed interruption settings in a card as wide as the dialog: the switch, then two fields of the same width in a row"""
