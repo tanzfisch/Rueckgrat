@@ -588,6 +588,34 @@ class ChatDB:
             category TEXT PRIMARY KEY,
             alarms TEXT NOT NULL DEFAULT '[]'
         )""")
+        # #294 the colour of an event kind on the timeline, shared like the categories: a kind without a row has the
+        # app's colour of that kind. additive
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_kind_colors (
+            kind TEXT PRIMARY KEY,
+            color TEXT NOT NULL
+        )""")
+        # #294 a db that gets camera_alarm_rules now (a new db, or one from before the rules) gets the default rules once
+        rules_table_new = cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'camera_alarm_rules'").fetchone() is None
+        # #294 the priority-ordered alarm rules (CameraAlarmRules): who (group_id of the known people), what (kind, faces
+        # as known_face or unknown_face), where (camera_id) and when (time_start - time_end, days: JSON list), NULL or []:
+        # any. category and colour ("#RRGGBB", "group", "category" or NULL: the category's colour) of the events the rule
+        # matches. position: the order, the first rule that matches wins. additive
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_alarm_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            position INTEGER NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            kind TEXT,
+            group_id INTEGER,
+            camera_id INTEGER,
+            time_start TEXT,
+            time_end TEXT,
+            days TEXT NOT NULL DEFAULT '[]',
+            category TEXT NOT NULL DEFAULT 'normal',
+            color TEXT
+        )""")
         # #313 surveillance map: one background image (image_key in /hub/images, ImageStore) and its dimensions
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS camera_map (
@@ -653,6 +681,13 @@ class ChatDB:
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
                 cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+        if rules_table_new:
+            from app.common.camera_alarm_rules import CameraAlarmRules
+            # once only: the table itself says it was made, so rules the user deleted later stay deleted
+            cursor.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, category, color)
+                                  VALUES (?, 1, ?, ?, ?)""",
+                               [(position, *row) for position, row in enumerate(CameraAlarmRules.DEFAULTS)])
 
         cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
@@ -2546,6 +2581,282 @@ class ChatDB:
                              [(category, json.dumps(sorted(set(values)))) for category, values in alarms.items()])
             conn.commit()
         return True
+
+    def get_camera_kind_colors(self) -> dict:
+        """#294 {kind: colour} of the event kinds whose colour was set"""
+        with self.get_connection() as conn:
+            return {row["kind"]: row["color"] for row in conn.execute("SELECT kind, color FROM camera_kind_colors")}
+
+    def _camera_kind_colors_valid(self, colors: dict) -> bool:
+        """#294 every kind is known and its colour "#RRGGBB" (or None: the kind's own colour)"""
+        return not any(kind not in self.CAMERA_KIND_CATEGORIES or
+                       (color is not None and not (isinstance(color, str) and len(color) == 7 and color[0] == "#"
+                                                   and all(c in "0123456789abcdefABCDEF" for c in color[1:])))
+                       for kind, color in colors.items())
+
+    def set_camera_kind_colors(self, colors: dict) -> bool:
+        """#294 the colours of the kinds given ({kind: "#RRGGBB"}, None: the kind's own colour again), the others stay.
+        False (nothing stored) for an unknown kind or a colour that is not #RRGGBB."""
+        if not self._camera_kind_colors_valid(colors):
+            return False
+        with self.get_connection() as conn:
+            conn.executemany("DELETE FROM camera_kind_colors WHERE kind = ?", [(k,) for k, c in colors.items() if c is None])
+            conn.executemany("INSERT INTO camera_kind_colors (kind, color) VALUES (?, ?) "
+                             "ON CONFLICT(kind) DO UPDATE SET color = excluded.color",
+                             [(k, c.upper()) for k, c in colors.items() if c is not None])
+            conn.commit()
+        return True
+
+    def get_camera_alarm_rules(self) -> list[dict]:
+        """#294 the alarm rules in their order [{id, enabled, kind, group_id, camera_id, time_start, time_end, days,
+        category, color}]"""
+        with self.get_connection() as conn:
+            rows = conn.execute("SELECT * FROM camera_alarm_rules ORDER BY position, id").fetchall()
+        return [{"id": row["id"], "enabled": bool(row["enabled"]), "kind": row["kind"], "group_id": row["group_id"],
+                 "camera_id": row["camera_id"], "time_start": row["time_start"], "time_end": row["time_end"],
+                 "days": json.loads(row["days"] or "[]"), "category": row["category"], "color": row["color"]} for row in rows]
+
+    def set_camera_alarm_rules(self, rules: list[dict]) -> bool:
+        """#294 the alarm rules, all of them in this order (the old ones go). False (nothing stored) for a rule that is not
+        valid (CameraAlarmRules.normalized)"""
+        from app.common.camera_alarm_rules import CameraAlarmRules
+        normalized = [CameraAlarmRules.normalized(rule) for rule in rules]
+        if any(rule is None for rule in normalized):
+            return False
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM camera_alarm_rules")
+            conn.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, group_id, camera_id, time_start,
+                             time_end, days, category, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                             [(position, int(rule["enabled"]), rule["kind"], rule["group_id"], rule["camera_id"],
+                               rule["time_start"], rule["time_end"], json.dumps(rule["days"]), rule["category"],
+                               rule["color"]) for position, rule in enumerate(normalized)])
+            conn.commit()
+        return True
+
+    # ---------------------------------------------------------------- surveillance settings export / import
+    SETTINGS_EXPORT_VERSION = 1
+    # a camera's columns in the export besides its settings (CAMERA_SETTINGS): what a scan found, its name, login,
+    # state and its place on the map
+    CAMERA_EXPORT_FIELDS = CAMERA_FIELDS + ("found_by", "mac", "label", "username", "password", "enabled",
+                                           "map_x", "map_y", "map_angle", "map_fov", "map_range")
+
+    def export_camera_settings(self) -> dict:
+        """the surveillance settings as one json object (CameraBroker.export_settings adds the map image):
+        {"version", "exported_at", "cameras", "camera_map", "people_groups", "categories", "alarm_rules"}. the cameras
+        with their logins (username, password) in plain text, and their streams. an alarm rule names its camera (uid and
+        name) and its group (name) too, so an import into another db finds them by that, not by the ids"""
+        with self.get_connection() as conn:
+            rows = conn.execute("SELECT * FROM cameras ORDER BY id").fetchall()
+            cameras = []
+            for row in rows:
+                camera = {"id": row["id"], **{field: row[field] for field in self.CAMERA_EXPORT_FIELDS}}
+                camera["enabled"] = bool(camera["enabled"])
+                camera["settings"] = self.camera_settings(row)
+                camera["streams"] = [dict(s) for s in conn.execute(
+                    "SELECT kind, url, codec, width, height FROM camera_streams WHERE camera_id = ? ORDER BY kind", (row["id"],))]
+                cameras.append(camera)
+            names = {row["id"]: row["label"] or row["name"] or row["host"] for row in rows}
+            uids = {row["id"]: row["uid"] for row in rows}
+            groups = [{"id": g["id"], "name": g["name"], "log_mode": g["log_mode"], "color": g["color"],
+                       "importance": g["importance"]} for g in conn.execute("SELECT * FROM camera_face_groups ORDER BY id")]
+            group_names = {g["id"]: g["name"] for g in groups}
+            image = conn.execute("SELECT width, height, image_key FROM camera_map WHERE id = 1").fetchone()
+        rules = []
+        for rule in self.get_camera_alarm_rules():
+            rule.pop("id", None)
+            rule["camera_uid"] = uids.get(rule["camera_id"]) if rule["camera_id"] is not None else None
+            rule["camera_name"] = names.get(rule["camera_id"]) if rule["camera_id"] is not None else None
+            rule["group_name"] = group_names.get(rule["group_id"]) if rule["group_id"] is not None else None
+            rules.append(rule)
+        return {"version": self.SETTINGS_EXPORT_VERSION,
+                "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "cameras": cameras,
+                "camera_map": {"width": image["width"] if image else 0, "height": image["height"] if image else 0,
+                               "image": None, "_image_key": image["image_key"] if image else ""},
+                "people_groups": groups, "categories": self.categories_for_export(), "alarm_rules": rules}
+
+    def categories_for_export(self) -> dict:
+        """the categories of the event kinds, the alarms of the categories and the kinds' colours (as GET /cameras/categories)"""
+        return {**self.get_camera_categories(), "colors": self.get_camera_kind_colors()}
+
+    @classmethod
+    def camera_settings_import_problem(cls, data) -> str | None:
+        """why an exported surveillance settings object cannot be imported, None when it can. checked before anything
+        is stored"""
+        from app.common.camera_alarm_rules import CameraAlarmRules
+        if not isinstance(data, dict):
+            return "not a surveillance settings file"
+        if data.get("version") != cls.SETTINGS_EXPORT_VERSION:
+            return f"unknown version {data.get('version')!r}"
+        for key, kind in (("cameras", list), ("people_groups", list), ("alarm_rules", list),
+                          ("categories", dict), ("camera_map", dict)):
+            if key in data and not isinstance(data[key], kind):
+                return f"{key} is not a {kind.__name__}"
+        for camera in data.get("cameras") or []:
+            if not isinstance(camera, dict) or not isinstance(camera.get("uid"), str) or not camera["uid"]                     or not isinstance(camera.get("host"), str) or not camera["host"]:
+                return "a camera without uid or host"
+            if "settings" in camera and not isinstance(camera["settings"], dict):
+                return "a camera's settings are not an object"
+            if "streams" in camera and not (isinstance(camera["streams"], list) and all(
+                    isinstance(s, dict) and isinstance(s.get("kind"), str) and isinstance(s.get("url"), str)
+                    for s in camera["streams"])):
+                return "a camera's streams are not valid"
+            for field in ("enabled",):
+                if field in camera and not isinstance(camera[field], bool):
+                    return f"a camera's {field} is not true or false"
+        for group in data.get("people_groups") or []:
+            if not isinstance(group, dict) or not isinstance(group.get("name"), str) or not group["name"].strip():
+                return "a group of people without a name"
+            if group.get("log_mode", "images") not in ("images", "text", "none"):
+                return "a group's log_mode is not images, text or none"
+        categories = data.get("categories") or {}
+        kinds, alarms, colors = categories.get("kinds") or {}, categories.get("alarms") or {}, categories.get("colors") or {}
+        if not all(isinstance(d, dict) for d in (kinds, alarms, colors)):
+            return "categories are not valid"
+        if any(kind not in cls.CAMERA_KIND_CATEGORIES or c not in cls.CAMERA_CATEGORIES for kind, c in kinds.items()):
+            return "an unknown event kind or category"
+        if any(c not in cls.CAMERA_CATEGORIES or not isinstance(v, list) or any(a not in cls.CAMERA_ALARMS for a in v)
+               for c, v in alarms.items()):
+            return "an unknown category or alarm"
+        if not cls._camera_kind_colors_valid_static(colors):
+            return "a colour of an event kind is not valid"
+        for rule in data.get("alarm_rules") or []:
+            if not isinstance(rule, dict) or CameraAlarmRules.normalized(rule) is None:
+                return "an alarm rule is not valid"
+        image = (data.get("camera_map") or {}).get("image")
+        if image is not None and not isinstance(image, str):
+            return "the map image is not valid"
+        return None
+
+    @classmethod
+    def _camera_kind_colors_valid_static(cls, colors: dict) -> bool:
+        return not any(kind not in cls.CAMERA_KIND_CATEGORIES or
+                       (color is not None and not (isinstance(color, str) and len(color) == 7 and color[0] == "#"
+                                                   and all(c in "0123456789abcdefABCDEF" for c in color[1:])))
+                       for kind, color in colors.items())
+
+    def import_camera_settings(self, user_id: int, data: dict) -> dict:
+        """stores checked surveillance settings (camera_settings_import_problem is None). cameras: a known camera (same
+        uid, else same mac, else same host, as save_cameras) gets the exported name, login, state, settings, streams and
+        place on the map, a new one is added for user_id. cameras not in the file stay. groups of people: by name, a new
+        one is added. categories and kind colours as given. alarm rules: all of them, in their order, their camera and
+        group found by uid / name (the ids of the export mean nothing here). returns {"cameras": {exported id: id},
+        counts}"""
+        from app.common.camera_alarm_rules import CameraAlarmRules
+        counts = {"cameras": 0, "cameras_added": 0, "people_groups": 0, "alarm_rules": 0}
+        camera_ids: dict = {}
+        with self.get_connection() as conn:
+            for camera in data.get("cameras") or []:
+                mac = camera.get("mac") or ""
+                row = conn.execute("SELECT * FROM cameras WHERE uid = ? ORDER BY id LIMIT 1", (camera["uid"],)).fetchone()
+                if row is None and mac:
+                    row = conn.execute("SELECT * FROM cameras WHERE mac = ? ORDER BY id LIMIT 1", (mac,)).fetchone()
+                if row is None:
+                    same_host = conn.execute("SELECT * FROM cameras WHERE host = ? ORDER BY id LIMIT 1", (camera["host"],)).fetchone()
+                    if same_host is not None and not (mac and same_host["mac"] and same_host["mac"] != mac):
+                        row = same_host
+                if row is None:
+                    camera_id = conn.execute("INSERT INTO cameras (user_id, uid, host) VALUES (?, ?, ?)",
+                                             (user_id, camera["uid"], camera["host"])).lastrowid
+                    counts["cameras_added"] += 1
+                else:
+                    camera_id = row["id"]
+                changes = {}
+                for field in self.CAMERA_EXPORT_FIELDS:
+                    if field in camera and camera[field] is not None or field in ("map_x", "map_y", "map_angle", "map_fov", "map_range"):
+                        if field in camera:
+                            changes[field] = int(camera[field]) if field in ("enabled", "rtsp_port") else camera[field]
+                for field in ("uid", "host"):
+                    if not changes.get(field):
+                        changes.pop(field, None)
+                settings = camera.get("settings") or {}
+                for key in self.CAMERA_SETTINGS:
+                    if key in settings and settings[key] is not None:
+                        value = settings[key]
+                        changes[key] = json.dumps(value) if key == "ignore_zones" else int(value) if key.endswith("_enabled") else value
+                if changes:
+                    conn.execute(f"UPDATE cameras SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?",
+                                 (*changes.values(), camera_id))
+                if "streams" in camera:
+                    conn.execute("DELETE FROM camera_streams WHERE camera_id = ?", (camera_id,))
+                    conn.executemany("INSERT OR REPLACE INTO camera_streams (camera_id, kind, url, codec, width, height) VALUES (?, ?, ?, ?, ?, ?)",
+                                     [(camera_id, s["kind"], s["url"], s.get("codec") or "", int(s.get("width") or 0),
+                                       int(s.get("height") or 0)) for s in camera["streams"]])
+                if camera.get("id") is not None:
+                    camera_ids[camera["id"]] = camera_id
+                counts["cameras"] += 1
+
+            group_ids: dict = {}
+            for group in data.get("people_groups") or []:
+                name = group["name"].strip()
+                row = conn.execute("SELECT id FROM camera_face_groups WHERE name = ?", (name,)).fetchone()
+                values = (group.get("log_mode") or "images", group.get("color") or "#66BB6A", float(group.get("importance", 0.5)))
+                if row is None:
+                    group_id = conn.execute("INSERT INTO camera_face_groups (name, log_mode, color, importance) VALUES (?, ?, ?, ?)",
+                                            (name, *values)).lastrowid
+                else:
+                    group_id = row["id"]
+                    conn.execute("UPDATE camera_face_groups SET log_mode = ?, color = ?, importance = ? WHERE id = ?", (*values, group_id))
+                if group.get("id") is not None:
+                    group_ids[group["id"]] = group_id
+                counts["people_groups"] += 1
+
+            categories = data.get("categories") or {}
+            conn.executemany("INSERT INTO camera_kind_categories (kind, category) VALUES (?, ?) "
+                             "ON CONFLICT(kind) DO UPDATE SET category = excluded.category", list((categories.get("kinds") or {}).items()))
+            conn.executemany("INSERT INTO camera_category_alarms (category, alarms) VALUES (?, ?) "
+                             "ON CONFLICT(category) DO UPDATE SET alarms = excluded.alarms",
+                             [(c, json.dumps(sorted(set(v)))) for c, v in (categories.get("alarms") or {}).items()])
+            colors = categories.get("colors") or {}
+            conn.executemany("DELETE FROM camera_kind_colors WHERE kind = ?", [(k,) for k, c in colors.items() if c is None])
+            conn.executemany("INSERT INTO camera_kind_colors (kind, color) VALUES (?, ?) "
+                             "ON CONFLICT(kind) DO UPDATE SET color = excluded.color",
+                             [(k, c.upper()) for k, c in colors.items() if c is not None])
+
+            if "alarm_rules" in data:
+                rules = []
+                for rule in data["alarm_rules"]:
+                    rule = CameraAlarmRules.normalized(rule)
+                    camera_id = self._imported_camera_id(conn, data["alarm_rules"][len(rules)], camera_ids)
+                    group_id = self._imported_group_id(conn, data["alarm_rules"][len(rules)], group_ids)
+                    rules.append({**rule, "camera_id": camera_id, "group_id": group_id})
+                conn.execute("DELETE FROM camera_alarm_rules")
+                conn.executemany("""INSERT INTO camera_alarm_rules (position, enabled, kind, group_id, camera_id, time_start,
+                                 time_end, days, category, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                 [(position, int(rule["enabled"]), rule["kind"], rule["group_id"], rule["camera_id"],
+                                   rule["time_start"], rule["time_end"], json.dumps(rule["days"]), rule["category"],
+                                   rule["color"]) for position, rule in enumerate(rules)])
+                counts["alarm_rules"] = len(rules)
+            conn.commit()
+        return {**counts, "camera_ids": camera_ids}
+
+    @staticmethod
+    def _imported_camera_id(conn, rule: dict, camera_ids: dict) -> int | None:
+        """the camera of an imported rule here: by its uid, else its name, else the exported id mapped to the imported
+        camera. None (any camera) when the rule has none or it is not here"""
+        if rule.get("camera_id") is None and not rule.get("camera_uid") and not rule.get("camera_name"):
+            return None
+        row = None
+        if rule.get("camera_uid"):
+            row = conn.execute("SELECT id FROM cameras WHERE uid = ? ORDER BY id LIMIT 1", (rule["camera_uid"],)).fetchone()
+        if row is None and rule.get("camera_name"):
+            row = conn.execute("""SELECT id FROM cameras WHERE label = ?1 OR (label = '' AND name = ?1)
+                                 OR (label = '' AND name = '' AND host = ?1) ORDER BY id LIMIT 1""",
+                               (rule["camera_name"],)).fetchone()
+        if row is None and not rule.get("camera_uid") and not rule.get("camera_name") and rule.get("camera_id") in camera_ids:
+            return camera_ids[rule["camera_id"]]     # a file that names the camera by its exported id only
+        return row["id"] if row else None
+
+    @staticmethod
+    def _imported_group_id(conn, rule: dict, group_ids: dict) -> int | None:
+        """the group of an imported rule here, by its name, else the exported id mapped. None (anyone) when not here"""
+        if rule.get("group_id") is None and not rule.get("group_name"):
+            return None
+        if rule.get("group_name"):
+            row = conn.execute("SELECT id FROM camera_face_groups WHERE name = ?", (rule["group_name"],)).fetchone()
+            if row is not None:
+                return row["id"]
+        return None if rule.get("group_name") else group_ids.get(rule.get("group_id"))
 
     def set_camera_event_label(self, event_id: int, label: str, message: str) -> None:
         with self.get_connection() as conn:

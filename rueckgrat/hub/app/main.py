@@ -1360,6 +1360,25 @@ class CameraCategoriesRequest(BaseModel):
     ones given"""
     kinds: dict[str, str] | None = None
     alarms: dict[str, list[str]] | None = None
+    colors: dict[str, CameraColor] | None = None  # #294 {kind: "#RRGGBB"}, null: the kind's own colour again
+
+class CameraAlarmRule(BaseModel):
+    """#294 one alarm rule: who (group_id), what (kind, known_face or unknown_face), where (camera_id), when (time_start,
+    time_end "HH:MM", days mon..sun), None or empty: any. category and colour ("#RRGGBB", "group": the people's group's
+    colour, "category" or null: the category's colour)"""
+    enabled: bool = True
+    kind: str | None = None
+    group_id: int | None = None
+    camera_id: int | None = None
+    time_start: str | None = None
+    time_end: str | None = None
+    days: list[str] = []
+    category: str = "normal"
+    color: str | None = None
+
+class CameraAlarmRulesRequest(BaseModel):
+    """#294 all alarm rules, in their order"""
+    rules: list[CameraAlarmRule]
 
 class CameraMapPositionRequest(BaseModel):
     """#313 a camera's placement on the surveillance map: normalized x, y in 0..1, compass angle 0..360 (0=up/north), fov 10..180.
@@ -1567,21 +1586,66 @@ def delete_camera_face_group(group_id: int, username: str = Depends(get_surveill
 
 @app.get("/cameras/categories")
 def get_camera_categories(username: str = Depends(get_surveillance_user)):
-    """#287 {"kinds": {kind: category}, "alarms": {category: [alarm]}, "categories": [...], "alarm_kinds": [...]}"""
+    """#287 {"kinds": {kind: category}, "alarms": {category: [alarm]}, "categories": [...], "alarm_kinds": [...]},
+    #294 "colors": {kind: "#RRGGBB"} of the kinds whose colour was set"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
         return app.state.cameras.categories()
 
 @app.patch("/cameras/categories")
 def update_camera_categories(request: CameraCategoriesRequest, username: str = Depends(get_surveillance_manager)):
-    """#287 the categories of the kinds given and the alarms of the categories given, for the next events: the same as
-    GET. 400 for an unknown kind, category or alarm"""
+    """#287 the categories of the kinds given and the alarms of the categories given, #294 and the colours of the kinds
+    given, for the next events: the same as GET. 400 for an unknown kind, category or alarm, 422 for a colour that is
+    not #RRGGBB."""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
-        categories = app.state.cameras.update_categories(request.kinds, request.alarms)
+        categories = app.state.cameras.update_categories(request.kinds, request.alarms, request.colors)
         if categories is None:
             raise HTTPException(status_code=400, detail="unknown event kind, category or alarm")
         return categories
+
+@app.get("/cameras/alarm-rules")
+def get_camera_alarm_rules(username: str = Depends(get_surveillance_user)):
+    """#294 the priority-ordered alarm rules: {"rules": [{id, enabled, kind, group_id, camera_id, time_start, time_end,
+    days, category, color}], "kinds": [...], "categories": [...], "days": [...]}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.alarm_rules()
+
+@app.put("/cameras/alarm-rules")
+def update_camera_alarm_rules(request: CameraAlarmRulesRequest, username: str = Depends(get_surveillance_manager)):
+    """#294 all alarm rules, in their order (the old ones go): the same as GET. 400 for a rule that is not valid"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        rules = app.state.cameras.update_alarm_rules([rule.model_dump() for rule in request.rules])
+        if rules is None:
+            raise HTTPException(status_code=400, detail="invalid alarm rule")
+        return rules
+
+@app.get("/cameras/settings/export")
+def export_camera_settings(username: str = Depends(get_surveillance_manager)):
+    """the surveillance settings as one json object: {version, exported_at, cameras (with their logins in plain text),
+    camera_map (with the background image), people_groups, categories, alarm_rules}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.export_settings()
+
+
+@app.post("/cameras/settings/import")
+async def import_camera_settings(request: Request, username: str = Depends(get_surveillance_manager)):
+    """stores exported surveillance settings (the body of GET /cameras/settings/export): {cameras, cameras_added,
+    people_groups, alarm_rules}. 400 (nothing stored) for a file that is not valid"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        try:
+            data = await request.json()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="not a surveillance settings file")
+        result, problem = app.state.cameras.import_settings(user_id, data)
+        if problem is not None:
+            raise HTTPException(status_code=400, detail=problem)
+        return result
+
 
 @app.delete("/cameras/faces/{face_id}")
 def delete_camera_face(face_id: int, username: str = Depends(get_surveillance_manager)):

@@ -58,7 +58,14 @@ class SurveillanceApp:
 
     def _cameras(self) -> CamerasPage:
         """#286 the cameras with the settings button, the logout is in the settings' Account"""
-        return CamerasPage(on_settings=self._open_settings)
+        # #312 the priority cameras picked on this device, kept in its settings
+        cameras = CamerasPage(on_settings=self._open_settings)
+        if hasattr(cameras, "set_priority_cameras"):     # the tests put a stand-in here
+            cameras.set_priority_cameras(getattr(self._config, "priority_cameras", []), self._save_priority_cameras)
+        return cameras
+
+    def _save_priority_cameras(self, ids: list[int]):
+        self._config.priority_cameras = ids
 
     def _open_settings(self, tab: str | None = None):
         self._settings_open = True

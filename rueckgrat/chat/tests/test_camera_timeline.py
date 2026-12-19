@@ -15,6 +15,7 @@ from rueckgrat_client.ui.camera_clip_cache import CameraClipCache
 from rueckgrat_client.ui.camera_event_cell import CameraEventCell
 from rueckgrat_client.ui.camera_event_dialog import CameraEventDialog
 from rueckgrat_client.ui.camera_timeline import CameraTimeline
+from rueckgrat_client.ui.camera_filter_dialog import CameraFilterDialog
 from rueckgrat_client.common.camera.ui.camera_tile import CameraTile
 
 NOW = 1_800_000_000.0
@@ -94,7 +95,7 @@ def test_the_last_24_hours_load_sorted_with_a_marker_each():
     markers = [c for c in line._markers.controls if c.bottom == 0]
     assert line.marker_left(line.events()[2]) == pytest.approx((86400 - 600) / 86400 * 1000 - 3)
     assert markers[2].left == pytest.approx(line.marker_left(line.events()[2]))
-    assert markers[1].bgcolor == CameraTimeline.UNKNOWN_COLOR          # an unknown face: red
+    assert markers[1].bgcolor == "#EF5350"                             # #294 no rule matches: red
 
 
 def test_the_latest_event_shows_when_the_timeline_opens_with_nothing_at_the_playhead():
@@ -134,7 +135,7 @@ def test_the_controls_wrap_side_by_side_without_expanding_or_scrolling_children(
     for item in toolbar.controls:
         assert not isinstance(item, ft.Row)                          # no group that would be clipped as a whole
         assert not getattr(item, "expand", None) and not getattr(item, "scroll", None)
-    assert line._play_button in toolbar.controls and line._filter_menu in toolbar.controls
+    assert line._play_button in toolbar.controls and line._filter_button in toolbar.controls
     assert line._start_field not in toolbar.controls and line._end_field not in toolbar.controls   # in the custom range dialog
     at = toolbar.controls.index(line._presets)
     assert toolbar.controls[at + 1] is line._custom_button           # the calendar button after 7d
@@ -520,10 +521,10 @@ def test_timeline_merges_nearby_events_into_one_top_span_with_highest_priority_c
     spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
     markers = [c for c in line._markers.controls if c.bottom == 0]
     assert len(spans) == 2 and len(markers) == 4
-    assert spans[0].bgcolor == CameraTimeline.SPAN_COLORS["face"]
+    assert spans[0].bgcolor == ft.Colors.with_opacity(CameraTimeline.GROUP_SPAN_OPACITY, "#EF5350")   # #294 no rule: red
     assert spans[0].width > spans[1].width
-    assert markers[0].bgcolor == CameraTimeline.COLORS["face"]
-    assert markers[1].bgcolor == CameraTimeline.COLORS["motion"]
+    assert markers[0].bgcolor == "#EF5350"
+    assert markers[1].bgcolor == "#EF5350"
 
 
 def test_an_interrupted_feed_has_a_colour_of_its_own_and_outlasts_motion_in_its_episode():
@@ -531,14 +532,13 @@ def test_an_interrupted_feed_has_a_colour_of_its_own_and_outlasts_motion_in_its_
                    event(2, 1, NOW - 2995, NOW - 2990, kind="motion", message="movement detected"),
                    event(3, 1, NOW - 500, None, kind="feed_interrupted", message="feed interrupted: black screen")])
     asyncio.run(line.set_preset("1h"))
-    colour = CameraTimeline.COLORS["feed_interrupted"]
-    others = [c for kind, c in CameraTimeline.COLORS.items() if kind != "feed_interrupted"] + [CameraTimeline.UNKNOWN_COLOR, CameraTimeline.KNOWN_COLOR]
-    assert colour not in others and CameraTimeline.SPAN_COLORS["feed_interrupted"] not in \
-        [c for k, c in CameraTimeline.SPAN_COLORS.items() if k != "feed_interrupted"] + [CameraTimeline.UNKNOWN_SPAN_COLOR]
+    line.set_alarm_rules([{"kind": "feed_interrupted", "color": "#AB47BC", "category": "normal"},   # #294 by rules
+                          {"kind": "motion", "color": "#42A5F5", "category": "normal"}])
+    colour = "#AB47BC"
     drawn = [c for c in line._markers.controls if c.bottom == 0]
-    assert [m.bgcolor for m in drawn] == [colour, CameraTimeline.COLORS["motion"], colour]
+    assert [m.bgcolor for m in drawn] == [colour, "#42A5F5", colour]
     spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
-    assert [s.bgcolor for s in spans] == [CameraTimeline.SPAN_COLORS["feed_interrupted"]] * 2      # the motion inside it does not win
+    assert [s.bgcolor for s in spans] == [ft.Colors.with_opacity(CameraTimeline.GROUP_SPAN_OPACITY, colour)] * 2   # the motion inside it does not win
     assert line._event_tooltip(line.events()[0]).endswith("feed interrupted: stream lost")
     assert line._event_tooltip(line.events()[2]).endswith("feed interrupted: black screen")
 
@@ -549,13 +549,14 @@ def test_camera_down_has_its_own_colour_and_wins_an_episode_over_an_interrupted_
                    event(3, 1, NOW - 2480, NOW - 2470, kind="motion", message="movement detected"),
                    event(4, 1, NOW - 500, None, kind="camera_down", message="camera down: black screen")])
     asyncio.run(line.set_preset("1h"))
-    magenta, purple = CameraTimeline.COLORS["feed_interrupted"], CameraTimeline.COLORS["camera_down"]
-    assert magenta != purple
-    assert purple not in [c for k, c in CameraTimeline.COLORS.items() if k != "camera_down"] + [CameraTimeline.UNKNOWN_COLOR, CameraTimeline.KNOWN_COLOR]
+    line.set_alarm_rules([{"kind": "feed_interrupted", "color": "#AB47BC", "category": "normal"},   # #294 by rules
+                          {"kind": "camera_down", "color": "#FF6600", "category": "important"},
+                          {"kind": "motion", "color": "#42A5F5", "category": "normal"}])
+    magenta, purple = "#AB47BC", "#FF6600"
     drawn = [c for c in line._markers.controls if c.bottom == 0]
-    assert [m.bgcolor for m in drawn] == [magenta, purple, CameraTimeline.COLORS["motion"], purple]
+    assert [m.bgcolor for m in drawn] == [magenta, purple, "#42A5F5", purple]
     spans = [c for c in line._markers.controls if c.top == CameraTimeline.SPAN_TOP]
-    assert [s.bgcolor for s in spans] == [CameraTimeline.SPAN_COLORS["camera_down"]] * 2
+    assert [s.bgcolor for s in spans] == [ft.Colors.with_opacity(CameraTimeline.GROUP_SPAN_OPACITY, purple)] * 2
     assert line._event_priority(line.events()[1]) > line._event_priority(line.events()[0])
     assert line._event_tooltip(line.events()[1]).endswith("camera down: stream lost")
     assert line._event_tooltip(line.events()[3]).endswith("camera down: black screen")
@@ -1344,22 +1345,23 @@ def test_without_cameras_given_the_lanes_are_the_events_cameras():
 
 def test_the_cameras_menu_hides_lanes_and_scopes_events_and_what_shows():
     line = lanes_line()
-    items = line._filter_menu.items
-    assert line._filter_label.value == "Filter" and items[0].content.value == "Cameras"
-    assert [i.content for i in items[1:5]] == ["All", "Master", "Door", "Garden gate with a long name"]
-    items[3].on_click(None)                                                    # Door off
+    dialog = CameraFilterDialog(line)
+    assert line._filter_label.value == "Filter" and column_title(dialog, 0) == "Cameras"
+    assert [column_buttons(dialog, 0), box_texts(dialog, 0)] == [["All", "None"], ["Master", "Door", "Garden gate with a long name"]]
+    toggle(dialog, 0, 1, False)                                                 # Door off
+    dialog = CameraFilterDialog(line)
     assert [lane.data for lane in line._lanes.controls] == [1, 3]
-    assert line._filter_label.value == "Filter (1)" and line._filter_menu.items[3].checked is False
+    assert line._filter_label.value == "Filter (1)" and dialog.boxes(0)[1].value is False
     line.seek(NOW - 3600)
     assert line.shown[-1] == [1]                                               # Door's face event not shown
     line.seek(NOW - 86400)
     assert line.next_event() and line.current()["id"] == 1
     assert not line.next_event()                                               # Door's events skipped
     assert not line.prev_event()
-    line._filter_menu.items[1].on_click(None)                                  # All cameras
+    column_buttons_click(dialog, 0, "All")                                      # All cameras
     assert [lane.data for lane in line._lanes.controls] == [1, 2, 3] and line._filter_label.value == "Filter"
-    for item in line._filter_menu.items[2:5]:
-        item.on_click(None)
+    dialog = CameraFilterDialog(line)
+    column_buttons_click(dialog, 0, "None")
     assert line._lanes.controls[0].content.value == "no cameras selected" and not line._playhead.visible
     assert line.shown[-1] == [] and not line.next_event()
 
@@ -1417,12 +1419,12 @@ def spans_and_markers(line):
 def test_the_types_menu_hides_kinds_in_the_lanes_and_scopes_events_and_what_shows():
     line = lanes_line()
     kinds = line.kinds()
-    items = line._filter_menu.items
-    types_at = next(n for n, i in enumerate(items) if isinstance(i.content, ft.Text) and i.content.value == "Types")
-    assert kinds[:3] == ["fire", "person", "face"] and line._filter_label.value == "Filter"
-    assert items[types_at + 1].content == "All" and len(items) == types_at + 2 + len(kinds)
-    assert all(i.checked for i in items[1:types_at] + items[types_at + 1:])
-    line.set_kind_visible("face", False)
+    dialog = CameraFilterDialog(line)
+    assert kinds[:4] == ["fire", "person", "known_face", "unknown_face"] and line._filter_label.value == "Filter"   # #294
+    assert column_title(dialog, 1) == "Event types" and column_buttons(dialog, 1) == ["All", "None"]
+    assert len(dialog.boxes(1)) == len(kinds)
+    assert all(b.value for b in dialog.boxes(0) + dialog.boxes(1) + dialog.boxes(2))
+    line.set_kind_visible("unknown_face", False)
     line.set_kind_visible("person", False)
     assert line._filter_label.value == "Filter (2)"
     spans, markers = spans_and_markers(line)
@@ -1435,8 +1437,7 @@ def test_the_types_menu_hides_kinds_in_the_lanes_and_scopes_events_and_what_show
     line.set_camera_visible(1, False)                             # with the camera filter: nothing left
     assert spans_and_markers(line)[1] == [] and not line.next_event()
     line.show_all_cameras()
-    items = line._filter_menu.items
-    items[next(n for n, i in enumerate(items) if isinstance(i.content, ft.Text) and i.content.value == "Types") + 1].on_click(None)   # All types
+    column_buttons_click(CameraFilterDialog(line), 1, "All")                    # All types
     assert line._filter_label.value == "Filter" and sorted(m.data["id"] for m in spans_and_markers(line)[1]) == [1, 2, 3]
 
 
@@ -1564,11 +1565,10 @@ def test_resizing_the_lanes_height_and_width_does_not_redraw_the_lanes_again_and
     assert line._lanes.controls[0] is not lanes[0]                   # drawn for the new width
 
 
-def test_the_filter_menu_holds_cameras_and_types_and_shows_when_filtered():
+def test_the_filter_dialog_holds_cameras_types_and_importance_and_shows_when_filtered():
     line = lanes_line()
-    items = line._filter_menu.items
-    headers = [i for i in items if isinstance(i.content, ft.Text) and i.disabled]
-    assert [h.content.value for h in headers] == ["Cameras", "Types"]
+    dialog = CameraFilterDialog(line)
+    assert [column_title(dialog, n) for n in range(3)] == ["Cameras", "Event types", "Importance"]
     assert line._filter_label.color is None and line._filter_icon.color is None
     line.set_kind_visible("motion", False)
     line.set_camera_visible(1, False)
@@ -1623,3 +1623,215 @@ def test_chat_cameras_have_the_status_bar_at_the_bottom_and_no_top_bar():
     viewer = CamerasPage(manage=False)
     assert not viewer._bar.visible and viewer._bar.controls == []
     assert viewer.content.controls[-1] is viewer._status_bar and viewer._status_bar.content is viewer._info
+
+
+# ---------------------------------------------------------------- #294 the priority-ordered alarm rules colour the events
+def type_dots(line):
+    """{kind: colour} of the dots in the Filter dialog's Event types"""
+    boxes = CameraFilterDialog(line).boxes(1)
+    return {kind: boxes[n].label.controls[0].bgcolor for n, kind in enumerate(line.kinds())}
+
+def rule(**changes):
+    return {"enabled": True, "kind": None, "group_id": None, "camera_id": None, "time_start": None, "time_end": None,
+            "days": [], "category": "normal", "color": None, **changes}
+
+
+def strip_colors(line):
+    return [m.bgcolor for m in line._strip_markers.controls]
+
+
+def face_of(face_id, name="", group_id=None, color=None):
+    return {"id": face_id, "box": [0, 0, 1, 1], "score": 0.9, "name": name, "group_id": group_id, "color": color,
+            "importance": 0.5}
+
+
+def test_without_rules_every_event_is_red_in_the_lanes_the_strip_the_list_and_the_types():
+    line = loaded([event(1, 1, NOW - 3000, NOW - 2000, kind="motion"),
+                   event(2, 1, NOW - 1000, NOW - 900, kind="face", faces=[face_of(8, "Ann", 3, "#66BB6A")])])
+    assert strip_colors(line) == ["#EF5350", "#EF5350"]
+    assert all(d == "#EF5350" for d in type_dots(line).values())
+    line.set_view(CameraTimeline.LIST)
+    dots = [row.content.controls[2].bgcolor for row in line._list.controls if isinstance(row, ft.Container) and row.data]
+    assert dots == ["#EF5350", "#EF5350"]
+
+
+def test_rules_colour_known_and_unknown_faces_by_group_and_camera_the_first_rule_wins():
+    line = loaded([event(1, 1, NOW - 3000, NOW - 2000, kind="face", faces=[face_of(8, "Ann", 3, "#66BB6A")]),
+                   event(2, 1, NOW - 1900, NOW - 1800, kind="face", faces=[face_of(9, "Zed", 4, "#AB47BC")]),
+                   event(3, 2, NOW - 1000, NOW - 900, kind="face", faces=[face_of(7)]),
+                   event(4, 1, NOW - 500, NOW - 400, kind="face", faces=[face_of(7)])])
+    line.set_alarm_rules([rule(kind="unknown_face", camera_id=2, color="#D32F2F", category="critical"),
+                          rule(kind="known_face", group_id=3, color="group", category="not_important"),
+                          rule(kind="known_face", color="#42A5F5"),
+                          rule(kind="unknown_face", color="#FFA726", category="important")])
+    colors = {m.data["id"]: m.bgcolor for m in line._strip_markers.controls}
+    assert colors == {1: "#66BB6A", 2: "#42A5F5", 3: "#D32F2F", 4: "#FFA726"}
+    dots = type_dots(line)
+    assert dots["known_face"] == "#42A5F5" and dots["unknown_face"] == "#D32F2F"
+    spans = [c for c in line._lanes.controls[0].content.controls if c.top == CameraTimeline.SPAN_TOP]
+    assert spans[0].border.top.color == "#66BB6A"
+    line.set_view(CameraTimeline.LIST)
+    rows = [row.content.controls[2].bgcolor for row in line._list.controls if isinstance(row, ft.Container) and row.data]
+    assert rows == ["#FFA726", "#D32F2F", "#42A5F5", "#66BB6A"]            # newest first
+
+
+def test_the_types_filter_splits_known_and_unknown_faces():
+    line = loaded([event(1, 1, NOW - 3000, NOW - 2000, kind="face", faces=[face_of(8, "Ann", 3, "#66BB6A")]),
+                   event(2, 1, NOW - 1000, NOW - 900, kind="face", faces=[face_of(7)]),
+                   event(3, 1, NOW - 500, NOW - 400, kind="motion")])
+    kinds = line.kinds()
+    assert "face" not in kinds and kinds.index("known_face") < kinds.index("unknown_face")
+    labels = box_texts(CameraFilterDialog(line), 1)
+    assert "Known faces" in labels and "Unknown faces" in labels
+    line.set_kind_visible("unknown_face", False)
+    assert sorted(e["id"] for e in line._visible_events()) == [1, 3]
+    assert [m.data["id"] for m in line._strip_markers.controls] == [1, 3]
+    line.set_kind_visible("unknown_face", True)
+    line.set_kind_visible("known_face", False)
+    assert sorted(e["id"] for e in line._visible_events()) == [2, 3]
+
+
+def test_rules_can_share_a_colour_and_a_disabled_rule_does_not_count():
+    line = loaded([event(1, 1, NOW - 3000, NOW - 2000, kind="motion"),
+                   event(2, 1, NOW - 1000, NOW - 900, kind="animal", message="animal detected"),
+                   event(3, 1, NOW - 500, NOW - 400, kind="fire", message="fire detected")])
+    line.set_alarm_rules([rule(kind="fire", color="#123456", enabled=False),
+                          rule(kind="motion", color="#26C6DA"), rule(kind="animal", color="#26C6DA")])
+    assert strip_colors(line) == ["#26C6DA", "#26C6DA", "#EF5350"]
+
+
+# ---------------------------------------------------------------- #294 the Filter dialog
+def column_title(dialog, column):
+    return dialog.columns()[column].content.controls[0].controls[0].value
+
+
+def column_buttons(dialog, column):
+    return [c.content for c in dialog.columns()[column].content.controls[0].controls[1:]]
+
+
+def column_buttons_click(dialog, column, text):
+    button = next(c for c in dialog.columns()[column].content.controls[0].controls[1:] if c.content == text)
+    button.on_click(None)
+
+
+def box_texts(dialog, column):
+    return [b.label if isinstance(b.label, str) else b.label.controls[1].value for b in dialog.boxes(column)]
+
+
+def toggle(dialog, column, index, checked):
+    """a checkbox of the dialog clicked: it takes the new value, then tells the dialog"""
+    box = dialog.boxes(column)[index]
+    box.value = checked
+    box.on_change(SimpleNamespace(control=box))
+
+
+def importance_line():
+    """events of Master and Door: a known face, an unknown face, a person and movement, with rules giving them
+    not important, critical, important, and none (unmatched)"""
+    line = lanes_line(CAMERAS, [
+        event(1, 1, NOW - 3000, NOW - 2900, kind="face", faces=[face_of(8, "Ann", 3, "#66BB6A")]),
+        event(2, 2, NOW - 2000, NOW - 1900, kind="face", faces=[face_of(7)]),
+        event(3, 1, NOW - 1000, NOW - 900, kind="person", message="person detected"),
+        event(4, 2, NOW - 500, NOW - 400, kind="motion")])
+    line.set_alarm_rules([rule(kind="known_face", category="not_important"), rule(kind="unknown_face", category="critical"),
+                          rule(kind="person", category="important")])
+    return line
+
+
+def strip_ids(line):
+    return sorted(m.data["id"] for m in line._strip_markers.controls)
+
+
+def test_the_filter_dialog_lists_the_importance_levels_with_their_colours():
+    line = importance_line()
+    dialog = CameraFilterDialog(line)
+    assert box_texts(dialog, 2) == ["Critical", "Important", "Normal", "Not important", "Unmatched"]
+    assert [b.label.controls[0].bgcolor for b in dialog.boxes(2)] == ["#EF5350", "#FFA726", "#42A5F5", "#78909C", "#EF5350"]
+    assert [line.importance_of(e) for e in sorted(line.events(), key=lambda e: e["id"])] == [
+        "not_important", "critical", "important", "unmatched"]
+    assert [column_buttons(dialog, n) for n in range(3)] == [["All", "None"]] * 3
+    assert [a.content if hasattr(a, "content") else a for a in dialog.actions] == ["Reset all", "Done"]
+
+
+def test_the_filter_button_opens_the_dialog_and_done_closes_it():
+    line = importance_line()
+    page = FakePage()
+    line._page = lambda: page
+    line._filter_button.on_click(None)
+    dialog = line.filter_dialog()
+    assert page.dialogs == [dialog] and isinstance(dialog, CameraFilterDialog) and dialog.open
+    line.open_filter_dialog()
+    assert len(page.dialogs) == 1                                   # not a second one while it is open
+    toggle(dialog, 2, 0, False)                                     # a change shows at once, the dialog stays open
+    assert strip_ids(line) == [1, 3, 4] and dialog.open
+    dialog.actions[1].on_click(None)
+    assert not dialog.open
+
+
+def test_the_importance_filter_hides_events_in_the_lanes_the_strip_and_what_shows():
+    line = importance_line()
+    dialog = CameraFilterDialog(line)
+    toggle(dialog, 2, 4, False)                                     # Unmatched off
+    assert strip_ids(line) == [1, 2, 3]
+    assert sorted(e["id"] for e in line._visible_events()) == [1, 2, 3]
+    line.set_importance_visible("critical", False)
+    assert strip_ids(line) == [1, 3] and line._filter_label.value == "Filter (2)"
+    line.seek(NOW - 86400)
+    assert line.next_event() and line.current()["id"] == 1
+    assert line.next_event() and line.current()["id"] == 3          # the critical unknown face skipped
+    assert not line.next_event()
+    line.show_all_importances()
+    assert strip_ids(line) == [1, 2, 3, 4] and line._filter_label.value == "Filter"
+
+
+def test_the_importance_filter_works_with_the_cameras_and_types_in_the_list():
+    line = importance_line()
+    line.set_view(CameraTimeline.LIST)
+    line.set_importance_visible("unmatched", False)
+    assert [r.data["id"] for r in line._list.controls] == [3, 2, 1]
+    line.set_camera_visible(2, False)
+    assert [r.data["id"] for r in line._list.controls] == [3, 1]
+    line.set_kind_visible("person", False)
+    assert [r.data["id"] for r in line._list.controls] == [1]
+    assert line._filter_label.value == "Filter (3)"
+    line.set_view(CameraTimeline.LANES)
+    assert strip_ids(line) == [1]
+    line.reset_filters()
+    assert strip_ids(line) == [1, 2, 3, 4]
+
+
+def test_none_all_and_reset_all_in_the_filter_dialog():
+    line = importance_line()
+    dialog = CameraFilterDialog(line)
+    column_buttons_click(dialog, 2, "None")
+    assert strip_ids(line) == [] and all(not b.value for b in dialog.boxes(2))
+    assert line._filter_label.value == "Filter (5)"
+    column_buttons_click(dialog, 2, "All")
+    assert strip_ids(line) == [1, 2, 3, 4] and all(b.value for b in dialog.boxes(2))
+    column_buttons_click(dialog, 1, "None")
+    assert strip_ids(line) == [] and all(not b.value for b in dialog.boxes(1))
+    column_buttons_click(dialog, 0, "None")
+    assert [lane.data for lane in line._lanes.controls] == [] or line._lanes.controls[0].content.value == "no cameras selected"
+    toggle(dialog, 2, 0, False)
+    assert line._filter_label.value == f"Filter ({2 + len(line.kinds()) + 1})"
+    dialog.actions[0].on_click(None)                                # Reset all
+    assert strip_ids(line) == [1, 2, 3, 4] and line._filter_label.value == "Filter"
+    assert all(b.value for n in range(3) for b in dialog.boxes(n))
+
+
+def test_the_filter_button_counts_the_unchecked_of_all_three_columns():
+    line = importance_line()
+    assert line._filter_label.value == "Filter" and line._filter_label.color is None
+    line.set_camera_visible(1, False)
+    line.set_kind_visible("motion", False)
+    line.set_importance_visible("normal", False)
+    assert line._filter_label.value == "Filter (3)" and line._filter_label.color == ft.Colors.LIGHT_BLUE_300
+    line.reset_filters()
+    assert line._filter_label.value == "Filter" and line._filter_icon.color is None
+
+
+def test_the_filter_dialog_columns_wrap_in_a_narrow_window():
+    dialog = CameraFilterDialog(importance_line())
+    assert dialog.content.controls[0].wrap and dialog.content.scroll == ft.ScrollMode.AUTO
+    dialog.fit_window()
+    assert dialog.content.width == CameraFilterDialog.WIDTH

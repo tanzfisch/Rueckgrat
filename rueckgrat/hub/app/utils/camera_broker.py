@@ -755,12 +755,63 @@ class CameraBroker:
         """#287 the category of each event kind and the alarms of each category (ChatDB.get_camera_categories), with the
         categories and alarms there are"""
         return {**self._db.get_camera_categories(), "categories": list(self._db.CAMERA_CATEGORIES),
-                "alarm_kinds": list(self._db.CAMERA_ALARMS)}
+                "alarm_kinds": list(self._db.CAMERA_ALARMS), "colors": self._db.get_camera_kind_colors()}
 
-    def update_categories(self, kinds: Optional[dict] = None, alarms: Optional[dict] = None) -> Optional[dict]:
-        """#287 the categories of the kinds given and the alarms of the categories given, for the next events. None for
-        an unknown kind, category or alarm"""
-        return self.categories() if self._db.set_camera_categories(kinds, alarms) else None
+    def update_categories(self, kinds: Optional[dict] = None, alarms: Optional[dict] = None,
+                          colors: Optional[dict] = None) -> Optional[dict]:
+        """#287 the categories of the kinds given and the alarms of the categories given, for the next events. #294 and
+        the colours of the kinds given (None: the kind's own colour again). None for an unknown kind, category or alarm,
+        or a colour that is not "#RRGGBB". checked before anything is stored"""
+        if colors and not self._db._camera_kind_colors_valid(colors):
+            return None
+        if not self._db.set_camera_categories(kinds, alarms):
+            return None
+        return self.categories() if self._db.set_camera_kind_colors(colors or {}) else None
+
+    def alarm_rules(self) -> dict:
+        """#294 the priority-ordered alarm rules, with the kinds, categories and days a rule can have"""
+        from app.common.camera_alarm_rules import CameraAlarmRules
+        return {"rules": self._db.get_camera_alarm_rules(), "kinds": list(CameraAlarmRules.KINDS),
+                "categories": list(self._db.CAMERA_CATEGORIES), "days": list(CameraAlarmRules.DAYS)}
+
+    def update_alarm_rules(self, rules: list[dict]) -> Optional[dict]:
+        """#294 all alarm rules in their order. None for a rule that is not valid"""
+        return self.alarm_rules() if self._db.set_camera_alarm_rules(rules) else None
+
+    def export_settings(self) -> dict:
+        """the surveillance settings as one json object (ChatDB.export_camera_settings), the map background image as
+        base64 in camera_map.image (None: no image). the cameras' logins are in it in plain text"""
+        data = self._db.export_camera_settings()
+        image_key = data["camera_map"].pop("_image_key")
+        image = self.map_image() if image_key else None
+        if image is not None:
+            data["camera_map"]["image"] = base64.b64encode(image[0]).decode("ascii")
+        return data
+
+    def import_settings(self, user_id: int, data) -> tuple[Optional[dict], Optional[str]]:
+        """stores exported surveillance settings (ChatDB.import_camera_settings). (counts, None), or (None, why) for a
+        file that is not valid: then nothing is stored. the map image: stored when the file has one, removed when it
+        has camera_map.image null, kept when the file has no camera_map. the relay hears of the cameras afterwards"""
+        problem = self._db.camera_settings_import_problem(data)
+        if problem is not None:
+            return None, problem
+        camera_map = data.get("camera_map") or {}
+        image = None
+        if camera_map.get("image"):
+            try:
+                image = base64.b64decode(camera_map["image"], validate=True)
+            except ValueError:
+                return None, "the map image is not valid"
+            if self._image_size(image) == (0, 0):
+                return None, "the map image is not a PNG, JPEG or WebP image"
+        result = self._db.import_camera_settings(user_id, data)
+        if image is not None:
+            self.set_map_image(image)
+        elif "image" in camera_map and camera_map["image"] is None and "camera_map" in data:
+            self.delete_map_image()
+        self.sync()
+        result.pop("camera_ids", None)
+        return result, None
 
     def _alert(self, event_id: int, now: Optional[float] = None) -> bool:
         """#287 the alarms of the event's category, once per event, as soon as it is stored (a fire while it burns). not
