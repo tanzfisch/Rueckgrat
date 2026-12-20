@@ -1,6 +1,21 @@
 Changelog
 =========
 
+0.50.0
+------
+
+- #311 new Rückgrat desktop application
+  - the Rückgrat desktop application has top-level tabs, the first one "Installation" holds the installation configuration editor
+  - the settings of the Installation tab are laid out like the alarm settings: each key with its value on the left, all value fields, dropdowns, switches and check boxes the same width, and a grey description of the setting on the right
+  - the value fields of the Installation tab are twice as wide (420 instead of 210)
+  - the switches and check boxes of the Installation tab have their normal size again, they were scaled up to the width of the value fields
+  - the Installation tab has a "Discovery" page that searches the LAN for machines Rückgrat can be installed on, like the LAN discovery of install.sh: machines with an open ssh port, checked with a read-only ssh key login (this machine directly). each usable machine can be added to the configuration with "Add host", the search runs in the background
+  - a new configuration in the Rückgrat desktop application starts without hosts, at startup and with the New button, instead of the example host 192.168.1.100
+  - the Installation tab has a "User" setting on its Discovery page: the user for the ssh login and sudo on the target machines, like install.sh -u, the user the application was started with by default. it is saved in the configuration as "sudo_user" and loaded back, and discovery logs in as this user
+  - "Add host" on the Discovery page adds the discovered host and stays on the Discovery page, so several hosts can be added before editing them
+  - a discovered machine that says "no ssh key login" has a "Set up SSH key" button on the Discovery page: a dialog in the app asks for the password of the configured user on that machine, installs the ssh key there with ssh-copy-id and checks the machine again. the password is not saved. a machine whose ssh host key changed shows that instead and gets no key setup
+  - fix: "Set up SSH key" failed the login even with the correct password, because ssh did not pass the pipe with the password on to the askpass program. the password now goes through a named pipe that the askpass program opens by its path. if passing the password fails, the dialog says so instead of "wrong password"
+
 0.49.0
 ------
 
