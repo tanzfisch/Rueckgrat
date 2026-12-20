@@ -15,6 +15,8 @@ logger = get_logger()
 
 
 class ChatPage(BasePage):
+    MESSAGE_WINDOW = 30   # #317 the newest messages a conversation shows when it is opened (was the last 100)
+
     def __init__(self, navigator):
         super().__init__(navigator)
         self.contact_id = None
@@ -228,7 +230,7 @@ class ChatPage(BasePage):
         self.user_role_name = (profile.get("name") or "").strip() or Hub.user_name
         self.clear_history()
 
-        for message in Hub.get_messages(self.conversation_id):
+        for message in Hub.get_messages(self.conversation_id, max_messages=self.MESSAGE_WINDOW):
             image_paths = [self._get_image(item["file_name"]) for item in message.get("attachments", [])
                            if str(item.get("file_type") or "").startswith("image/") and item.get("file_name")]
             self._append_history(message["role"], message["content"], image_paths, message_id=message["id"],
