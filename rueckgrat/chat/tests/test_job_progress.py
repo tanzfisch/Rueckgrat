@@ -77,7 +77,7 @@ def hub(monkeypatch):
     monkeypatch.setattr(Hub, "access_token", "token")
     monkeypatch.setattr(Hub, "get_contact", classmethod(lambda cls, contact_id: {"id": contact_id, "name": "Ada"}))
     monkeypatch.setattr(Hub, "get_user_data", classmethod(lambda cls: {}))
-    monkeypatch.setattr(Hub, "get_messages", classmethod(lambda cls, conversation_id: []))
+    monkeypatch.setattr(Hub, "get_messages", classmethod(lambda cls, conversation_id, max_messages=100: []))
     monkeypatch.setattr(Hub, "get_conversations", classmethod(lambda cls, contact_id: []))
     monkeypatch.setattr(Hub, "download_file", classmethod(lambda cls, *a, **k: None))
     monkeypatch.setattr(Hub, "contact_opened", classmethod(lambda cls, *a: sent.append(("contact_opened",) + a) or True))
