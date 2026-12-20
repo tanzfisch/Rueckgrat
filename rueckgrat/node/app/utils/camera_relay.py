@@ -85,8 +85,16 @@ class CameraRelay:
 
     def resolve(self, camera: dict, username: str = "", password: str = "") -> list[dict]:
         """the streams of camera (Camera.to_dict) with the camera's login (CameraStream.to_dict, without credentials)"""
-        streams = self._resolver.resolve(Camera.from_dict(camera), CameraCredentials(username, password))
-        return [stream.to_dict() for stream in streams]
+        return [stream.to_dict() for stream in self._resolver.resolve(Camera.from_dict(camera), CameraCredentials(username, password))]
+
+    def info(self, camera: dict, username: str = "", password: str = "", streams: list[dict] | None = None) -> dict:
+        """what camera (Camera.to_dict) tells about itself, with the camera's login (StreamResolver.info): its ONVIF
+        device information, profiles, video sources, services and MAC, and its streams (streams: the ones resolve found,
+        [CameraStream.to_dict], else resolved here). {} if it tells nothing"""
+        found, login = Camera.from_dict(camera), CameraCredentials(username, password)
+        if streams is None:
+            streams = [stream.to_dict() for stream in self._resolver.resolve(found, login)]
+        return self._resolver.info(found, login, streams)
 
     def zoom(self, camera: dict, username: str = "", password: str = "", direction: str = "",
              position: float | None = None) -> dict | None:
@@ -112,6 +120,16 @@ class CameraRelay:
             elif answer["supported"]:
                 answer = {**answer, "position": self._zooms.get(key)}
             return answer
+
+    def deterrence(self, camera: dict, username: str = "", password: str = "",
+                   spotlight: bool = False, siren: bool = False, active: bool = True) -> dict | None:
+        """#310 triggers or stops the camera's spotlight/floodlight or integrated siren via ONVIF / vendor command.
+        None if the camera has no ONVIF url"""
+        found = Camera.from_dict(camera)
+        if not found.onvif_url():
+            return None
+        client = OnvifClient(found.onvif_url(), CameraCredentials(username, password))
+        return client.trigger_deterrence(spotlight=spotlight, siren=siren, active=active, camera=camera)
 
     def _zoom_lock(self, key: str) -> threading.Lock:
         with self._zoom_locks_lock:

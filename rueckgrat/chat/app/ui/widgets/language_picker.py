@@ -1,5 +1,6 @@
 import asyncio
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 
 from rueckgrat_client.common.languages import LANGUAGES
 from rueckgrat_client.ui import theme
@@ -34,7 +35,7 @@ class LanguagePicker:
             )
             for code, language in LANGUAGES.items()
         ]
-        self.dialog = ft.AlertDialog(
+        self.dialog = AppDialog(fit_width=False,
             open=True,
             modal=False,
             content=ft.Container(width=280, height=420, content=ft.ListView(controls=tiles)),

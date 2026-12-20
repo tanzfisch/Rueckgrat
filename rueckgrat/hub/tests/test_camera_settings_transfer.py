@@ -116,7 +116,7 @@ def test_the_settings_import_into_a_fresh_db_restores_them_with_new_ids(client, 
 
     r = client.post("/cameras/settings/import", json=data)
     assert r.status_code == 200, r.text
-    assert r.json() == {"cameras": 2, "cameras_added": 2, "people_groups": 1, "alarm_rules": 3}
+    assert r.json() == {"cameras": 2, "cameras_added": 2, "people_groups": 1, "alarm_rules": 3, "alarm_situations": 3}
 
     cameras = {c["name"]: c for c in fresh.get_cameras()}
     assert set(cameras) == {"Front door", "Door", "10.0.0.9"}
@@ -182,3 +182,70 @@ def test_an_invalid_settings_file_is_refused_and_changes_nothing(client):
     after = client.get("/cameras/settings/export").json()
     for key in ("cameras", "people_groups", "categories", "alarm_rules"):
         assert after[key] == before[key]
+
+
+# ---------------------------------------------------------------- #310 alarm situations, clips and scripts
+def test_alarm_situations_and_their_files_survive_an_export_and_import(client, tmp_path):
+    import base64 as b64
+    db, broker = client.db, client.broker
+    engine = broker.alarm_engine()
+    clips, scripts = tmp_path / "clips", tmp_path / "scripts"
+    engine.clip_player()._dir = clips
+    engine.script_runner()._dir = scripts
+    clips.mkdir()
+    scripts.mkdir()
+    (clips / "dog_bark.wav").write_bytes(b"RIFF-bark")
+    (scripts / "lights.py").write_bytes(b"print('on')")
+
+    away = next(s for s in db.get_alarm_situations() if s["name"] == "Away")
+    db.update_alarm_situation(away["id"], controls={"persistence_seconds": 4.5, "persistence_count": 3,
+                                                    "escalation_delay_seconds": 12, "known_person_delay_seconds": 45,
+                                                    "camera_cooldown_seconds": 90, "snooze_minutes": 7},
+                              categories={"critical": {"sound": "chime", "sound_volume": 0.3, "sound_loop": True,
+                                                        "flash_overlay": False, "warning_clip": "dog_bark.wav",
+                                                        "script": "lights.py", "camera_siren": True}})
+    night = next(s for s in db.get_alarm_situations() if s["name"] == "Night")
+    db.set_active_alarm_situation(night["id"])
+    exported_situations = db.get_alarm_situations()
+
+    data = broker.export_settings()
+    assert [(s["name"], s["is_active"]) for s in data["alarm_situations"]] ==         [(s["name"], s["is_active"]) for s in exported_situations]
+    away_export = next(s for s in data["alarm_situations"] if s["name"] == "Away")
+    assert away_export["controls"] == {"persistence_seconds": 4.5, "persistence_count": 3, "escalation_delay_seconds": 12.0,
+                                       "known_person_delay_seconds": 45.0, "camera_cooldown_seconds": 90.0, "snooze_minutes": 7}
+    critical = away_export["categories"]["critical"]
+    assert (critical["sound"], critical["sound_volume"], critical["sound_loop"], critical["flash_overlay"],
+            critical["warning_clip"], critical["script"], critical["camera_siren"]) ==         ("chime", 0.3, True, False, "dog_bark.wav", "lights.py", True)
+    assert data["alarm_clips"] == [{"name": "dog_bark.wav", "data": b64.b64encode(b"RIFF-bark").decode()}]
+    assert data["alarm_scripts"] == [{"name": "lights.py", "data": b64.b64encode(b"print('on')").decode()}]
+
+    # another hub: other situations, no files
+    for s in db.get_alarm_situations():
+        db.update_alarm_situation(s["id"], name=s["name"] + " old")
+    home = db.get_alarm_situations()[0]
+    db.set_active_alarm_situation(home["id"])
+    (clips / "dog_bark.wav").unlink()
+    (scripts / "lights.py").unlink()
+
+    result, problem = broker.import_settings(db.get_user_id(GUARD), data)
+    assert problem is None and result["alarm_situations"] == 3 and result["alarm_clips"] == 1 and result["alarm_scripts"] == 1
+    imported = db.get_alarm_situations()
+    assert [(s["name"], s["is_active"], s["controls"], s["categories"]) for s in imported] ==         [(s["name"], s["is_active"], s["controls"], s["categories"]) for s in exported_situations]
+    assert (clips / "dog_bark.wav").read_bytes() == b"RIFF-bark"
+    assert (scripts / "lights.py").read_bytes() == b"print('on')"
+
+
+def test_an_older_export_without_alarm_situations_leaves_them_and_their_files_as_they_are(client, tmp_path):
+    db, broker = client.db, client.broker
+    engine = broker.alarm_engine()
+    engine.clip_player()._dir = tmp_path / "clips"
+    engine.script_runner()._dir = tmp_path / "scripts"
+    before = db.get_alarm_situations()
+    data = broker.export_settings()
+    for key in ("alarm_situations", "alarm_clips", "alarm_scripts"):
+        data.pop(key)
+    db.update_alarm_situation(before[0]["id"], controls={"snooze_minutes": 3})
+    changed = db.get_alarm_situations()
+    result, problem = broker.import_settings(db.get_user_id(GUARD), data)
+    assert problem is None and "alarm_situations" not in result
+    assert db.get_alarm_situations() == changed

@@ -1,6 +1,17 @@
 Changelog
 =========
 
+0.49.0
+------
+
+- #316 companion was too chatty on surveillance events
+- #318 ignore quiet hours for surveillance critical events
+- added setting for CPU only rendering of video streams for better compatiblity with old hardware
+- #319 companion chooses the conversation
+- #310 improve alarm settings
+- #310 camera spotlight and siren: each camera vendor is controlled by its own class, Reolink cameras through the official Reolink HTTP API (Login token, SetWhiteLed, AudioAlarmPlay) on the HTTPS or HTTP port enabled on the camera; a category's Test switches the camera spotlight and siren on the first camera as a real alarm does, and Stop, We're safe or a real alarm switches them off
+- #310 the check boxes "Camera spotlight" and "Camera siren" in the Alarms dialog are disabled for now
+
 0.48.0
 ------
 

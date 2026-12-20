@@ -1,4 +1,5 @@
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 from app.utils import Contact, Hub
 from rueckgrat_client.common import Utils
@@ -93,7 +94,7 @@ class ContactInfo:
         )
 
         page.show_dialog(
-            ft.AlertDialog(
+            AppDialog(fit_width=False,
                 modal=False,
                 title=ft.Text(contact.get_name()),
                 content=ft.Container(width=400, height=480, content=content),

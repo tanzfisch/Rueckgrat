@@ -29,6 +29,8 @@ class CameraViewerPage(BasePage):
         config = RueckgratConfig()
         self._cameras = CamerasPage(manage=False, priority_cameras=config.priority_cameras,
                                     on_priority_change=self._save_priority_cameras)
+        # this device's software video rendering, kept in its settings
+        self._cameras.set_software_video_rendering(config.software_video_rendering)
         self._header = Header(navigator, selected_contact=False, actions=[self._cameras.priority_menu(), self._reload_btn])
         self._header.on_go_back = self.on_go_back
         shown = self._cameras if self._allowed else ft.Container(

@@ -274,7 +274,7 @@ def test_the_companion_gets_who_their_group_and_the_importance_and_decides_itsel
     job = surveillance_job(broker, mia, 12)
     job.step()
     assert "CAMERA: 10.0.0.5" in job.prompts[0] and "PEOPLE: Ann (group: friends), an unknown person" in job.prompts[0]
-    assert f"IMPORTANCE: {UNKNOWN_IMPORTANCE:.2f}" in job.prompts[0] and "SEEN: face" in job.prompts[0]
+    assert "CATEGORY: important" in job.prompts[0] and "IMPORTANCE" not in job.prompts[0] and "SEEN: face" in job.prompts[0]
     message_id = job.outcome["message_id"]
     assert message_id and job.tool_registry.attached == [(message_id, [{"tool": "take_photo", "name": broker.db.get_camera_event(
         broker.list_events(0, 10 ** 10)[-1]["id"])["image_key"]}])]
@@ -290,7 +290,7 @@ def test_the_companion_may_stay_silent_keeps_its_quiet_hours_and_photos_setting(
     assert quiet.prompts == [] and quiet.outcome == {"result": "quiet hours", "message_id": None}
     silent = surveillance_job(broker, mia, 12, reply=prompts.TASK_SILENT)
     silent.step()
-    assert "IMPORTANCE: 0.50" in silent.prompts[0] and silent.outcome["message_id"] is None
+    assert "CATEGORY: normal" in silent.prompts[0] and "IMPORTANCE" not in silent.prompts[0] and silent.outcome["message_id"] is None
     no_photo = surveillance_job(broker, mia, 12, photos="never")
     no_photo.step()
     assert no_photo.outcome["message_id"] and no_photo.tool_registry.attached == []

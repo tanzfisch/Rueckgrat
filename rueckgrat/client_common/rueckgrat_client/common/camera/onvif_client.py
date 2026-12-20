@@ -62,9 +62,96 @@ class OnvifClient:
         return self._offset
 
     def device_information(self) -> dict:
-        """{"vendor", "model"}, empty strings when the camera does not tell"""
+        """{"vendor", "model", "firmware", "serial", "hardware_id"}, empty strings when the camera does not tell"""
         root = self._call(self._device_url, "<tds:GetDeviceInformation/>")
-        return {"vendor": self._text(root, "Manufacturer"), "model": self._text(root, "Model")}
+        return {"vendor": self._text(root, "Manufacturer"), "model": self._text(root, "Model"),
+                "firmware": self._text(root, "FirmwareVersion"), "serial": self._text(root, "SerialNumber"),
+                "hardware_id": self._text(root, "HardwareId")}
+
+    def camera_info(self) -> dict:
+        """what the camera tells about itself, for its settings: its device information (vendor, model, firmware, serial,
+        hardware_id), its media profiles (profiles: [{name, codec, width, height, fps, bitrate, audio, audio_output, ptz}]),
+        its video sources (sources: [{width, height, fps, lens: [focal lengths in mm]}]), the ONVIF services it has
+        (capabilities: e.g. ["Media", "PTZ"]) and its MAC address (mac). what it does not tell or does not answer is left
+        out, so a camera that answers only some of it still gives the rest. {} if it answers none"""
+        info = {}
+        try:
+            info.update({key: value for key, value in self.device_information().items() if value})
+        except Exception as e:
+            logger.debug(f"onvif device information at {self._device_url} failed: {e!r}")
+        for key, read in (("capabilities", self._capabilities), ("mac", self._mac_address),
+                          ("profiles", self._profile_info), ("sources", self._video_sources)):
+            try:
+                value = read()
+            except Exception as e:      # a camera that answers something unexpected: the rest is still read
+                logger.debug(f"onvif {key} at {self._device_url} failed: {e!r}")
+                value = None
+            if value:
+                info[key] = value
+        return info
+
+    def _capabilities(self) -> list[str]:
+        """the ONVIF services the camera has, by the parts of its GetCapabilities answer that name an address"""
+        root = self._call(self._device_url, "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>")
+        capabilities = self._find(root, "Capabilities")
+        if capabilities is None:
+            return []
+        names = []
+        for part in capabilities:
+            name = part.tag.rsplit("}", 1)[-1]
+            if name == "Extension":
+                names += [child.tag.rsplit("}", 1)[-1] for child in part if self._text(child, "XAddr")]
+            elif self._text(part, "XAddr"):
+                names.append(name)
+        return names
+
+    def _mac_address(self) -> str:
+        return self._text(self._call(self._device_url, "<tds:GetNetworkInterfaces/>"), "HwAddress").lower()
+
+    def _profile_info(self) -> list[dict]:
+        """each media profile's video (codec, size, fps, bitrate in kbit/s), its audio input (encoding and sample rate in
+        kHz), whether it has an audio output (two-way audio) and a PTZ configuration"""
+        profiles = []
+        for profile in self._all(self._call(self._media(), "<trt:GetProfiles/>"), "Profiles"):
+            encoder = self._find(profile, "VideoEncoderConfiguration")
+            entry = {"name": profile.get("token") or self._text(profile, "Name")}
+            if encoder is not None:
+                resolution = self._find(encoder, "Resolution")
+                rate = self._find(encoder, "RateControl")
+                entry.update(codec=self._text(encoder, "Encoding"), width=self._int(self._text(resolution, "Width")),
+                             height=self._int(self._text(resolution, "Height")), fps=self._int(self._text(rate, "FrameRateLimit")),
+                             bitrate=self._int(self._text(rate, "BitrateLimit")))
+            audio = self._find(profile, "AudioEncoderConfiguration")
+            if audio is not None:
+                encoding, khz = self._text(audio, "Encoding"), self._int(self._text(audio, "SampleRate"))
+                entry["audio"] = " ".join(part for part in (encoding, f"{khz} kHz" if khz else "") if part) or "yes"
+            if self._find(profile, "AudioOutputConfiguration") is not None or self._find(profile, "AudioDecoderConfiguration") is not None:
+                entry["audio_output"] = True
+            if self._find(profile, "PTZConfiguration") is not None:
+                entry["ptz"] = True
+            profiles.append({key: value for key, value in entry.items() if value not in ("", 0, None)})
+        return profiles
+
+    def _video_sources(self) -> list[dict]:
+        """each video source's native size and frame rate, and the focal lengths (mm) of its lens if it describes it"""
+        sources = []
+        for source in self._all(self._call(self._media(), "<trt:GetVideoSources/>"), "VideoSources"):
+            resolution = self._find(source, "Resolution")
+            entry = {"width": self._int(self._text(resolution, "Width")), "height": self._int(self._text(resolution, "Height"))}
+            try:
+                entry["fps"] = round(float(self._text(source, "Framerate")), 2)
+            except ValueError:
+                pass
+            lens = []
+            for description in self._all(source, "LensDescription"):
+                try:
+                    lens.append(round(float(description.get("FocalLength", "")), 2))
+                except ValueError:
+                    pass
+            if lens:
+                entry["lens"] = lens
+            sources.append({key: value for key, value in entry.items() if value})
+        return [source for source in sources if source]
 
     def profiles(self) -> list[dict]:
         """the media profiles [{token, codec, width, height}] in the camera's order, [] on an error"""
@@ -231,6 +318,34 @@ class OnvifClient:
 
     def _ptz_call(self, body: str):
         return self._call(self._ptz(), body) if self._ptz() else None
+
+    def trigger_deterrence(self, spotlight: bool = False, siren: bool = False, active: bool = True,
+                           camera: dict | None = None) -> dict:
+        """#310 triggers or stops a camera's spotlight/floodlight or integrated siren through the CameraDeterrence of
+        the camera's vendor (camera: Camera.to_dict, {} if unknown). never raises; returns {supported, spotlight,
+        siren, detail}"""
+        if not spotlight and not siren:
+            return {"supported": False, "spotlight": False, "siren": False, "detail": "nothing requested"}
+        from .camera_deterrences import CameraDeterrences
+        spot_ok, siren_ok, details = CameraDeterrences.for_camera(camera or {}, self).set(spotlight, siren, active)
+        return {
+            "supported": spot_ok or siren_ok,
+            "spotlight": spot_ok,
+            "siren": siren_ok,
+            "detail": ", ".join(details) if details else "not supported by camera",
+        }
+
+    def network_protocols(self) -> dict:
+        """the camera's network protocols (GetNetworkProtocols): {name: (enabled, port)}, names lower case, e.g.
+        {"http": (False, 80), "https": (True, 443), "rtsp": (True, 554)}. {} if the camera does not answer"""
+        protocols = {}
+        for protocol in self._all(self._call(self._device_url, "<tds:GetNetworkProtocols/>"), "NetworkProtocols"):
+            name = self._text(protocol, "Name").lower()
+            if name:
+                port = self._find(protocol, "Port")
+                protocols[name] = (self._text(protocol, "Enabled").lower() == "true",
+                                   self._int(port.text or "") if port is not None else 0)
+        return protocols
 
     def _media(self) -> str:
         """the media service's url (GetCapabilities), the device service's if it names none"""

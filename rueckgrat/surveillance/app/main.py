@@ -9,7 +9,9 @@ from rueckgrat_client.utils.hub import Hub
 from rueckgrat_client.utils.hub_trust import HubTrust
 from rueckgrat_client.utils.client_update import ClientUpdate
 from rueckgrat_client.utils.notifier import Notifier
+from rueckgrat_client.utils.camera_alarm_controller import CameraAlarmController
 from rueckgrat_client.ui import theme
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.surveillance_config import SurveillanceConfig
 from app.ui import HubAddressView, LoginView, CamerasPage, SettingsPage
 
@@ -52,9 +54,11 @@ class SurveillanceApp:
 
     @staticmethod
     def _incomming_message(msg: dict):
-        """#287 a message of the hub: camera_alert notifies, the rest is chat's"""
+        """#287/#310 a message of the hub: camera_alert & camera_alarm_cleared go through CameraAlarmController"""
         if "camera_alert" in msg:
-            Notifier.camera_alert(msg["camera_alert"])
+            CameraAlarmController.handle_alert(msg["camera_alert"])
+        if "camera_alarm_cleared" in msg:
+            CameraAlarmController.handle_cleared(msg["camera_alarm_cleared"])
 
     def _cameras(self) -> CamerasPage:
         """#286 the cameras with the settings button, the logout is in the settings' Account"""
@@ -62,6 +66,8 @@ class SurveillanceApp:
         cameras = CamerasPage(on_settings=self._open_settings)
         if hasattr(cameras, "set_priority_cameras"):     # the tests put a stand-in here
             cameras.set_priority_cameras(getattr(self._config, "priority_cameras", []), self._save_priority_cameras)
+        if hasattr(cameras, "set_software_video_rendering"):
+            cameras.set_software_video_rendering(getattr(self._config, "software_video_rendering", False))
         return cameras
 
     def _save_priority_cameras(self, ids: list[int]):
@@ -162,7 +168,7 @@ class SurveillanceApp:
 
         actions = [ft.TextButton(ok_text, on_click=lambda e: close(True)), ft.TextButton("Cancel", on_click=lambda e: close(False))] \
             if ok_text else [ft.TextButton("Ok", on_click=lambda e: close(False))]
-        dialog = ft.AlertDialog(modal=False, on_dismiss=lambda e: close(False), title=ft.Text(title), content=ft.Text(message, selectable=True), actions=actions)
+        dialog = AppDialog(fit_width=False, modal=False, on_dismiss=lambda e: close(False), title=ft.Text(title), content=ft.Text(message, selectable=True), actions=actions)
         self._page.show_dialog(dialog)
         return await answer
 
@@ -204,6 +210,7 @@ def main():
     def flet_main(page: ft.Page):
         theme.apply_theme(page, config.theme, config.font_scale)     # #286 the appearance of the settings, like chat's
         Notifier.attach(page)
+        CameraAlarmController.attach(page)
         SurveillanceApp(page, config)
 
     ft.run(flet_main)

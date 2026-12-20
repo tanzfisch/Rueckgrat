@@ -175,7 +175,7 @@ class PriceFinderTool(WebsearchTool):
             if not information or url in seen:
                 continue
             seen.add(url)
-            task = FindOfferTask(question=query, information=information, infrastructure=self.infrastructure)
+            task = FindOfferTask(question=query, information=information, infrastructure=self.infrastructure, timezone=self._timezone())
             self.add_sub_task(task)
             reads.append((url, information, image, task))
         self.wait_for([read[3] for read in reads])

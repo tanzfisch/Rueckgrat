@@ -1,6 +1,7 @@
 import asyncio
 
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 
 from app.ui import BasePage
@@ -238,7 +239,7 @@ class BackroomPage(BasePage):
                 MessageBox.show(page, f"Companion mode of {saved['contact_name']} was switched on: tasks only run for companions.",
                                 title="Companion on")
 
-        page.show_dialog(ft.AlertDialog(
+        page.show_dialog(AppDialog(fit_width=False,
             modal=False,
             title=ft.Text("New task" if task is None else f"Task #{task['id']}"),
             content=ft.Column([contact, text, when, repeat, alarm, error], tight=True, spacing=12, width=EDITOR_WIDTH,

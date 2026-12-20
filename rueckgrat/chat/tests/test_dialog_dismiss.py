@@ -42,5 +42,5 @@ def test_no_dialog_of_the_chat_app_is_modal_any_more():
     for module in (backroom_page, conversations_page, transcribe_page, cameras_page, emoji_picker, protocol_view,
                    CameraTimeline):
         source = inspect.getsource(module)
-        assert "AlertDialog(" in source and "modal=True" not in source, module.__name__
+        assert "Dialog(" in source and "modal=True" not in source, module.__name__
     assert "Custom date range" in inspect.getsource(CameraTimeline)

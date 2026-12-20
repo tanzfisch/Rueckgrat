@@ -627,6 +627,26 @@ class ChatDB:
             height INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         )""")
+        # #310 user-configurable alarm situations (Home, Away, Night, etc.): controls + per-category actions
+        situations_table_new = cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'camera_alarm_situations'").fetchone() is None
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_alarm_situations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            is_active INTEGER NOT NULL DEFAULT 0,
+            controls TEXT NOT NULL DEFAULT '{}',
+            categories TEXT NOT NULL DEFAULT '{}'
+        )""")
+        # #310 global alarm snooze & last "We're safe / False alarm" state (single row id=1)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS camera_alarm_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            snoozed_until REAL NOT NULL DEFAULT 0,
+            last_safe_at REAL NOT NULL DEFAULT 0,
+            last_safe_by INTEGER,
+            last_safe_event_id INTEGER
+        )""")
         # sqlite does not index foreign keys by itself: the lookups by conversation, contact and message
         for index, table_columns in (
             ("idx_messages_conversation", "messages(conversation_id)"),
@@ -662,6 +682,7 @@ class ChatDB:
                   ("camera_events", "notified", "INTEGER NOT NULL DEFAULT 0"),
                   ("camera_events", "person_count", "INTEGER NOT NULL DEFAULT 0"),     # #273 the most people at once
                   ("camera_events", "alerted", "INTEGER NOT NULL DEFAULT 0"),          # #287 its category's alarms went off
+                  ("camera_events", "false_alarm", "INTEGER NOT NULL DEFAULT 0"),      # #310 marked false alarm / safe
                   ("camera_events", "detected_at", "REAL"),
                   ("camera_events", "audio_key", "TEXT NOT NULL DEFAULT ''"),          # #301 the clip's sound (WAV) in the image dir
                   ("camera_events", "audio_at", "REAL"),
@@ -675,6 +696,9 @@ class ChatDB:
         added += [("cameras", "map_range", "REAL")]
         # whether the camera is enabled (1) or disabled (0): disabled cameras are not relayed or watched
         added += [("cameras", "enabled", "INTEGER NOT NULL DEFAULT 1")]
+        # what the camera tells about itself when its streams are resolved (OnvifClient.camera_info and its streams:
+        # firmware, serial, hardware id, MAC, services, video sources, profiles), as JSON, for its settings. '' until read
+        added += [("cameras", "info", "TEXT NOT NULL DEFAULT ''")]
         # #308 which event face a known person's features came from (camera_event_faces), so a face named wrong can be
         # corrected: its features go from the person it was named as. NULL for the features named before
         added += [("camera_face_embeddings", "event_face_id", "INTEGER")]
@@ -693,6 +717,13 @@ class ChatDB:
                                   VALUES (?, 1, ?, ?, ?, ?)""",
                                [(position, kinds[0] if len(kinds) == 1 else None, json.dumps(list(kinds)), category, color)
                                 for position, (kinds, category, color) in enumerate(CameraAlarmRules.DEFAULTS)])
+        if situations_table_new:
+            from app.common.alarm_situation import AlarmSituation
+            for situation in AlarmSituation.defaults():
+                cursor.execute("""INSERT INTO camera_alarm_situations (name, is_active, controls, categories)
+                                  VALUES (?, ?, ?, ?)""",
+                               (situation.name(), 1 if situation.is_active() else 0,
+                                json.dumps(situation.controls()), json.dumps(situation.categories())))
 
         cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
@@ -2246,7 +2277,16 @@ class ChatDB:
                 "found_by": [f for f in row["found_by"].split(",") if f], "status": row["status"],
                 "enabled": bool(row["enabled"]), "has_login": bool(row["username"]),
                 "last_seen": row["last_seen"], "streams": [dict(s) for s in streams],
-                "settings": ChatDB.camera_settings(row)}
+                "settings": ChatDB.camera_settings(row), "info": ChatDB._camera_info(row)}
+
+    @staticmethod
+    def _camera_info(row) -> dict:
+        """what the camera told about itself (cameras.info, JSON), {} if nothing was read yet"""
+        try:
+            info = json.loads(row["info"] or "{}")
+        except (ValueError, IndexError):
+            return {}
+        return info if isinstance(info, dict) else {}
 
     @classmethod
     def camera_settings(cls, row) -> dict:
@@ -2345,6 +2385,17 @@ class ChatDB:
                 return True
             except Exception as e:
                 logger.error(f"failed updating the settings of camera {camera_id}: {e}")
+        return False
+
+    def set_camera_info(self, camera_id: int, info: dict) -> bool:
+        """what the camera told about itself (JSON), for its settings. False for an unknown camera"""
+        with self.get_connection() as conn:
+            try:
+                changed = conn.execute("UPDATE cameras SET info = ? WHERE id = ?", (json.dumps(info), camera_id)).rowcount
+                conn.commit()
+                return changed > 0
+            except Exception as e:
+                logger.error(f"failed saving the info of camera {camera_id}: {e}")
         return False
 
     def set_camera_streams(self, camera_id: int, streams: list[dict], status: str) -> bool:
@@ -2584,6 +2635,16 @@ class ChatDB:
             conn.executemany("INSERT INTO camera_category_alarms (category, alarms) VALUES (?, ?) "
                              "ON CONFLICT(category) DO UPDATE SET alarms = excluded.alarms",
                              [(category, json.dumps(sorted(set(values)))) for category, values in alarms.items()])
+            if alarms:
+                row = conn.execute("SELECT id, categories FROM camera_alarm_situations WHERE is_active = 1 LIMIT 1").fetchone()
+                if row is not None:
+                    from app.common.alarm_situation import AlarmSituation
+                    cats = AlarmSituation.normalize_categories(json.loads(row["categories"] or "{}"))
+                    for category, values in alarms.items():
+                        if category in cats:
+                            cats[category]["notify"] = "notify" in values
+                    conn.execute("UPDATE camera_alarm_situations SET categories = ? WHERE id = ?",
+                                 (json.dumps(cats), row["id"]))
             conn.commit()
         return True
 
@@ -2632,10 +2693,25 @@ class ChatDB:
             })
         return result
 
+    def surveillance_timezone(self):
+        """#316 the timezone the alarm rules' times of day and days are in: the one of the users who may change the
+        surveillance (chosen, else their device's), else of the users who may use it, else clock.DEFAULT_TIMEZONE. the hub
+        runs in UTC, the rules are set in the users' local time"""
+        from app.utils import clock
+        with self.get_connection() as conn:
+            rows = conn.execute("""SELECT id, surveillance_manage_allowed FROM users
+                                   WHERE surveillance_allowed = 1 OR surveillance_manage_allowed = 1
+                                   ORDER BY surveillance_manage_allowed DESC, id""").fetchall()
+        for row in rows:
+            if clock.user_timezone_name(self, row["id"])[1] != "default":
+                return clock.user_timezone(self, row["id"])
+        return clock.ZoneInfo(clock.DEFAULT_TIMEZONE) if clock.valid_timezone(clock.DEFAULT_TIMEZONE) else clock.ZoneInfo("UTC")
+
     def camera_event_category(self, event: dict) -> str:
-        """the urgency category of an event from the priority-ordered alarm rules (critical when unmatched)"""
+        """the urgency category of an event from the priority-ordered alarm rules (critical when unmatched), their times
+        in the surveillance timezone (surveillance_timezone)"""
         from app.common.camera_alarm_rules import CameraAlarmRules
-        return CameraAlarmRules(self.get_camera_alarm_rules()).event_category(event)
+        return CameraAlarmRules(self.get_camera_alarm_rules(), self.surveillance_timezone()).event_category(event)
 
     def set_camera_alarm_rules(self, rules: list[dict]) -> bool:
         """#294 the alarm rules, all of them in this order (the old ones go). False (nothing stored) for a rule that is not
@@ -2664,6 +2740,204 @@ class ChatDB:
     # state and its place on the map
     CAMERA_EXPORT_FIELDS = CAMERA_FIELDS + ("found_by", "mac", "label", "username", "password", "enabled",
                                            "map_x", "map_y", "map_angle", "map_fov", "map_range")
+
+    # ---------------------------------------------------------------- #310 alarm situations, snooze & false alarm
+    def _row_to_alarm_situation(self, row) -> dict:
+        from app.common.alarm_situation import AlarmSituation
+        return AlarmSituation(
+            name=row["name"],
+            controls=json.loads(row["controls"] or "{}"),
+            categories=json.loads(row["categories"] or "{}"),
+            situation_id=row["id"],
+            is_active=bool(row["is_active"]),
+        ).to_dict()
+
+    def get_alarm_situations(self) -> list[dict]:
+        """#310 all user-configurable alarm situations, ordered by id"""
+        with self.get_connection() as conn:
+            rows = conn.execute("SELECT * FROM camera_alarm_situations ORDER BY id").fetchall()
+        return [self._row_to_alarm_situation(row) for row in rows]
+
+    def get_alarm_situation(self, situation_id: int) -> dict | None:
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT * FROM camera_alarm_situations WHERE id = ?", (situation_id,)).fetchone()
+        return self._row_to_alarm_situation(row) if row is not None else None
+
+    def get_active_alarm_situation(self) -> dict:
+        """#310 the currently active alarm situation (or first/default Home if none active)"""
+        from app.common.alarm_situation import AlarmSituation
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT * FROM camera_alarm_situations WHERE is_active = 1 ORDER BY id LIMIT 1").fetchone()
+            if row is None:
+                row = conn.execute("SELECT * FROM camera_alarm_situations ORDER BY id LIMIT 1").fetchone()
+        if row is None:
+            return AlarmSituation.defaults()[0].to_dict()
+        return self._row_to_alarm_situation(row)
+
+    def set_active_alarm_situation(self, situation_id: int) -> dict | None:
+        """#310 switches the active alarm situation and syncs legacy camera_category_alarms notify flags"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT * FROM camera_alarm_situations WHERE id = ?", (situation_id,)).fetchone()
+            if row is None:
+                return None
+            conn.execute("UPDATE camera_alarm_situations SET is_active = 0")
+            conn.execute("UPDATE camera_alarm_situations SET is_active = 1 WHERE id = ?", (situation_id,))
+            self._sync_category_notify_locked(conn, json.loads(row["categories"] or "{}"))
+            conn.commit()
+            updated = conn.execute("SELECT * FROM camera_alarm_situations WHERE id = ?", (situation_id,)).fetchone()
+        return self._row_to_alarm_situation(updated) if updated is not None else None
+
+    def create_alarm_situation(self, name: str, controls: dict | None = None,
+                               categories: dict | None = None) -> dict | None:
+        """#310 creates a new alarm situation; None if name invalid or already taken (case-insensitive)"""
+        from app.common.alarm_situation import AlarmSituation
+        cleaned = AlarmSituation.validate_name(name)
+        if cleaned is None:
+            return None
+        norm_controls = AlarmSituation.normalize_controls(controls)
+        norm_categories = AlarmSituation.normalize_categories(categories)
+        with self.get_connection() as conn:
+            dup = conn.execute("SELECT 1 FROM camera_alarm_situations WHERE LOWER(name) = LOWER(?)", (cleaned,)).fetchone()
+            if dup is not None:
+                return None
+            has_any = conn.execute("SELECT 1 FROM camera_alarm_situations LIMIT 1").fetchone() is not None
+            cur = conn.execute(
+                "INSERT INTO camera_alarm_situations (name, is_active, controls, categories) VALUES (?, ?, ?, ?)",
+                (cleaned, 0 if has_any else 1, json.dumps(norm_controls), json.dumps(norm_categories)),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM camera_alarm_situations WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return self._row_to_alarm_situation(row) if row is not None else None
+
+    def update_alarm_situation(self, situation_id: int, name: str | None = None,
+                               controls: dict | None = None, categories: dict | None = None) -> dict | None:
+        """#310 updates an existing alarm situation; None if not found or name invalid/duplicate"""
+        from app.common.alarm_situation import AlarmSituation
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT * FROM camera_alarm_situations WHERE id = ?", (situation_id,)).fetchone()
+            if row is None:
+                return None
+            new_name = row["name"]
+            if name is not None:
+                cleaned = AlarmSituation.validate_name(name)
+                if cleaned is None:
+                    return None
+                dup = conn.execute("SELECT 1 FROM camera_alarm_situations WHERE LOWER(name) = LOWER(?) AND id != ?",
+                                   (cleaned, situation_id)).fetchone()
+                if dup is not None:
+                    return None
+                new_name = cleaned
+            cur_controls = json.loads(row["controls"] or "{}")
+            new_controls = AlarmSituation.normalize_controls({**cur_controls, **controls}) if controls is not None else AlarmSituation.normalize_controls(cur_controls)
+            cur_categories = AlarmSituation.normalize_categories(json.loads(row["categories"] or "{}"))
+            if categories is not None:
+                merged = {}
+                for cat in AlarmSituation.CATEGORIES:
+                    merged[cat] = {**cur_categories[cat], **(categories.get(cat) or {})} if isinstance(categories.get(cat), dict) else cur_categories[cat]
+                new_categories = AlarmSituation.normalize_categories(merged)
+            else:
+                new_categories = cur_categories
+            conn.execute(
+                "UPDATE camera_alarm_situations SET name = ?, controls = ?, categories = ? WHERE id = ?",
+                (new_name, json.dumps(new_controls), json.dumps(new_categories), situation_id),
+            )
+            if row["is_active"]:
+                self._sync_category_notify_locked(conn, new_categories)
+            conn.commit()
+            updated = conn.execute("SELECT * FROM camera_alarm_situations WHERE id = ?", (situation_id,)).fetchone()
+        return self._row_to_alarm_situation(updated) if updated is not None else None
+
+    def delete_alarm_situation(self, situation_id: int) -> bool:
+        """#310 deletes an alarm situation; refuses if it is the last remaining one"""
+        with self.get_connection() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM camera_alarm_situations").fetchone()[0]
+            if count <= 1:
+                return False
+            row = conn.execute("SELECT is_active FROM camera_alarm_situations WHERE id = ?", (situation_id,)).fetchone()
+            if row is None:
+                return False
+            conn.execute("DELETE FROM camera_alarm_situations WHERE id = ?", (situation_id,))
+            if row["is_active"]:
+                first = conn.execute("SELECT id, categories FROM camera_alarm_situations ORDER BY id LIMIT 1").fetchone()
+                if first is not None:
+                    conn.execute("UPDATE camera_alarm_situations SET is_active = 1 WHERE id = ?", (first["id"],))
+                    self._sync_category_notify_locked(conn, json.loads(first["categories"] or "{}"))
+            conn.commit()
+            return True
+
+    def _sync_category_notify_locked(self, conn, categories: dict) -> None:
+        from app.common.alarm_situation import AlarmSituation
+        norm = AlarmSituation.normalize_categories(categories)
+        for cat in self.CAMERA_CATEGORIES:
+            alarms = ["notify"] if norm.get(cat, {}).get("notify") else []
+            conn.execute(
+                "INSERT INTO camera_category_alarms (category, alarms) VALUES (?, ?) "
+                "ON CONFLICT(category) DO UPDATE SET alarms = excluded.alarms",
+                (cat, json.dumps(alarms)),
+            )
+
+    def get_alarm_state(self) -> dict:
+        """#310 global snooze and last We're-safe state"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT * FROM camera_alarm_state WHERE id = 1").fetchone()
+        if row is None:
+            return {"snoozed_until": 0.0, "last_safe_at": 0.0, "last_safe_by": None, "last_safe_event_id": None}
+        return {
+            "snoozed_until": float(row["snoozed_until"] or 0.0),
+            "last_safe_at": float(row["last_safe_at"] or 0.0),
+            "last_safe_by": row["last_safe_by"],
+            "last_safe_event_id": row["last_safe_event_id"],
+        }
+
+    def get_alarm_snooze_until(self) -> float:
+        return self.get_alarm_state()["snoozed_until"]
+
+    def set_alarm_safe_snooze(self, snooze_until: float, user_id: int | None = None,
+                              event_id: int | None = None, now: float | None = None) -> dict:
+        """#310 records a We're-safe / False-alarm / Global-snooze press"""
+        at = float(now if now is not None else time.time())
+        until = max(0.0, float(snooze_until))
+        with self.get_connection() as conn:
+            conn.execute("""INSERT INTO camera_alarm_state (id, snoozed_until, last_safe_at, last_safe_by, last_safe_event_id)
+                            VALUES (1, ?, ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET snoozed_until = excluded.snoozed_until,
+                                last_safe_at = excluded.last_safe_at,
+                                last_safe_by = excluded.last_safe_by,
+                                last_safe_event_id = excluded.last_safe_event_id""",
+                         (until, at, user_id, event_id))
+            conn.commit()
+        return self.get_alarm_state()
+
+    def clear_alarm_snooze(self) -> dict:
+        with self.get_connection() as conn:
+            conn.execute("""INSERT INTO camera_alarm_state (id, snoozed_until) VALUES (1, 0.0)
+                            ON CONFLICT(id) DO UPDATE SET snoozed_until = 0.0""")
+            conn.commit()
+        return self.get_alarm_state()
+
+    def mark_camera_event_false_alarm(self, event_id: int) -> bool:
+        with self.get_connection() as conn:
+            changed = conn.execute("UPDATE camera_events SET false_alarm = 1 WHERE id = ?", (event_id,)).rowcount
+            conn.commit()
+            return changed > 0
+
+    def recent_known_person_seen(self, since: float, camera_id: int | None = None) -> bool:
+        """#310 True if a known (named) face was detected in a camera event at or after since"""
+        with self.get_connection() as conn:
+            if camera_id is not None:
+                row = conn.execute("""SELECT 1 FROM camera_events e
+                                      JOIN camera_event_faces f ON f.event_id = e.id
+                                      WHERE f.face_id IS NOT NULL AND e.suppressed = 0
+                                        AND e.camera_id = ?
+                                        AND COALESCE(e.ended_at, e.started_at) >= ?
+                                      LIMIT 1""", (camera_id, float(since))).fetchone()
+            else:
+                row = conn.execute("""SELECT 1 FROM camera_events e
+                                      JOIN camera_event_faces f ON f.event_id = e.id
+                                      WHERE f.face_id IS NOT NULL AND e.suppressed = 0
+                                        AND COALESCE(e.ended_at, e.started_at) >= ?
+                                      LIMIT 1""", (float(since),)).fetchone()
+        return row is not None
 
     def export_camera_settings(self) -> dict:
         """the surveillance settings as one json object (CameraBroker.export_settings adds the map image):
@@ -2698,7 +2972,12 @@ class ChatDB:
                 "cameras": cameras,
                 "camera_map": {"width": image["width"] if image else 0, "height": image["height"] if image else 0,
                                "image": None, "_image_key": image["image_key"] if image else ""},
-                "people_groups": groups, "categories": self.categories_for_export(), "alarm_rules": rules}
+                "people_groups": groups, "categories": self.categories_for_export(), "alarm_rules": rules,
+                # #310 the alarm situations (name, active, escalation controls, actions per category). the warning clip
+                # and script files are added by CameraBroker.export_settings
+                "alarm_situations": [{"name": s["name"], "is_active": bool(s["is_active"]),
+                                      "controls": s["controls"], "categories": s["categories"]}
+                                     for s in self.get_alarm_situations()]}
 
     def categories_for_export(self) -> dict:
         """the categories of the event kinds, the alarms of the categories and the kinds' colours (as GET /cameras/categories)"""
@@ -2751,6 +3030,30 @@ class ChatDB:
         image = (data.get("camera_map") or {}).get("image")
         if image is not None and not isinstance(image, str):
             return "the map image is not valid"
+        if "alarm_situations" in data:     # #310, missing in exports from before
+            from app.common.alarm_situation import AlarmSituation
+            situations = data["alarm_situations"]
+            if not isinstance(situations, list):
+                return "alarm_situations is not a list"
+            names = set()
+            for situation in situations:
+                if not isinstance(situation, dict) or AlarmSituation.validate_name(situation.get("name")) is None:
+                    return "an alarm situation without a valid name"
+                name = AlarmSituation.validate_name(situation.get("name")).lower()
+                if name in names:
+                    return "two alarm situations with the same name"
+                names.add(name)
+                if "is_active" in situation and not isinstance(situation["is_active"], bool):
+                    return "an alarm situation's is_active is not true or false"
+                if not isinstance(situation.get("controls", {}), dict) or not isinstance(situation.get("categories", {}), dict):
+                    return "an alarm situation's settings are not valid"
+        for key in ("alarm_clips", "alarm_scripts"):
+            if key in data:
+                files = data[key]
+                if not isinstance(files, list) or not all(
+                        isinstance(f, dict) and isinstance(f.get("name"), str) and isinstance(f.get("data"), str)
+                        for f in files):
+                    return f"{key} is not valid"
         return None
 
     @classmethod
@@ -2856,6 +3159,27 @@ class ChatDB:
                                    rule["time_start"], rule["time_end"], json.dumps(rule["days"]), rule["category"],
                                    rule["color"]) for position, rule in enumerate(rules)])
                 counts["alarm_rules"] = len(rules)
+
+            if "alarm_situations" in data:     # #310 all of them, as exported; an older export leaves them as they are
+                from app.common.alarm_situation import AlarmSituation
+                situations = data["alarm_situations"]
+                if situations:
+                    conn.execute("DELETE FROM camera_alarm_situations")
+                    active_name = None
+                    for situation in situations:
+                        name = AlarmSituation.validate_name(situation.get("name"))
+                        active = bool(situation.get("is_active")) and active_name is None
+                        if active:
+                            active_name = name
+                        conn.execute(
+                            "INSERT INTO camera_alarm_situations (name, is_active, controls, categories) VALUES (?, ?, ?, ?)",
+                            (name, int(active),
+                             json.dumps(AlarmSituation.normalize_controls(situation.get("controls"))),
+                             json.dumps(AlarmSituation.normalize_categories(situation.get("categories")))))
+                    if active_name is None:
+                        conn.execute("UPDATE camera_alarm_situations SET is_active = 1 WHERE id = "
+                                     "(SELECT MIN(id) FROM camera_alarm_situations)")
+                    counts["alarm_situations"] = len(situations)
             conn.commit()
         return {**counts, "camera_ids": camera_ids}
 

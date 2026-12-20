@@ -6,7 +6,7 @@ from .settings import CompanionSettings
 from .task_job import TaskJob
 from . import prompts
 from app.tools.take_photo_tool import TakePhotoTool
-from app.utils.camera_broker import AUDIO_KINDS, CameraBroker
+from app.utils.camera_broker import AUDIO_KINDS
 
 from app.common import get_logger, Utils
 logger = get_logger()
@@ -15,9 +15,10 @@ logger = get_logger()
 class SurveillanceJob(TaskJob):
     """#273 a camera event for a companion that hears of them (companion_settings.surveillance_events): CameraBroker._notify
     adds its calendar row (kind SURVEILLANCE_KIND, note "<event id>: <message>"). the companion gets what was seen, where,
-    who with their group and how much it matters (importance 0.0 - 1.0; a camera feed that was interrupted for its
-    camera's grace time: for how long, even while it goes on) and decides itself whether it tells the user
-    (TASK_SILENT: no message). its quiet hours count, its chattiness does not. the event's snapshot goes with the message
+    who with their group, its category (#294 the alarm rules'; not important: nothing, CameraBroker._notify makes no row)
+    (a camera feed that was interrupted for its camera's grace time: for how long, even while it goes on) and decides
+    itself whether it tells the user
+    (TASK_SILENT: no message). its quiet hours count except for a critical event, its chattiness does not. the event's snapshot goes with the message
     when the event kept it (its faces' groups log images) and the companion may send photos. like a user's task (TaskJob)
     it waits for a reply being made, its message goes to the contact's latest conversation"""
 
@@ -34,13 +35,17 @@ class SurveillanceJob(TaskJob):
         local = self.now.astimezone(self.tz)
         contact = self.db.get_contact_by_id(contact_id)
         settings = CompanionSettings(contact)
-        if settings.is_quiet(local):
-            self.log["message"] = "quiet: quiet hours"
-            return {"result": "quiet hours", "message_id": None}
         event = self.db.get_camera_event(self.event_id()) if self.event_id() is not None else None
         if event is None:
             self.log["message"] = "quiet: the camera event is gone"
             return {"result": "the camera event is gone", "message_id": None}
+        category = self.db.camera_event_category(event)
+        if category == "not_important":
+            self.log["message"] = "quiet: not important"      # #316 by the alarm rules now (a row from before, a rule changed)
+            return {"result": "not important", "message_id": None}
+        if category != "critical" and settings.is_quiet(local):     # a critical event gets through the quiet hours
+            self.log["message"] = "quiet: quiet hours"
+            return {"result": "quiet hours", "message_id": None}
 
         name = Utils.get_nested_value(contact, ["identity", "name"], "")
         user_name = self.user_name(self.db, user_id)
@@ -68,7 +73,7 @@ class SurveillanceJob(TaskJob):
     def event_text(self, event: dict) -> str:
         """the event as the companion's prompt says it: what happened where in one line (SUMMARY: "Fire detected on
         Barn"), the camera, when, what (heard, for a sound), who (their group), how many people at once, which animals
-        its category (#287 the user's: critical, important, normal, not important) and its importance"""
+        and its category (#294 the alarm rules': critical, important, normal, not important)"""
         camera = (self.db.get_camera(event["camera_id"]) or {}).get("name") or f"camera {event['camera_id']}"
         seen = datetime.fromtimestamp(event["started_at"], self.tz).strftime("%H:%M")
         people = [f"{face['name']} (group: {face['group']})" if face["group"] else
@@ -91,7 +96,6 @@ class SurveillanceJob(TaskJob):
             minutes = ((event["ended_at"] or time.time()) - event["started_at"]) / 60
             lines.append(f"INTERRUPTED FOR: {minutes:.0f} min{'' if event['ended_at'] else ' and still going on'}")
         lines.append(f"CATEGORY: {self.db.camera_event_category(event).replace('_', ' ')}")     # #294 from alarm rules
-        lines.append(f"IMPORTANCE: {CameraBroker.importance(event):.2f}")
         return "\n".join(lines)
 
     _conversation = CompanionJob._conversation      # the contact's latest conversation, a new one if there is none

@@ -1,5 +1,6 @@
 import asyncio
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 
 from app.ui import BasePage
@@ -595,7 +596,7 @@ class TranscribePage(BasePage):
                 done.set_result(action)
 
         field = ft.TextField(value=transcript.name(bookmark), autofocus=True, max_length=200, on_submit=lambda e: close("save"))
-        page.show_dialog(ft.AlertDialog(
+        page.show_dialog(AppDialog(fit_width=False,
             modal=False,
             on_dismiss=lambda e: done.done() or done.set_result(""),
             title=ft.Text("Bookmark"),
@@ -745,7 +746,7 @@ class TranscribePage(BasePage):
             tiles.controls.append(tile)
         if not tiles.controls:
             tiles.controls.append(ft.Text("No transcripts yet.", color=theme.TEXT_DIM))
-        page.show_dialog(ft.AlertDialog(
+        page.show_dialog(AppDialog(fit_width=False,
             modal=False,
             title=ft.Text("Transcripts"),
             content=ft.Container(width=400, height=500, content=tiles),
