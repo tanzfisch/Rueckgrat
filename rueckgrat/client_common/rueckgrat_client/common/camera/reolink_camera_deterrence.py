@@ -21,7 +21,7 @@ SIREN_TIMES = 30            # siren on: played this many times (alarm_mode "time
 class ReolinkCameraDeterrence(CameraDeterrence):
     """#310 a Reolink camera's spotlight and siren through Reolink's official HTTP API (Camera HTTP API User Guide):
     POST /cgi-bin/api.cgi, Login for a token (the password goes in the login body, not in later urls), SetWhiteLed
-    (WhiteLed state 1/0) for the spotlight, AudioAlarmPlay for the siren (alarm_mode "times" to play, "manu" with
+    (WhiteLed state 1/0) for the spotlight, AudioAlarmPlay for the siren (alarm_mode "times" to play, "manul" with
     manual_switch 0 to stop). the camera's HTTP or HTTPS port must be enabled (Device Settings > Network > Advanced >
     Server Settings); which of them is on, and on which port, is read from the camera over ONVIF
     (GetNetworkProtocols). HTTPS is preferred"""
@@ -55,7 +55,7 @@ class ReolinkCameraDeterrence(CameraDeterrence):
                 if active:
                     param = {"alarm_mode": "times", "manual_switch": 0, "times": SIREN_TIMES, "channel": 0}
                 else:
-                    param = {"alarm_mode": "manu", "manual_switch": 0, "channel": 0}
+                    param = {"alarm_mode": "manul", "manual_switch": 0, "channel": 0}
                 siren_ok = self._command("AudioAlarmPlay", param)
                 details.append(f"reolink siren {state}" if siren_ok else "reolink siren failed")
         except Exception as e:

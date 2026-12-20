@@ -5,6 +5,7 @@ import flet as ft
 
 from .app_dialog import AppDialog
 from .camera_dialog import CameraDialog
+from .color_chooser_dialog import ColorChooserDialog
 from ..common.camera_alarm_rules import CameraAlarmRules
 from ..common.alarm_situation import AlarmSituation
 from ..utils.camera_alarm_controller import CameraAlarmController
@@ -23,6 +24,15 @@ class CameraCategoriesDialog(AppDialog):
              "camera_disabled": "Camera disabled", "camera_enabled": "Camera enabled"}
     ALARMS = {"notify": "Notify"}       # what an alarm is called, the hub's alarm kinds (only notify so far)
     CUSTOM_COLOR = "custom"             # #294 the colour dropdown's choice that opens ColorChooserDialog
+    FLASH_COLORS = {
+        "#EF5350": "Red",
+        "#FFA726": "Amber",
+        "#FFEE58": "Yellow",
+        "#66BB6A": "Green",
+        "#42A5F5": "Blue",
+        "#AB47BC": "Purple",
+        "#FFFFFF": "White",
+    }
 
     def __init__(self, hub, read_only: bool = False, on_changed=None, **kwargs):
         self._hub = hub
@@ -58,6 +68,7 @@ class CameraCategoriesDialog(AppDialog):
         self._category_pages: list[ft.Control] = []
         self._category_page_holder = ft.Column(spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self._category_widgets: dict[str, dict] = {}   # #310 the action editors of each category, for Test and Browse
+        self._flash_colors: dict[str, str] = {}
         # #310 one tab per category inside the alarm situation settings, kept across reloads
         self._category_tabs: ft.Tabs | None = None
         self._category_tab_index = 0
@@ -408,6 +419,7 @@ class CameraCategoriesDialog(AppDialog):
         category_controls = [ft.Text("Actions per category of the situation " + str(selected["name"]), **grey),
                              ft.Text(self.FILES_NOTE, **grey)]
         self._category_widgets = {}
+        self._flash_colors = {}
         self._test_buttons = {}
         category_tabs = []
         for cat in AlarmSituation.CATEGORIES:
@@ -418,39 +430,46 @@ class CameraCategoriesDialog(AppDialog):
             s_opts = script_options if any(o.key == cur_script for o in script_options) else script_options + [ft.dropdown.Option(cur_script, cur_script)]
 
             w = {
-                "notify": ft.Checkbox(label="Notify", value=bool(cfg["notify"]), disabled=self._read_only),
-                "sound": ft.Dropdown(label="Sound", value=cfg["sound"], options=sound_options, width=130, disabled=self._read_only),
-                "sound_volume": ft.Slider(min=0.0, max=1.0, divisions=10, value=float(cfg["sound_volume"]), width=120,
+                "notify": ft.Checkbox(value=bool(cfg["notify"]), disabled=self._read_only),
+                "sound": ft.Dropdown(label="Sound", value=cfg["sound"], options=sound_options, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
+                "sound_volume": ft.Slider(min=0.0, max=1.0, divisions=10, value=float(cfg["sound_volume"]),
+                                          width=self.CONTROL_FIELD_WIDTH - 16,
                                           label="{value}", disabled=self._read_only),
-                "sound_loop": ft.Checkbox(label="Loop sound", value=bool(cfg["sound_loop"]), disabled=self._read_only),
-                "flash_overlay": ft.Checkbox(label="Flash red border", value=bool(cfg["flash_overlay"]), disabled=self._read_only),
-                "bring_to_front": ft.Checkbox(label="Bring to front", value=bool(cfg["bring_to_front"]), disabled=self._read_only),
-                "auto_switch_camera": ft.Checkbox(label="Auto-switch camera", value=bool(cfg["auto_switch_camera"]), disabled=self._read_only),
-                "tts_announcement": ft.Checkbox(label="Spoken TTS", value=bool(cfg["tts_announcement"]), disabled=self._read_only),
-                "camera_spotlight": ft.Checkbox(label="Camera spotlight", value=bool(cfg["camera_spotlight"]), disabled=True,
-                                                  tooltip=self.CAMERA_ACTION_DISABLED_TOOLTIP),
-                "camera_siren": ft.Checkbox(label="Camera siren", value=bool(cfg["camera_siren"]), disabled=True,
-                                              tooltip=self.CAMERA_ACTION_DISABLED_TOOLTIP),
-                "warning_clip": ft.Dropdown(label="Warning clip", value=cur_clip, options=c_opts, width=180, disabled=self._read_only),
-                "script": ft.Dropdown(label="Script (.py/.sh)", value=cur_script, options=s_opts, width=180, disabled=self._read_only),
+                "sound_loop": ft.Checkbox(value=bool(cfg["sound_loop"]), disabled=self._read_only),
+                "flash_overlay": ft.Checkbox(value=bool(cfg["flash_overlay"]), disabled=self._read_only),
+                "flash_color": ft.Dropdown(label="Border colour", width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
+                "bring_to_front": ft.Checkbox(value=bool(cfg["bring_to_front"]), disabled=self._read_only),
+                "auto_switch_camera": ft.Checkbox(value=bool(cfg["auto_switch_camera"]), disabled=self._read_only),
+                "tts_announcement": ft.Checkbox(value=bool(cfg["tts_announcement"]), disabled=self._read_only),
+                "camera_spotlight": ft.Checkbox(value=bool(cfg["camera_spotlight"]), disabled=self._read_only),
+                "camera_siren": ft.Checkbox(value=bool(cfg["camera_siren"]), disabled=self._read_only),
+                "warning_clip": ft.Dropdown(label="Warning clip", value=cur_clip, options=c_opts, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
+                "script": ft.Dropdown(label="Script (.py/.sh)", value=cur_script, options=s_opts, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
             }
             cat_widgets[cat] = w
             self._category_widgets[cat] = w
+            self._flash_colors[cat] = AlarmSituation.normalize_flash_color(cfg.get("flash_color"))
+            self._fill_flash_colors(cat)
             self._test_buttons[cat] = ft.OutlinedButton("Test", icon=ft.Icons.PLAY_ARROW, tooltip=self.TEST_TOOLTIP,
                                                        on_click=lambda e, c=cat: self.test_button_clicked(c))
             category_tabs.append(ft.Container(
                 padding=ft.Padding.only(top=8),
                 content=ft.Column([
                     ft.Row([self._test_buttons[cat]], alignment=ft.MainAxisAlignment.END),
-                    ft.Row([w["notify"], w["sound"], ft.Text("Vol", size=11), w["sound_volume"], w["sound_loop"]],
-                           wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                    ft.Row([w["flash_overlay"], w["bring_to_front"], w["auto_switch_camera"], w["tts_announcement"]],
-                           wrap=True),
-                    ft.Row([w["camera_spotlight"], w["camera_siren"],
-                            w["warning_clip"], self._browse_button("clip", cat),
-                            w["script"], self._browse_button("script", cat)],
-                           wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ], spacing=4, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                    self._action_row(self._outlined_action("Notify", w["notify"]), self.ACTION_NOTES["notify"]),
+                    self._action_row(w["sound"], self.ACTION_NOTES["sound"]),
+                    self._action_row(self._outlined_action("Volume", w["sound_volume"]), self.ACTION_NOTES["sound_volume"]),
+                    self._action_row(self._outlined_action("Loop sound", w["sound_loop"]), self.ACTION_NOTES["sound_loop"]),
+                    self._action_row(self._outlined_action("Flash border", w["flash_overlay"]), self.ACTION_NOTES["flash_overlay"]),
+                    self._action_row(w["flash_color"], self.ACTION_NOTES["flash_color"]),
+                    self._action_row(self._outlined_action("Bring to front", w["bring_to_front"]), self.ACTION_NOTES["bring_to_front"]),
+                    self._action_row(self._outlined_action("Auto-switch camera", w["auto_switch_camera"]), self.ACTION_NOTES["auto_switch_camera"]),
+                    self._action_row(self._outlined_action("Spoken TTS", w["tts_announcement"]), self.ACTION_NOTES["tts_announcement"]),
+                    self._action_row(self._outlined_action("Camera spotlight", w["camera_spotlight"]), self.ACTION_NOTES["camera_spotlight"]),
+                    self._action_row(self._outlined_action("Camera siren", w["camera_siren"]), self.ACTION_NOTES["camera_siren"]),
+                    self._action_row(w["warning_clip"], self.ACTION_NOTES["warning_clip"], self._browse_button("clip", cat)),
+                    self._action_row(w["script"], self.ACTION_NOTES["script"], self._browse_button("script", cat)),
+                ], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             ))
         # the category tabs scroll with the whole tab: the selected category's actions sit under the tab bar and
         # take their own height, instead of a TabBarView that needs a fixed height and scrolls on its own
@@ -482,12 +501,13 @@ class CameraCategoriesDialog(AppDialog):
             for key, field in self._control_fields.items():
                 field.on_blur = lambda e, k=key: self.page.run_task(self._control_field_done, k)
                 field.on_submit = lambda e, k=key: self.page.run_task(self._control_field_done, k)
-            for w in cat_widgets.values():
+            for cat, w in cat_widgets.items():
                 for key in ("notify", "sound_loop", "flash_overlay", "bring_to_front", "auto_switch_camera",
                             "tts_announcement", "camera_spotlight", "camera_siren"):
                     w[key].on_change = self._setting_changed
                 for key in ("sound", "warning_clip", "script"):
                     w[key].on_select = self._setting_changed
+                w["flash_color"].on_select = lambda e, c=cat: self._flash_color_selected(c, e)
                 w["sound_volume"].on_change_end = self._setting_changed
         return controls, category_controls
 
@@ -553,6 +573,7 @@ class CameraCategoriesDialog(AppDialog):
                 "sound_volume": float(w["sound_volume"].value),
                 "sound_loop": bool(w["sound_loop"].value),
                 "flash_overlay": bool(w["flash_overlay"].value),
+                "flash_color": self._category_flash_color(cat),
                 "bring_to_front": bool(w["bring_to_front"].value),
                 "auto_switch_camera": bool(w["auto_switch_camera"].value),
                 "tts_announcement": bool(w["tts_announcement"].value),
@@ -594,10 +615,103 @@ class CameraCategoriesDialog(AppDialog):
                 field.value = str(self._saved_controls.get(key, ""))
         return await self.save_situation()
 
+    # ---------------------------------------------------------------- #320 category actions: key, value, description
+    # same layout as the situation settings above: the key is the label on the border of the value field,
+    # all value fields have the same width, and the grey description sits to the right
+    ACTION_FIELD_HEIGHT = 56
+    ACTION_NOTES = {
+        "notify": "Shows a notification for an alarm of this category.",
+        "sound": "The sound this app plays during an alarm of this category.",
+        "sound_volume": "The volume of that sound.",
+        "sound_loop": "Repeats the sound until the alarm is stopped.",
+        "flash_overlay": "Flashes a coloured border around the app during the alarm.",
+        "flash_color": "The colour of the flashing border around the app.",
+        "bring_to_front": "Brings the app window to the front when the alarm starts.",
+        "auto_switch_camera": "Switches the view to the camera that triggered the alarm.",
+        "tts_announcement": "Speaks an announcement of the alarm.",
+        "camera_spotlight": "Turns on the spotlight of the camera that triggered a real alarm. "
+                            + "The camera spotlight is not run during the test.",
+        "camera_siren": "Sounds the siren of the camera that triggered a real alarm. "
+                        + "The camera siren is not run during the test.",
+        "warning_clip": "Audio played by the hub on the camera's speaker. Browse uploads a clip from this computer to the hub.",
+        "script": "A Python or shell script the hub runs during a real alarm. The script is not run during the test. "
+                  "Browse uploads a script from this computer to the hub.",
+    }
+
+    def _outlined_action(self, label: str, control: ft.Control) -> ft.Stack:
+        """a check box or slider in an outlined field of the same width as the text fields, with its key as the
+        label on the border"""
+        box = ft.Container(
+            content=control,
+            width=self.CONTROL_FIELD_WIDTH,
+            height=self.ACTION_FIELD_HEIGHT,
+            alignment=ft.Alignment.CENTER_LEFT,
+            padding=ft.Padding.only(left=8),
+            border=ft.Border.all(1, ft.Colors.OUTLINE),
+            border_radius=4,
+            top=8,
+        )
+        caption = ft.Container(
+            content=ft.Text(label, size=12, color=ft.Colors.ON_SURFACE_VARIANT),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH,
+            padding=ft.Padding.symmetric(horizontal=4),
+            left=8,
+            top=0,
+        )
+        return ft.Stack([box, caption], width=self.CONTROL_FIELD_WIDTH, height=self.ACTION_FIELD_HEIGHT + 8)
+
+    def _fill_flash_colors(self, category: str) -> None:
+        color = self._flash_colors.get(category, AlarmSituation.DEFAULT_FLASH_COLOR)
+        options = [ft.DropdownOption(k, text=label, leading_icon=ft.Icon(ft.Icons.CIRCLE, color=k, size=16))
+                   for k, label in self.FLASH_COLORS.items()]
+        if color not in self.FLASH_COLORS:
+            options.append(ft.DropdownOption(color, text=color, leading_icon=ft.Icon(ft.Icons.CIRCLE, color=color, size=16)))
+        options.append(ft.DropdownOption(self.CUSTOM_COLOR, text="Custom ...", leading_icon=ft.Icon(ft.Icons.COLORIZE, size=16)))
+        dropdown = self._category_widgets[category]["flash_color"]
+        dropdown.options = options
+        dropdown.value = color
+
+    def _category_flash_color(self, category: str) -> str:
+        w = self._category_widgets.get(category)
+        value = w["flash_color"].value if w is not None else None
+        if value and value != self.CUSTOM_COLOR:
+            return AlarmSituation.normalize_flash_color(value)
+        return self._flash_colors.get(category, AlarmSituation.DEFAULT_FLASH_COLOR)
+
+    def _flash_color_selected(self, category: str, e) -> None:
+        dropdown = self._category_widgets[category]["flash_color"]
+        if dropdown.value != self.CUSTOM_COLOR:
+            self._flash_colors[category] = AlarmSituation.normalize_flash_color(dropdown.value)
+            self._setting_changed(e)
+            return
+
+        async def done(color):
+            if color is not None:
+                self._flash_colors[category] = AlarmSituation.normalize_flash_color(color)
+            self._fill_flash_colors(category)
+            self._refresh_control(dropdown)
+            if color is not None:
+                await self.save_situation()
+
+        dialog = ColorChooserDialog(initial=self._flash_colors.get(category, AlarmSituation.DEFAULT_FLASH_COLOR), on_done=done)
+        try:
+            self.page.show_dialog(dialog)
+        except (RuntimeError, AttributeError):
+            pass
+
+    def _action_row(self, value: ft.Control, description: str, extra: ft.Control | None = None) -> ft.Row:
+        """one category action as key, value and description, like the situation settings"""
+        controls = [value]
+        if extra is not None:
+            controls.append(extra)
+        controls.append(ft.Text(description, expand=True, size=12, color=ft.Colors.GREY_500))
+        return ft.Row(controls, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                      margin=ft.Margin.symmetric(vertical=4))
+
     # ---------------------------------------------------------------- #310 testing a category's alarm
-    TEST_TOOLTIP = ("Try this category's alarm on this app with the settings shown here: sound, red border, bring to "
-                    "front, auto-switch, spoken TTS and notification, and its warning clip played by the hub on the camera's speaker and its camera "
-                    "spotlight and siren switched on by the hub. The script is not run")
+    TEST_TOOLTIP = ("Try this category's alarm on this app with the settings shown here: sound, flashing border, bring to "
+                    "front, auto-switch, spoken TTS and notification, and its warning clip played by the hub on the camera's speaker. "
+                    "The camera spotlight, the camera siren and the script are not run")
 
     def category_actions(self, category: str) -> dict:
         """the category's actions as its editors show them now (unsaved changes included), the stored ones of the
@@ -612,6 +726,7 @@ class CameraCategoriesDialog(AppDialog):
             "sound_volume": float(w["sound_volume"].value),
             "sound_loop": bool(w["sound_loop"].value),
             "flash_overlay": bool(w["flash_overlay"].value),
+            "flash_color": self._category_flash_color(category),
             "bring_to_front": bool(w["bring_to_front"].value),
             "auto_switch_camera": bool(w["auto_switch_camera"].value),
             "tts_announcement": bool(w["tts_announcement"].value),
@@ -621,8 +736,7 @@ class CameraCategoriesDialog(AppDialog):
             "script": w["script"].value or "",
         })
 
-    CAMERA_ACTION_DISABLED_TOOLTIP = "Not available for now"
-    STOP_TOOLTIP = "Stop this test alarm: its sound, spoken announcement, flashing border, banner, warning clip and camera spotlight and siren"
+    STOP_TOOLTIP = "Stop this test alarm: its sound, spoken announcement, flashing border, banner and warning clip"
 
     def test_button_clicked(self, category: str) -> None:
         """#310 Test starts the category's test alarm, and the button is Stop while it runs: Stop ends it"""
@@ -649,8 +763,8 @@ class CameraCategoriesDialog(AppDialog):
 
     def test_alarm(self, category: str) -> None:
         """#310 a test alarm of the category, labelled as a test: its client actions as shown, and its warning clip as
-        shown played by the hub on the first camera's speaker, and its camera spotlight and siren as shown switched on by the
-        hub on the first camera, as a real alarm does on the camera that triggered it. never the script. "We're safe" stops it without marking a false alarm"""
+        shown played by the hub on the first camera's speaker. #320 the camera spotlight and the camera siren are not
+        run during this test. never the script. "We're safe" stops it without marking a false alarm"""
         camera = self._cameras[0] if self._cameras else {}
         CameraAlarmController.handle_test(category, self.category_actions(category), camera.get("id"),
                                           camera.get("name") or "test camera")

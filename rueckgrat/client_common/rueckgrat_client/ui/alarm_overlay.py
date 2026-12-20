@@ -6,6 +6,8 @@ from typing import Callable
 
 import flet as ft
 
+from ..common.alarm_situation import AlarmSituation
+
 
 class AlarmOverlay:
     """manages a visual flashing red border + banner on a Flet Page overlay while an alarm or pre-alarm is active"""
@@ -24,6 +26,8 @@ class AlarmOverlay:
         self._active = False
         self._flash = False
         self._flash_on = True
+        self._flash_color = self.RED_BRIGHT
+        self._flash_dim = self.RED_DIM
         self._task: asyncio.Task | None = None
 
     def attach(self, page: ft.Page) -> None:
@@ -32,9 +36,16 @@ class AlarmOverlay:
     def is_visible(self) -> bool:
         return self._active
 
-    def show(self, title: str, detail: str, flash: bool = True, pre_alarm: bool = False) -> None:
+    @classmethod
+    def dim_color(cls, color: str) -> str:
+        return "#66" + AlarmSituation.normalize_flash_color(color)[1:]
+
+    def show(self, title: str, detail: str, flash: bool = True, pre_alarm: bool = False,
+             color: str | None = None) -> None:
         self._active = True
         self._flash = bool(flash) and not pre_alarm
+        self._flash_color = AlarmSituation.normalize_flash_color(color)
+        self._flash_dim = self.dim_color(self._flash_color)
         if self._page is None:
             return
         try:
@@ -96,7 +107,7 @@ class AlarmOverlay:
                 top=0,
                 right=0,
                 bottom=0,
-                border=ft.Border.all(8, self.RED_BRIGHT),
+                border=ft.Border.all(8, self._flash_color),
                 ignore_interactions=True,
             )
             self._page.overlay.append(self._container)
@@ -119,7 +130,7 @@ class AlarmOverlay:
         try:
             while self._active and self._flash and self._container is not None and self._page is not None:
                 self._flash_on = not self._flash_on
-                self._container.border = ft.Border.all(8, self.RED_BRIGHT if self._flash_on else self.RED_DIM)
+                self._container.border = ft.Border.all(8, self._flash_color if self._flash_on else self._flash_dim)
                 try:
                     self._page.update()
                 except Exception:
