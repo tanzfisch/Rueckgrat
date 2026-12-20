@@ -187,6 +187,37 @@ def intent(kind: str, values: dict) -> str:
     return TASKS[kind].split("INSTRUCTIONS:")[0].format(**values).strip()
 
 
+# ---------------------------------------------------------------- #319 where a reach-out goes: a conversation of the contact, or a new one
+# asked only when the pass decided to send, after the summaries of the contact's conversations were brought up to date.
+# placeholders: name, user_name, reach_out, conversations (CONVERSATION_LINE per conversation, newest first)
+CONVERSATION_CHOICE_PROMPT = """
+You are {name}. You decided to write {user_name} on your own. This is what you want to say:
+{reach_out}
+
+These are your conversations with {user_name}, newest first, each with its summary:
+{conversations}
+
+INSTRUCTIONS:
+- read the summaries and decide where your message belongs
+- continue one of these conversations when your message follows up on it, answers something open there or fits its topic
+- start a new conversation when your message is a new topic that does not belong to any of them
+- conversation = the id of the conversation to continue, or "new" for a new conversation
+
+OUTPUT:
+Return ONLY valid JSON in this format:
+{{
+    "conversation": "new"
+}}
+"""
+CONVERSATION_LINE = "- id {id}, started {created}{title}: {summary}"
+CONVERSATION_NO_SUMMARY = "no summary"
+
+
+def conversation_choice_prompt(values: dict) -> str:
+    """the user prompt that lets the companion choose the conversation of its reach-out (#319)"""
+    return CONVERSATION_CHOICE_PROMPT.format(**values).strip()
+
+
 # ---------------------------------------------------------------- #170 a task of the user is due (TaskJob)
 # not the companion's own life: the user asked for it (task tool, tasks page), it runs whatever the chattiness and quiet
 # hours. placeholders: name, user_name, task, due_time ("07:30"), local_time, weekday, timezone, late (TASK_LATE_PART or "")

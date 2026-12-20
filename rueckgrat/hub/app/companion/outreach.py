@@ -26,6 +26,7 @@ class OutreachStore:
             "user_id": pair["user_id"],
             "contact_id": contact_id,
             "conversation_id": pair["conversation_id"],
+            "new_conversation": pair.get("new_conversation", False),    # #319 a new conversation, opened when it is posted
             "name": pair["name"],
             "surprise": pair["surprise"],
             "reach_out": pair["reach_out"],
@@ -114,9 +115,11 @@ class Outreach:
 
     def hold(self, user_id: int, contact_id: int, conversation_id: int, name: str, surprise: str, reach_out: str,
              window: timedelta, now: datetime | None = None, source_id: int | None = None, job_id: str | None = None,
-             attachments=None, held_data=None) -> tuple[int | None, str]:
+             attachments=None, held_data=None, new_conversation: bool = False) -> tuple[int | None, str]:
         """stores the pair, or posts the surprise version at once when the contact is already open.
-        replaces a still-held pair of this contact. returns (message_id or None, reason)"""
+        replaces a still-held pair of this contact. returns (message_id or None, reason).
+        #319 conversation_id is the conversation the companion chose for both versions; new_conversation: it chose a
+        new one, opened when the message is posted (a dropped pair leaves no empty conversation)"""
         now = now or clock.now()
         surprise, reach_out = surprise.strip(), reach_out.strip()
         if not surprise or not reach_out:
@@ -126,7 +129,8 @@ class Outreach:
         if self._store.get(contact_id):
             logger.info(f"companion {contact_id}: replacing a held reach-out")
         self._store.put({
-            "user_id": user_id, "contact_id": contact_id, "conversation_id": conversation_id, "name": name,
+            "user_id": user_id, "contact_id": contact_id, "conversation_id": conversation_id,
+            "new_conversation": new_conversation, "name": name,
             "surprise": surprise, "reach_out": reach_out, "attachments": attachments, "held_data": held_data,
             "source_id": source_id, "job_id": job_id, "created_at": now, "deliver_at": now + window,
         })
@@ -204,11 +208,12 @@ class Outreach:
 
     def deliver_surprise(self, user_id: int, contact_id: int, conversation_id: int,
                          now: datetime | None = None) -> int | None:
-        """posts the surprise version into the conversation the user just opened (same contact)"""
+        """posts the surprise version. #319 into the conversation the companion chose for its reach-out (a new one if it
+        chose that), not into the conversation the user opened (conversation_id), unless the chosen one was deleted"""
         return self._deliver(contact_id, "surprise", now, conversation_id=conversation_id, user_id=user_id)
 
     def deliver_reach_out(self, contact_id: int, now: datetime | None = None) -> int | None:
-        """posts the reach_out version into the conversation it was prepared for"""
+        """posts the reach_out version into the conversation it was prepared for (#319: the one the companion chose)"""
         return self._deliver(contact_id, "reach_out", now)
 
     def is_open(self, user_id: int, contact_id: int) -> bool:
@@ -218,6 +223,27 @@ class Outreach:
 
     def pending(self, contact_id: int) -> dict | None:
         return self._store.get(contact_id)
+
+    def _target(self, taken: dict, opened_id: int | None) -> int:
+        """#319 where the message goes: a new conversation of the contact when it chose one (opened now), else the
+        conversation it chose, which the pair was prepared for. if that one was deleted while held: the conversation the
+        user opened (opened_id, surprise only), else the contact's latest, else a new one"""
+        contact_id = taken["contact_id"]
+        if taken.get("new_conversation"):
+            conversation_id = self._db.create_conversation(taken["user_id"], contact_id)
+            if conversation_id and conversation_id > 0:
+                logger.info(f"companion {contact_id}: opened conversation {conversation_id} for its reach-out")
+                return conversation_id
+            logger.warning(f"companion {contact_id}: could not open a new conversation, posts into {taken['conversation_id']}")
+            return taken["conversation_id"]
+        if self._db.get_conversation(taken["conversation_id"]):
+            return taken["conversation_id"]
+        if opened_id and self._db.get_conversation(opened_id):
+            return opened_id    # the chosen conversation was deleted while held
+        conversations = self._db.get_conversations(taken["user_id"], contact_id)
+        if conversations:
+            return conversations[0]["id"]
+        return self._db.create_conversation(taken["user_id"], contact_id)
 
     def _drop(self, user_id: int, contact_id: int, reason: str) -> bool:
         pending = self._store.get(contact_id)
@@ -249,7 +275,7 @@ class Outreach:
         if not text:
             logger.warning(f"companion {contact_id}: held {version} was empty, dropped")
             return None
-        conversation_id = conversation_id or taken["conversation_id"]
+        conversation_id = self._target(taken, conversation_id)
         user_id = taken["user_id"]
         message_id, pushed = AgentJob.post_message(self._db, user_id, conversation_id, text, taken["name"])
         if taken.get("attachments") and self._tool_registry:
