@@ -4,6 +4,7 @@ from app.agent_jobs.agent_job import AgentJob
 from app.agent_jobs.worker import lookup
 from . import prompts
 from .outreach import Outreach
+from app.maintenance.conversation_summary import ConversationSummaryTask
 from .settings import CompanionSettings
 from app.utils.clock import to_db, from_db, local_day, at_local, parse_hhmm
 
@@ -129,6 +130,79 @@ class CompanionJob(AgentJob):
             return self.db.get_conversation(conversations[0]["id"])
         return self.db.get_conversation(self.db.create_conversation(user_id, contact_id))
 
+    # ---------------------------------------------------------------- #319 which conversation a reach-out goes to
+
+    def _choose_conversation(self, user_id: int, conversation_id: int, name: str, reach_out: str) -> tuple[int, bool]:
+        """the companion reads the summaries of the contact's conversations and chooses where its reach-out goes:
+        (conversation id, False) to continue one of them, (conversation_id, True) to start a new one.
+        summaries that are not current are updated first. without a usable choice it stays in conversation_id, the
+        contact's latest conversation, as before"""
+        contact_id = self.row["contact_id"]
+        conversations = self._contact_conversations(user_id, contact_id)
+        if not any(c["summary"] or c["messages"] for c in conversations):
+            return conversation_id, False    # nothing said with this contact yet: the (empty) latest conversation
+        self._update_summaries(user_id, contact_id, conversations)
+
+        lines = [prompts.CONVERSATION_LINE.format(
+            id=c["id"], created=from_db(c["created_at"]).astimezone(self.tz).strftime("%Y-%m-%d"),
+            title=f' "{c["title"]}"' if c["title"] and c["title"] != "..." else "",
+            summary=" ".join((c["summary"] or "").split()) or self._recent_text(c["id"]) or prompts.CONVERSATION_NO_SUMMARY)
+            for c in conversations]
+        user_name = self.user_name(self.db, user_id)
+        contact = self.db.get_contact_by_id(contact_id)
+        task = prompts.conversation_choice_prompt({"name": name, "user_name": user_name, "reach_out": reach_out,
+                                                   "conversations": "\n".join(lines)})
+        answer = self._ask(self.persona_messages(contact, self.db.get_conversation(conversation_id), user_name, task)) or {}
+        choice = answer.get("conversation")
+        if isinstance(choice, str) and choice.strip().lower() == "new":
+            if any(not c["messages"] for c in conversations if c["id"] == conversation_id):
+                self.log["conversation"] = f"new conversation chosen, the latest #{conversation_id} is still empty: uses it"
+                return conversation_id, False
+            self.log["conversation"] = "new conversation"
+            return conversation_id, True
+        try:
+            chosen = int(choice)
+        except (TypeError, ValueError):
+            chosen = None
+        if chosen in [c["id"] for c in conversations]:
+            self.log["conversation"] = f"continues #{chosen}"
+            return chosen, False
+        self.log["conversation"] = f"no usable choice ({short(choice, 40)!r}), stays in #{conversation_id}"
+        return conversation_id, False
+
+    def _contact_conversations(self, user_id: int, contact_id: int) -> list[dict]:
+        """the contact's conversations, newest first: id, title, created_at, summary, and messages (does it have any)"""
+        conversations = []
+        for c in self.db.get_conversations(user_id, contact_id):
+            full = self.db.get_conversation(c["id"]) or {}
+            conversations.append({"id": c["id"], "title": c["title"], "created_at": c["created_at"],
+                                  "summary": full.get("summary"), "messages": bool(self.db.get_messages_by_conversation(c["id"], 1))})
+        return conversations
+
+    def _update_summaries(self, user_id: int, contact_id: int, conversations: list[dict]):
+        """brings the summaries of the contact's conversations up to date with the maintenance's own summary task.
+        not current = no summary yet or messages newer than the summary (the maintenance's "stale"). a missing vector
+        alone does not matter here, the decision reads the text"""
+        stale = [item for item in self.db.conversations_to_summarize(user_id)
+                 if item["contact_id"] == contact_id and item["stale"]]
+        updated = []
+        for item in stale:
+            task = ConversationSummaryTask(item, self.db, self.infrastructure)
+            try:
+                task.execute()
+            except Exception as e:
+                logger.warning(f"companion {contact_id}: summary of conversation {item['id']} not updated {repr(e)}")
+            updated.append(f"#{item['id']}: {task.get_result()['summary'].split(': ', 1)[-1]}")
+            for c in conversations:
+                if c["id"] == item["id"]:
+                    c["summary"] = (self.db.get_conversation(c["id"]) or {}).get("summary")
+        if updated:
+            self.log["summaries"] = "updated " + ", ".join(updated)
+
+    def _recent_text(self, conversation_id: int) -> str:
+        """the last messages of a conversation whose summary could not be made, as its summary stand-in"""
+        return self._messages_text(conversation_id).replace("\n", " ")
+
     def _messages_text(self, conversation_id: int) -> str:
         messages = self.db.get_messages_by_conversation(conversation_id, 10) or []
         return "\n".join(f'- {m["role"]}: {" ".join(m["content"].split())[:300]}' for m in messages)
@@ -211,11 +285,18 @@ class CompanionJob(AgentJob):
             self.log["message"] = f"quiet: {reason}, wanted to say {short(reach_out)!r}"
             return None, reason
 
+        # #319 the companion reads the summaries of its conversations with the contact and chooses where the message goes
+        target_id, new_conversation = self._choose_conversation(user_id, conversation_id, name, reach_out)
+        turns = self.get_turns()
+        if not new_conversation and target_id != conversation_id and turns and turns.busy(target_id):
+            self.log["message"] = f"quiet: a reply is being made in conversation {target_id}, wanted to say {short(reach_out)!r}"
+            return None, "a reply is being made"
+
         # #167 hold both versions; they are posted when the user opens the contact or the window passes
         message_id, reason = Outreach().hold(
-            user_id, self.row["contact_id"], conversation_id, name, surprise, reach_out,
+            user_id, self.row["contact_id"], target_id, name, surprise, reach_out,
             self.settings.reach_window, now=self.now, source_id=self.row["id"], job_id=self.job_id,
-            attachments=self.attachments or None, held_data=self.held_data or None)
+            attachments=self.attachments or None, held_data=self.held_data or None, new_conversation=new_conversation)
         if message_id:
             self.log["message"] = f"sent #{message_id} (surprise, contact was open): {short(surprise)!r}"
             return message_id, "sent"
