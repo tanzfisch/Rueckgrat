@@ -1,6 +1,7 @@
 from datetime import datetime
 
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 from app.utils import Hub
 
@@ -168,7 +169,7 @@ def show_protocol(page: ft.Page, job: dict):
         view.stop()
         page.pop_dialog()
 
-    dialog = ft.AlertDialog(
+    dialog = AppDialog(fit_width=False,
         modal=False,
         title=ft.Text(job.get("name") or "protocol", no_wrap=False),
         content=ft.Container(view, width=DIALOG_WIDTH, height=DIALOG_HEIGHT),

@@ -10,6 +10,7 @@ from rueckgrat_client.common.camera.ui.camera_grid import CameraGrid
 from rueckgrat_client.common.camera.camera_stream import CameraStream
 from rueckgrat_client.common.camera.ui.camera_tile import CameraTile
 from rueckgrat_client.utils.hub import Hub
+from rueckgrat_client.utils.camera_alarm_controller import CameraAlarmController
 from .camera_dialog import CameraDialog
 from .camera_clip_cache import CameraClipCache
 from .camera_event_cell import CameraEventCell
@@ -134,8 +135,27 @@ class CamerasPage(ft.Container):
         menu = [self._menu] if self._menu is not None else []
         # the controls wrap onto another line in a narrow window instead of being clipped. the spacer pushing the
         # settings / log out button to the right cannot be in a wrapping row, so the controls wrap in a row of their own
+        # #310 active alarm situation selector (Home / Away / Night / custom) & unified We're-safe / Snooze button
+        self._situations: list[dict] = []
+        self._active_situation_id: int | None = None
+        self._snoozed_until: float = 0.0
+        self._situation_label = ft.Text("Home", size=13)
+        self._situation_menu = ft.PopupMenuButton(
+            content=ft.Row([ft.Icon(ft.Icons.SHIELD_OUTLINED, size=18), self._situation_label], spacing=4, tight=True),
+            items=[],
+            tooltip="Active alarm situation",
+            visible=False,
+            menu_position=ft.PopupMenuPosition.UNDER,
+        ) if manage else None
+        self._safe_button = ft.OutlinedButton(
+            "We're safe",
+            icon=ft.Icons.CHECK_CIRCLE_OUTLINE,
+            tooltip="We're safe / False alarm / Global snooze",
+            on_click=self._safe_clicked,
+        ) if manage else None
+        alarm_bar = ([self._situation_menu, self._safe_button] if manage else [])
         self._bar_controls = ft.Row(menu + reload +
-                                    ([self._modes] if self._modes else []) + [self._priority_menu],
+                                    ([self._modes] if self._modes else []) + [self._priority_menu] + alarm_bar,
                                     wrap=True, run_spacing=8, expand=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         bar = ft.Row([self._bar_controls], vertical_alignment=ft.CrossAxisAlignment.START)
         if on_settings is not None:
@@ -187,15 +207,21 @@ class CamerasPage(ft.Container):
 
     def did_mount(self):
         self._unmounted = False
+        CameraAlarmController.register_camera_switcher(self.open_camera_by_id)
+        CameraAlarmController.register_state_listener(self._on_alarm_state_changed)
         if not self._closed:
             self.page.run_task(self.reload)
 
     def will_unmount(self):
         self._unmounted = True          # the timeline's auto refresh ends
+        CameraAlarmController.register_camera_switcher(None)
+        CameraAlarmController.unregister_state_listener(self._on_alarm_state_changed)
 
     def close(self):
         """for good (chat leaves its cameras tool): talking stops, the tiles go and with them their players and stills"""
         self._closed = True
+        CameraAlarmController.register_camera_switcher(None)
+        CameraAlarmController.unregister_state_listener(self._on_alarm_state_changed)
         if self._timeline is not None:
             self._timeline.close()
         if self._talk is not None and self._talk.is_talking():
@@ -228,6 +254,8 @@ class CamerasPage(ft.Container):
             self.show_map()
         else:
             self._show_grid()
+        if self._manage:
+            await self._load_alarm_toolbar()
 
     def _update(self):
         try:
@@ -767,7 +795,7 @@ class CamerasPage(ft.Container):
         if face.get("name"):
             actions.insert(0, ft.TextButton("Not this person", icon=ft.Icons.PERSON_OFF, on_click=unknown,
                                             tooltip="Nobody known: unknown again"))
-        dialog = ft.AlertDialog(modal=False, title=ft.Text("Who is this?"),
+        dialog = AppDialog(fit_width=False, modal=False, title=ft.Text("Who is this?"),
                                 content=ft.Column([name, group, new_group], tight=True, width=420),
                                 actions=actions, actions_alignment=ft.MainAxisAlignment.END)
         self.page.show_dialog(dialog)
@@ -789,7 +817,7 @@ class CamerasPage(ft.Container):
             self.page.update()
 
         when = CameraEventDialog.time_text(event["started_at"])
-        dialog = ft.AlertDialog(modal=False, title=ft.Text("Delete event"),
+        dialog = AppDialog(fit_width=False, modal=False, title=ft.Text("Delete event"),
                                 content=ft.Text(f"Delete \"{event.get('message') or 'event'}\" of {when}? Its snapshot and clip go too."),
                                 actions=[ft.TextButton("Cancel", on_click=cancel),
                                          ft.TextButton("Delete", on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
@@ -838,8 +866,12 @@ class CamerasPage(ft.Container):
         self._single_tile.expand = True
         self._body.content = ft.Column([bar, self._zoomable(self._single_tile)], expand=True)
         self._update()
-        if enabled and self.page is not None:
-            self.page.run_task(self._load_zoom, camera["id"])
+        try:
+            page = self.page
+        except RuntimeError:
+            page = None
+        if enabled and page is not None:
+            page.run_task(self._load_zoom, camera["id"])
 
     def zoom_slider(self) -> ft.Slider:
         """#309 the zoom slider of the camera on its own (visible only when it has an optical zoom)"""
@@ -1001,6 +1033,96 @@ class CamerasPage(ft.Container):
     def _people_clicked(self, e):
         """#273 the known people and their groups"""
         self.page.show_dialog(CameraPeopleDialog(Hub, on_changed=self._people_changed, read_only=not self._change))
+
+    def open_camera_by_id(self, camera_id: int) -> bool:
+        """#310 switches to single-camera view for the triggering camera (auto_switch_camera)"""
+        target = next((c for c in self._cameras if c.get("id") == camera_id), None)
+        if target is None:
+            return False
+        self._mode = self.LIVE
+        if self._modes is not None:
+            self._modes.selected = [self.LIVE]
+        self._show_single(target)
+        return True
+
+    def safe_button(self) -> ft.OutlinedButton | None:
+        return self._safe_button
+
+    def situation_menu(self) -> ft.PopupMenuButton | None:
+        return self._situation_menu
+
+    async def _load_alarm_toolbar(self) -> None:
+        get_sit = getattr(Hub, "get_camera_alarm_situations", None)
+        get_stat = getattr(Hub, "get_camera_alarm_status", None)
+        if get_sit is None or get_stat is None:
+            return
+        data = await asyncio.to_thread(get_sit)
+        status = await asyncio.to_thread(get_stat)
+        if isinstance(data, dict):
+            self._situations = list(data.get("situations") or [])
+            self._active_situation_id = data.get("active_id")
+            self._refresh_situation_menu()
+        if isinstance(status, dict):
+            self._snoozed_until = float(status.get("snoozed_until") or 0.0)
+            self._refresh_safe_button()
+
+    def _refresh_situation_menu(self) -> None:
+        if self._situation_menu is None:
+            return
+        active = next((s for s in self._situations if s.get("id") == self._active_situation_id), None)
+        if active is None and self._situations:
+            active = self._situations[0]
+        self._situation_label.value = active["name"] if active else "Situation"
+        self._situation_menu.items = [
+            ft.PopupMenuItem(
+                content=f"✓ {s['name']}" if s.get("id") == self._active_situation_id else s["name"],
+                on_click=lambda e, sid=s["id"]: self.page.run_task(self._activate_situation, sid) if self.page else None,
+            )
+            for s in self._situations
+        ]
+        self._situation_menu.visible = bool(self._situations)
+        self._update()
+
+    async def _activate_situation(self, situation_id: int) -> None:
+        res = await asyncio.to_thread(Hub.activate_camera_alarm_situation, situation_id)
+        if isinstance(res, dict):
+            self._active_situation_id = res.get("id")
+            self._refresh_situation_menu()
+            self._show_info(f"Alarm situation: {res.get('name', '')}")
+
+    def _refresh_safe_button(self) -> None:
+        if self._safe_button is None:
+            return
+        import time as _time
+        snoozed = max(self._snoozed_until, CameraAlarmController.snoozed_until()) > _time.time()
+        if snoozed:
+            self._safe_button.text = "Snoozed (Resume)"
+            self._safe_button.icon = ft.Icons.NOTIFICATIONS_OFF_OUTLINED
+        else:
+            self._safe_button.text = "We're safe"
+            self._safe_button.icon = ft.Icons.CHECK_CIRCLE_OUTLINE
+        self._update()
+
+    def _on_alarm_state_changed(self) -> None:
+        self._snoozed_until = max(self._snoozed_until, CameraAlarmController.snoozed_until())
+        self._refresh_safe_button()
+
+    def _safe_clicked(self, e) -> None:
+        import time as _time
+        snoozed = max(self._snoozed_until, CameraAlarmController.snoozed_until()) > _time.time()
+        if snoozed:
+            if self.page is not None:
+                self.page.run_task(self._clear_snooze)
+        else:
+            CameraAlarmController.mark_safe()
+            self._show_info("Marked safe — alarms snoozed")
+
+    async def _clear_snooze(self) -> None:
+        await asyncio.to_thread(Hub.clear_camera_alarm_snooze)
+        self._snoozed_until = 0.0
+        CameraAlarmController.handle_cleared({"snoozed_until": 0.0})
+        self._refresh_safe_button()
+        self._show_info("Alarms resumed")
 
     def _alarms_clicked(self, e):
         """#287 the categories of the events and their alarms"""

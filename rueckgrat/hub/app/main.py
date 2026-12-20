@@ -1614,6 +1614,187 @@ def get_camera_alarm_rules(username: str = Depends(get_surveillance_user)):
     with logger_context(user_id):
         return app.state.cameras.alarm_rules()
 
+class AlarmSituationCreateRequest(BaseModel):
+    name: str
+    controls: dict | None = None
+    categories: dict | None = None
+
+
+class AlarmSituationUpdateRequest(BaseModel):
+    name: str | None = None
+    controls: dict | None = None
+    categories: dict | None = None
+
+
+class AlarmSafeRequest(BaseModel):
+    event_id: int | None = None
+    snooze_minutes: int | None = None
+
+
+@app.get("/cameras/alarms/status")
+def get_camera_alarm_status(username: str = Depends(get_surveillance_user)):
+    """#310 active alarm situation, global snooze status, pending escalation count, available scripts and warning clips"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.alarm_status()
+
+
+async def _upload_alarm_file(kind: str, name: str, overwrite: bool, keep_both: bool, request: Request):
+    """#310 the raw bytes of a warning clip or script, stored on the hub. 409 when the name is taken and neither
+    overwrite nor keep_both, 400 for a file that is not accepted"""
+    try:
+        stored = app.state.cameras.store_alarm_file(kind, name, await request.body(), overwrite, keep_both)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if stored.get("exists"):
+        raise HTTPException(status_code=409, detail="a file of that name is on the hub already")
+    return stored
+
+
+@app.put("/cameras/alarms/warning-clips")
+async def upload_camera_alarm_clip(request: Request, name: str, overwrite: bool = False, keep_both: bool = False,
+                                   username: str = Depends(get_surveillance_manager)):
+    """#310 uploads an audio warning clip (raw bytes) into the hub's alarm clips folder"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return await _upload_alarm_file("clip", name, overwrite, keep_both, request)
+
+
+@app.put("/cameras/alarms/scripts")
+async def upload_camera_alarm_script(request: Request, name: str, overwrite: bool = False, keep_both: bool = False,
+                                     username: str = Depends(get_surveillance_manager)):
+    """#310 uploads a .py or .sh alarm script (raw bytes) into the hub's alarm scripts folder, run in the hub container"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return await _upload_alarm_file("script", name, overwrite, keep_both, request)
+
+
+class AlarmTestClipRequest(BaseModel):
+    camera_id: int
+    warning_clip: str
+
+
+@app.post("/cameras/alarms/test-warning-clip")
+def play_camera_alarm_test_clip(request: AlarmTestClipRequest, username: str = Depends(get_surveillance_user)):
+    """#310 a test alarm from the Alarms dialog: plays the category's warning clip on the camera's speaker, as a real
+    alarm does. no event is stored, nothing is marked as a false alarm, nothing is snoozed. 404 if the clip is not on
+    the hub"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.play_test_warning_clip(request.camera_id, request.warning_clip):
+            raise HTTPException(status_code=404, detail="the warning clip is not on the hub")
+        return {"playing": True, "camera_id": request.camera_id, "warning_clip": request.warning_clip}
+
+
+class AlarmTestDeterrenceRequest(BaseModel):
+    camera_id: int
+    spotlight: bool = False
+    siren: bool = False
+
+
+@app.post("/cameras/alarms/test-deterrence")
+def start_camera_alarm_test_deterrence(request: AlarmTestDeterrenceRequest,
+                                       username: str = Depends(get_surveillance_user)):
+    """#310 a test alarm from the Alarms dialog: switches the category's camera spotlight and/or siren on the camera,
+    as a real alarm does. no event is stored, nothing is marked as a false alarm, nothing is snoozed"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        result = app.state.cameras.start_test_deterrence(request.camera_id, request.spotlight, request.siren)
+        return result or {"supported": False, "spotlight": False, "siren": False, "detail": "the camera did not answer"}
+
+
+@app.delete("/cameras/alarms/test-deterrence")
+def stop_camera_alarm_test_deterrence(username: str = Depends(get_surveillance_user)):
+    """#310 switches off the test alarm's camera spotlight and siren"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        app.state.cameras.stop_test_deterrence()
+        return {"active": False}
+
+
+@app.delete("/cameras/alarms/test-warning-clip")
+def stop_camera_alarm_test_clip(username: str = Depends(get_surveillance_user)):
+    """#310 stops the test alarm's warning clip on the camera"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        app.state.cameras.stop_test_warning_clip()
+        return {"playing": False}
+
+
+@app.get("/cameras/alarms/situations")
+def list_camera_alarm_situations(username: str = Depends(get_surveillance_user)):
+    """#310 all user-configurable alarm situations"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        situations = app.state.cameras.list_alarm_situations()
+        active = next((s["id"] for s in situations if s.get("is_active")), None)
+        return {"situations": situations, "active_id": active}
+
+
+@app.post("/cameras/alarms/situations")
+def create_camera_alarm_situation(request: AlarmSituationCreateRequest, username: str = Depends(get_surveillance_manager)):
+    """#310 creates a new alarm situation"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        created = app.state.cameras.create_alarm_situation(request.name, request.controls, request.categories)
+        if created is None:
+            raise HTTPException(status_code=400, detail="invalid or duplicate situation name")
+        return created
+
+
+@app.patch("/cameras/alarms/situations/{situation_id}")
+def update_camera_alarm_situation(situation_id: int, request: AlarmSituationUpdateRequest,
+                                  username: str = Depends(get_surveillance_manager)):
+    """#310 updates an alarm situation's name, controls or per-category actions"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        updated = app.state.cameras.update_alarm_situation(
+            situation_id, name=request.name, controls=request.controls, categories=request.categories
+        )
+        if updated is None:
+            raise HTTPException(status_code=400, detail="situation not found or invalid name")
+        return updated
+
+
+@app.delete("/cameras/alarms/situations/{situation_id}")
+def delete_camera_alarm_situation(situation_id: int, username: str = Depends(get_surveillance_manager)):
+    """#310 deletes an alarm situation (at least one must remain)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.cameras.delete_alarm_situation(situation_id):
+            raise HTTPException(status_code=400, detail="cannot delete situation")
+        return {"deleted": True}
+
+
+@app.post("/cameras/alarms/situations/{situation_id}/activate")
+def activate_camera_alarm_situation(situation_id: int, username: str = Depends(get_surveillance_user)):
+    """#310 switches the active alarm situation (e.g. Home / Away / Night)"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        activated = app.state.cameras.activate_alarm_situation(situation_id)
+        if activated is None:
+            raise HTTPException(status_code=404, detail="situation not found")
+        return activated
+
+
+@app.post("/cameras/alarms/safe")
+def mark_camera_alarm_safe(request: AlarmSafeRequest, username: str = Depends(get_surveillance_user)):
+    """#310 unified We're-safe / False-alarm / Global-snooze button"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.mark_alarm_safe(
+            user_id=user_id, event_id=request.event_id, snooze_minutes=request.snooze_minutes
+        )
+
+
+@app.delete("/cameras/alarms/snooze")
+def clear_camera_alarm_snooze(username: str = Depends(get_surveillance_user)):
+    """#310 clears global alarm snooze early"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.clear_alarm_snooze()
+
+
 @app.put("/cameras/alarm-rules")
 def update_camera_alarm_rules(request: CameraAlarmRulesRequest, username: str = Depends(get_surveillance_manager)):
     """#294 all alarm rules, in their order (the old ones go): the same as GET. 400 for a rule that is not valid"""

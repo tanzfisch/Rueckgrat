@@ -319,6 +319,34 @@ class OnvifClient:
     def _ptz_call(self, body: str):
         return self._call(self._ptz(), body) if self._ptz() else None
 
+    def trigger_deterrence(self, spotlight: bool = False, siren: bool = False, active: bool = True,
+                           camera: dict | None = None) -> dict:
+        """#310 triggers or stops a camera's spotlight/floodlight or integrated siren through the CameraDeterrence of
+        the camera's vendor (camera: Camera.to_dict, {} if unknown). never raises; returns {supported, spotlight,
+        siren, detail}"""
+        if not spotlight and not siren:
+            return {"supported": False, "spotlight": False, "siren": False, "detail": "nothing requested"}
+        from .camera_deterrences import CameraDeterrences
+        spot_ok, siren_ok, details = CameraDeterrences.for_camera(camera or {}, self).set(spotlight, siren, active)
+        return {
+            "supported": spot_ok or siren_ok,
+            "spotlight": spot_ok,
+            "siren": siren_ok,
+            "detail": ", ".join(details) if details else "not supported by camera",
+        }
+
+    def network_protocols(self) -> dict:
+        """the camera's network protocols (GetNetworkProtocols): {name: (enabled, port)}, names lower case, e.g.
+        {"http": (False, 80), "https": (True, 443), "rtsp": (True, 554)}. {} if the camera does not answer"""
+        protocols = {}
+        for protocol in self._all(self._call(self._device_url, "<tds:GetNetworkProtocols/>"), "NetworkProtocols"):
+            name = self._text(protocol, "Name").lower()
+            if name:
+                port = self._find(protocol, "Port")
+                protocols[name] = (self._text(protocol, "Enabled").lower() == "true",
+                                   self._int(port.text or "") if port is not None else 0)
+        return protocols
+
     def _media(self) -> str:
         """the media service's url (GetCapabilities), the device service's if it names none"""
         if not self._media_url:

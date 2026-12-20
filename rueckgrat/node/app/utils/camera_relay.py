@@ -121,6 +121,16 @@ class CameraRelay:
                 answer = {**answer, "position": self._zooms.get(key)}
             return answer
 
+    def deterrence(self, camera: dict, username: str = "", password: str = "",
+                   spotlight: bool = False, siren: bool = False, active: bool = True) -> dict | None:
+        """#310 triggers or stops the camera's spotlight/floodlight or integrated siren via ONVIF / vendor command.
+        None if the camera has no ONVIF url"""
+        found = Camera.from_dict(camera)
+        if not found.onvif_url():
+            return None
+        client = OnvifClient(found.onvif_url(), CameraCredentials(username, password))
+        return client.trigger_deterrence(spotlight=spotlight, siren=siren, active=active, camera=camera)
+
     def _zoom_lock(self, key: str) -> threading.Lock:
         with self._zoom_locks_lock:
             return self._zoom_locks.setdefault(key, threading.Lock())
