@@ -7,6 +7,7 @@ Changelog
 - #316 companion was too chatty on surveillance events
 - #318 ignore quiet hours for surveillance critical events
 - added setting for CPU only rendering of video streams for better compatiblity with old hardware
+- #319 companion chooses the conversation
 
 0.48.0
 ------
