@@ -17,9 +17,15 @@ class AppDialog(ft.AlertDialog):
         self._watching = False
         kwargs.setdefault("modal", False)       # closed by its buttons or a click beside it, like the People dialog
         kwargs.setdefault("inset_padding", ft.Padding.symmetric(horizontal=self.MARGIN, vertical=24))
+        # a content with a width of its own keeps it, one without is WIDTH wide (as wide as it wants, less only in a
+        # narrower window). fit_width=False: a content without a width of its own stays as wide as it is (a dialog
+        # that was a plain AlertDialog and keeps its look)
+        fit_width = kwargs.pop("fit_width", True)
         super().__init__(**kwargs)
-        if self.content is not None:
-            self.content.width = self.WIDTH
+        own = self.content.width if self.content is not None else None
+        self._wanted_width = own if own is not None else (self.WIDTH if fit_width else None)
+        if self.content is not None and self._wanted_width is not None:
+            self.content.width = self._wanted_width
 
     def window_size(self) -> tuple[float, float]:
         """the window's width and height, FALLBACK_WINDOW while the dialog is not on a page"""
@@ -82,8 +88,8 @@ class AppDialog(ft.AlertDialog):
         self._refresh()
 
     def _fit_window(self) -> None:
-        if self.content is not None:
-            self.content.width = self.fitted_width(self.WIDTH)
+        if self.content is not None and self._wanted_width is not None:
+            self.content.width = self.fitted_width(self._wanted_width)
 
     def _refresh(self) -> None:
         try:

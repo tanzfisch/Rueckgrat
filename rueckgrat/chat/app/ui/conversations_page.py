@@ -1,4 +1,5 @@
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 
 from app.ui import BasePage
@@ -149,7 +150,7 @@ class ConversationList(ft.ListView):
                 self._on_deleted(conversation_id)
 
         self.page.show_dialog(
-            ft.AlertDialog(
+            AppDialog(fit_width=False,
                 modal=False,
                 title=ft.Text("Delete conversation"),
                 content=ft.Text("Are you sure you want to delete this conversation?"),

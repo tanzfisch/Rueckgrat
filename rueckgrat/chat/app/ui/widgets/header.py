@@ -1,4 +1,5 @@
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 from app.utils import Contact, Hub, Paths, Capabilities, Backroom
 
@@ -142,7 +143,7 @@ class Header(ft.Row):
         tiles = self.tool_tiles(pick)
         tile, gap, columns = 120, 10, 2      # square tiles, the dialog is as high as its rows
         rows = (len(tiles) + columns - 1) // columns
-        self.page.show_dialog(ft.AlertDialog(
+        self.page.show_dialog(AppDialog(fit_width=False,
             modal=False,
             content_padding=ft.Padding.all(15),
             actions_padding=ft.Padding.all(0),

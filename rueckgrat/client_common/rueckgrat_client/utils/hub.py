@@ -973,6 +973,110 @@ class Hub:
         return cls._json(requests.put, "/cameras/alarm-rules", json={"rules": rules})
 
     @classmethod
+    def get_camera_alarm_status(cls) -> dict | None:
+        """#310 active situation, snooze state, pending escalation count, available scripts and warning clips"""
+        return cls._json(requests.get, "/cameras/alarms/status")
+
+    @classmethod
+    def upload_camera_alarm_clip(cls, name: str, data: bytes, overwrite: bool = False,
+                                 keep_both: bool = False) -> dict | None:
+        """#310 uploads a warning clip to the hub"""
+        return cls._upload_camera_alarm_file("/cameras/alarms/warning-clips", name, data, overwrite, keep_both)
+
+    @classmethod
+    def upload_camera_alarm_script(cls, name: str, data: bytes, overwrite: bool = False,
+                                   keep_both: bool = False) -> dict | None:
+        """#310 uploads a .py or .sh alarm script to the hub"""
+        return cls._upload_camera_alarm_file("/cameras/alarms/scripts", name, data, overwrite, keep_both)
+
+    @classmethod
+    def _upload_camera_alarm_file(cls, path: str, name: str, data: bytes, overwrite: bool, keep_both: bool) -> dict | None:
+        """{"name", list} stored, {"exists": True} when the hub has that name already (409), None on an error"""
+        try:
+            response = requests.put(f"{cls.url}{path}", data=data,
+                                    params={"name": name, "overwrite": overwrite, "keep_both": keep_both},
+                                    headers={**cls.auth_headers(), "Content-Type": "application/octet-stream"},
+                                    timeout=60, verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.json()
+            if response.status_code == 409:
+                return {"exists": True, "name": name}
+            logger.error(f"{path} - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.debug(f"alarm file upload failed {repr(e)}")
+        return None
+
+    @classmethod
+    def play_camera_alarm_test_clip(cls, camera_id: int, warning_clip: str) -> dict | None:
+        """#310 a test alarm: the hub plays the warning clip on the camera's speaker, as for a real alarm"""
+        return cls._json(requests.post, "/cameras/alarms/test-warning-clip",
+                         json={"camera_id": int(camera_id), "warning_clip": warning_clip})
+
+    @classmethod
+    def stop_camera_alarm_test_clip(cls) -> dict | None:
+        """#310 stops the test alarm's warning clip on the camera"""
+        return cls._json(requests.delete, "/cameras/alarms/test-warning-clip")
+
+    @classmethod
+    def start_camera_alarm_test_deterrence(cls, camera_id: int, spotlight: bool, siren: bool) -> dict | None:
+        """#310 a test alarm: the hub switches the camera's spotlight and/or siren on, as for a real alarm"""
+        return cls._json(requests.post, "/cameras/alarms/test-deterrence",
+                         json={"camera_id": int(camera_id), "spotlight": bool(spotlight), "siren": bool(siren)})
+
+    @classmethod
+    def stop_camera_alarm_test_deterrence(cls) -> dict | None:
+        """#310 switches off the test alarm's camera spotlight and siren"""
+        return cls._json(requests.delete, "/cameras/alarms/test-deterrence")
+
+    @classmethod
+    def get_camera_alarm_situations(cls) -> dict | None:
+        """#310 {situations: [...], active_id: int | None}"""
+        return cls._json(requests.get, "/cameras/alarms/situations")
+
+    @classmethod
+    def create_camera_alarm_situation(cls, name: str, controls: dict | None = None,
+                                      categories: dict | None = None) -> dict | None:
+        body = {"name": name}
+        if controls is not None:
+            body["controls"] = controls
+        if categories is not None:
+            body["categories"] = categories
+        return cls._json(requests.post, "/cameras/alarms/situations", json=body)
+
+    @classmethod
+    def update_camera_alarm_situation(cls, situation_id: int, name: str | None = None,
+                                      controls: dict | None = None, categories: dict | None = None) -> dict | None:
+        body = {}
+        if name is not None:
+            body["name"] = name
+        if controls is not None:
+            body["controls"] = controls
+        if categories is not None:
+            body["categories"] = categories
+        return cls._json(requests.patch, f"/cameras/alarms/situations/{situation_id}", json=body)
+
+    @classmethod
+    def delete_camera_alarm_situation(cls, situation_id: int) -> bool:
+        return cls._json(requests.delete, f"/cameras/alarms/situations/{situation_id}") is not None
+
+    @classmethod
+    def activate_camera_alarm_situation(cls, situation_id: int) -> dict | None:
+        return cls._json(requests.post, f"/cameras/alarms/situations/{situation_id}/activate")
+
+    @classmethod
+    def mark_camera_alarm_safe(cls, event_id: int | None = None, snooze_minutes: int | None = None) -> dict | None:
+        body = {}
+        if event_id is not None:
+            body["event_id"] = event_id
+        if snooze_minutes is not None:
+            body["snooze_minutes"] = snooze_minutes
+        return cls._json(requests.post, "/cameras/alarms/safe", json=body)
+
+    @classmethod
+    def clear_camera_alarm_snooze(cls) -> dict | None:
+        return cls._json(requests.delete, "/cameras/alarms/snooze")
+
+    @classmethod
     def delete_camera_face_group(cls, group_id: int) -> bool:
         return cls._json(requests.delete, f"/cameras/face-groups/{group_id}") is not None
 

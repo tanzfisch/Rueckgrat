@@ -1,5 +1,6 @@
 import asyncio
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 
 from rueckgrat_client.ui import theme
 from rueckgrat_client.common import get_logger
@@ -8,7 +9,7 @@ logger = get_logger()
 
 
 class MessageBox:
-    # builds a plain ft.AlertDialog, the same pattern as the delete contact dialog
+    # builds an AppDialog (the app's dialog), the same pattern as the delete contact dialog
     # kind: "question" (ok + cancel), "info", "warning" or "error" (ok only)
     # kind: (icon, name of its theme colour)
     ICONS = {
@@ -32,7 +33,7 @@ class MessageBox:
         icon, color = cls.ICONS.get(kind, (None, None))
         color = color and getattr(theme, color)
         if not icon:
-            return ft.AlertDialog(
+            return AppDialog(fit_width=False,
                 modal=False,
                 on_dismiss=lambda e: on_result(False) if on_result else None,
                 title=ft.Text(title) if title else None,
@@ -46,7 +47,7 @@ class MessageBox:
             right.append(ft.Text(title, size=20, weight=ft.FontWeight.BOLD))
         right.append(ft.Text(message, text_align=ft.TextAlign.JUSTIFY, no_wrap=False))
         right.append(ft.Row(actions, alignment=ft.MainAxisAlignment.END))
-        return ft.AlertDialog(
+        return AppDialog(fit_width=False,
             modal=False,
             on_dismiss=lambda e: on_result(False) if on_result else None,
             # flutter's default content padding is 24 at the bottom on top of the button row, keep it tight

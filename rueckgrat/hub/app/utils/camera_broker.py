@@ -17,6 +17,7 @@ from app.common.camera import CameraStream
 from app.utils import clock
 from app.utils.db import ChatDB
 from app.utils.clip_transcriber import ClipTranscriber
+from app.utils.alarm_engine import AlarmEngine
 logger = get_logger()
 
 SCAN_SECONDS = 8            # how long the node's discoverers listen
@@ -89,6 +90,17 @@ class CameraBroker:
         self._recheck_lock = threading.Lock()    # one automatic scan for moved cameras at a time
         self._rechecked_at: Optional[float] = None   # time.monotonic of the last one
         self._info_checked: set[int] = set()     # the cameras whose info was read since the hub started (once each)
+        self._test_deterrence_lock = threading.Lock()
+        # #310 a test alarm's spotlight/siren: (camera_id, spotlight, siren) while the test holds them, None if none
+        self._test_deterrence: Optional[tuple[int, bool, bool]] = None
+        self._alarm_engine = AlarmEngine(
+            db=self._db,
+            send_to_users=self._send_alarm_to_users,
+            trigger_deterrence=self.trigger_deterrence,
+            talk_start=lambda cid: (t := self.start_talk(cid), 200 if t else 409),
+            talk_send=self.talk,
+            alarm_seconds=self.ALARM_SECONDS,
+        )
 
     def start(self) -> None:
         """#273 fetches the detection's events every EVENTS_POLL_SECONDS (while there is a camera relay) and deletes old
@@ -626,6 +638,30 @@ class CameraBroker:
         answer = response.json()
         return {"supported": bool(answer.get("supported")), "position": answer.get("position")}
 
+    def trigger_deterrence(self, camera_id: int, spotlight: bool = False, siren: bool = False,
+                           active: bool = True, test: bool = False) -> Optional[dict]:
+        """#310 triggers or stops a camera's spotlight/floodlight or siren via the node's ONVIF/vendor endpoint"""
+        camera = self._db.get_camera(camera_id)
+        if camera is None or not camera.get("enabled", True):
+            return None
+        source = self._db.camera_source(camera_id)
+        if source is None:
+            return None
+        if not source["camera"].get("onvif_url"):
+            return {"supported": False, "spotlight": False, "siren": False, "detail": "the camera has no ONVIF"}
+        if active and not test:
+            with self._test_deterrence_lock:
+                if self._test_deterrence is not None and self._test_deterrence[0] == int(camera_id):
+                    self._test_deterrence = None     # a real alarm holds them now
+        response = self._infrastructure.cameras(
+            "post", "/cameras/deterrence", timeout=ZOOM_TIMEOUT,
+            json={**source, "spotlight": bool(spotlight), "siren": bool(siren), "active": bool(active)},
+        )
+        if response is None or response.status_code != 200:
+            logger.info(f"deterrence of camera {camera_id} failed: {response.status_code if response is not None else 'no relay'}")
+            return None
+        return response.json()
+
     def sync(self) -> bool:
         """the relay gets every camera with streams, with their logins"""
         cameras = [{"name": self.stream_name(camera["id"]), "username": camera["username"], "password": camera["password"],
@@ -790,7 +826,24 @@ class CameraBroker:
         image = self.map_image() if image_key else None
         if image is not None:
             data["camera_map"]["image"] = base64.b64encode(image[0]).decode("ascii")
+        # #310 the uploaded warning clips and alarm scripts, so the names in the situations find their files on
+        # another hub
+        data["alarm_clips"] = self._alarm_files_for_export("clip")
+        data["alarm_scripts"] = self._alarm_files_for_export("script")
         return data
+
+    def _alarm_file_owner(self, kind: str):
+        return self._alarm_engine.clip_player() if kind == "clip" else self._alarm_engine.script_runner()
+
+    def _alarm_files_for_export(self, kind: str) -> list[dict]:
+        owner = self._alarm_file_owner(kind)
+        files = []
+        for name in (owner.list_clips() if kind == "clip" else owner.list_scripts()):
+            try:
+                files.append({"name": name, "data": base64.b64encode((owner.directory() / name).read_bytes()).decode("ascii")})
+            except OSError:
+                pass
+        return files
 
     def import_settings(self, user_id: int, data) -> tuple[Optional[dict], Optional[str]]:
         """stores exported surveillance settings (ChatDB.import_camera_settings). (counts, None), or (None, why) for a
@@ -808,7 +861,29 @@ class CameraBroker:
                 return None, "the map image is not valid"
             if self._image_size(image) == (0, 0):
                 return None, "the map image is not a PNG, JPEG or WebP image"
+        alarm_files = {}     # #310 checked before anything is stored
+        from app.common.alarm_situation import AlarmSituation
+        for key, kind in (("alarm_clips", "clip"), ("alarm_scripts", "script")):
+            if key not in data:
+                continue
+            alarm_files[kind] = []
+            for f in data[key]:
+                valid = AlarmSituation.valid_clip_name(f["name"]) if kind == "clip" else AlarmSituation.valid_script_name(f["name"])
+                if not valid:
+                    return None, f"a {'warning clip' if kind == 'clip' else 'script'} name is not valid"
+                try:
+                    alarm_files[kind].append((f["name"], base64.b64decode(f["data"], validate=True)))
+                except ValueError:
+                    return None, "a warning clip or script is not valid"
         result = self._db.import_camera_settings(user_id, data)
+        for kind, files in alarm_files.items():
+            owner = self._alarm_file_owner(kind)
+            if not files:
+                continue
+            owner.directory().mkdir(parents=True, exist_ok=True)
+            for name, content in files:
+                (owner.directory() / name).write_bytes(content)     # same name: the exported file replaces it
+            result["alarm_clips" if kind == "clip" else "alarm_scripts"] = len(files)
         if image is not None:
             self.set_map_image(image)
         elif "image" in camera_map and camera_map["image"] is None and "camera_map" in data:
@@ -817,21 +892,90 @@ class CameraBroker:
         result.pop("camera_ids", None)
         return result, None
 
+    def alarm_engine(self) -> AlarmEngine:
+        return self._alarm_engine
+
+    def alarm_status(self, now: Optional[float] = None) -> dict:
+        return self._alarm_engine.status(now)
+
+    def store_alarm_file(self, kind: str, filename: str, data: bytes, overwrite: bool = False,
+                         keep_both: bool = False) -> dict:
+        """#310 a warning clip ("clip") or script ("script") uploaded from an app, stored in the hub's alarm clips or
+        scripts folder. {"name", kind list} or {"exists": True}; ValueError for a file that is not accepted"""
+        engine = self._alarm_engine
+        owner = engine.clip_player() if kind == "clip" else engine.script_runner()
+        stored = owner.store(filename, data, overwrite, keep_both)
+        key = "warning_clips" if kind == "clip" else "scripts"
+        return {**stored, key: owner.list_clips() if kind == "clip" else owner.list_scripts()}
+
+    def start_test_deterrence(self, camera_id: int, spotlight: bool, siren: bool) -> Optional[dict]:
+        """#310 a test alarm's camera spotlight and/or siren on camera_id, switched as a real alarm switches them.
+        a test deterrence still on (this or another camera) is switched off first. stores nothing"""
+        self.stop_test_deterrence()
+        result = self.trigger_deterrence(camera_id, spotlight, siren, True, test=True)
+        with self._test_deterrence_lock:     # after the switch: switching on is not a real alarm taking over
+            self._test_deterrence = (int(camera_id), bool(spotlight), bool(siren))
+        if result is None or not result.get("supported"):
+            logger.info(f"test deterrence of camera {camera_id}: {(result or {}).get('detail', 'no answer')}")
+        return result
+
+    def stop_test_deterrence(self) -> None:
+        """#310 switches off the spotlight and siren a test alarm switched on (Stop / We're safe of a test alarm).
+        not if a real alarm switched them on since: that alarm switches them off itself"""
+        with self._test_deterrence_lock:
+            test, self._test_deterrence = self._test_deterrence, None
+        if test is not None:
+            self.trigger_deterrence(test[0], test[1], test[2], False)
+
+    def play_test_warning_clip(self, camera_id: int, filename: str) -> bool:
+        """#310 a test alarm's warning clip on the camera's speaker, the playback of a real alarm. stores nothing"""
+        return self._alarm_engine.clip_player().play_test(camera_id, filename)
+
+    def stop_test_warning_clip(self) -> None:
+        """#310 ends the test alarm's warning clip"""
+        self._alarm_engine.clip_player().stop_test()
+
+    def list_alarm_situations(self) -> list[dict]:
+        return self._db.get_alarm_situations()
+
+    def create_alarm_situation(self, name: str, controls: Optional[dict] = None,
+                               categories: Optional[dict] = None) -> Optional[dict]:
+        return self._db.create_alarm_situation(name, controls, categories)
+
+    def update_alarm_situation(self, situation_id: int, name: Optional[str] = None,
+                               controls: Optional[dict] = None, categories: Optional[dict] = None) -> Optional[dict]:
+        return self._db.update_alarm_situation(situation_id, name, controls, categories)
+
+    def delete_alarm_situation(self, situation_id: int) -> bool:
+        return self._db.delete_alarm_situation(situation_id)
+
+    def activate_alarm_situation(self, situation_id: int) -> Optional[dict]:
+        return self._db.set_active_alarm_situation(situation_id)
+
+    def mark_alarm_safe(self, user_id: Optional[int] = None, event_id: Optional[int] = None,
+                        snooze_minutes: Optional[int] = None, now: Optional[float] = None) -> dict:
+        return self._alarm_engine.mark_safe(user_id=user_id, event_id=event_id, snooze_minutes=snooze_minutes, now=now)
+
+    def clear_alarm_snooze(self) -> dict:
+        return self._alarm_engine.clear_snooze()
+
+    def tick_alarms(self, now: Optional[float] = None) -> int:
+        return self._alarm_engine.tick(now)
+
+    def _send_alarm_to_users(self, payload: dict) -> None:
+        for user_id in self._db.surveillance_users():
+            MessageQueue().send_data(payload, user_id=user_id, session=None)
+
     def _alert(self, event_id: int, now: Optional[float] = None) -> bool:
-        """#287 the alarms of the event's category, once per event, as soon as it is stored (a fire while it burns). not
-        for events that ended longer than ALARM_SECONDS ago (a restarted hub fetches old ones again), nor for a short interrupted feed's own category unless it
-        has alarms. True if alarms went off now"""
+        """#287/#310 evaluates the event against the active alarm situation (persistence, escalation, known-person delay,
+        cooldown, global snooze, client actions, camera deterrence, warning clip, script). True if an alarm or pre-alarm fired"""
         now = now or time.time()
         event = self._db.get_camera_event(event_id)
-        if event is None or event["alerted"] or now - (event["ended_at"] or now) > self.ALARM_SECONDS:
+        if event is None:
             return False
         category = self._db.camera_event_category(event)
-        alarms = [alarm for alarm in self._db.get_camera_categories()["alarms"].get(category, []) if alarm in self.ALARMS]
-        if not alarms or not self._db.set_camera_event_alerted(event_id):
-            return False
-        for alarm in alarms:
-            getattr(self, self.ALARMS[alarm])(event, category)
-        return True
+        outcome = self._alarm_engine.evaluate(event, category, now=now)
+        return outcome in ("fired", "pre_alarm", "delayed_known_person")
 
     # #287 what an alarm of ChatDB.CAMERA_ALARMS does: the method called with the event and its category
     ALARMS = {"notify": "_alarm_notify"}
@@ -969,6 +1113,7 @@ class CameraBroker:
                     self.pull()
                     self._read_missing_info()
                 self.check_feeds()
+                self.tick_alarms()
                 self.tell_waiting()
                 if time.monotonic() - self._last_prune > PRUNE_SECONDS:
                     self._last_prune = time.monotonic()

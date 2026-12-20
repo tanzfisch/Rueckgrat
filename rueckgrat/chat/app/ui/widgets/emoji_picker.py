@@ -1,5 +1,6 @@
 import asyncio
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 
 
 class EmojiPicker:
@@ -25,7 +26,7 @@ class EmojiPicker:
             )
             for emoji in self.EMOJIS
         ]
-        self.dialog = ft.AlertDialog(
+        self.dialog = AppDialog(fit_width=False,
             open=True,
             modal=False,
             content_padding=ft.Padding.all(15),

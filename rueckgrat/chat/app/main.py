@@ -31,6 +31,7 @@ from app.ui import theme
 from app.ui.settings_page import chat_version
 from app.ui.widgets import ImageOverlay, TextPreview, AudioPlayer, MessageBox, ConnectionBanner, AlarmBox
 
+from rueckgrat_client.utils.camera_alarm_controller import CameraAlarmController
 from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom, ConversationStatus
 from app.utils.config import RueckgratConfig, WindowPlacement
 from app.utils.android_installer import AndroidInstaller
@@ -400,8 +401,10 @@ def on_incomming_message(msg: dict):
                 AlarmBox.show(msg["chat"].get("content", ""))
             else:
                 Notifier.notify("Reply ready", msg["chat"].get("content", ""))
-        if "camera_alert" in msg:       # #287 a surveillance event whose category notifies
-            Notifier.camera_alert(msg["camera_alert"])
+        if "camera_alert" in msg:       # #287/#310 a surveillance event alarm
+            CameraAlarmController.handle_alert(msg["camera_alert"])
+        if "camera_alarm_cleared" in msg:
+            CameraAlarmController.handle_cleared(msg["camera_alarm_cleared"])
         if "error" in msg:
             error = msg["error"]
             logger.error(f"[{error['src']}] {error['msg']}")
@@ -434,6 +437,7 @@ def main():
         theme.apply_theme(page, config.theme, config.font_scale)
         Text_To_Speech.attach(page)
         Notifier.attach(page)
+        CameraAlarmController.attach(page)
         AlarmBox.attach(page)
         KeepAlive.attach(page)
         page.padding = 0

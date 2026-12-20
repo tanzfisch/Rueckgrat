@@ -8,6 +8,7 @@ import flet as ft
 from .camera_clip_cache import CameraClipCache
 from .camera_categories_dialog import CameraCategoriesDialog
 from .camera_filter_dialog import CameraFilterDialog
+from .app_dialog import AppDialog
 from ..common.camera_alarm_rules import CameraAlarmRules
 from .camera_event_dialog import CameraEventDialog
 from rueckgrat_client.ui import theme
@@ -126,8 +127,8 @@ class CameraTimeline(ft.Container):
         self._stepping = False                  # previous / next is looking for an event beyond the range
         self._pick_field: ft.TextField | None = None     # the From or To field whose date and time are being picked
         self._pick_date: date | None = None
-        self._range_dialog: ft.AlertDialog | None = None  # the custom range dialog, while it is open
-        self._range_dialog_shown: ft.AlertDialog | None = None   # the one shown last (closed, it may still be mounted)
+        self._range_dialog: AppDialog | None = None  # the custom range dialog, while it is open
+        self._range_dialog_shown: AppDialog | None = None   # the one shown last (closed, it may still be mounted)
         self._cameras: list[dict] = []          # #305 the cameras (id, name), in their order
         self._hidden: set[int] = set()          # #305 the cameras unchecked in "Cameras"
         self._lanes_height: float | None = None  # #305 the lanes' height dragged to, None: the default
@@ -432,7 +433,7 @@ class CameraTimeline(ft.Container):
         if page is None or self._range_dialog is not None:
             return
         self._fill_range_fields()
-        self._range_dialog = ft.AlertDialog(
+        self._range_dialog = AppDialog(fit_width=False,
             modal=False, title=ft.Text("Custom date range"),
             content=ft.Column([self._start_field, self._end_field], tight=True, spacing=16,
                               horizontal_alignment=ft.CrossAxisAlignment.CENTER),

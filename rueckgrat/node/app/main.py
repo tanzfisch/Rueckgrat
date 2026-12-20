@@ -172,6 +172,13 @@ class CameraZoomRequest(CameraResolveRequest):
     position: Optional[float] = None
 
 
+class CameraDeterrenceRequest(CameraResolveRequest):
+    """#310 trigger or stop camera spotlight/floodlight and/or integrated siren"""
+    spotlight: bool = False
+    siren: bool = False
+    active: bool = True
+
+
 class CameraSyncRequest(BaseModel):
     cameras: List[Dict[str, Any]]
 
@@ -211,6 +218,17 @@ def camera_zoom(request: CameraZoomRequest):
     if zoom is None:
         raise HTTPException(status_code=404, detail="the camera has no ONVIF")
     return zoom
+
+@app.post("/cameras/deterrence")
+def camera_deterrence(request: CameraDeterrenceRequest):
+    """#310 trigger or stop the camera's spotlight/floodlight or siren via ONVIF / vendor command"""
+    result = _cameras().deterrence(
+        request.camera, request.username, request.password,
+        spotlight=request.spotlight, siren=request.siren, active=request.active,
+    )
+    if result is None:
+        return {"supported": False, "spotlight": False, "siren": False, "detail": "the camera has no ONVIF"}
+    return result
 
 @app.put("/cameras/streams")
 def sync_cameras(request: CameraSyncRequest):

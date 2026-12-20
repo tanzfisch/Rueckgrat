@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 import flet as ft
+from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 
 from app.ui.gallery_page import GalleryPage, broken_image_fallback
@@ -133,7 +134,7 @@ class ProfileImageSlot(ft.Row):
         if self.file_key and self.on_remove:
             actions.append(ft.TextButton("Remove", on_click=self._on_remove_image, style=theme.STYLES["button"]["style"]))
         actions.append(ft.TextButton("Cancel", on_click=lambda e: self.page.pop_dialog(), style=theme.STYLES["button"]["style"]))
-        self.page.show_dialog(ft.AlertDialog(title=ft.Text(self.title), actions=actions))
+        self.page.show_dialog(AppDialog(fit_width=False, title=ft.Text(self.title), actions=actions))
 
     async def _on_upload_image(self, e=None):
         self.page.pop_dialog()
@@ -171,7 +172,7 @@ class ProfileImageSlot(ft.Row):
 
         gallery = GalleryPage(None, on_select=select)
         self.page.show_dialog(
-            ft.AlertDialog(
+            AppDialog(fit_width=False,
                 title=ft.Text("Choose from gallery"),
                 content=ft.Container(width=500, height=600, content=gallery),
                 actions=[ft.TextButton("Cancel", on_click=close, style=theme.STYLES["button"]["style"])],
