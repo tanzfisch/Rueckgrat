@@ -1,10 +1,14 @@
 Changelog
 =========
 
-0.49.0
+0.50.0
 ------
 
 - #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
+
+0.49.0
+------
+
 - #316 companion was too chatty on surveillance events
 - #318 ignore quiet hours for surveillance critical events
 - added setting for CPU only rendering of video streams for better compatiblity with old hardware
