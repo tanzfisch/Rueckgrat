@@ -4,6 +4,7 @@ Changelog
 0.50.0
 ------
 
+- #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
 - #311 new Rückgrat desktop application
   - the Rückgrat desktop application has top-level tabs, the first one "Installation" holds the installation configuration editor
   - the settings of the Installation tab are laid out like the alarm settings: each key with its value on the left, all value fields, dropdowns, switches and check boxes the same width, and a grey description of the setting on the right
@@ -19,7 +20,6 @@ Changelog
 0.49.0
 ------
 
-- #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
 - #316 companion was too chatty on surveillance events
 - #318 ignore quiet hours for surveillance critical events
 - added setting for CPU only rendering of video streams for better compatiblity with old hardware
