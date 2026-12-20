@@ -16,6 +16,7 @@ Changelog
   - "Add host" on the Discovery page adds the discovered host and stays on the Discovery page, so several hosts can be added before editing them
   - a discovered machine that says "no ssh key login" has a "Set up SSH key" button on the Discovery page: a dialog in the app asks for the password of the configured user on that machine, installs the ssh key there with ssh-copy-id and checks the machine again. the password is not saved. a machine whose ssh host key changed shows that instead and gets no key setup
   - fix: "Set up SSH key" failed the login even with the correct password, because ssh did not pass the pipe with the password on to the askpass program. the password now goes through a named pipe that the askpass program opens by its path. if passing the password fails, the dialog says so instead of "wrong password"
+- #320 fixed siren and spotlight on Reolink cameras
 
 0.49.0
 ------
