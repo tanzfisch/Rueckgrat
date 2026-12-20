@@ -4,6 +4,7 @@ Changelog
 0.50.0
 ------
 
+- #322 Windows self-update: strip inherited Flet and embedded Python runtime environment variables (in both WindowsInstaller/LinuxInstaller and the shared Inno Setup script) and set WorkingDir before relaunching the updated app so chat and surveillance show the login screen on the first restart
 - #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
 - #311 new Rückgrat desktop application
   - the Rückgrat desktop application has top-level tabs, the first one "Installation" holds the installation configuration editor

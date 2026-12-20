@@ -400,3 +400,42 @@ def test_windows_restart_now_runs_the_setup_and_quits(monkeypatch, tmp_path):
     taken, started, exited, page = windows_install(monkeypatch, tmp_path, "Restart now")
     assert started[0][0] == str(tmp_path / "setup.exe") and "/RELAUNCH=1" in started[0] and exited == [0]
 
+
+
+def test_windows_and_linux_installers_strip_flet_and_python_env_on_restart(monkeypatch, tmp_path):
+    from rueckgrat_client.utils.linux_installer import LinuxInstaller
+
+    dirty = {
+        "PATH": "/usr/bin",
+        "LOCALAPPDATA": "C:\\Users\\martin\\AppData\\Local",
+        "FLET_SERVER_PORT": "54321",
+        "FLET_DART_BRIDGE_PORT": "12345",
+        "FLET_APP_STORAGE_TEMP": "/tmp/flet",
+        "SERIOUS_PYTHON_SITE_PACKAGES": "/tmp/sp",
+        "PYTHONPATH": "/tmp/old",
+        "PYTHONHOME": "/tmp/py",
+    }
+    cleaned = WindowsInstaller.clean_env(dirty)
+    assert cleaned == {"PATH": "/usr/bin", "LOCALAPPDATA": "C:\\Users\\martin\\AppData\\Local"}
+
+    seen = []
+    monkeypatch.setattr("rueckgrat_client.utils.windows_installer.os.environ", dict(dirty))
+    monkeypatch.setattr("rueckgrat_client.utils.windows_installer.subprocess.Popen",
+                        lambda cmd, **kw: seen.append((cmd, kw)))
+    monkeypatch.setattr("rueckgrat_client.utils.windows_installer.os._exit",
+                        lambda code: (_ for _ in ()).throw(SystemExit(code)))
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(WindowsInstaller(tmp_path / "rueckgrat-chat.exe").install(tmp_path / "setup.exe"))
+    assert exc.value.code == 0
+    assert seen[0][1]["env"] == cleaned
+
+    linux_seen = []
+    monkeypatch.setattr("rueckgrat_client.utils.linux_installer.os.environ", {**dirty, "APPIMAGE": "/tmp/app.AppImage"})
+    monkeypatch.setattr("rueckgrat_client.utils.linux_installer.subprocess.Popen",
+                        lambda cmd, **kw: linux_seen.append((cmd, kw)))
+    monkeypatch.setattr("rueckgrat_client.utils.linux_installer.os._exit",
+                        lambda code: (_ for _ in ()).throw(SystemExit(code)))
+    with pytest.raises(SystemExit) as exc:
+        LinuxInstaller._restart(tmp_path / "rueckgrat-chat")
+    assert exc.value.code == 0
+    assert linux_seen[0][1]["env"] == cleaned
