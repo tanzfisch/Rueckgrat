@@ -51,7 +51,7 @@ def test_alarm_controller_handles_pre_alarm_active_and_cleared(monkeypatch):
     monkeypatch.setattr(CameraAlarmController._tts, "stop", lambda: spoken.append("stop"))
 
     fake_overlay = types.SimpleNamespace(
-        show=lambda title, detail, flash=True, pre_alarm=False: shown_overlays.append((title, detail, flash, pre_alarm)),
+        show=lambda title, detail, flash=True, pre_alarm=False, color=None: shown_overlays.append((title, detail, flash, pre_alarm)),
         hide=lambda: hidden_overlays.append(True),
     )
     monkeypatch.setattr(CameraAlarmController, "_overlay", fake_overlay)
@@ -245,7 +245,7 @@ def test_a_category_test_runs_its_client_actions_labelled_as_a_test_and_safe_doe
     monkeypatch.setattr(CameraAlarmController._tts, "stop", lambda: None)
     monkeypatch.setattr(Notifier, "camera_alert", classmethod(lambda cls, a: None))
     monkeypatch.setattr(CameraAlarmController, "_overlay", types.SimpleNamespace(
-        show=lambda title, detail, flash=True, pre_alarm=False: overlays.append(title), hide=lambda: None))
+        show=lambda title, detail, flash=True, pre_alarm=False, color=None: overlays.append(title), hide=lambda: None))
     monkeypatch.setattr(hub_module.Hub, "mark_camera_alarm_safe", classmethod(lambda cls, **kw: safe_calls.append(kw)))
     dlg = CameraCategoriesDialog(SituationsHub())
     asyncio.run(dlg.load())
@@ -290,7 +290,7 @@ def test_the_test_button_becomes_stop_while_its_test_runs_and_stop_tells_the_hub
     monkeypatch.setattr(CameraAlarmController._tts, "stop", lambda: stopped.append("tts"))
     monkeypatch.setattr(Notifier, "camera_alert", classmethod(lambda cls, a: None))
     monkeypatch.setattr(CameraAlarmController, "_overlay", types.SimpleNamespace(
-        show=lambda title, detail, flash=True, pre_alarm=False: None, hide=lambda: hidden.append(True)))
+        show=lambda title, detail, flash=True, pre_alarm=False, color=None: None, hide=lambda: hidden.append(True)))
     monkeypatch.setattr(hub_module.Hub, "mark_camera_alarm_safe", classmethod(lambda cls, **kw: safe_calls.append(kw)))
     dlg = CameraCategoriesDialog(SituationsHub())
     CameraAlarmController.register_state_listener(dlg._alarm_state_changed)
@@ -418,7 +418,7 @@ def test_a_category_test_with_flash_asks_the_overlay_to_flash(monkeypatch):
     monkeypatch.setattr(CameraAlarmController._tts, "stop", lambda: None)
     monkeypatch.setattr(Notifier, "camera_alert", classmethod(lambda cls, a: None))
     monkeypatch.setattr(CameraAlarmController, "_overlay", types.SimpleNamespace(
-        show=lambda title, detail, flash=True, pre_alarm=False: shown.append(flash), hide=lambda: None))
+        show=lambda title, detail, flash=True, pre_alarm=False, color=None: shown.append(flash), hide=lambda: None))
     try:
         dlg = CameraCategoriesDialog(SituationsHub())
         asyncio.run(dlg.load())
@@ -517,7 +517,7 @@ def test_a_category_test_plays_its_warning_clip_on_the_camera_through_the_hub_an
     monkeypatch.setattr(CameraAlarmController._tts, "stop", lambda: None)
     monkeypatch.setattr(Notifier, "camera_alert", classmethod(lambda cls, a: None))
     monkeypatch.setattr(CameraAlarmController, "_overlay", types.SimpleNamespace(
-        show=lambda title, detail, flash=True, pre_alarm=False: None, hide=lambda: None))
+        show=lambda title, detail, flash=True, pre_alarm=False, color=None: None, hide=lambda: None))
     monkeypatch.setattr(hub_module.Hub, "mark_camera_alarm_safe", classmethod(lambda cls, **kw: safe_calls.append(kw)))
     monkeypatch.setattr(hub_module.Hub, "play_camera_alarm_test_clip",
                         classmethod(lambda cls, camera_id, clip: calls.append(("play", camera_id, clip))))
@@ -556,8 +556,8 @@ def test_a_category_test_plays_its_warning_clip_on_the_camera_through_the_hub_an
         monkeypatch.setattr(CameraAlarmController, "_overlay", None)
 
 
-# ---------------------------------------------------------------- #310 a category test switches the camera spotlight and siren
-def test_a_category_test_switches_the_camera_spotlight_and_siren_through_the_hub_and_stop_ends_them(monkeypatch):
+# ---------------------------------------------------------------- #320 a category test does not switch the camera spotlight or siren
+def test_a_category_test_does_not_switch_the_camera_spotlight_or_siren(monkeypatch):
     import time
     from rueckgrat_client.utils import hub as hub_module
     calls = []
@@ -566,18 +566,12 @@ def test_a_category_test_switches_the_camera_spotlight_and_siren_through_the_hub
     monkeypatch.setattr(CameraAlarmController._tts, "stop", lambda: None)
     monkeypatch.setattr(Notifier, "camera_alert", classmethod(lambda cls, a: None))
     monkeypatch.setattr(CameraAlarmController, "_overlay", types.SimpleNamespace(
-        show=lambda title, detail, flash=True, pre_alarm=False: None, hide=lambda: None))
+        show=lambda title, detail, flash=True, pre_alarm=False, color=None: None, hide=lambda: None))
     monkeypatch.setattr(hub_module.Hub, "play_camera_alarm_test_clip", classmethod(lambda cls, camera_id, clip: None))
     monkeypatch.setattr(hub_module.Hub, "stop_camera_alarm_test_clip", classmethod(lambda cls: None))
     monkeypatch.setattr(hub_module.Hub, "start_camera_alarm_test_deterrence",
                         classmethod(lambda cls, camera_id, spotlight, siren: calls.append(("start", camera_id, spotlight, siren))))
     monkeypatch.setattr(hub_module.Hub, "stop_camera_alarm_test_deterrence", classmethod(lambda cls: calls.append(("stop",))))
-
-    def wait_for(n):
-        for _ in range(100):
-            if len(calls) >= n:
-                return
-            time.sleep(0.02)
 
     dlg = CameraCategoriesDialog(SituationsHub())
     try:
@@ -587,33 +581,105 @@ def test_a_category_test_switches_the_camera_spotlight_and_siren_through_the_hub
         w["camera_siren"].value = True
         w["warning_clip"].value = ""
         dlg.test_button_clicked("critical")
-        wait_for(1)
-        assert calls == [("start", 4, True, True)]
+        time.sleep(0.3)
         dlg.test_button_clicked("critical")                                       # Stop
-        wait_for(2)
-        assert calls == [("start", 4, True, True), ("stop",)]
+        time.sleep(0.3)
+        assert not any(call[0] == "start" for call in calls)
 
-        dlg.test_button_clicked("critical")
-        wait_for(3)
-        CameraAlarmController.mark_safe()                                         # We're safe
-        wait_for(4)
-        assert calls[2:] == [("start", 4, True, True), ("stop",)]
+        texts = []
 
-        dlg.test_button_clicked("critical")
-        wait_for(5)
-        CameraAlarmController.handle_alert({"camera": "Door", "category": "critical", "stage": "active",
-                                            "actions": {}})                       # a real alarm takes over
-        wait_for(6)
-        assert calls[4:] == [("start", 4, True, True), ("stop",)]
+        def collect(control):
+            if isinstance(control, ft.Text):
+                texts.append(control.value)
+            for attr in ("controls", "content"):
+                child = getattr(control, attr, None)
+                if isinstance(child, list):
+                    for c in child:
+                        collect(c)
+                elif child is not None and not isinstance(child, str):
+                    collect(child)
 
-        # a category with neither spotlight nor siren asks the hub for nothing
-        n = dlg._category_widgets["normal"]
-        n["camera_spotlight"].value = False
-        n["camera_siren"].value = False
-        dlg.test_button_clicked("normal")
+        for page in dlg._category_pages:
+            collect(page)
+        assert sum("The camera spotlight is not run during the test." in t for t in texts) == len(dlg._category_pages)
+        assert sum("The camera siren is not run during the test." in t for t in texts) == len(dlg._category_pages)
+        for note in CameraCategoriesDialog.ACTION_NOTES.values():
+            assert texts.count(note) == len(dlg._category_pages)
+        for key in ("Notify", "Volume", "Loop sound", "Flash border", "Bring to front", "Auto-switch camera",
+                    "Spoken TTS", "Camera spotlight", "Camera siren"):
+            assert texts.count(key) == len(dlg._category_pages)
+        assert "not run" in CameraCategoriesDialog.TEST_TOOLTIP
+    finally:
         CameraAlarmController.stop_test()
-        time.sleep(0.2)
-        assert len(calls) == 6
+        monkeypatch.setattr(CameraAlarmController, "_overlay", None)
+
+
+
+def test_flash_color_normalization_and_overlay_flashing():
+    from rueckgrat_client.common.alarm_situation import AlarmSituation
+    from rueckgrat_client.ui.alarm_overlay import AlarmOverlay
+
+    assert AlarmSituation.normalize_flash_color(None) == "#EF5350"
+    assert AlarmSituation.normalize_flash_color("not-a-color") == "#EF5350"
+    assert AlarmSituation.normalize_flash_color("#42a5f5") == "#42A5F5"
+    normalized = AlarmSituation.normalize_category_actions({"flash_overlay": True, "flash_color": "#00e5ff"})
+    assert normalized["flash_color"] == "#00E5FF"
+
+    async def run():
+        page, tasks = _overlay_page()
+        overlay = AlarmOverlay(on_safe=lambda: None)
+        overlay.attach(page)
+        overlay.show("CRITICAL alarm: Door", "person detected", flash=True, pre_alarm=False, color="#42A5F5")
+        await tasks.pop()
+        border, _banner = page.overlay
+        seen = {border.border.top.color}
+        for _ in range(6):
+            await asyncio.sleep(0.25)
+            seen.add(border.border.top.color)
+        assert seen == {"#42A5F5", "#6642A5F5"}
+        overlay.hide()
+        assert page.overlay == []
+
+    asyncio.run(run())
+
+
+def test_border_color_setting_saves_and_passes_to_overlay_and_custom_chooser(monkeypatch):
+    shown_colors = []
+    monkeypatch.setattr(CameraAlarmController._sound, "play", lambda sound, volume=0.8, loop=False: None)
+    monkeypatch.setattr(CameraAlarmController._sound, "stop", lambda: None)
+    monkeypatch.setattr(CameraAlarmController._tts, "stop", lambda: None)
+    monkeypatch.setattr(Notifier, "camera_alert", classmethod(lambda cls, a: None))
+    monkeypatch.setattr(CameraAlarmController, "_overlay", types.SimpleNamespace(
+        show=lambda title, detail, flash=True, pre_alarm=False, color=None: shown_colors.append((flash, color)),
+        hide=lambda: None,
+    ))
+
+    hub = SituationsHub()
+    dlg = CameraCategoriesDialog(hub)
+    opened = []
+    fake_page = types.SimpleNamespace(show_dialog=lambda d: opened.append(d), run_task=lambda fn, *a: None)
+    monkeypatch.setattr(CameraCategoriesDialog, "page", property(lambda self: fake_page))
+    try:
+        asyncio.run(dlg.load())
+        w = dlg._category_widgets["critical"]
+        assert w["flash_color"].value == "#EF5350"
+
+        w["flash_overlay"].value = True
+        w["flash_color"].value = "#42A5F5"
+        dlg._flash_color_selected("critical", None)
+        assert asyncio.run(dlg.save_situation()) is True
+        assert hub.saved[-1][2]["critical"]["flash_color"] == "#42A5F5"
+
+        dlg.test_alarm("critical")
+        assert shown_colors[-1] == (True, "#42A5F5")
+
+        # Choosing "Custom ..." opens ColorChooserDialog and saves the picked colour
+        w["flash_color"].value = CameraCategoriesDialog.CUSTOM_COLOR
+        dlg._flash_color_selected("critical", None)
+        assert len(opened) == 1
+        asyncio.run(opened[0]._on_done("#12AB34"))
+        assert w["flash_color"].value == "#12AB34"
+        assert hub.saved[-1][2]["critical"]["flash_color"] == "#12AB34"
     finally:
         CameraAlarmController.stop_test()
         monkeypatch.setattr(CameraAlarmController, "_overlay", None)

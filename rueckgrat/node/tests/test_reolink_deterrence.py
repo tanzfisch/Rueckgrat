@@ -61,7 +61,7 @@ def test_reolink_switches_spotlight_and_siren_off(monkeypatch):
     assert all(base == "http://192.168.2.170:8080" for base, _, _ in api.requests)
     sent = commands(api)
     assert ("cmd=SetWhiteLed&token=tok123", {"WhiteLed": {"channel": 0, "state": 0}}) in sent
-    assert ("cmd=AudioAlarmPlay&token=tok123", {"alarm_mode": "manu", "manual_switch": 0, "channel": 0}) in sent
+    assert ("cmd=AudioAlarmPlay&token=tok123", {"alarm_mode": "manul", "manual_switch": 0, "channel": 0}) in sent
 
 
 def test_reolink_says_when_http_and_https_are_disabled(monkeypatch):

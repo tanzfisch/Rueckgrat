@@ -27,6 +27,11 @@ Changelog
 - #310 improve alarm settings
 - #310 camera spotlight and siren: each camera vendor is controlled by its own class, Reolink cameras through the official Reolink HTTP API (Login token, SetWhiteLed, AudioAlarmPlay) on the HTTPS or HTTP port enabled on the camera; a category's Test switches the camera spotlight and siren on the first camera as a real alarm does, and Stop, We're safe or a real alarm switches them off
 - #310 the check boxes "Camera spotlight" and "Camera siren" in the Alarms dialog are disabled for now
+- #320 Reolink camera siren: stopping the siren uses alarm_mode "manul", which the cameras accept; "manu" was refused with "param error", so Stop of a test or the end of an alarm could not stop the siren
+- #320 the check boxes "Camera spotlight" and "Camera siren" in the Alarms dialog are enabled again
+- #320 a category's Test in the Alarms dialog neither turns the camera spotlight on nor runs the camera siren, and a note under those check boxes says so; a real alarm still switches them on as configured
+- #320 the actions of each category in the Alarms dialog use the same layout as the settings above them: key as the label on the value field, value, and a grey description to the right; the descriptions of "Camera spotlight" and "Camera siren" say that they are not run during the test
+- #320 added a Border colour setting (preset colours and custom colour chooser) for each alarm category's flashing border
 
 0.48.0
 ------
