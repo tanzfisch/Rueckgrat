@@ -38,7 +38,7 @@ The logins are stored on the hub with the camera. They are never shown again aft
 Reolink cameras (except battery-powered ones) come with RTSP and ONVIF switched off. Out of the box only Reolink's own port 9000 is open, so a scan does not find them until you switch RTSP and ONVIF on.
 
 1. Open the camera in the Reolink app and go to the settings icon, **More Features**, **Advanced Network Settings**, **Server Settings**. In the Reolink Client on a PC it is **Device Settings**, **Network**, **Advanced**, **Server Settings**; in a web browser the gear icon, **Network**, **Advanced**, **Server Settings**, **Set Up**.
-2. Turn on **RTSP** (port 554) and **ONVIF** (port 8000). Turn on HTTP or HTTPS as well if you want to open the camera's web page.
+2. Turn on **RTSP** (port 554) and **ONVIF** (port 8000). RTSP is needed for the video. ONVIF is needed for zoom and for the camera spotlight and siren. Also turn on **HTTPS** (port 443) or **HTTP**: Rückgrat uses Reolink's HTTP API on those ports for the camera spotlight and siren, and you need them to open the camera's web page.
 3. Press **Scan** in the surveillance app and enter the camera's user name and password (the ones you use in the Reolink app).
 
 Notes:
