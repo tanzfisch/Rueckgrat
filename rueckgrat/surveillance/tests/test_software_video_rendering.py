@@ -61,11 +61,12 @@ def test_the_preferences_show_the_software_video_rendering_switch(config, hub):
     assert isinstance(preferences, PreferencesSettingsPage)
     sections = [c for c in preferences.controls if isinstance(c, SettingsSection)]
     assert "Video" in [s.controls[0].value for s in sections]
-    assert settings.software_video_switch.value is False
-    settings.software_video_switch.value = True
-    settings._software_video_changed()
+    assert preferences.software_video_switch.value is False
+    preferences.software_video_switch.value = True
+    preferences.on_software_video_changed()
     assert SurveillanceConfig().software_video_rendering is True
-    assert SettingsPage(lambda: None, lambda: None, lambda: None).software_video_switch.value is True
+    reopened = SettingsPage(lambda: None, lambda: None, lambda: None).pages["Preferences"]
+    assert reopened.software_video_switch.value is True
 
 
 def test_a_tile_uses_hardware_rendering_unless_software_rendering_is_asked():

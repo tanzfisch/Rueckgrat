@@ -6,7 +6,6 @@ from rueckgrat_client.ui.appearance_settings_page import AppearanceSettingsPage
 from rueckgrat_client.ui.doc_settings_page import DocSettingsPage
 from rueckgrat_client.ui.network_settings_page import NetworkSettingsPage
 from rueckgrat_client.ui.preferences_settings_page import PreferencesSettingsPage
-from rueckgrat_client.ui.settings_section import SettingsSection
 from rueckgrat_client.ui.settings_view import SettingsView
 from app.surveillance_config import SurveillanceConfig
 
@@ -28,7 +27,7 @@ class SettingsPage(ft.Column):
         ])
         self.pages = {
             "Account": AccountSettingsPage(on_logged_out),
-            "Preferences": PreferencesSettingsPage(SurveillanceConfig(), [self._video_section()]),
+            "Preferences": PreferencesSettingsPage(SurveillanceConfig()),
             "Network": NetworkSettingsPage(SurveillanceConfig()),
             "Appearance": AppearanceSettingsPage(SurveillanceConfig(), on_mode_changed),
             "Credits": DocSettingsPage("CREDITS.md"),
@@ -36,22 +35,6 @@ class SettingsPage(ft.Column):
         }
         self._view = SettingsView(header, self.pages, tab)
         self.controls = [self._view]
-
-    def _video_section(self) -> SettingsSection:
-        """the video rendering of this device: software rendering for machines whose GPU or driver shows the camera
-        streams black or flickering. the cameras are built anew when the settings are left"""
-        config = SurveillanceConfig()
-        self.software_video_switch = ft.Switch(value=config.software_video_rendering,
-                                               on_change=self._software_video_changed)
-        return SettingsSection(
-            "Video",
-            ft.Row([self.software_video_switch, ft.Text("Software video rendering", expand=True)]),
-            ft.Text("draws the camera streams with the CPU instead of the GPU, if they stay black or flicker on this "
-                    "machine", color=theme.TEXT_DIM, size=12),
-        )
-
-    def _software_video_changed(self, e=None):
-        SurveillanceConfig().software_video_rendering = bool(self.software_video_switch.value)
 
     async def _back_clicked(self, e):
         await self._on_back()

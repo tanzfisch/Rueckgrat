@@ -498,6 +498,16 @@ class RueckgratConfig:
         self._set("chat", "priority_cameras", ",".join(str(int(i)) for i in value))
 
     @property
+    def software_video_rendering(self) -> bool:
+        """the camera streams are drawn by the CPU instead of the GPU (media_kit's S/W rendering), for machines whose GPU
+        or driver shows them black or flickering. off by default, this device only"""
+        return self._get("chat", "software_video_rendering", "false") == "true"
+
+    @software_video_rendering.setter
+    def software_video_rendering(self, value: bool):
+        self._set("chat", "software_video_rendering", "true" if value else "false")
+
+    @property
     def theme(self) -> str:
         """"dark" (default) or "light", this device only"""
         return self._get("chat", "theme", "dark")
