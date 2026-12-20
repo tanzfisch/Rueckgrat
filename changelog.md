@@ -4,6 +4,8 @@ Changelog
 0.50.0
 ------
 
+- #265 local web searches: the user can set a manual location override in chat Settings -> Preferences (all platforms) and on Android the app also uses the phone's location via flet-geolocator when available (reverse-geocoded to city/country on the hub). The location is only passed to websearch tool prompts and never added to chat scene context
+- settings UI (chat and surveillance): each editable settings page (Account, Preferences, Network, Appearance) now has a single Save button instead of per-section save buttons, and switching tabs or leaving Settings with unsaved changes shows a warning dialog (Cancel / Discard / Save)
 - #322 Windows self-update: strip inherited Flet and embedded Python runtime environment variables (in both WindowsInstaller/LinuxInstaller and the shared Inno Setup script) and set WorkingDir before relaunching the updated app so chat and surveillance show the login screen on the first restart
 - #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
 - #311 new Rückgrat desktop application

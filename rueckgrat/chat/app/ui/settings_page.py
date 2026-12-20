@@ -1,11 +1,12 @@
+import asyncio
 """#286 chat's settings: the sections shared with the surveillance app (Account, Preferences, Network, Appearance,
 Credits, Licenses, in rueckgrat_client) and chat's own (Profile, the network drive, the voice and chat input preferences)"""
 import flet as ft
 from app.ui import theme
 
 from app.ui import BasePage
-from app.ui.widgets import Header, ProfileImageView, VoiceSelector, CopyButton
-from app.utils import RueckgratConfig, Hub, Capabilities
+from app.ui.widgets import Header, ProfileImageView, VoiceSelector, CopyButton, MessageBox
+from app.utils import RueckgratConfig, Hub, Capabilities, AndroidLocation
 from app.audio import Text_To_Speech
 from rueckgrat_client.ui.account_settings_page import AccountSettingsPage
 from rueckgrat_client.ui.appearance_settings_page import AppearanceSettingsPage
@@ -38,7 +39,6 @@ def _file_share(share: dict) -> ft.Column:
         *[ft.Text(note, color=theme.TEXT_DIM, size=12, no_wrap=False) for note in share["notes"]],
         *(contacts or [ft.Text("no shared files yet", color=theme.TEXT_DIM, size=12)]),
     )
-
 
 
 class ProfileSettingsPage(ft.Column):
@@ -82,7 +82,6 @@ class ProfileSettingsPage(ft.Column):
             texts.append(ft.Text("no profile yet", color=theme.TEXT_DIM, size=12))
         return texts
 
-
     def on_click_user_profile(self, e=None):
         self.navigator("user_profile_wizz")
 
@@ -97,46 +96,183 @@ class TtsVoicePreference(ft.Column):
         self._selector = VoiceSelector(Hub.get_predefined_voices(), on_play_sample=Text_To_Speech.play_voice_sample,
                                        no_voice_text=self.NO_VOICE_TEXT)
         voice = Hub.get_tts_voice()     # None: the hub can't be reached, the select stays at the contact's voice
+        self._saved_voice_id = voice or ""
         if voice:
             self._selector.set_current_voice(voice)
+        self._saved_voice_key = self._selector.voice_select.value
+        self._saved_voice_bytes = self._selector.voice_file_bytes
         self.controls = SettingsSection(
             "Audio files",
             ft.Text("the voice audio files are spoken with when the AI makes them for you", color=theme.TEXT_DIM, size=12),
             self._selector,
-            ft.Button("save voice", on_click=self.on_click_save, style=theme.STYLES["button"]["style"]),
         ).controls
 
     @property
     def selector(self) -> VoiceSelector:
         return self._selector
 
-    def on_click_save(self, e=None):
+    def _current_page(self):
+        try:
+            return self.page
+        except RuntimeError:
+            return None
+
+    def has_unsaved_changes(self) -> bool:
+        return (
+            self._selector.voice_select.value != self._saved_voice_key
+            or self._selector.voice_file_bytes != self._saved_voice_bytes
+        )
+
+    def discard_changes(self) -> None:
+        self._selector.set_current_voice(self._saved_voice_id)
+        self._saved_voice_key = self._selector.voice_select.value
+        self._saved_voice_bytes = self._selector.voice_file_bytes
+        if self._current_page() is not None:
+            self._selector.update()
+
+    def save(self) -> bool:
+        if not self.has_unsaved_changes():
+            return True
+        page = self._current_page()
         selection = self._selector.get_voice()
         voice_id = Hub.voice_of(selection)
         if voice_id is None:
-            MessageBox.error(self.page, "the voice could not be stored on the hub", title="Voice not saved")
-            return
+            MessageBox.error(page, "the voice could not be stored on the hub", title="Voice not saved")
+            return False
         error = Hub.set_tts_voice(voice_id)
         if error:
-            MessageBox.error(self.page, error, title="Voice not saved")
-            return
+            MessageBox.error(page, error, title="Voice not saved")
+            return False
         # an upload or a predefined voice is stored now: keep its uuid, a fresh list maps it back to its predefined entry
+        self._saved_voice_id = voice_id or ""
         self._selector.set_current_voice(voice_id, Hub.get_predefined_voices() if voice_id else None)
-        self._selector.update()
-        text = "audio files are spoken with this voice" if voice_id else "audio files are spoken with the contact's voice"
-        MessageBox.show(self.page, text, title="Voice saved")
+        self._saved_voice_key = self._selector.voice_select.value
+        self._saved_voice_bytes = self._selector.voice_file_bytes
+        if page is not None:
+            self._selector.update()
+        return True
+
+
+class LocationPreference(ft.Column):
+    """#265 the user's location for localizing web searches only: manual override on all platforms, plus phone GPS on Android"""
+
+    def __init__(self):
+        super().__init__(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        info = Hub.get_location()
+        self._saved_location = info["location"] if info["source"] == "setting" else ""
+        self._status = ft.Text(self._status_text(info), color=theme.TEXT_DIM, size=12)
+        self._location_edit = ft.TextField(
+            label="Manual location",
+            hint_text="e.g. Palmerston North, New Zealand",
+            value=self._saved_location,
+            **theme.STYLES["field"],
+        )
+        buttons = [
+            ft.Button("clear manual location", on_click=self.on_click_clear, style=theme.STYLES["button"]["style"]),
+        ]
+        if AndroidLocation.is_available():
+            buttons.append(ft.Button("use phone location", on_click=self.on_click_phone_location,
+                                     style=theme.STYLES["button"]["style"]))
+        self.controls = SettingsSection(
+            "Websearch location",
+            ft.Text("used only for local web searches, never added to chat scenes", color=theme.TEXT_DIM, size=12),
+            self._status,
+            self._location_edit,
+            *buttons,
+        ).controls
+
+    @staticmethod
+    def _status_text(info: dict) -> str:
+        location = info.get("location") or ""
+        source = info.get("source") or ""
+        device = info.get("device_location") or ""
+        if source == "setting" and location:
+            extra = f" (phone: {device})" if device else ""
+            return f"Manual location: {location}{extra}"
+        if source == "device" and location:
+            return f"Using phone location: {location}"
+        return "No location set"
+
+    def _current_page(self):
+        try:
+            return self.page
+        except RuntimeError:
+            return None
+
+    def _refresh_view(self, info: dict):
+        self._status.value = self._status_text(info)
+        self._location_edit.value = info["location"] if info["source"] == "setting" else ""
+        if self._current_page() is not None:
+            self.update()
+
+    def has_unsaved_changes(self) -> bool:
+        return (self._location_edit.value or "").strip() != self._saved_location
+
+    def discard_changes(self) -> None:
+        self._location_edit.value = self._saved_location
+        if self._current_page() is not None:
+            self.update()
+
+    def save(self) -> bool:
+        if not self.has_unsaved_changes():
+            return True
+        page = self._current_page()
+        value = (self._location_edit.value or "").strip()
+        error = Hub.set_location(value or None)
+        if error:
+            MessageBox.error(page, error, title="Location not saved")
+            return False
+        info = Hub.get_location()
+        self._saved_location = info["location"] if info["source"] == "setting" else ""
+        self._refresh_view(info)
+        return True
+
+    def on_click_clear(self, e=None):
+        self._location_edit.value = ""
+        if self._current_page() is not None:
+            self._location_edit.update()
+
+    def on_click_phone_location(self, e=None):
+        page = self._current_page()
+        if page is not None:
+            page.run_task(self._use_phone_location)
+
+    async def _use_phone_location(self):
+        location, error = await AndroidLocation.refresh(ask_permission=True, force=True)
+        page = self._current_page()
+        if error:
+            if page is not None:
+                MessageBox.error(page, error, title="Phone location")
+            return
+        clear_error = await asyncio.to_thread(Hub.set_location, None)
+        page = self._current_page()
+        if clear_error:
+            if page is not None:
+                MessageBox.error(page, clear_error, title="Phone location")
+            return
+        info = await asyncio.to_thread(Hub.get_location)
+        self._saved_location = info["location"] if info["source"] == "setting" else ""
+        self._refresh_view(info)
+        shown = info["location"] or location
+        text = f"web searches will use your phone's location ({shown})" if shown else "phone location updated"
+        if page is not None:
+            MessageBox.show(page, text, title="Phone location")
 
 
 class ChatPreferencesSettingsPage(PreferencesSettingsPage):
-    """the shared Preferences (timezone, updates) with chat's own: the voice of made audio files (on the hub) and the
-    chat input (this device)"""
+    """the shared Preferences (timezone, updates) with chat's own: websearch location, the voice of made audio files
+    (on the hub) and the chat input (this device)"""
     def __init__(self):
         config = RueckgratConfig()
-        # stored on this device only, saved on change
-        self.enter_sends_switch = ft.Switch(value=config.enter_sends, on_change=self.on_enter_sends_changed)
+        self._saved_enter_sends = bool(config.enter_sends)
+        # stored on this device only, saved with the page's Save button
+        self.enter_sends_switch = ft.Switch(value=self._saved_enter_sends)
+        # #265 localizes web searches only (manual override on all platforms, phone GPS on Android)
+        self._location = LocationPreference()
         # the voice audio files are made with (text_to_speech on the hub), none: each contact's own. offered like a contact's voice
         self._tts_voice = TtsVoicePreference()
         super().__init__(config, [
+            self._location,
             Capabilities.bind(self._tts_voice, "tts"),     # only while the hub can speak
             SettingsSection(
                 "Chat",
@@ -146,8 +282,36 @@ class ChatPreferencesSettingsPage(PreferencesSettingsPage):
             ),
         ])
 
-    def on_enter_sends_changed(self, e=None):
-        RueckgratConfig().enter_sends = self.enter_sends_switch.value
+    def has_unsaved_changes(self) -> bool:
+        return (
+            super().has_unsaved_changes()
+            or self._location.has_unsaved_changes()
+            or self._tts_voice.has_unsaved_changes()
+            or bool(self.enter_sends_switch.value) != self._saved_enter_sends
+        )
+
+    def discard_changes(self) -> None:
+        self._location.discard_changes()
+        self._tts_voice.discard_changes()
+        self.enter_sends_switch.value = self._saved_enter_sends
+        super().discard_changes()
+
+    def _save_extra(self) -> tuple[bool, bool]:
+        changed = False
+        if self._location.has_unsaved_changes():
+            if not self._location.save():
+                return False, False
+            changed = True
+        if self._tts_voice.has_unsaved_changes():
+            if not self._tts_voice.save():
+                return False, False
+            changed = True
+        enter_sends = bool(self.enter_sends_switch.value)
+        if enter_sends != self._saved_enter_sends:
+            self._config.enter_sends = enter_sends
+            self._saved_enter_sends = enter_sends
+            changed = True
+        return True, changed
 
 
 class SettingsPage(BasePage):
@@ -155,7 +319,7 @@ class SettingsPage(BasePage):
         super().__init__(navigator)
 
         self.header = Header(navigator, False, True)
-        self.header.on_go_back = self.on_go_back
+        self.header.on_go_back = self._on_back_clicked
 
         logged_in = bool(Hub.access_token)
         # before login only the hub connection can be set
@@ -180,6 +344,9 @@ class SettingsPage(BasePage):
         self._settings_view = SettingsView(self.header, self.pages)
         self.controls = [self._settings_view]
 
+    def _on_back_clicked(self, e=None):
+        self._settings_view.confirm_leave(self.on_go_back)
+
     def on_go_back(self, e=None):
         if not self.navigator.back():
             self.navigator("contacts" if Hub.access_token else "login")
@@ -188,6 +355,6 @@ class SettingsPage(BasePage):
         if tab in self.pages:
             self._settings_view.select(tab)
 
-    def on_mode_changed(self):
-        # every page is built anew with the new colours, this one opens on the same tab again
-        self.navigator("settings", tab="Appearance")
+    def on_mode_changed(self, tab: str = "Appearance"):
+        # every page is built anew with the new colours, this one opens on the target tab again
+        self.navigator("settings", tab=tab)

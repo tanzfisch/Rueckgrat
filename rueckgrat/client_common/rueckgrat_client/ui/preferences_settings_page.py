@@ -32,20 +32,24 @@ class PreferencesSettingsPage(ft.Column):
         super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self._config = config
         # the companions of all contacts plan their day and keep quiet hours in it
-        timezone = Hub.get_timezone()   # "" if the hub can't be reached, then nothing is selected
+        timezone = Hub.get_timezone() or ""   # "" if the hub can't be reached, then nothing is selected
+        self._saved_timezone = timezone
+        self._use_device_timezone = False
         self.timezone_edit = ft.Dropdown(label="Timezone", value=timezone or None,
-                                         options=self.timezone_options(timezone), **theme.STYLES["field"])
+                                         options=self.timezone_options(timezone),
+                                         on_select=self._on_timezone_selected, **theme.STYLES["field"])
         # the video rendering of this device: software rendering for machines whose GPU or driver shows the camera
         # streams black or flickering. the cameras are built anew when they are opened again
-        self.software_video_switch = ft.Switch(value=config.software_video_rendering,
-                                               on_change=self.on_software_video_changed)
+        self._saved_software_video = bool(config.software_video_rendering)
+        self.software_video_switch = ft.Switch(value=self._saved_software_video)
         # #285 the app updates itself from the GitHub release of its hub, this device only
-        self.auto_update_switch = ft.Switch(value=config.auto_update, on_change=self.on_auto_update_changed)
+        self._saved_auto_update = bool(config.auto_update)
+        self.auto_update_switch = ft.Switch(value=self._saved_auto_update)
+        self.save_button = ft.Button("Save", on_click=self.on_click_save, style=theme.STYLES["button"]["style"])
         self.controls = [
             SettingsSection(
                 "Timezone",
                 self.timezone_edit,
-                ft.Button("save timezone", on_click=self.on_click_save_timezone, style=theme.STYLES["button"]["style"]),
                 ft.Button("use device timezone", on_click=self.on_click_device_timezone, style=theme.STYLES["button"]["style"]),
             ),
             *(extra_sections or []),
@@ -59,33 +63,92 @@ class PreferencesSettingsPage(ft.Column):
                 "Updates",
                 ft.Row([self.auto_update_switch, ft.Text("Update the app when a new build for the hub's release is there", expand=True)]),
             ),
+            self.save_button,
         ]
 
-    def on_click_save_timezone(self, e=None):
-        if not self.timezone_edit.value:
-            MessageBox.error(self.page, "please choose a timezone", title="Timezone not saved")
-            return
-        error = Hub.set_timezone(self.timezone_edit.value)
-        if error:
-            MessageBox.error(self.page, error, title="Timezone not saved")
-            return
-        MessageBox.show(self.page, "your timezone has been saved", title="Timezone saved")
+    def _current_page(self):
+        try:
+            return self.page
+        except RuntimeError:
+            return None
+
+    def _on_timezone_selected(self, e=None):
+        self._use_device_timezone = False
 
     def on_click_device_timezone(self, e=None):
-        """drops the saved timezone, the hub follows this device's again (it gets it at each login)"""
-        error = Hub.clear_timezone()
-        if error:
-            MessageBox.error(self.page, error, title="Timezone not changed")
-            return
-        timezone = Hub.get_timezone()
-        self.timezone_edit.options = self.timezone_options(timezone)
-        self.timezone_edit.value = timezone or None
-        self.timezone_edit.update()
-        MessageBox.show(self.page, "your timezone follows this device again", title="Timezone changed")
+        """marks the timezone to follow this device again when saved"""
+        self._use_device_timezone = True
+        self.timezone_edit.value = None
+        if self._current_page() is not None:
+            self.timezone_edit.update()
 
-    def on_software_video_changed(self, e=None):
-        self._config.software_video_rendering = bool(self.software_video_switch.value)
+    def has_unsaved_changes(self) -> bool:
+        timezone_changed = self._use_device_timezone or ((self.timezone_edit.value or "") != self._saved_timezone)
+        video_changed = bool(self.software_video_switch.value) != self._saved_software_video
+        update_changed = bool(self.auto_update_switch.value) != self._saved_auto_update
+        return timezone_changed or video_changed or update_changed
 
-    def on_auto_update_changed(self, e=None):
-        self._config.auto_update = self.auto_update_switch.value
+    def discard_changes(self) -> None:
+        self._use_device_timezone = False
+        self.timezone_edit.options = self.timezone_options(self._saved_timezone)
+        self.timezone_edit.value = self._saved_timezone or None
+        self.software_video_switch.value = self._saved_software_video
+        self.auto_update_switch.value = self._saved_auto_update
+        if self._current_page() is not None:
+            self.update()
 
+    def _save_extra(self) -> tuple[bool, bool]:
+        """subclasses save their own sections; returns (ok, changed)"""
+        return True, False
+
+    def save(self) -> bool:
+        page = self._current_page()
+        changed = False
+
+        if self._use_device_timezone:
+            error = Hub.clear_timezone()
+            if error:
+                MessageBox.error(page, error, title="Timezone not changed")
+                return False
+            timezone = Hub.get_timezone() or ""
+            self._saved_timezone = timezone
+            self._use_device_timezone = False
+            self.timezone_edit.options = self.timezone_options(timezone)
+            self.timezone_edit.value = timezone or None
+            if page is not None:
+                self.timezone_edit.update()
+            changed = True
+        elif (self.timezone_edit.value or "") != self._saved_timezone:
+            if not self.timezone_edit.value:
+                MessageBox.error(page, "please choose a timezone", title="Timezone not saved")
+                return False
+            error = Hub.set_timezone(self.timezone_edit.value)
+            if error:
+                MessageBox.error(page, error, title="Timezone not saved")
+                return False
+            self._saved_timezone = self.timezone_edit.value
+            changed = True
+
+        extra_ok, extra_changed = self._save_extra()
+        if not extra_ok:
+            return False
+        changed = changed or extra_changed
+
+        software_video = bool(self.software_video_switch.value)
+        if software_video != self._saved_software_video:
+            self._config.software_video_rendering = software_video
+            self._saved_software_video = software_video
+            changed = True
+
+        auto_update = bool(self.auto_update_switch.value)
+        if auto_update != self._saved_auto_update:
+            self._config.auto_update = auto_update
+            self._saved_auto_update = auto_update
+            changed = True
+
+        if changed:
+            MessageBox.show(page, "your preferences have been saved", title="Preferences saved")
+        return True
+
+    def on_click_save(self, e=None):
+        self.save()

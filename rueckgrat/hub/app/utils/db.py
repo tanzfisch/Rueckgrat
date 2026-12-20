@@ -262,7 +262,8 @@ class ChatDB:
         # per user settings. profile: the user's profile json (get_user_data). timezone: IANA name the user chose, the companion
         # plans in it (timestamps stay UTC). device_timezone: the one the app sent at login, used while timezone is NULL.
         # profile_image_key: current user avatar in /hub/images, NULL if none. tts_voice: the voice uuid (voices) the
-        # text_to_speech tool speaks with, NULL: the contact's voice
+        # text_to_speech tool speaks with, NULL: the contact's voice. location: manual websearch location override,
+        # device_location: resolved place name from the phone's GPS, used while location is NULL (#265)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS user_settings (
             user_id INTEGER PRIMARY KEY,
@@ -271,6 +272,8 @@ class ChatDB:
             profile_image_key TEXT,
             device_timezone TEXT DEFAULT NULL,
             tts_voice TEXT DEFAULT NULL,
+            location TEXT DEFAULT NULL,
+            device_location TEXT DEFAULT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )""")
 
@@ -706,6 +709,9 @@ class ChatDB:
         added += [("camera_alarm_rules", "kinds", "TEXT NOT NULL DEFAULT '[]'"),
                   ("camera_alarm_rules", "camera_ids", "TEXT NOT NULL DEFAULT '[]'")]
         added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
+        # #265 per-user websearch location: manual override and phone GPS locality
+        added += [("user_settings", "location", "TEXT DEFAULT NULL"),
+                  ("user_settings", "device_location", "TEXT DEFAULT NULL")]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
                 cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
@@ -4233,6 +4239,38 @@ class ChatDB:
                 INSERT INTO user_settings (user_id, timezone) VALUES (?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET timezone = excluded.timezone
             """, (user_id, timezone))
+            conn.commit()
+            return cursor.rowcount == 1
+
+    def get_user_location(self, user_id: int) -> str | None:
+        """#265 manual location override for local web searches, None if not set"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT location FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+            return row["location"] if row and row["location"] else None
+
+    def set_user_location(self, user_id: int, location: str | None) -> bool:
+        """#265 manual location override for local web searches, None clears it (device_location counts again)"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO user_settings (user_id, location) VALUES (?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET location = excluded.location
+            """, (user_id, location or None))
+            conn.commit()
+            return cursor.rowcount == 1
+
+    def get_device_location(self, user_id: int) -> str | None:
+        """#265 resolved locality from the user's phone GPS, None if none was sent"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT device_location FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+            return row["device_location"] if row and row["device_location"] else None
+
+    def set_device_location(self, user_id: int, location: str | None) -> bool:
+        """#265 stores or clears the resolved phone GPS locality"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO user_settings (user_id, device_location) VALUES (?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET device_location = excluded.device_location
+            """, (user_id, location or None))
             conn.commit()
             return cursor.rowcount == 1
 

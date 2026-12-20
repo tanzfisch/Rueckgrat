@@ -9,7 +9,7 @@ import pytest
 
 CHAT = Path(__file__).resolve().parents[1]
 ROOT = CHAT.parents[1]
-ANDROID_ONLY = {"flet-foreground-service", "flet-notifications", "flet-audio"}
+ANDROID_ONLY = {"flet-foreground-service", "flet-notifications", "flet-audio", "flet-geolocator"}
 
 
 def _names(dependencies: list[str]) -> set[str]:
