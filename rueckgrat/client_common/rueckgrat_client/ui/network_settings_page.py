@@ -16,10 +16,13 @@ class NetworkSettingsPage(ft.Column):
         super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.on_ok = None
         self.config = config
+        self._saved_host = self.config.host or ""
+        self._saved_port = self.config.port or ""
 
-        self.host_input = ft.TextField(label="Host", value=self.config.host, **theme.STYLES["field"])
-        self.port_input = ft.TextField(label="Port", value=self.config.port, **theme.STYLES["field"])
+        self.host_input = ft.TextField(label="Host", value=self._saved_host, **theme.STYLES["field"])
+        self.port_input = ft.TextField(label="Port", value=self._saved_port, **theme.STYLES["field"])
         self._certificate_section = self._certificate()
+        self.save_button = ft.Button("Save", on_click=self._ok, style=theme.STYLES["button"]["style"])
 
         self.controls = [
             SettingsSection(
@@ -27,11 +30,17 @@ class NetworkSettingsPage(ft.Column):
                 ft.Text("host name or IP address and port of your Rueckgrat hub", color=theme.TEXT_DIM, size=12),
                 self.host_input,
                 self.port_input,
-                ft.Button("Save", on_click=self._ok, style=theme.STYLES["button"]["style"]),
             ),
             *self._certificate_section,
             *(extra_sections or []),
+            self.save_button,
         ]
+
+    def _current_page(self):
+        try:
+            return self.page
+        except RuntimeError:
+            return None
 
     def _certificate(self) -> list:
         """#251 the certificate pinned for the connected hub and a way to forget it, nothing for a public one"""
@@ -59,10 +68,27 @@ class NetworkSettingsPage(ft.Column):
         self._certificate_section = []
         self.update()
 
-    def _ok(self, e=None):
-        self.config.host = self.host_input.value or ""
-        self.config.port = self.port_input.value or ""
-        self.page.run_task(Hub.switch_hub)     # #251 another hub is used right away
-        if self.on_ok:
-            self.on_ok()
+    def has_unsaved_changes(self) -> bool:
+        return (self.host_input.value or "") != self._saved_host or (self.port_input.value or "") != self._saved_port
 
+    def discard_changes(self) -> None:
+        self.host_input.value = self._saved_host
+        self.port_input.value = self._saved_port
+        if self._current_page() is not None:
+            self.update()
+
+    def save(self) -> bool:
+        host = self.host_input.value or ""
+        port = self.port_input.value or ""
+        self.config.host = host
+        self.config.port = port
+        self._saved_host = host
+        self._saved_port = port
+        page = self._current_page()
+        if page is not None and hasattr(page, "run_task"):
+            page.run_task(Hub.switch_hub)     # #251 another hub is used right away
+        return True
+
+    def _ok(self, e=None):
+        if self.save() and self.on_ok:
+            self.on_ok()

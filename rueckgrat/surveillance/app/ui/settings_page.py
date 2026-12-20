@@ -1,3 +1,4 @@
+"""#286 the surveillance app's settings: chat's sections shared in rueckgrat_client"""
 import flet as ft
 
 from rueckgrat_client.ui import theme
@@ -36,5 +37,5 @@ class SettingsPage(ft.Column):
         self._view = SettingsView(header, self.pages, tab)
         self.controls = [self._view]
 
-    async def _back_clicked(self, e):
-        await self._on_back()
+    def _back_clicked(self, e=None):
+        self._view.confirm_leave(self._on_back)

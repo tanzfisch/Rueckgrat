@@ -92,9 +92,9 @@ class SurveillanceApp:
         self._settings_open = False
         await self._logout()
 
-    def _mode_changed(self):
-        # every view is built anew with the new colours, the settings open on Appearance again
-        self._open_settings("Appearance")
+    def _mode_changed(self, tab: str = "Appearance"):
+        # every view is built anew with the new colours, the settings open on the target tab again
+        self._open_settings(tab)
 
     async def _hub_switched(self):
         """#251 the network settings switched to another hub: the session was the old hub's, the new hub's certificate

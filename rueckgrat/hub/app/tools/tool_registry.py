@@ -87,6 +87,7 @@ class ToolRegistry:
         self.task_queue = task_queue
         self._execute_tools = execute_tools    # False: execute() records the calls and does not run the tools (laya_tune)
 
+        WebsearchTool.db = db   # #265 so WebsearchTool.prompt_for can read the user's websearch location
         self._registered: Dict[str, type[Tool]] = {}    # every tool, self.tools the ones that can be used now
         self._register_tool(WebsearchTool)
         self._register_tool(ImageGenTool)

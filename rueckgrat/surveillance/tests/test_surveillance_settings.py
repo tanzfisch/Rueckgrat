@@ -21,10 +21,22 @@ from rueckgrat_client.utils.hub import Hub
 
 class FakePage:
     def __init__(self):
-        self.controls, self.title, self.padding, self.tasks = [], "", 0, []
+        self.controls, self.title, self.padding, self.tasks, self.dialogs = [], "", 0, [], []
+        self.theme_mode = None
+        self.bgcolor = None
+        self.theme = None
+        self.dark_theme = None
+        self.fonts = None
 
     def run_task(self, handler, *args):
         self.tasks.append((handler, args))
+
+    def show_dialog(self, dialog):
+        self.dialogs.append(dialog)
+
+    def pop_dialog(self):
+        if self.dialogs:
+            self.dialogs.pop()
 
     def update(self):
         pass
@@ -53,6 +65,24 @@ def icons(control) -> list:
     if isinstance(getattr(control, "content", None), ft.Control):
         found += icons(control.content)
     return found
+
+
+def button_labels(control) -> list[str]:
+    found = []
+    if isinstance(control, ft.Button):
+        label = getattr(control, "content", None)
+        if isinstance(label, str):
+            found.append(label)
+    for child in getattr(control, "controls", None) or []:
+        found.extend(button_labels(child))
+    content = getattr(control, "content", None)
+    if isinstance(content, ft.Control):
+        found.extend(button_labels(content))
+    return found
+
+
+def dialog_action(dialog, label: str):
+    return next(btn for btn in dialog.actions if getattr(btn, "content", None) == label)
 
 
 def test_the_settings_file_keeps_the_updates_theme_and_text_size(config):
@@ -86,32 +116,96 @@ def test_the_settings_page_has_chats_sections(config, hub):
     assert view.pages()["Preferences"].timezone_edit.value == "Pacific/Auckland"
 
 
-def test_the_updates_switch_writes_the_surveillance_settings_file(config, hub):
+def test_each_editable_surveillance_settings_page_has_a_single_save_button(config, hub):
+    settings = SettingsPage(lambda: None, lambda: None, lambda: None)
+    for tab in ("Account", "Preferences", "Network", "Appearance"):
+        labels = button_labels(settings.pages[tab])
+        save_like = [l for l in labels if "save" in l.lower() or "change password" in l.lower()]
+        assert save_like == ["Save"], f"{tab} had unexpected save buttons: {labels}"
+    assert "logout" in button_labels(settings.pages["Account"])
+
+
+def test_the_updates_switch_writes_the_surveillance_settings_file_on_save(config, hub):
     preferences = PreferencesSettingsPage(SurveillanceConfig())
     assert preferences.auto_update_switch.value is True
     preferences.auto_update_switch.value = False
-    preferences.on_auto_update_changed()
+    assert preferences.has_unsaved_changes() is True
+    assert SurveillanceConfig().auto_update is True
+    assert preferences.save() is True
+    assert preferences.has_unsaved_changes() is False
     assert SurveillanceConfig().auto_update is False
     assert "auto_update = false" in config.config_path.read_text()
 
 
-def test_the_appearance_is_stored_in_the_surveillance_settings_file(config, hub):
+def test_the_appearance_is_stored_in_the_surveillance_settings_file_on_save(config, hub):
     changed = []
     appearance = AppearanceSettingsPage(SurveillanceConfig(), lambda: changed.append(True))
-    monkeypatch_page = type("Page", (), {"theme_mode": None, "bgcolor": None, "theme": None, "dark_theme": None, "fonts": None})()
+    monkeypatch_page = FakePage()
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(AppearanceSettingsPage, "page", property(lambda self: monkeypatch_page))
     try:
         appearance.dark_switch.value = False
-        appearance.on_dark_changed()
         appearance.font_scale_edit.value = "0.8"
-        appearance.on_font_scale_changed()
+        assert appearance.has_unsaved_changes() is True
+        assert SurveillanceConfig().theme == "dark"
+        assert appearance.save() is True
+        assert appearance.has_unsaved_changes() is False
     finally:
         monkeypatch.undo()
         theme.set_mode(theme.DEFAULT_MODE)
         theme.set_font_scale(1.0)
     again = SurveillanceConfig()
-    assert again.theme == "light" and again.font_scale == 0.8 and changed == [True, True]
+    assert again.theme == "light" and again.font_scale == 0.8 and changed == [True]
+
+
+def test_unsaved_changes_warning_on_tab_switch_and_back_in_surveillance(config, hub, monkeypatch):
+    left = []
+    mode_tabs = []
+    settings = SettingsPage(lambda: left.append(True), lambda: None, lambda tab="Appearance": mode_tabs.append(tab))
+    view = settings._view
+    fake_page = FakePage()
+    monkeypatch.setattr(SettingsView, "page", property(lambda self: fake_page))
+    monkeypatch.setattr(AppearanceSettingsPage, "page", property(lambda self: fake_page))
+
+    # clean back leaves immediately with no dialog
+    settings._back_clicked()
+    assert fake_page.dialogs == []
+    assert left == [True]
+
+    # dirty Preferences -> switching tab warns; Discard resets and switches
+    view._page_changed("Preferences")
+    prefs = settings.pages["Preferences"]
+    prefs.auto_update_switch.value = False
+    view._page_changed("Appearance")
+    assert view.current_tab() == "Preferences"
+    assert len(fake_page.dialogs) == 1
+    dialog_action(fake_page.dialogs[-1], "Discard").on_click(None)
+    assert view.current_tab() == "Appearance"
+    assert prefs.auto_update_switch.value is True
+    assert SurveillanceConfig().auto_update is True
+
+    # dirty Appearance -> Save on tab switch passes target tab to on_mode_changed
+    try:
+        appearance = settings.pages["Appearance"]
+        appearance.dark_switch.value = False
+        view._page_changed("Network")
+        assert len(fake_page.dialogs) == 1
+        dialog_action(fake_page.dialogs[-1], "Save").on_click(None)
+        assert SurveillanceConfig().theme == "light"
+        assert mode_tabs == ["Network"]
+
+        # dirty Appearance -> Back -> Save saves without reopening Settings
+        view._page_changed("Appearance")
+        appearance.font_scale_edit.value = "1.2"
+        settings._back_clicked()
+        assert len(fake_page.dialogs) == 1
+        dialog_action(fake_page.dialogs[-1], "Save").on_click(None)
+        assert SurveillanceConfig().font_scale == 1.2
+        assert mode_tabs == ["Network"]
+        assert left == [True, True]
+    finally:
+        theme.set_mode(theme.DEFAULT_MODE)
+        theme.set_font_scale(1.0)
 
 
 def test_the_settings_button_opens_the_settings_and_back_returns_to_the_cameras(config, hub):

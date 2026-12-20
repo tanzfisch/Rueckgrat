@@ -773,6 +773,12 @@ Example:
 {"tool": "websearch", "query": "current NZD to USD exchange rate"}
 """
 
+WEBSEARCH_LOCATION_PART = (
+    "User's location for local searches: {location}. Include this location in the query when the user asks "
+    "for something local without naming a place (e.g. cinemas, restaurants, shops, opening hours, local news or events), "
+    "and ignore it when the question is not local or names another place.\n"
+)
+
 WEBSEARCH_FOUND_PART = ("web search for {query}, the answers the pages give, the most accurate first:\n{answers}\n"
                         "Base what you say about it on these answers, do not add facts they do not give.")
 

@@ -6,6 +6,7 @@ from .tool import Tool
 from . import prompts
 from app.tasks.find_answer_task import FindAnswerTask
 from app.utils.clock import user_timezone
+from app.utils.user_location import UserLocation
 import time
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
@@ -25,6 +26,7 @@ from app.common import get_logger, MessageQueue
 logger = get_logger()
 
 class WebsearchTool(Tool):
+    db = None   # wired by ToolRegistry so prompt_for can look up the user's websearch location (#265)
     description = prompts.WEBSEARCH_DESCRIPTION
     requires_any = ("internet", "library")     # the web and the offline library (Project NOMAD). its subclasses set their own
     GOOD_ANSWERS = 3            # answers in the result, the web's and the library's compete for them by quality
@@ -676,3 +678,13 @@ class WebsearchTool(Tool):
     @classmethod
     def prompt(cls) -> str:
         return prompts.WEBSEARCH_PROMPT
+
+    @classmethod
+    def prompt_for(cls, user_id: int, contact_id: int, conversation_id: int, loop: bool = False) -> str:
+        """#265 includes the user's websearch location only for WebsearchTool (never in scene context or subclasses)"""
+        if cls is not WebsearchTool:
+            return super().prompt_for(user_id, contact_id, conversation_id, loop=loop)
+        location = UserLocation.for_user(cls.db, user_id) if cls.db is not None and user_id is not None else None
+        if not location:
+            return cls.prompt()
+        return cls.prompt() + prompts.WEBSEARCH_LOCATION_PART.format(location=location)

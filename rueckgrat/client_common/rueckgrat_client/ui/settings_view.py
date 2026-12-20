@@ -1,9 +1,13 @@
 """#286 the settings of chat and the surveillance app: the sections on the left, the chosen one on the right"""
+import inspect
 import flet as ft
 
+from rueckgrat_client.common import get_logger
 from rueckgrat_client.ui import theme
-
+from rueckgrat_client.ui.app_dialog import AppDialog
 from rueckgrat_client.ui.row_selector import RowSelector
+
+logger = get_logger()
 
 
 class SettingsView(ft.Container):
@@ -14,12 +18,12 @@ class SettingsView(ft.Container):
         """tab: the section shown first, None: the first one. set before the view is on the page, so it is not updated"""
         self._pages = pages
         tabs = list(pages)
-        self._content_slot = ft.Container(content=pages[tabs[0]], expand=True)
+        initial_tab = tab if tab in pages else tabs[0]
+        self._current_tab = initial_tab
+        self._content_slot = ft.Container(content=pages[initial_tab], expand=True)
         self._page_selector = RowSelector(tabs, True, 1)
         self._page_selector.on_selection_changed = self._page_changed
-        self._page_selector.select(tab if tab in pages else tabs[0])
-        if tab in pages:
-            self._content_slot.content = pages[tab]
+        self._page_selector.select(initial_tab)
         super().__init__(
             padding=theme.scaled(20),
             expand=True,
@@ -51,12 +55,109 @@ class SettingsView(ft.Container):
     def pages(self) -> dict:
         return self._pages
 
+    def current_tab(self) -> str:
+        return self._current_tab
+
+    def current_page_control(self):
+        return self._pages[self._current_tab]
+
+    def has_unsaved_changes(self) -> bool:
+        current = self.current_page_control()
+        check = getattr(current, "has_unsaved_changes", None)
+        return bool(check()) if callable(check) else False
+
     def select(self, tab: str):
         """opens a section, e.g. the one the settings were left on"""
         if tab in self._pages:
             self._page_selector.select(tab)
             self._page_changed(tab)
 
-    def _page_changed(self, page_name: str):
+    def confirm_leave(self, on_leave, target_tab: str | None = None):
+        """runs on_leave immediately when the active settings page is clean, else warns and lets the user
+        save, discard, or cancel"""
+        if not self.has_unsaved_changes():
+            self._invoke(on_leave)
+            return
+        page = self._current_page()
+        if page is None or not hasattr(page, "show_dialog"):
+            logger.warning("SettingsView: no page, can not show unsaved changes dialog")
+            return
+        page.show_dialog(self._build_unsaved_dialog(page, on_leave, target_tab))
+
+    def _current_page(self):
+        try:
+            return self.page
+        except RuntimeError:
+            return None
+
+    def _invoke(self, action):
+        if inspect.iscoroutinefunction(action):
+            page = self._current_page()
+            if page is not None and hasattr(page, "run_task"):
+                page.run_task(action)
+            return
+        result = action()
+        if inspect.isawaitable(result):
+            page = self._current_page()
+            if page is not None and hasattr(page, "run_task"):
+                page.run_task(lambda: result)
+
+    def _build_unsaved_dialog(self, page: ft.Page, on_leave, target_tab: str | None = None) -> AppDialog:
+        current = self.current_page_control()
+
+        def close():
+            if hasattr(page, "pop_dialog"):
+                page.pop_dialog()
+
+        def on_cancel(e=None):
+            close()
+
+        def on_discard(e=None):
+            close()
+            discard = getattr(current, "discard_changes", None)
+            if callable(discard):
+                discard()
+            self._invoke(on_leave)
+
+        def on_save(e=None):
+            close()
+            save_before_leave = getattr(current, "save_before_leave", None)
+            if callable(save_before_leave):
+                saved = save_before_leave(target_tab)
+            else:
+                save = getattr(current, "save", None)
+                saved = bool(save()) if callable(save) else True
+            if saved:
+                self._invoke(on_leave)
+
+        return AppDialog(
+            fit_width=False,
+            modal=False,
+            title=ft.Text("Unsaved changes"),
+            content=ft.Text("You have unsaved changes on this page. Save them before leaving?", no_wrap=False),
+            actions=[
+                ft.TextButton("Cancel", on_click=on_cancel, style=theme.STYLES["button"]["style"]),
+                ft.TextButton("Discard", on_click=on_discard, style=theme.STYLES["button"]["style"]),
+                ft.TextButton("Save", on_click=on_save, style=theme.STYLES["button"]["style"]),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+
+    def _switch_to(self, page_name: str):
+        self._current_tab = page_name
+        self._page_selector.select(page_name)
         self._content_slot.content = self._pages[page_name]
-        self._content_slot.update()
+        if self._current_page() is not None:
+            try:
+                self._content_slot.update()
+            except RuntimeError:
+                pass
+
+    def _page_changed(self, page_name: str):
+        if page_name == self._current_tab:
+            return
+        if self.has_unsaved_changes():
+            self._page_selector.select(self._current_tab)
+            self.confirm_leave(lambda: self._switch_to(page_name), target_tab=page_name)
+            return
+        self._switch_to(page_name)

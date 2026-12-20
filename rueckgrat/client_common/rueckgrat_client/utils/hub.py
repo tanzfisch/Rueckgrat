@@ -1851,6 +1851,102 @@ class Hub:
             return "could not reach the hub"
 
     @classmethod
+    def get_location(cls) -> dict:
+        """#265 {"location": str, "source": "setting"|"device"|"", "device_location": str} for local web searches"""
+        empty = {"location": "", "source": "", "device_location": ""}
+        try:
+            response = requests.get(
+                f"{cls.url}/users/me/location",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                data = response.json()
+                return {
+                    "location": data.get("location") or "",
+                    "source": data.get("source") or "",
+                    "device_location": data.get("device_location") or "",
+                }
+            logger.error(f"get location - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.error(f"failed to get_location {repr(e)}")
+        return empty
+
+    @classmethod
+    def set_location(cls, location: str | None) -> str | None:
+        """#265 manual websearch location override, None or blank clears it (phone location counts again).
+        returns None on success, else an error message for the user"""
+        cleaned = (location or "").strip()
+        send = requests.put if cleaned else requests.delete
+        body = {"location": cleaned} if cleaned else None
+        try:
+            response = send(
+                f"{cls.url}/users/me/location",
+                json=body,
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return None
+            logger.error(f"set location - {response.status_code} {response.reason}")
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            return detail if isinstance(detail, str) else f"saving the location failed ({response.status_code})"
+        except Exception as e:
+            logger.error(f"failed to change the location {repr(e)}")
+            return "could not reach the hub"
+
+    @classmethod
+    def set_device_location(cls, latitude: float, longitude: float) -> tuple[str, str | None]:
+        """#265 sends the phone's GPS coordinates to the hub to resolve to a locality name.
+        returns (resolved_location, error_or_None)"""
+        try:
+            response = requests.put(
+                f"{cls.url}/users/me/device_location",
+                json={"latitude": float(latitude), "longitude": float(longitude)},
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=15,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                data = response.json()
+                location = data.get("location") or ""
+                if data.get("status") == "unavailable":
+                    return location, "could not look up the phone's location on the hub"
+                return location, None
+            logger.error(f"set device location - {response.status_code} {response.reason}")
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            return "", detail if isinstance(detail, str) else f"updating the phone location failed ({response.status_code})"
+        except Exception as e:
+            logger.error(f"failed to set_device_location {repr(e)}")
+            return "", "could not reach the hub"
+
+    @classmethod
+    def clear_device_location(cls) -> str | None:
+        """#265 clears the stored phone GPS location on the hub. returns None on success, else an error message"""
+        try:
+            response = requests.delete(
+                f"{cls.url}/users/me/device_location",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return None
+            logger.error(f"clear device location - {response.status_code} {response.reason}")
+            return f"clearing the phone location failed ({response.status_code})"
+        except Exception as e:
+            logger.error(f"failed to clear_device_location {repr(e)}")
+            return "could not reach the hub"
+
+    @classmethod
     def change_password(cls, current_passwd: str, new_passwd: str) -> str | None:
         """returns None on success, else an error message for the user"""
         try:
