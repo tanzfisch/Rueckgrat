@@ -19,6 +19,8 @@ class WindowsInstaller:
     the zip or a run from python does not update itself. #291 with a page the user is asked first, the window closes and
     opens again: later keeps the update for the next look (ClientUpdate tries again)"""
     SETUP_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"]
+    # #322 Flet / embedded Python runtime variables must not leak into Inno Setup and the relaunched app
+    INHERITED_ENV_PREFIXES = ("FLET_", "SERIOUS_PYTHON", "PYTHON")
 
     def __init__(self, exe: Optional[Path] = None, page=None):
         self._page = page
@@ -35,7 +37,7 @@ class WindowsInstaller:
             logger.info(f"update {path.name} postponed")
             return False
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        subprocess.Popen([str(path), *self.SETUP_ARGS], creationflags=flags, close_fds=True)
+        subprocess.Popen([str(path), *self.SETUP_ARGS], env=self.clean_env(), creationflags=flags, close_fds=True)
         logger.info(f"started the update {path.name}, quitting")
         os._exit(0)
 
@@ -58,6 +60,12 @@ class WindowsInstaller:
                            actions_alignment=ft.MainAxisAlignment.END, on_dismiss=lambda e: settle(False))
         self._page.show_dialog(dialog)
         return await future
+
+    @classmethod
+    def clean_env(cls, env: Optional[dict[str, str]] = None) -> dict[str, str]:
+        """#322 copy of the environment without Flet / embedded Python runtime variables of this running process"""
+        source = os.environ if env is None else env
+        return {k: v for k, v in source.items() if not k.upper().startswith(cls.INHERITED_ENV_PREFIXES)}
 
     @staticmethod
     def _process_exe() -> Path:

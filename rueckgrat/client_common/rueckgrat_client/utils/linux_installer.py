@@ -104,7 +104,9 @@ class LinuxInstaller:
     @staticmethod
     def _restart(exe: Path):
         """the new build in a process of its own, this one ends"""
-        env = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "APPDIR", "ARGV0", "OWD")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("APPIMAGE", "APPDIR", "ARGV0", "OWD")
+               and not k.upper().startswith(("FLET_", "SERIOUS_PYTHON", "PYTHON"))}
         subprocess.Popen([str(exe)], env=env, start_new_session=True, close_fds=True)
         os._exit(0)
 
