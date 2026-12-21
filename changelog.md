@@ -24,6 +24,7 @@ Changelog
   - a discovered machine that says "no ssh key login" has a "Set up SSH key" button on the Discovery page: a dialog in the app asks for the password of the configured user on that machine, installs the ssh key there with ssh-copy-id and checks the machine again. the password is not saved. a machine whose ssh host key changed shows that instead and gets no key setup
   - fix: "Set up SSH key" failed the login even with the correct password, because ssh did not pass the pipe with the password on to the askpass program. the password now goes through a named pipe that the askpass program opens by its path. if passing the password fails, the dialog says so instead of "wrong password"
 - #320 fixed siren and spotlight on Reolink cameras
+- #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
 
 0.49.0
 ------
