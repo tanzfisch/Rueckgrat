@@ -555,12 +555,22 @@ class WebsearchTool(Tool):
         return good_results
 
     def _library_answers(self, query: str, library: Library, pages: int) -> list:
-        """the good answers to query from the offline library: its full text search over the books of one language, the
-        best pages hits read (one per title)"""
+        """the good answers to query from the offline library. nothing useful (no hits, or no page answers it): once more
+        with the key words only, as the web search does. [] when the library search fails"""
+        answers = self._library_answers_for(query, query, library, pages)
+        short = self.shorter(query)
+        if not answers and short:
+            logger.info(f"library search found nothing useful for {query!r}, trying {short!r}")
+            answers = self._library_answers_for(query, short, library, pages)
+        return answers
+
+    def _library_answers_for(self, query: str, search_query: str, library: Library, pages: int) -> list:
+        """the good answers to query from the offline library: its search over the books of one language for search_query,
+        the best pages hits read (one per book and title)"""
         try:
-            hits = library.search(query, "en", pages * 2)[:pages]
+            hits = library.search(search_query, "en", pages * 2)[:pages]
         except LibraryError as e:
-            logger.warning(f"library search {query!r} failed: {e}")
+            logger.warning(f"library search {search_query!r} failed: {e}")
             return []
         if not hits:
             return []

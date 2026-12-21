@@ -1424,6 +1424,7 @@ host_json_from_selection() {
         # hub.secret_key signs the hub's login tokens, saved here like cloudflare.token (empty = not saved)
         host_json=$(jq --arg port "$HUB_PORT" --arg signup_mode "$SIGNUP_MODE" --arg secret_key "$HUB_SECRET_KEY" \
             --arg fetch_allow "${HUB_FETCH_ALLOW:-}" --arg nomad_url "${HUB_NOMAD_URL:-}" \
+            --arg meilisearch_port "${HUB_MEILISEARCH_PORT:-}" --arg meili_default "$HUB_MEILISEARCH_PORT_DEFAULT" \
             --arg file_share "${HUB_FILE_SHARE:-$HUB_FILE_SHARE_DEFAULT}" --arg share_exclude "${HUB_FILE_SHARE_EXCLUDE:-}" \
             --arg smb_port "${HUB_SMB_PORT:-}" \
             --arg m_start "$HUB_MAINTENANCE_START" --arg m_end "$HUB_MAINTENANCE_END" --arg m_batch "$HUB_MAINTENANCE_BATCH" \
@@ -1438,7 +1439,9 @@ host_json_from_selection() {
                                       + (if $file_share != "smb" or $smb_port == "" then {} else {port: ($smb_port | tonumber)} end))}
                         + (if $secret_key == "" then {} else {secret_key: $secret_key} end)
                         + (if $fetch_allow == "" then {} else {fetch_allow: $fetch_allow} end)
-                        + (if $nomad_url == "" then {} else {nomad_url: $nomad_url} end))}' <<< "$host_json")
+                        + (if $nomad_url == "" then {} else {nomad_url: $nomad_url} end)
+                        + (if $nomad_url == "" or $meilisearch_port == "" or $meilisearch_port == $meili_default then {}
+                           else {meilisearch_port: ($meilisearch_port | tonumber)} end))}' <<< "$host_json")
     fi
 
     if $INSTALL_CHAT; then
@@ -1604,9 +1607,10 @@ new_secret_key() {
 # hub's fallbacks without internet. Saved in the hub host's config as "hub.nomad_url" -> NOMAD_URL in .env.
 # Changeable later without a reinstall: python -m app.hub_management offline nomad URL (in the hub container)
 # Usage: select_nomad
-# Sets: HUB_NOMAD_URL ("" = none)
+# Sets: HUB_NOMAD_URL ("" = none), HUB_MEILISEARCH_PORT (the Meilisearch port on the NOMAD host, 8600 unless changed)
 select_nomad() {
     HUB_NOMAD_URL=""
+    HUB_MEILISEARCH_PORT=""
     [[ "${YES:-false}" == true ]] && return 0
     service_hint "     " nomad
     read_tty "NOMAD url (e.g. http://[IP]:8080, empty=none): " ""
@@ -1622,6 +1626,11 @@ select_nomad() {
     else
         echo -e "\e[1A\e[K     NOMAD: $url (⚠️ not reachable right now, kept anyway)"
     fi
+    # optional: Meilisearch next to NOMAD, which the hub's offline search finds on this port of the NOMAD host
+    read_setting "     Meilisearch port on the NOMAD host (optional, used when Meilisearch runs there)" \
+        "$HUB_MEILISEARCH_PORT_DEFAULT" "$PORT_PATTERN"
+    HUB_MEILISEARCH_PORT=$REPLY
+    echo -e "\e[1A\e[K     Meilisearch port: $HUB_MEILISEARCH_PORT"
 }
 
 # nomad_base_url - NOMAD's address as http(s)://host[:port], without a path ("" stays "")
@@ -1852,6 +1861,7 @@ select_components() {
     HF_TOKEN=""
     HUB_SECRET_KEY=""
     HUB_NOMAD_URL=""
+    HUB_MEILISEARCH_PORT=""
     HUB_FILE_SHARE="$HUB_FILE_SHARE_DEFAULT"
     HUB_FILE_SHARE_EXCLUDE=""
     HUB_SMB_PORT=""
@@ -2477,6 +2487,7 @@ ui_fill_defaults() {
     : "${HUB_TASKS_MAX:=$HUB_TASKS_MAX_DEFAULT}" "${HUB_TASKS_MIN_INTERVAL:=$HUB_TASKS_MIN_INTERVAL_DEFAULT}"
     : "${HUB_SECRET_KEY:=$(new_secret_key)}" "${HUB_FILE_SHARE:=$HUB_FILE_SHARE_DEFAULT}"
     : "${HUB_FILE_SHARE_EXCLUDE:=$HUB_FILE_SHARE_EXCLUDE_DEFAULT}" "${HUB_SMB_PORT:=$HUB_SMB_PORT_DEFAULT}"
+    : "${HUB_MEILISEARCH_PORT:=$HUB_MEILISEARCH_PORT_DEFAULT}"
     : "${NODE_PORT:=$NODE_PORT_DEFAULT}" "${HOST_MODELS_DIR:=$HOST_MODELS_DIR_DEFAULT}"
     : "${INSTALL_LLAMA_MODEL:=$LLAMA_SERVER_MODEL_DEFAULT}" "${LLAMA_SERVER_PORT:=$LLAMA_SERVER_PORT_DEFAULT}"
     : "${STT_WORKERS:=$STT_WORKERS_DEFAULT}"
@@ -2488,6 +2499,7 @@ ui_hub_fields() {
     echo "SIGNUP_MODE|Signup|choice|invite open"
     echo "HUB_SECRET_KEY|Secret key|key|SECRET_KEY_PATTERN||at least 32 characters of A-Z a-z 0-9 . _ ~ + / = -"
     echo "HUB_NOMAD_URL|NOMAD|text|URL_PATTERN|nomad|an address like http://192.168.1.20:8080"
+    echo "HUB_MEILISEARCH_PORT|Meilisearch port|text|PORT_PATTERN||optional, on the NOMAD host, $HUB_MEILISEARCH_PORT_DEFAULT unless Meilisearch runs on another port"
     echo "HUB_FILE_SHARE|Network drive|choice|none webdav smb|file_share"
     if [[ "$HUB_FILE_SHARE" != none ]]; then
         echo "HUB_FILE_SHARE_EXCLUDE|Not shared|text|NAMES_PATTERN||names separated by commas"
@@ -2795,6 +2807,12 @@ deploy_hub() {
     if [[ -n "${HUB_NOMAD_URL:-}" ]]; then
         set_env_value NOMAD_URL "$HUB_NOMAD_URL"
         info_line "   nomad        $HUB_NOMAD_URL"
+    fi
+    # optional: the Meilisearch port on the NOMAD host (8600 unless the config says otherwise). written whenever NOMAD
+    # is, so a port back at 8600 replaces an earlier one. without NOMAD in the config -> .env is left alone
+    if [[ -n "${HUB_NOMAD_URL:-}" ]]; then
+        set_env_value NOMAD_MEILISEARCH_PORT "${HUB_MEILISEARCH_PORT:-$HUB_MEILISEARCH_PORT_DEFAULT}"
+        info_line "   meilisearch  port ${HUB_MEILISEARCH_PORT:-$HUB_MEILISEARCH_PORT_DEFAULT} on the NOMAD host"
     fi
     # the file share (none unless the config picks webdav or smb) and the names it leaves out (the default without any
     # in the config). smb: the smb service too, with docker's volumes folder of this machine (the contacts' volumes)
@@ -3817,6 +3835,7 @@ parse_host_config() {
     HUB_SECRET_KEY=""
     HUB_FETCH_ALLOW=""
     HUB_NOMAD_URL=""
+    HUB_MEILISEARCH_PORT=""
     HUB_FILE_SHARE="$HUB_FILE_SHARE_DEFAULT"
     HUB_FILE_SHARE_EXCLUDE=""
     HUB_SMB_PORT=""
@@ -3845,6 +3864,7 @@ parse_host_config() {
         HUB_SECRET_KEY=$(echo "$host_config" | jq -r '.hub.secret_key // empty')
         HUB_FETCH_ALLOW=$(echo "$host_config" | jq -r '.hub.fetch_allow // empty')
         HUB_NOMAD_URL=$(echo "$host_config" | jq -r '.hub.nomad_url // empty')
+        HUB_MEILISEARCH_PORT=$(echo "$host_config" | jq -r '.hub.meilisearch_port // empty')
         HUB_FILE_SHARE=$(echo "$host_config" | jq -r --arg none "$HUB_FILE_SHARE_DEFAULT" \
             '.hub.file_share.kind // $none | if IN("webdav", "smb") then . else $none end')
         HUB_FILE_SHARE_EXCLUDE=$(echo "$host_config" | jq -r '.hub.file_share.exclude // empty')
@@ -4570,6 +4590,7 @@ readonly HUB_TASKS_MIN_INTERVAL_DEFAULT=15       # minutes, the shortest repeat 
 readonly STT_WORKERS_DEFAULT=4                   # parallel speech to text transcriptions
 readonly HOST_MODELS_DIR_DEFAULT="/var/lib/Rueckgrat/models"
 readonly HUB_FILE_SHARE_DEFAULT="none"            # the AI's files as a network drive: none, webdav or smb
+readonly HUB_MEILISEARCH_PORT_DEFAULT=8600        # Meilisearch next to NOMAD (NOMAD Supply Depot), on the NOMAD host
 readonly HUB_SMB_PORT_DEFAULT=445                  # the smb service's port on the hub's machine (in its container always 445)
 readonly LLAMA_SERVER_MODEL_DEFAULT="cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L"
 readonly HUB_FILE_SHARE_EXCLUDE_DEFAULT=".venv,venv,__pycache__,node_modules,.mypy_cache,.pytest_cache,.ruff_cache,.tox,.nox,.gradle,.cache"   # names (any depth) the file share leaves out: machine-local

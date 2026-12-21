@@ -18,7 +18,7 @@ SETTINGS_PATH = Path("/hub/db/hub_settings.json")
 
 class HubSettings:
     """get/set/clear of the runtime settings. ENV: the environment variable each key falls back to"""
-    ENV = {"nomad_url": "NOMAD_URL"}
+    ENV = {"nomad_url": "NOMAD_URL", "meilisearch_port": "NOMAD_MEILISEARCH_PORT"}
 
     def __init__(self, path: Path = SETTINGS_PATH):
         self._path = Path(path)
