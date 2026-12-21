@@ -5,7 +5,7 @@
 **Status**: Alpha. Experimental, under active development.
 
 - expect rough edges and changes between releases
-- ready-made chat installers for Linux, Windows and Android are on the [releases page](https://github.com/tanzfisch/Rueckgrat/releases)
+- ready-made installers for chat (Linux, Windows and Android) and surveillance (Linux and Windows) are on the [releases page](https://github.com/tanzfisch/Rueckgrat/releases)
 - the backend (hub, nodes and services) is installed with the [install script](#linux)
 - see the [changelog](https://github.com/tanzfisch/Rueckgrat/blob/master/changelog.md) for more details
 

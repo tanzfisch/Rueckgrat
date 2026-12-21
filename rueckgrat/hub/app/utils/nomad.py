@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .library import Library
+from .library import MEILISEARCH_PORT, Library
 from .offline_map import OfflineMap, PmtilesArchive
 from .url_check import allow_endpoints
 
@@ -49,8 +49,10 @@ def endpoint(url: str) -> tuple:
 class Nomad:
     """what the configured NOMAD offers right now. url_source: returns the configured url (HubSettings.get("nomad_url"))"""
 
-    def __init__(self, url_source: Callable[[], str], http_get: Callable = requests.get):
+    def __init__(self, url_source: Callable[[], str], http_get: Callable = requests.get,
+                 meilisearch_port_source: Optional[Callable[[], str]] = None):
         self._url_source = url_source
+        self._meilisearch_port_source = meilisearch_port_source
         self._get = http_get
         self._lock = threading.Lock()
         self._url = ""
@@ -120,8 +122,18 @@ class Nomad:
             return ""
         return f"{match.group(1) or 'http'}://{urlparse(url).hostname}:{match.group(2)}"
 
+    def meilisearch_port(self) -> int:
+        """the configured Meilisearch port on the NOMAD host (hub settings or NOMAD_MEILISEARCH_PORT), MEILISEARCH_PORT
+        (8600) when not set or not a port"""
+        text = str(self._meilisearch_port_source() or "").strip() if self._meilisearch_port_source else ""
+        return int(text) if text.isdigit() and 0 < int(text) < 65536 else MEILISEARCH_PORT
+
     def _probe_library(self, kiwix: str) -> Optional[Library]:
-        library = Library(kiwix, self._get)
+        # the library of the last probe stays while its kiwix-serve and Meilisearch port are the same, so it remembers a
+        # Meilisearch that failed
+        library = self._library
+        if library is None or library.base_url() != kiwix.rstrip("/") or library.meilisearch_port() != self.meilisearch_port():
+            library = Library(kiwix, self._get, meilisearch_port=self.meilisearch_port())
         return library if library.answers(NOMAD_TIMEOUT) else None
 
     def _probe_map(self, url: str) -> Optional[OfflineMap]:

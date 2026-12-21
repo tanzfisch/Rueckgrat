@@ -135,7 +135,8 @@ class Infrastructure:
         self._capability_state: dict = {}
         self._watch_stop = threading.Event()
         self._settings = HubSettings()
-        self._nomad = Nomad(lambda: self._settings.get("nomad_url"))
+        self._nomad = Nomad(lambda: self._settings.get("nomad_url"),
+                            meilisearch_port_source=lambda: self._settings.get("meilisearch_port"))
         self.refresh_settings()
         logger.info(f"llm slot context {self.slot_context() or 'unknown'}, long replies {self.long_reply_tokens()} tokens")
         if not INFRASTRUCTURE_CONFIG_PATH.exists():

@@ -34,6 +34,7 @@ class HubConfig:
         ".ruff_cache,.tox,.nox,.gradle,.cache"
     )
     DEFAULT_SMB_PORT = 445
+    DEFAULT_MEILISEARCH_PORT = 8600     # Meilisearch next to NOMAD, on the NOMAD host
 
     def __init__(
         self,
@@ -42,6 +43,7 @@ class HubConfig:
         secret_key: str = "",
         fetch_allow: str = "",
         nomad_url: str = "",
+        meilisearch_port: int = DEFAULT_MEILISEARCH_PORT,
         file_share_kind: str = DEFAULT_FILE_SHARE_KIND,
         file_share_exclude: str = DEFAULT_FILE_SHARE_EXCLUDE,
         smb_port: int = DEFAULT_SMB_PORT,
@@ -58,6 +60,7 @@ class HubConfig:
         self._secret_key = secret_key.strip()
         self._fetch_allow = fetch_allow.strip()
         self._nomad_url = self.normalize_nomad_url(nomad_url)
+        self._meilisearch_port = int(meilisearch_port)
         self._file_share_kind = file_share_kind.strip().lower() or self.DEFAULT_FILE_SHARE_KIND
         self._file_share_exclude = self.normalize_names_list(file_share_exclude)
         self._smb_port = int(smb_port)
@@ -120,6 +123,12 @@ class HubConfig:
 
     def set_nomad_url(self, nomad_url: str) -> None:
         self._nomad_url = self.normalize_nomad_url(nomad_url)
+
+    def get_meilisearch_port(self) -> int:
+        return self._meilisearch_port
+
+    def set_meilisearch_port(self, meilisearch_port: int) -> None:
+        self._meilisearch_port = int(meilisearch_port)
 
     def get_file_share_kind(self) -> str:
         return self._file_share_kind
@@ -210,6 +219,9 @@ class HubConfig:
             result["fetch_allow"] = self._fetch_allow
         if self._nomad_url:
             result["nomad_url"] = self._nomad_url
+            # only a port other than the default, as install.sh writes it
+            if self._meilisearch_port != self.DEFAULT_MEILISEARCH_PORT:
+                result["meilisearch_port"] = self._meilisearch_port
         return result
 
     @classmethod
@@ -231,6 +243,7 @@ class HubConfig:
             secret_key=str(data.get("secret_key") or ""),
             fetch_allow=str(data.get("fetch_allow") or ""),
             nomad_url=str(data.get("nomad_url") or ""),
+            meilisearch_port=int(data.get("meilisearch_port", cls.DEFAULT_MEILISEARCH_PORT)),
             file_share_kind=kind,
             file_share_exclude=exclude,
             smb_port=int(fshare.get("port", cls.DEFAULT_SMB_PORT)),
@@ -275,6 +288,8 @@ class HubConfig:
                 ))
             if self._file_share_kind == "smb" and not (1 <= self._smb_port <= 65535):
                 issues.append(ValidationIssue(ValidationIssue.ERROR, hub_scope, f"SMB port must be between 1 and 65535 (got {self._smb_port})."))
+        if self._nomad_url and not (1 <= self._meilisearch_port <= 65535):
+            issues.append(ValidationIssue(ValidationIssue.ERROR, hub_scope, f"Meilisearch port must be between 1 and 65535 (got {self._meilisearch_port})."))
         if self._secret_key:
             if not SECRET_KEY_PATTERN.match(self._secret_key):
                 issues.append(ValidationIssue(

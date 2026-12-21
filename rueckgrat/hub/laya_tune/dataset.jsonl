@@ -454,3 +454,5 @@
 {"lang": "en", "text": "Where's Wellington", "labels": {"show_map": "M"}, "reviewed": false}
 {"lang": "en", "text": "Hi Kai! Could you build me a small project in your sandbox? A C++17 command line tool called \"wordstat\" with a CMake build: it reads a text file (path as argument) and prints the number of lines, words and characters, plus the 5 most frequent words (case-insensitive) with their counts. Please build it, run it on a small sample text file you create, and add a check (ctest) that verifies the counts for that sample. Tell me when it works and how to run it.", "labels": {"spawn_job": "M"}, "reviewed": false}
 {"lang": "en", "text": "Create a PDF with a pie chart of my monthly expenses: rent 1800, food 600, car 300.", "labels": {"make_pdf": "M"}, "reviewed": false}
+{"lang": "en", "text": "Please look up the interfaces for std::vector", "labels": {"websearch": "M"}, "reviewed": true}
+

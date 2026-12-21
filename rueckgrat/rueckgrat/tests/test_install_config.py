@@ -362,3 +362,15 @@ def test_top_level_installation_tab_holds_config_editor():
     assert [tab.label for tab in tab_bar.tabs] == ["Installation", "Later"]
     assert tab_view.controls[0] is editor
     assert isinstance(view._dirty, dict)
+
+
+def test_meilisearch_port_defaults_to_8600_and_is_saved_only_when_changed():
+    hub = HubConfig(nomad_url="http://192.168.2.158:8080")
+    assert hub.get_meilisearch_port() == 8600
+    assert "meilisearch_port" not in hub.to_dict()
+    hub.set_meilisearch_port(8700)
+    assert hub.to_dict()["meilisearch_port"] == 8700
+    assert HubConfig.from_dict(hub.to_dict()).get_meilisearch_port() == 8700
+    assert HubConfig.from_dict({"nomad_url": "http://192.168.2.158:8080"}).get_meilisearch_port() == 8600
+    hub.set_meilisearch_port(0)
+    assert any("Meilisearch port" in repr(vars(i)) for i in hub.validate("host"))

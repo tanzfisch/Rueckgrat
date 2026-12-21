@@ -193,6 +193,19 @@ class HostEditorPanel(ft.Column):
                 nomad_field,
                 "Optional. Where Project NOMAD runs in your network: your offline internet, which Rückgrat uses like the internet but offline (hub.nomad_url, http(s)://host[:port]).",
             ))
+            meilisearch_field = ft.TextField(
+                label="Meilisearch port",
+                value=str(hub.get_meilisearch_port()),
+                on_change=lambda e: (
+                    hub.set_meilisearch_port(self._parse_int(e.control.value or "", hub.get_meilisearch_port())),
+                    self._emit_change(),
+                ),
+            )
+            items.append(DescribedSettingRow(
+                meilisearch_field,
+                f"Optional. Port of Meilisearch on the NOMAD host, which the hub's offline library search uses when it "
+                f"runs there (hub.meilisearch_port). Default {HubConfig.DEFAULT_MEILISEARCH_PORT}.",
+            ))
             items.append(DescribedSettingRow(
                 ft.TextField(
                     label="Fetch allow",
