@@ -1,0 +1,1578 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+
+from .agent_client import AgentClient, AgentClientError
+from .stack_renderer import StackRenderer
+
+
+class ClusterError(RuntimeError):
+    """Domain error for cluster management operations."""
+
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message)
+        self._status_code = status_code
+
+    def get_status_code(self) -> int:
+        return self._status_code
+
+
+class ClusterManager:
+    """Manages paired cluster nodes, heartbeats, desired stack revisions, and discovered LAN peers."""
+
+    ONLINE_THRESHOLD_SECONDS = 60
+    PEER_TTL_SECONDS = 60
+    DEPLOY_STATES = (
+        "idle",
+        "queued",
+        "downloading",
+        "downloading_models",
+        "extracting",
+        "building",
+        "starting",
+        "canceling",
+        "canceled",
+        "done",
+        "failed",
+    )
+    DEPLOY_ACTIVE_STATES = ("queued", "downloading", "downloading_models", "extracting", "building", "starting")
+    DEPLOY_LOG_TAIL_LINES = 25
+    DEPLOY_LOG_TAIL_CHARS = 4096
+    DEPLOY_ERROR_CHARS = 4000
+
+    LLAMA_TUNING_INT_KEYS = ("max_context", "gpu_layers", "n_parallel")
+    LLAMA_TUNING_FLOAT_KEYS = ("temp",)
+    LLAMA_TUNING_STR_KEYS = ("flash_attn", "extra_args")
+    NODE_INT_KEYS = ("node_port", "llama_server_port", "instruct_server_port", "stt_workers")
+    NODE_STR_KEYS = ("host_models_dir",)
+    # Service-level settings live in cluster settings (advanced_json["service_settings"]) so they follow the
+    # service when it moves to another node. Older installs kept them per node; those are the fallback.
+    SERVICE_SETTINGS_KEY = "service_settings"
+    SERVICE_LEGACY_NODE_KEYS = {
+        "llama": "llama_server_port",
+        "instruct_llama": "instruct_server_port",
+        "stt": "stt_workers",
+    }
+    SERVICE_ROLES = {"llama": "llama", "instruct_llama": "instruct_llama", "stt": "stt"}
+    LEGACY_NODE_SERVICE_KEYS = ("llama_server_port", "instruct_server_port", "stt_workers", "llama", "instruct_llama")
+    MODEL_SLOT_ROLES = {
+        "llama": ("llama", "hub"),
+        "instruct_llama": ("instruct_llama", "hub"),
+        "tts": ("tts", "hub"),
+        "image_sfw": ("image_gen", "hub"),
+        "image_nsfw": ("image_gen", "hub"),
+    }
+    NODE_ADVANCED_KEYS = ("hf_token", "camera_detection", "go2rtc_api_port")
+
+    SETTINGS_SCHEMA_VERSION = 1
+    SECRET_KEYS = ("hf_token", "cloudflare_tunnel_token")
+    CLUSTER_TEXT_KEYS = (
+        "cluster_name",
+        "default_source_url",
+        "default_source_sha256",
+        "hub_url",
+        "hub_cert_fingerprint",
+    )
+    AGENT_UPDATE_KEYS = {"version": "agent_update_version", "download_url": "agent_update_url", "sha256": "agent_update_sha256"}
+
+    def __init__(
+        self,
+        db,
+        renderer: StackRenderer | None = None,
+        agent_client: AgentClient | None = None,
+    ) -> None:
+        self._db = db
+        self._renderer = renderer or StackRenderer()
+        self._agent_client = agent_client or AgentClient()
+        self._lock = threading.Lock()
+        self._discovered_peers: dict[str, tuple[float, dict]] = {}
+        self._init_tables()
+        self._ensure_default_settings()
+        self._bootstrap_local_hub_node()
+
+    def _init_tables(self) -> None:
+        with self._db.get_connection() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS cluster_nodes (
+                    node_id TEXT PRIMARY KEY,
+                    hostname TEXT NOT NULL DEFAULT '',
+                    agent_url TEXT NOT NULL DEFAULT '',
+                    cert_fingerprint TEXT NOT NULL DEFAULT '',
+                    auth_token TEXT NOT NULL,
+                    mode TEXT NOT NULL DEFAULT 'worker',
+                    cluster_name TEXT NOT NULL DEFAULT '',
+                    roles_json TEXT NOT NULL DEFAULT '[]',
+                    gpu_backend TEXT NOT NULL DEFAULT 'cpu',
+                    source_url TEXT NOT NULL DEFAULT '',
+                    source_sha256 TEXT NOT NULL DEFAULT '',
+                    desired_revision TEXT NOT NULL DEFAULT '',
+                    applied_revision TEXT NOT NULL DEFAULT '',
+                    canceled_revision INTEGER NOT NULL DEFAULT 0,
+                    hardware_json TEXT NOT NULL DEFAULT '{}',
+                    containers_json TEXT NOT NULL DEFAULT '[]',
+                    last_seen_at TEXT DEFAULT NULL,
+                    last_error TEXT NOT NULL DEFAULT '',
+                    agent_version TEXT NOT NULL DEFAULT '',
+                    deploy_json TEXT NOT NULL DEFAULT '{}',
+                    settings_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(cluster_nodes)")}
+            if "deploy_json" not in columns:
+                conn.execute("ALTER TABLE cluster_nodes ADD COLUMN deploy_json TEXT NOT NULL DEFAULT '{}'")
+            if "settings_json" not in columns:
+                conn.execute("ALTER TABLE cluster_nodes ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}'")
+            if "canceled_revision" not in columns:
+                conn.execute("ALTER TABLE cluster_nodes ADD COLUMN canceled_revision INTEGER NOT NULL DEFAULT 0")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS cluster_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+            """)
+            conn.commit()
+
+    def _ensure_default_settings(self) -> None:
+        defaults = {
+            "cluster_id": os.environ.get("RUECKGRAT_CLUSTER_ID", "").strip() or secrets.token_hex(8),
+            "cluster_name": os.environ.get("RUECKGRAT_CLUSTER_NAME", "").strip() or "production",
+            "default_source_url": StackRenderer.DEFAULT_SOURCE_URL,
+            "default_source_sha256": "",
+            "hub_url": os.environ.get("RUECKGRAT_HUB_URL", "").strip(),
+            "hub_cert_fingerprint": os.environ.get("RUECKGRAT_HUB_CERT_FINGERPRINT", "").strip(),
+            "agent_update_version": "",
+            "agent_update_url": "",
+            "agent_update_sha256": "",
+            "models_json": json.dumps(self._renderer._resolve_models(None)),
+            "advanced_json": "{}",
+            "hf_token": "",
+            "cloudflare_tunnel_token": "",
+            "caddy_cert_pem": "",
+            "caddy_key_pem": "",
+            "caddy_cert_sans": "",
+            "caddy_cert_fingerprint": "",
+        }
+        with self._db.get_connection() as conn:
+            for key, value in defaults.items():
+                conn.execute(
+                    "INSERT OR IGNORE INTO cluster_settings (key, value) VALUES (?, ?)",
+                    (key, value),
+                )
+            conn.commit()
+
+    def _bootstrap_local_hub_node(self) -> None:
+        node_id = os.environ.get("RUECKGRAT_HUB_NODE_ID", "").strip()
+        auth_token = os.environ.get("RUECKGRAT_HUB_AGENT_TOKEN", "").strip()
+        if not node_id or not auth_token:
+            return
+        settings = self.get_settings()
+        with self._db.get_connection() as conn:
+            existing = conn.execute(
+                "SELECT node_id FROM cluster_nodes WHERE node_id = ?",
+                (node_id,),
+            ).fetchone()
+            if existing is None:
+                conn.execute(
+                    """
+                    INSERT INTO cluster_nodes (
+                        node_id, hostname, agent_url, cert_fingerprint, auth_token,
+                        mode, cluster_name, roles_json, gpu_backend,
+                        desired_revision, applied_revision
+                    ) VALUES (?, ?, ?, ?, ?, 'hub', ?, ?, 'cpu', 'bootstrap-1', 'bootstrap-1')
+                    """,
+                    (
+                        node_id,
+                        os.environ.get("RUECKGRAT_HUB_HOSTNAME", "").strip(),
+                        os.environ.get("RUECKGRAT_HUB_AGENT_URL", "").strip(),
+                        os.environ.get("RUECKGRAT_HUB_CERT_FINGERPRINT", "").strip(),
+                        auth_token,
+                        settings["cluster_name"],
+                        json.dumps(["hub"]),
+                    ),
+                )
+                conn.commit()
+
+    def _raw_settings_map(self) -> dict[str, str]:
+        with self._db.get_connection() as conn:
+            rows = conn.execute("SELECT key, value FROM cluster_settings").fetchall()
+        return {row["key"]: row["value"] for row in rows}
+
+    def _merged_advanced(
+        self,
+        raw_advanced: dict,
+        *,
+        hf_token_set: bool,
+        cloudflare_tunnel_token_set: bool = False,
+        caddy_cert_fingerprint: str = "",
+    ) -> dict:
+        merged = dict(StackRenderer.CLUSTER_ADVANCED_DEFAULTS)
+        for key, default_val in StackRenderer.CLUSTER_ADVANCED_DEFAULTS.items():
+            if key not in raw_advanced:
+                continue
+            val = raw_advanced[key]
+            if val is None or (isinstance(val, str) and val.strip() == ""):
+                continue
+            if isinstance(default_val, int):
+                try:
+                    merged[key] = int(val)
+                except (TypeError, ValueError):
+                    pass
+            else:
+                merged[key] = str(val).strip()
+        merged["hf_token_set"] = hf_token_set
+        merged["cloudflare_tunnel_token_set"] = cloudflare_tunnel_token_set
+        merged["caddy_cert_fingerprint"] = caddy_cert_fingerprint
+        return merged
+
+    def get_settings(self) -> dict:
+        data = self._raw_settings_map()
+        raw_models = self._parse_json_dict(data.get("models_json"))
+        raw_advanced = self._parse_json_dict(data.get("advanced_json"))
+        hf_token_set = bool((data.get("hf_token") or "").strip())
+        cf_token_set = bool((data.get("cloudflare_tunnel_token") or "").strip())
+        caddy_fp = (data.get("caddy_cert_fingerprint") or "").strip()
+        result = {
+            "cluster_id": data.get("cluster_id", ""),
+            "cluster_name": data.get("cluster_name", "production"),
+            "default_source_url": data.get("default_source_url", StackRenderer.DEFAULT_SOURCE_URL),
+            "default_source_sha256": data.get("default_source_sha256", ""),
+            "hub_url": data.get("hub_url", ""),
+            "hub_cert_fingerprint": data.get("hub_cert_fingerprint", ""),
+            "agent_update": {
+                "version": data.get("agent_update_version", ""),
+                "download_url": data.get("agent_update_url", ""),
+                "sha256": data.get("agent_update_sha256", ""),
+            },
+            "models": self._renderer._resolve_models(raw_models),
+            "advanced": self._merged_advanced(
+                raw_advanced,
+                hf_token_set=hf_token_set,
+                cloudflare_tunnel_token_set=cf_token_set,
+                caddy_cert_fingerprint=caddy_fp,
+            ),
+        }
+        result["nomad"] = self._renderer.resolve_nomad(self._with_legacy_nomad_node(result["advanced"], raw_advanced))
+        result["service_settings"] = self._effective_service_settings(raw_advanced)
+        return result
+
+    def _stored_service_settings(self, raw_advanced: dict) -> dict:
+        stored = raw_advanced.get(self.SERVICE_SETTINGS_KEY)
+        if not isinstance(stored, dict):
+            return {}
+        out = self._normalize_service_settings(stored)
+        # a service saved from Cluster Setup (even with every field on default) no longer falls back to node values
+        for service in self.SERVICE_ROLES:
+            if isinstance(stored.get(service), dict):
+                out.setdefault(service, {})
+        return out
+
+    def _legacy_service_settings(self, nodes: list[dict]) -> dict:
+        """Service settings older installs kept on the nodes: the node running the service first, then any other."""
+        legacy: dict = {}
+        for service, role in self.SERVICE_ROLES.items():
+            ordered = sorted(nodes, key=lambda n: 0 if role in (n.get("roles") or []) else 1)
+            block: dict = {}
+            port_key = self.SERVICE_LEGACY_NODE_KEYS[service]
+            for node in ordered:
+                ns = self._normalize_node_settings(node.get("settings") if isinstance(node.get("settings"), dict) else {})
+                if port_key not in block and port_key in ns:
+                    block[port_key] = ns[port_key]
+                if service in ("llama", "instruct_llama") and isinstance(ns.get(service), dict):
+                    for key, value in ns[service].items():
+                        block.setdefault(key, value)
+            if block:
+                legacy[service] = block
+        return legacy
+
+    def _effective_service_settings(self, raw_advanced: dict, nodes: list[dict] | None = None) -> dict:
+        """Cluster-level service settings, falling back per key to legacy per-node values."""
+        stored = self._stored_service_settings(raw_advanced)
+        legacy = self._legacy_service_settings(self.list_nodes() if nodes is None else nodes)
+        out: dict = {}
+        for service in self.SERVICE_ROLES:
+            block = {} if service in stored else dict(legacy.get(service) or {})
+            block.update(stored.get(service) or {})
+            if block or service in stored:
+                out[service] = block
+        return out
+
+    def _normalize_service_settings(self, raw) -> dict:
+        if not isinstance(raw, dict):
+            return {}
+        out: dict = {}
+        for service, port_key in self.SERVICE_LEGACY_NODE_KEYS.items():
+            block = raw.get(service)
+            if not isinstance(block, dict):
+                continue
+            clean: dict = {}
+            val = block.get(port_key)
+            if val is not None and not (isinstance(val, str) and val.strip() == ""):
+                try:
+                    parsed = int(val)
+                except (TypeError, ValueError):
+                    parsed = 0
+                if parsed > 0:
+                    if service != "stt" and parsed > 65535:
+                        raise ClusterError(f"{port_key} must be between 1 and 65535", status_code=400)
+                    if service != "stt" and parsed == StackRenderer.AGENT_RESERVED_PORT:
+                        raise ClusterError(
+                            f"{port_key} cannot be {StackRenderer.AGENT_RESERVED_PORT} (reserved for rueckgrat-agent)",
+                            status_code=400,
+                        )
+                    clean[port_key] = parsed
+            if service in ("llama", "instruct_llama"):
+                clean.update(self._normalize_llama_block(block))
+            # keep the (possibly empty) block: it marks the service as saved at cluster level
+            out[service] = clean
+        return out
+
+    def _with_legacy_nomad_node(self, advanced: dict, raw_advanced: dict) -> dict:
+        """Older settings could point NOMAD at a paired node (nomad_source "node" + nomad_node_id). NOMAD is a
+        plain URL now, so such settings get that node's current address as nomad_node_url until a URL is saved."""
+        adv = dict(advanced)
+        if str(raw_advanced.get("nomad_source") or "").strip().lower() != "node":
+            return adv
+        if self._renderer.normalize_nomad_url(raw_advanced.get("nomad_url")):
+            return adv
+        node_id = str(raw_advanced.get("nomad_node_id") or "").strip()
+        node = self.get_node(node_id) if node_id else None
+        if node is None:
+            return adv
+        host = str(node.get("ip") or "").strip() or str(node.get("hostname") or "").strip()
+        adv["nomad_source"] = "node"
+        adv["nomad_node_url"] = self._renderer.nomad_url_for_host(host)
+        return adv
+
+    def _get_internal_advanced(self, settings: dict, *, include_secrets: bool) -> dict:
+        adv = dict(settings.get("advanced") or {})
+        raw_advanced = self._parse_json_dict(self._raw_settings_map().get("advanced_json"))
+        adv = self._with_legacy_nomad_node(adv, raw_advanced)
+        adv.pop("hf_token_set", None)
+        adv.pop("cloudflare_tunnel_token_set", None)
+        adv.pop("caddy_cert_fingerprint", None)
+        adv[self.SERVICE_SETTINGS_KEY] = self._effective_service_settings(raw_advanced)
+        if include_secrets:
+            raw_map = self._raw_settings_map()
+            adv["hf_token"] = (raw_map.get("hf_token") or "").strip()
+            adv["cloudflare_tunnel_token"] = (raw_map.get("cloudflare_tunnel_token") or "").strip()
+        else:
+            adv["hf_token"] = "***" if settings.get("advanced", {}).get("hf_token_set") else ""
+            adv["cloudflare_tunnel_token"] = (
+                "***" if settings.get("advanced", {}).get("cloudflare_tunnel_token_set") else ""
+            )
+        return adv
+
+    def _normalize_models(self, models: dict, existing: dict) -> dict:
+        cleaned = dict(existing)
+        for key in StackRenderer.DEFAULT_MODELS:
+            if key in models and isinstance(models[key], str) and models[key].strip():
+                cleaned[key] = models[key].strip()
+        return cleaned
+
+    def _normalize_advanced(self, incoming: dict, existing: dict) -> tuple[dict, str | None, str | None]:
+        """Normalizes cluster-level advanced settings; returns (cleaned_dict, next_hf_token, next_cf_token)."""
+        cleaned = dict(existing)
+        next_hf_token: str | None = None
+        if incoming.get("clear_hf_token"):
+            next_hf_token = ""
+        elif isinstance(incoming.get("hf_token"), str) and incoming["hf_token"].strip():
+            next_hf_token = incoming["hf_token"].strip()
+
+        next_cf_token: str | None = None
+        if incoming.get("clear_cloudflare_tunnel_token"):
+            next_cf_token = ""
+        elif (
+            isinstance(incoming.get("cloudflare_tunnel_token"), str)
+            and incoming["cloudflare_tunnel_token"].strip()
+        ):
+            next_cf_token = incoming["cloudflare_tunnel_token"].strip()
+
+        for key, default_val in StackRenderer.CLUSTER_ADVANCED_DEFAULTS.items():
+            if key not in incoming:
+                continue
+            val = incoming[key]
+            if val is None or (isinstance(val, str) and val.strip() == ""):
+                cleaned.pop(key, None)
+                continue
+            if isinstance(default_val, int):
+                try:
+                    parsed = int(val)
+                except (TypeError, ValueError):
+                    continue
+                if key in ("caddy_http_port", "caddy_https_port"):
+                    if parsed == StackRenderer.AGENT_RESERVED_PORT:
+                        raise ClusterError(
+                            f"{key} cannot be {StackRenderer.AGENT_RESERVED_PORT} (reserved for rueckgrat-agent)",
+                            status_code=400,
+                        )
+                    if parsed < 1 or parsed > 65535:
+                        raise ClusterError(f"{key} must be between 1 and 65535", status_code=400)
+                cleaned[key] = parsed
+            else:
+                text = str(val).strip()
+                if key == "signup_mode" and text not in ("open", "invite"):
+                    continue
+                if key == "file_share" and text not in ("none", "webdav", "smb"):
+                    continue
+                if key in ("hub_docs", "job_worker_json", "camera_detection", "caddy_enabled", "cloudflare_enabled"):
+                    text = "true" if text.lower() in ("true", "1", "yes", "on") else "false"
+                cleaned[key] = text
+                if key == "nomad_url":
+                    normalized = StackRenderer.normalize_nomad_url(text)
+                    if not normalized:
+                        raise ClusterError("nomad_url must be a host or http(s) URL", status_code=400)
+                    cleaned[key] = normalized
+                if key == "nomad_enabled":
+                    cleaned[key] = "true" if text.lower() in ("true", "1", "yes", "on") else "false"
+                if key == "nomad_meilisearch_port":
+                    if not text.isdigit() or not 1 <= int(text) <= 65535:
+                        raise ClusterError("nomad_meilisearch_port must be between 1 and 65535", status_code=400)
+                    cleaned[key] = str(int(text))
+        # the Advanced tab's NOMAD URL keeps working on its own: a url typed there switches NOMAD on,
+        # clearing it there switches NOMAD off
+        legacy_node = (
+            str(existing.get("nomad_source") or "").strip().lower() == "node"
+            and not self._renderer.normalize_nomad_url(existing.get("nomad_url"))
+        )
+        if (
+            "nomad_url" in incoming
+            and "nomad_enabled" not in incoming
+            and (
+                legacy_node
+                or StackRenderer.normalize_nomad_url(incoming.get("nomad_url"))
+                != StackRenderer.normalize_nomad_url(existing.get("nomad_url"))
+            )
+        ):
+            cleaned["nomad_enabled"] = "true" if str(incoming.get("nomad_url") or "").strip() else "false"
+        if "nomad_url" in incoming or "nomad_enabled" in incoming:
+            # NOMAD is a plain URL now: drop the old paired-node choice
+            cleaned.pop("nomad_source", None)
+            cleaned.pop("nomad_node_id", None)
+        return cleaned, next_hf_token, next_cf_token
+
+    def _normalize_llama_block(self, raw) -> dict:
+        if not isinstance(raw, dict):
+            return {}
+        out: dict = {}
+        for key in self.LLAMA_TUNING_INT_KEYS:
+            val = raw.get(key)
+            if val is None or (isinstance(val, str) and val.strip() == ""):
+                continue
+            try:
+                out[key] = int(val)
+            except (TypeError, ValueError):
+                pass
+        for key in self.LLAMA_TUNING_FLOAT_KEYS:
+            val = raw.get(key)
+            if val is None or (isinstance(val, str) and val.strip() == ""):
+                continue
+            try:
+                out[key] = float(val)
+            except (TypeError, ValueError):
+                pass
+        for key in self.LLAMA_TUNING_STR_KEYS:
+            val = raw.get(key)
+            if val is None:
+                continue
+            text = str(val).strip()
+            if not text:
+                continue
+            if key == "flash_attn" and text not in ("on", "off", "auto"):
+                continue
+            out[key] = text
+        return out
+
+    def _normalize_node_settings(self, raw: dict | None) -> dict:
+        if not isinstance(raw, dict):
+            return {}
+        out: dict = {}
+        for key in self.NODE_STR_KEYS:
+            val = raw.get(key)
+            if isinstance(val, str) and val.strip():
+                cleaned = val.strip()
+                if key == "host_models_dir":
+                    try:
+                        cleaned = StackRenderer.validate_models_dir(cleaned)
+                    except ValueError as exc:
+                        raise ClusterError(str(exc), status_code=400) from exc
+                out[key] = cleaned
+        for key in self.NODE_INT_KEYS:
+            val = raw.get(key)
+            if val is None or (isinstance(val, str) and val.strip() == ""):
+                continue
+            try:
+                parsed = int(val)
+                if parsed > 0:
+                    out[key] = parsed
+            except (TypeError, ValueError):
+                pass
+        for block_key in ("llama", "instruct_llama"):
+            block = self._normalize_llama_block(raw.get(block_key))
+            if block:
+                out[block_key] = block
+        return out
+
+
+    def export_settings(self, *, include_secrets: bool = False) -> dict:
+        """Cluster and per-node configuration as a versioned document. Secrets only on request;
+        agent auth tokens, TLS private keys and runtime state are never exported."""
+        settings = self.get_settings()
+        advanced = dict(settings["advanced"])
+        for key in ("hf_token_set", "cloudflare_tunnel_token_set", "caddy_cert_fingerprint", "nomad_source", "nomad_node_id", self.SERVICE_SETTINGS_KEY):
+            advanced.pop(key, None)
+        if settings["nomad"]["url"]:
+            advanced["nomad_url"] = settings["nomad"]["url"]
+        raw = self._raw_settings_map()
+        secrets_out = {
+            key: ((raw.get(key) or "").strip() if include_secrets else None)
+            for key in self.SECRET_KEYS
+        }
+        nodes = []
+        for node in self.list_nodes():
+            nodes.append({
+                "node_id": node["node_id"],
+                "hostname": node["hostname"],
+                "mode": node["mode"],
+                "roles": list(node["roles"]),
+                "gpu_backend": node["gpu_backend"],
+                "source_url": node["source_url"],
+                "source_sha256": node["source_sha256"],
+                "settings": dict(node["settings"]),
+            })
+        return {
+            "schema_version": self.SETTINGS_SCHEMA_VERSION,
+            "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "secrets_included": bool(include_secrets),
+            "cluster": {
+                "cluster_id": settings["cluster_id"],
+                **{key: settings[key] for key in self.CLUSTER_TEXT_KEYS},
+                "agent_update": dict(settings["agent_update"]),
+                "models": dict(settings["models"]),
+                "advanced": advanced,
+                "service_settings": settings["service_settings"],
+                "secrets": secrets_out,
+            },
+            "nodes": nodes,
+        }
+
+    @staticmethod
+    def _is_blank_secret(value) -> bool:
+        return value is None or (isinstance(value, str) and value.strip() in ("", "***"))
+
+    def _match_import_node(self, exported: dict, nodes: list[dict], taken: set[str]) -> dict | None:
+        free = [n for n in nodes if n["node_id"] not in taken]
+        node_id = str(exported.get("node_id") or "").strip()
+        for node in free:
+            if node_id and node["node_id"] == node_id:
+                return node
+        for field in ("hostname", "name"):
+            wanted = str(exported.get(field) or "").strip().lower()
+            if not wanted:
+                continue
+            hits = [n for n in free if str(n["hostname"] or "").strip().lower() == wanted]
+            if len(hits) == 1:
+                return hits[0]
+        return None
+
+    def import_settings(self, document: dict) -> dict:
+        """Restores an exported document onto the Hub without deploying: revisions are not bumped,
+        so the user reviews the result and deploys explicitly. Everything is validated before anything is written."""
+        if not isinstance(document, dict):
+            raise ClusterError("Settings file must be a JSON object", status_code=400)
+        version = document.get("schema_version")
+        if isinstance(version, bool) or version != self.SETTINGS_SCHEMA_VERSION:
+            raise ClusterError(
+                f"Unsupported settings schema_version: {document.get('schema_version')!r} "
+                f"(expected {self.SETTINGS_SCHEMA_VERSION})",
+                status_code=400,
+            )
+        cluster = document.get("cluster", {})
+        if not isinstance(cluster, dict):
+            raise ClusterError("cluster must be an object", status_code=400)
+        exported_nodes = document.get("nodes", [])
+        if not isinstance(exported_nodes, list) or not all(isinstance(n, dict) for n in exported_nodes):
+            raise ClusterError("nodes must be a list of objects", status_code=400)
+
+        current_nodes = self.list_nodes()
+        taken: set[str] = set()
+        planned: list[tuple[dict, dict]] = []
+        unmatched: list[dict] = []
+        id_map: dict[str, str] = {}
+        for exported in exported_nodes:
+            target = self._match_import_node(exported, current_nodes, taken)
+            if target is None:
+                unmatched.append({
+                    "node_id": str(exported.get("node_id") or ""),
+                    "hostname": str(exported.get("hostname") or exported.get("name") or ""),
+                })
+                continue
+            taken.add(target["node_id"])
+            if exported.get("node_id"):
+                id_map[str(exported["node_id"])] = target["node_id"]
+            roles = exported.get("roles", target["roles"])
+            if not isinstance(roles, list):
+                raise ClusterError(f"roles of node {target['node_id']} must be a list", status_code=400)
+            gpu = exported.get("gpu_backend", exported.get("gpu_type"))
+            node_settings = exported.get("settings")
+            if node_settings is not None and not isinstance(node_settings, dict):
+                raise ClusterError(f"settings of node {target['node_id']} must be an object", status_code=400)
+            try:
+                self._renderer.validate_roles(roles)
+                if gpu is not None:
+                    self._renderer.validate_gpu_backend(str(gpu))
+                if node_settings is not None:
+                    self._normalize_node_settings(node_settings)
+            except (ValueError, ClusterError) as exc:
+                raise ClusterError(f"Node {target['hostname'] or target['node_id']}: {exc}", status_code=400) from exc
+            planned.append((target, {
+                "roles": roles,
+                "gpu": None if gpu is None else str(gpu),
+                "source_url": exported.get("source_url", exported.get("source_override")),
+                "source_sha256": exported.get("source_sha256"),
+                "settings": node_settings,
+            }))
+
+        models = cluster.get("models")
+        if models is not None and not isinstance(models, dict):
+            raise ClusterError("cluster.models must be an object", status_code=400)
+        advanced = cluster.get("advanced", {})
+        if not isinstance(advanced, dict):
+            raise ClusterError("cluster.advanced must be an object", status_code=400)
+        advanced = {k: v for k, v in advanced.items() if k not in self.SECRET_KEYS and k != self.SERVICE_SETTINGS_KEY}
+        service_settings = cluster.get(self.SERVICE_SETTINGS_KEY)
+        if service_settings is not None and not isinstance(service_settings, dict):
+            raise ClusterError("cluster.service_settings must be an object", status_code=400)
+        if service_settings is None:
+            # older exports kept LLM ports, llama.cpp tuning and STT workers on the nodes
+            legacy_nodes = [
+                {"roles": n.get("roles") or [], "settings": n.get("settings") or {}}
+                for n in exported_nodes
+                if isinstance(n.get("settings") or {}, dict)
+            ]
+            service_settings = self._legacy_service_settings(legacy_nodes) or None
+        if service_settings is not None:
+            try:
+                self._normalize_service_settings(service_settings)
+            except ClusterError:
+                raise
+        secrets_in = cluster.get("secrets", {})
+        if not isinstance(secrets_in, dict):
+            raise ClusterError("cluster.secrets must be an object", status_code=400)
+        # older exports could point NOMAD at a paired node: turn that into the node's address (NOMAD is a plain URL now)
+        if (
+            str(advanced.get("nomad_source") or "").strip().lower() == "node"
+            and not self._renderer.normalize_nomad_url(advanced.get("nomad_url"))
+        ):
+            exported_id = str(advanced.get("nomad_node_id") or "").strip()
+            target_id = id_map.get(exported_id, exported_id)
+            node = next((n for n in current_nodes if n["node_id"] == target_id), None)
+            if node is not None:
+                host = str(node.get("ip") or "").strip() or str(node.get("hostname") or "").strip()
+                advanced["nomad_url"] = self._renderer.nomad_url_for_host(host)
+        advanced.pop("nomad_source", None)
+        advanced.pop("nomad_node_id", None)
+
+        secrets_preserved: list[str] = []
+        secrets_updated: list[str] = []
+        for key in self.SECRET_KEYS:
+            if self._is_blank_secret(secrets_in.get(key)):
+                secrets_preserved.append(key)
+            else:
+                advanced[key] = str(secrets_in[key]).strip()
+                secrets_updated.append(key)
+
+        raw = self._raw_settings_map()
+        before_adv = self._parse_json_dict(raw.get("advanced_json"))
+        self._normalize_advanced(advanced, before_adv)
+        if models is not None:
+            for slot, value in models.items():
+                if slot in StackRenderer.DEFAULT_MODELS and not isinstance(value, str):
+                    raise ClusterError(f"cluster.models.{slot} must be a string", status_code=400)
+
+        kwargs: dict = {"bump_affected": False}
+        for key in self.CLUSTER_TEXT_KEYS:
+            if isinstance(cluster.get(key), str):
+                kwargs[key] = cluster[key]
+        agent_update = cluster.get("agent_update")
+        if isinstance(agent_update, dict):
+            for field, arg in self.AGENT_UPDATE_KEYS.items():
+                if isinstance(agent_update.get(field), str):
+                    kwargs[arg] = agent_update[field]
+        if models is not None:
+            kwargs["models"] = models
+        kwargs["advanced"] = advanced
+        if service_settings is not None:
+            kwargs["service_settings"] = service_settings
+            kwargs["replace_service_settings"] = True
+
+        self.update_settings(**kwargs)
+
+        matched = []
+        for target, change in planned:
+            self.update_node_roles(
+                target["node_id"],
+                change["roles"],
+                gpu_backend=change["gpu"],
+                source_url=None if change["source_url"] is None else str(change["source_url"]),
+                source_sha256=None if change["source_sha256"] is None else str(change["source_sha256"]),
+                node_settings=change["settings"],
+                bump_revision=False,
+            )
+            matched.append({"node_id": target["node_id"], "hostname": target["hostname"]})
+
+        return {
+            "ok": True,
+            "cluster_updated": True,
+            "matched_nodes": matched,
+            "unmatched_nodes": unmatched,
+            "secrets_preserved": secrets_preserved,
+            "secrets_updated": secrets_updated,
+            "deployed": False,
+        }
+
+    def bump_node_revision(self, node_id: str) -> dict | None:
+        with self._db.get_connection() as conn:
+            row = conn.execute("SELECT desired_revision FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
+            if row is None:
+                return None
+            next_rev = self._next_revision(row["desired_revision"])
+            conn.execute(
+                "UPDATE cluster_nodes SET desired_revision = ? WHERE node_id = ?",
+                (next_rev, node_id),
+            )
+            conn.commit()
+        return self.get_node(node_id)
+
+    def _bump_nodes_for_roles(self, role_filter: set[str] | None = None) -> list[dict]:
+        bumped: list[dict] = []
+        for node in self.list_nodes():
+            roles = set(node.get("roles") or [])
+            if node.get("mode") == "hub":
+                roles.add("hub")
+            if not roles:
+                continue
+            if role_filter is not None and not (roles & role_filter):
+                continue
+            updated = self.bump_node_revision(node["node_id"])
+            if updated is not None:
+                bumped.append(updated)
+        return bumped
+
+    def update_settings(
+        self,
+        *,
+        cluster_name: str | None = None,
+        default_source_url: str | None = None,
+        default_source_sha256: str | None = None,
+        hub_url: str | None = None,
+        hub_cert_fingerprint: str | None = None,
+        agent_update_version: str | None = None,
+        agent_update_url: str | None = None,
+        agent_update_sha256: str | None = None,
+        models: dict | None = None,
+        advanced: dict | None = None,
+        service_settings: dict | None = None,
+        replace_service_settings: bool = False,
+        bump_affected: bool = True,
+    ) -> dict:
+        before_raw = self._raw_settings_map()
+        before_models = self._renderer._resolve_models(self._parse_json_dict(before_raw.get("models_json")))
+        before_adv_raw = self._parse_json_dict(before_raw.get("advanced_json"))
+        before_hf = (before_raw.get("hf_token") or "").strip()
+        before_cf = (before_raw.get("cloudflare_tunnel_token") or "").strip()
+
+        updates: dict[str, str | None] = {
+            "cluster_name": cluster_name,
+            "default_source_url": default_source_url,
+            "default_source_sha256": default_source_sha256,
+            "hub_url": hub_url,
+            "hub_cert_fingerprint": hub_cert_fingerprint,
+            "agent_update_version": agent_update_version,
+            "agent_update_url": agent_update_url,
+            "agent_update_sha256": agent_update_sha256,
+        }
+
+        affected_roles: set[str] = set()
+        before_services = self._effective_service_settings(before_adv_raw)
+        changed_services: set[str] = set()
+        next_adv_base = dict(before_adv_raw)
+        if advanced is not None:
+            next_adv_base, next_hf_pre, next_cf_pre = self._normalize_advanced(advanced, before_adv_raw)
+        if service_settings is not None:
+            stored_services = self._stored_service_settings(before_adv_raw)
+            incoming_services = self._normalize_service_settings(service_settings)
+            # the incoming document (Cluster Setup form or import) describes every service it sends;
+            # services it leaves out keep their stored values
+            merged_services = dict(stored_services)
+            if replace_service_settings:
+                merged_services = {}
+            for service, block in incoming_services.items():
+                merged_services[service] = block
+            if merged_services:
+                next_adv_base[self.SERVICE_SETTINGS_KEY] = merged_services
+            else:
+                next_adv_base.pop(self.SERVICE_SETTINGS_KEY, None)
+            after_services = self._effective_service_settings(next_adv_base)
+            for service, role in self.SERVICE_ROLES.items():
+                if (after_services.get(service) or {}) != (before_services.get(service) or {}):
+                    changed_services.add(role)
+            if next_adv_base != before_adv_raw and advanced is None:
+                updates["advanced_json"] = json.dumps(next_adv_base)
+
+        if models is not None:
+            next_models = self._normalize_models(models, before_models)
+            if next_models != before_models:
+                updates["models_json"] = json.dumps(next_models)
+                for slot, roles in self.MODEL_SLOT_ROLES.items():
+                    if next_models.get(slot) != before_models.get(slot):
+                        affected_roles.update(roles)
+
+        if advanced is not None:
+            next_adv, next_hf, next_cf = self._normalize_advanced(advanced, before_adv_raw)
+            if service_settings is not None:
+                if self.SERVICE_SETTINGS_KEY in next_adv_base:
+                    next_adv[self.SERVICE_SETTINGS_KEY] = next_adv_base[self.SERVICE_SETTINGS_KEY]
+                else:
+                    next_adv.pop(self.SERVICE_SETTINGS_KEY, None)
+            if next_adv != before_adv_raw:
+                updates["advanced_json"] = json.dumps(next_adv)
+                changed_keys = {
+                    k for k in set(next_adv) | set(before_adv_raw)
+                    if next_adv.get(k) != before_adv_raw.get(k)
+                }
+                affected_roles.add("hub")
+                if changed_keys & set(self.NODE_ADVANCED_KEYS):
+                    affected_roles.update(StackRenderer.NODE_ROLES)
+            if next_hf is not None and next_hf != before_hf:
+                updates["hf_token"] = next_hf
+                affected_roles.update(StackRenderer.VALID_ROLES)
+            if next_cf is not None and next_cf != before_cf:
+                updates["cloudflare_tunnel_token"] = next_cf
+                affected_roles.add("hub")
+
+        if changed_services:
+            affected_roles.update(changed_services)
+            affected_roles.add("hub")
+
+        with self._db.get_connection() as conn:
+            for key, value in updates.items():
+                if value is not None:
+                    conn.execute(
+                        "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (key, str(value).strip()),
+                    )
+            conn.commit()
+
+        if bump_affected and affected_roles:
+            self._bump_nodes_for_roles(affected_roles)
+
+        return self.get_settings()
+
+    def list_nodes(self) -> list[dict]:
+        with self._db.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM cluster_nodes ORDER BY CASE WHEN mode = 'hub' THEN 0 ELSE 1 END, hostname, node_id"
+            ).fetchall()
+        return [self._serialize_node(row) for row in rows]
+
+    def get_node(self, node_id: str) -> dict | None:
+        with self._db.get_connection() as conn:
+            row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
+        return self._serialize_node(row) if row is not None else None
+
+    def authenticate_node(self, node_id: str, bearer_token: str) -> bool:
+        if not node_id or not bearer_token:
+            return False
+        with self._db.get_connection() as conn:
+            row = conn.execute(
+                "SELECT auth_token FROM cluster_nodes WHERE node_id = ?",
+                (node_id,),
+            ).fetchone()
+        if row is None or not row["auth_token"]:
+            return False
+        return hmac.compare_digest(row["auth_token"], bearer_token)
+
+    def record_heartbeat(self, node_id: str, bearer_token: str, payload: dict, client_ip: str = "") -> dict | None:
+        if not self.authenticate_node(node_id, bearer_token):
+            return None
+
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        applied_revision = str(payload.get("applied_revision") or "")
+        agent_version = str(payload.get("agent_version") or "")
+        hardware = payload.get("hardware") if isinstance(payload.get("hardware"), dict) else {}
+        containers = payload.get("containers") if isinstance(payload.get("containers"), list) else []
+        last_error = str(payload.get("last_error") or "")
+        # Older agents do not send deploy progress; keep whatever was stored for them.
+        deploy = self._normalize_deploy(payload.get("deploy"))
+        hostname = str(payload.get("hostname") or hardware.get("hostname") or "")
+
+        detected_backend = self._detect_gpu_backend(hardware)
+        with self._db.get_connection() as conn:
+            prev = conn.execute(
+                "SELECT gpu_backend, hardware_json, agent_url, desired_revision, canceled_revision, deploy_json "
+                "FROM cluster_nodes WHERE node_id = ?",
+                (node_id,),
+            ).fetchone()
+            prev_hw = self._parse_json_dict(prev["hardware_json"]) if prev is not None else {}
+            prev_had_gpus = bool(prev_hw.get("gpus"))
+            next_backend = prev["gpu_backend"] if prev is not None else "cpu"
+            if next_backend == "cpu" and not prev_had_gpus and detected_backend != "cpu":
+                next_backend = detected_backend
+            next_agent_url = prev["agent_url"] if prev is not None else ""
+            if not next_agent_url and client_ip:
+                next_agent_url = f"https://{client_ip}:8443"
+
+            prev_canceled_rev = int(prev["canceled_revision"] or 0) if prev is not None else 0
+            prev_deploy = self._parse_json_dict(prev["deploy_json"]) if prev is not None else {}
+            prev_desired_num = self._revision_number(prev["desired_revision"]) if prev is not None else 0
+            if deploy is not None and prev_canceled_rev > 0:
+                target_num = self._revision_number(deploy.get("target_revision"))
+                if (
+                    prev_deploy.get("state") == "canceling"
+                    and deploy.get("state") in self.DEPLOY_ACTIVE_STATES
+                    and (target_num == 0 or target_num <= prev_canceled_rev)
+                ):
+                    deploy = {**deploy, "state": "canceling", "message": "Cancel requested…"}
+                elif (
+                    prev_deploy.get("state") == "canceled"
+                    and deploy.get("state") == "idle"
+                    and prev_desired_num > 0
+                    and prev_desired_num <= prev_canceled_rev
+                ):
+                    deploy = prev_deploy
+
+            conn.execute(
+                """
+                UPDATE cluster_nodes
+                SET applied_revision = ?,
+                    agent_version = ?,
+                    hardware_json = ?,
+                    containers_json = ?,
+                    last_seen_at = ?,
+                    last_error = ?,
+                    gpu_backend = ?,
+                    deploy_json = CASE WHEN ? THEN ? ELSE deploy_json END,
+                    agent_url = ?,
+                    hostname = CASE WHEN ? != '' THEN ? ELSE hostname END
+                WHERE node_id = ?
+                """,
+                (
+                    applied_revision,
+                    agent_version,
+                    json.dumps(hardware),
+                    json.dumps(containers),
+                    now_iso,
+                    last_error,
+                    next_backend,
+                    1 if deploy is not None else 0,
+                    json.dumps(deploy or {}),
+                    next_agent_url,
+                    hostname,
+                    hostname,
+                    node_id,
+                ),
+            )
+            row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
+            conn.commit()
+
+        discovered_peers = payload.get("discovered_peers")
+        if isinstance(discovered_peers, list):
+            self._ingest_discovered_peers(discovered_peers)
+
+        response: dict = {"ok": True}
+        settings = self.get_settings()
+
+        canceled_revision = int(row["canceled_revision"] or 0) if "canceled_revision" in row.keys() else 0
+        if canceled_revision > 0:
+            response["cancel_revision"] = canceled_revision
+
+        desired_revision = row["desired_revision"] or ""
+        desired_num = self._revision_number(desired_revision)
+        is_canceled = canceled_revision > 0 and desired_num > 0 and desired_num <= canceled_revision
+        if desired_revision and desired_revision != applied_revision and not is_canceled:
+            response["desired_stack"] = self._render_stack_for_row(row, settings, include_secrets=True)
+
+        update_cfg = settings["agent_update"]
+        if (
+            update_cfg["version"]
+            and update_cfg["download_url"]
+            and agent_version != update_cfg["version"]
+        ):
+            response["agent_update"] = {
+                "version": update_cfg["version"],
+                "download_url": update_cfg["download_url"],
+                "sha256": update_cfg["sha256"],
+            }
+
+        return response
+
+    def probe_node(self, agent_url: str) -> dict:
+        try:
+            return self._agent_client.probe(agent_url)
+        except AgentClientError as exc:
+            raise ClusterError(str(exc), status_code=502) from exc
+
+    def pair_node(self, agent_url: str, pairing_code: str, hub_url: str = "") -> dict:
+        code = (pairing_code or "").strip()
+        if not code:
+            raise ClusterError("pairing_code is required", status_code=400)
+
+        info = self.probe_node(agent_url)
+        node_id = str(info.get("node_id") or "").strip()
+        if not node_id:
+            raise ClusterError("Agent /api/info did not include node_id", status_code=502)
+
+        if info.get("mode") and info.get("mode") != "unpaired":
+            raise ClusterError(f"Agent is already in mode '{info.get('mode')}'", status_code=409)
+
+        settings = self.get_settings()
+        resolved_hub_url = (hub_url or settings["hub_url"] or "").strip()
+        if not resolved_hub_url:
+            raise ClusterError("Hub URL could not be determined; set hub_url in Cluster Settings", status_code=400)
+
+        auth_token = secrets.token_hex(32)
+        cert_fp = str(info.get("cert_fingerprint") or "").strip().lower()
+        pair_payload = {
+            "pairing_code": code,
+            "hub_url": resolved_hub_url,
+            "hub_cert_fingerprint": settings["hub_cert_fingerprint"],
+            "auth_token": auth_token,
+            "cluster_id": settings["cluster_id"],
+            "cluster_name": settings["cluster_name"],
+        }
+
+        try:
+            self._agent_client.pair(info["agent_url"], cert_fp, pair_payload)
+        except AgentClientError as exc:
+            status = 403 if "(403)" in str(exc) else 502
+            raise ClusterError(str(exc), status_code=status) from exc
+
+        hardware = info.get("hardware") if isinstance(info.get("hardware"), dict) else {}
+        default_backend = self._detect_gpu_backend(hardware)
+        hostname = str(info.get("hostname") or "")
+        agent_version = str(info.get("agent_version") or "")
+
+        with self._db.get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO cluster_nodes (
+                    node_id, hostname, agent_url, cert_fingerprint, auth_token,
+                    mode, cluster_name, roles_json, gpu_backend,
+                    hardware_json, agent_version
+                ) VALUES (?, ?, ?, ?, ?, 'worker', ?, '[]', ?, ?, ?)
+                ON CONFLICT(node_id) DO UPDATE SET
+                    hostname = excluded.hostname,
+                    agent_url = excluded.agent_url,
+                    cert_fingerprint = excluded.cert_fingerprint,
+                    auth_token = excluded.auth_token,
+                    mode = 'worker',
+                    cluster_name = excluded.cluster_name,
+                    gpu_backend = excluded.gpu_backend,
+                    hardware_json = excluded.hardware_json,
+                    agent_version = excluded.agent_version
+                """,
+                (
+                    node_id,
+                    hostname,
+                    info["agent_url"],
+                    cert_fp,
+                    auth_token,
+                    settings["cluster_name"],
+                    default_backend,
+                    json.dumps(hardware),
+                    agent_version,
+                ),
+            )
+            conn.commit()
+
+        with self._lock:
+            self._discovered_peers.pop(node_id, None)
+
+        return self.get_node(node_id)
+
+    def update_node_roles(
+        self,
+        node_id: str,
+        roles: list[str],
+        *,
+        gpu_backend: str | None = None,
+        source_url: str | None = None,
+        source_sha256: str | None = None,
+        node_settings: dict | None = None,
+        bump_revision: bool = True,
+    ) -> dict:
+        try:
+            clean_roles = self._renderer.validate_roles(roles)
+            clean_backend = (
+                self._renderer.validate_gpu_backend(gpu_backend)
+                if gpu_backend is not None
+                else None
+            )
+        except ValueError as exc:
+            raise ClusterError(str(exc), status_code=400) from exc
+
+        with self._db.get_connection() as conn:
+            row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
+            if row is None:
+                raise ClusterError(f"Unknown node: {node_id}", status_code=404)
+
+            next_rev = self._next_revision(row["desired_revision"]) if bump_revision else row["desired_revision"]
+            final_backend = clean_backend if clean_backend is not None else row["gpu_backend"]
+            final_source = row["source_url"] if source_url is None else source_url.strip()
+            final_sha = row["source_sha256"] if source_sha256 is None else source_sha256.strip()
+            existing_settings = self._parse_json_dict(row["settings_json"]) if "settings_json" in row.keys() else {}
+            final_settings = (
+                self._normalize_node_settings(node_settings)
+                if node_settings is not None
+                else existing_settings
+            )
+            if node_settings is not None:
+                # the per-node form no longer edits service settings; keep legacy values as fallback
+                kept_legacy = self._normalize_node_settings(existing_settings)
+                for key in self.LEGACY_NODE_SERVICE_KEYS:
+                    if key not in node_settings and key in kept_legacy:
+                        final_settings[key] = kept_legacy[key]
+
+            conn.execute(
+                """
+                UPDATE cluster_nodes
+                SET roles_json = ?,
+                    gpu_backend = ?,
+                    source_url = ?,
+                    source_sha256 = ?,
+                    settings_json = ?,
+                    desired_revision = ?
+                WHERE node_id = ?
+                """,
+                (
+                    json.dumps(clean_roles),
+                    final_backend,
+                    final_source,
+                    final_sha,
+                    json.dumps(final_settings),
+                    next_rev,
+                    node_id,
+                ),
+            )
+            conn.commit()
+
+        return self.get_node(node_id)
+
+    def cancel_node_deploy(self, node_id: str) -> dict:
+        with self._db.get_connection() as conn:
+            row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
+            if row is None:
+                raise ClusterError(f"Unknown node: {node_id}", status_code=404)
+
+            desired_rev = row["desired_revision"] or ""
+            existing_canceled = int(row["canceled_revision"] or 0) if "canceled_revision" in row.keys() else 0
+            deploy = self._parse_json_dict(row["deploy_json"]) if "deploy_json" in row.keys() else {}
+            target_rev = str(deploy.get("target_revision") or desired_rev)
+
+            cancel_num = max(
+                existing_canceled,
+                self._revision_number(desired_rev),
+                self._revision_number(target_rev),
+            )
+            state = str(deploy.get("state") or "idle")
+            if state in self.DEPLOY_ACTIVE_STATES or state == "canceling":
+                next_deploy = {
+                    **deploy,
+                    "state": "canceling",
+                    "target_revision": target_rev,
+                    "message": "Cancel requested…",
+                    "error": "",
+                }
+            else:
+                next_deploy = {
+                    **deploy,
+                    "state": "canceled",
+                    "target_revision": target_rev,
+                    "message": "Canceled by user",
+                    "error": "",
+                }
+
+            conn.execute(
+                "UPDATE cluster_nodes SET canceled_revision = ?, deploy_json = ? WHERE node_id = ?",
+                (cancel_num, json.dumps(next_deploy), node_id),
+            )
+            conn.commit()
+        return self.get_node(node_id)
+
+    def remove_node(self, node_id: str) -> bool:
+        with self._db.get_connection() as conn:
+            cursor = conn.execute("DELETE FROM cluster_nodes WHERE node_id = ?", (node_id,))
+            conn.commit()
+            return cursor.rowcount == 1
+
+    def render_node_compose(self, node_id: str) -> dict:
+        with self._db.get_connection() as conn:
+            row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
+        if row is None:
+            raise ClusterError(f"Unknown node: {node_id}", status_code=404)
+        return self._render_stack_for_row(row, self.get_settings(), include_secrets=False)
+
+    def get_discovered_peers(self) -> list[dict]:
+        paired_ids = {node["node_id"] for node in self.list_nodes()}
+        now = time.monotonic()
+        fresh: list[dict] = []
+        with self._lock:
+            expired: list[str] = []
+            for peer_id, (seen_at, peer) in self._discovered_peers.items():
+                if now - seen_at > self.PEER_TTL_SECONDS or peer_id in paired_ids:
+                    expired.append(peer_id)
+                elif peer.get("mode") == "unpaired":
+                    fresh.append(dict(peer))
+            for peer_id in expired:
+                self._discovered_peers.pop(peer_id, None)
+        fresh.sort(key=lambda item: (item.get("hostname") or "", item.get("node_id") or ""))
+        return fresh
+
+    def _ingest_discovered_peers(self, peers: list) -> None:
+        now = time.monotonic()
+        with self._lock:
+            for item in peers:
+                if not isinstance(item, dict):
+                    continue
+                peer_id = str(item.get("node_id") or "").strip()
+                if not peer_id:
+                    continue
+                ip = str(item.get("ip") or "").strip()
+                port = int(item.get("port") or 8443)
+                peer_entry = {
+                    "node_id": peer_id,
+                    "hostname": str(item.get("hostname") or ""),
+                    "ip": ip,
+                    "port": port,
+                    "agent_url": f"https://{ip}:{port}" if ip else "",
+                    "mode": str(item.get("mode") or "unpaired"),
+                    "cert_fingerprint": str(item.get("cert_fingerprint") or ""),
+                    "hardware": item.get("hardware") if isinstance(item.get("hardware"), dict) else {},
+                }
+                self._discovered_peers[peer_id] = (now, peer_entry)
+
+    def _render_stack_for_row(self, row, settings: dict, *, include_secrets: bool = True) -> dict:
+        roles = self._parse_json_list(row["roles_json"])
+        revision = row["desired_revision"] or "rev-0"
+        source_url = row["source_url"] or settings["default_source_url"]
+        source_sha256 = row["source_sha256"] if row["source_url"] else settings["default_source_sha256"]
+        node_settings = self._parse_json_dict(row["settings_json"]) if "settings_json" in row.keys() else {}
+        adv = self._get_internal_advanced(settings, include_secrets=include_secrets)
+        nodes = self.list_nodes()
+        hardware = self._parse_json_dict(row["hardware_json"]) if "hardware_json" in row.keys() else {}
+        caddy_cert_pem = ""
+        caddy_key_pem = ""
+        if "hub" in roles and str(adv.get("caddy_enabled", "true")).lower() == "true":
+            cert_pem, key_pem, _ = self._ensure_caddy_cert(settings=settings, nodes=nodes)
+            caddy_cert_pem = cert_pem
+            caddy_key_pem = key_pem if include_secrets else "# redacted in preview\n"
+        return self._renderer.render(
+            revision=revision,
+            roles=roles,
+            gpu_backend=row["gpu_backend"] or "cpu",
+            cluster_name=row["cluster_name"] or settings["cluster_name"],
+            source_url=source_url,
+            source_sha256=source_sha256,
+            hub_url=settings["hub_url"],
+            models=settings.get("models"),
+            node_settings=node_settings,
+            cluster_advanced=adv,
+            cluster_nodes=nodes,
+            current_node_id=row["node_id"],
+            caddy_cert_pem=caddy_cert_pem,
+            caddy_key_pem=caddy_key_pem,
+            cuda_version=str(hardware.get("cuda_version") or ""),
+        )
+
+    @staticmethod
+    def _pem_sha256_fingerprint(cert_pem: str) -> str:
+        der = ssl.PEM_cert_to_DER_cert(cert_pem)
+        digest = hashlib.sha256(der).hexdigest().upper()
+        return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+
+    def _ensure_caddy_cert(
+        self,
+        *,
+        settings: dict,
+        nodes: list[dict],
+        force: bool = False,
+    ) -> tuple[str, str, str]:
+        adv = settings.get("advanced") or {}
+        hosts = self._renderer.collect_caddy_hosts(
+            cluster_advanced=adv,
+            hub_url=settings.get("hub_url") or "",
+            cluster_nodes=nodes,
+        )
+        san_str = self._renderer.caddy_cert_san(hosts)
+        required_sans = {s for s in san_str.split(",") if s}
+
+        raw = self._raw_settings_map()
+        existing_cert = (raw.get("caddy_cert_pem") or "").strip()
+        existing_key = (raw.get("caddy_key_pem") or "").strip()
+        existing_sans = {s for s in (raw.get("caddy_cert_sans") or "").split(",") if s}
+        existing_fp = (raw.get("caddy_cert_fingerprint") or "").strip()
+
+        if (
+            not force
+            and existing_cert
+            and existing_key
+            and required_sans.issubset(existing_sans)
+        ):
+            if not existing_fp:
+                existing_fp = self._pem_sha256_fingerprint(existing_cert)
+            return existing_cert + "\n", existing_key + "\n", existing_fp
+
+        cn = (str(adv.get("caddy_host") or "rueckgrat.hub").strip() or "rueckgrat.hub")[:64]
+        with tempfile.TemporaryDirectory(prefix="rg_caddy_cert_") as tmpdir:
+            key_path = Path(tmpdir) / "rueckgrat-caddy.key"
+            cert_path = Path(tmpdir) / "rueckgrat-caddy.cert"
+            proc = subprocess.run(
+                [
+                    "openssl", "req", "-x509", "-nodes", "-days", "3650",
+                    "-newkey", "rsa:2048",
+                    "-keyout", str(key_path),
+                    "-out", str(cert_path),
+                    "-subj", f"/CN={cn}",
+                    "-addext", f"subjectAltName = {san_str}",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0 or not cert_path.is_file() or not key_path.is_file():
+                raise ClusterError(
+                    f"Failed to generate Caddy TLS certificate: {(proc.stderr or proc.stdout).strip()}",
+                    status_code=500,
+                )
+            cert_pem = cert_path.read_text(encoding="utf-8")
+            key_pem = key_path.read_text(encoding="utf-8")
+
+        fingerprint = self._pem_sha256_fingerprint(cert_pem)
+        with self._db.get_connection() as conn:
+            for key, value in (
+                ("caddy_cert_pem", cert_pem.strip()),
+                ("caddy_key_pem", key_pem.strip()),
+                ("caddy_cert_sans", san_str),
+                ("caddy_cert_fingerprint", fingerprint),
+            ):
+                conn.execute(
+                    "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
+            conn.commit()
+        return cert_pem, key_pem, fingerprint
+
+    def get_hub_access_info(self, settings: dict | None = None, nodes: list[dict] | None = None) -> dict:
+        cfg = settings if settings is not None else self.get_settings()
+        node_list = nodes if nodes is not None else self.list_nodes()
+        adv = cfg.get("advanced") or {}
+        caddy_enabled = str(adv.get("caddy_enabled", "true")).lower() == "true"
+        caddy_host = str(adv.get("caddy_host") or "rueckgrat.hub").strip() or "rueckgrat.hub"
+        caddy_http_port = int(adv.get("caddy_http_port") or 80)
+        caddy_https_port = int(adv.get("caddy_https_port") or 443)
+        port_suffix = "" if caddy_https_port == 443 else f":{caddy_https_port}"
+        chat_url = f"https://{caddy_host}{port_suffix}" if caddy_enabled else ""
+
+        lan_ip = ""
+        for node in node_list:
+            if node.get("mode") == "hub" or "hub" in (node.get("roles") or []):
+                ip = str(node.get("ip") or "").strip()
+                if ip and ip not in ("127.0.0.1", "localhost"):
+                    lan_ip = ip
+                    break
+        if not lan_ip:
+            hub_host = self._extract_host(cfg.get("hub_url"))
+            if hub_host and hub_host not in ("127.0.0.1", "localhost"):
+                lan_ip = hub_host
+        lan_url = f"https://{lan_ip}{port_suffix}" if (caddy_enabled and lan_ip) else ""
+
+        cf_enabled = str(adv.get("cloudflare_enabled", "false")).lower() == "true"
+        cf_hostname = str(adv.get("cloudflare_hostname") or "").strip()
+        cf_url = f"https://{cf_hostname}" if (cf_enabled and cf_hostname) else ""
+
+        cert_fp = str(adv.get("caddy_cert_fingerprint") or "").strip()
+        if caddy_enabled and not cert_fp:
+            try:
+                _, _, cert_fp = self._ensure_caddy_cert(settings=cfg, nodes=node_list)
+            except ClusterError:
+                cert_fp = ""
+
+        return {
+            "caddy_enabled": caddy_enabled,
+            "caddy_host": caddy_host,
+            "caddy_http_port": caddy_http_port,
+            "caddy_https_port": caddy_https_port,
+            "chat_url": chat_url,
+            "lan_ip": lan_ip,
+            "lan_url": lan_url,
+            "cloudflare_enabled": cf_enabled,
+            "cloudflare_hostname": cf_hostname,
+            "cloudflare_url": cf_url,
+            "cert_fingerprint": cert_fp,
+        }
+
+    def _serialize_node(self, row) -> dict:
+        last_seen_at = row["last_seen_at"]
+        online = False
+        if last_seen_at:
+            try:
+                seen_dt = datetime.fromisoformat(last_seen_at)
+                if seen_dt.tzinfo is None:
+                    seen_dt = seen_dt.replace(tzinfo=timezone.utc)
+                age = (datetime.now(timezone.utc) - seen_dt).total_seconds()
+                online = age <= self.ONLINE_THRESHOLD_SECONDS
+            except ValueError:
+                online = False
+
+        desired_rev = row["desired_revision"] or ""
+        applied_rev = row["applied_revision"] or ""
+        canceled_rev = int(row["canceled_revision"] or 0) if "canceled_revision" in row.keys() else 0
+        deploy_dict = self._parse_json_dict(row["deploy_json"]) if "deploy_json" in row.keys() else {}
+        return {
+            "node_id": row["node_id"],
+            "hostname": row["hostname"],
+            "ip": self._extract_host(row["agent_url"]),
+            "agent_url": row["agent_url"],
+            "cert_fingerprint": row["cert_fingerprint"],
+            "mode": row["mode"],
+            "cluster_name": row["cluster_name"],
+            "roles": self._parse_json_list(row["roles_json"]),
+            "gpu_backend": row["gpu_backend"],
+            "source_url": row["source_url"],
+            "source_sha256": row["source_sha256"],
+            "settings": self._parse_json_dict(row["settings_json"]) if "settings_json" in row.keys() else {},
+            "desired_revision": desired_rev,
+            "applied_revision": applied_rev,
+            "canceled_revision": canceled_rev,
+            "synced": bool(not desired_rev or desired_rev == applied_rev),
+            "deploy_status": self._deploy_status(
+                desired_rev,
+                applied_rev,
+                deploy_dict,
+                canceled_rev,
+            ),
+            "hardware": self._parse_json_dict(row["hardware_json"]),
+            "containers": self._parse_json_list(row["containers_json"]),
+            "deploy": self._parse_json_dict(row["deploy_json"]) if "deploy_json" in row.keys() else {},
+            "last_seen_at": last_seen_at,
+            "online": online,
+            "last_error": row["last_error"],
+            "agent_version": row["agent_version"],
+            "created_at": row["created_at"],
+        }
+
+    def _normalize_deploy(self, raw) -> dict | None:
+        if not isinstance(raw, dict):
+            return None
+        state = str(raw.get("state") or "idle").strip().lower()
+        if state not in self.DEPLOY_STATES:
+            state = "idle"
+        try:
+            started_at = int(raw.get("started_at") or 0)
+        except (TypeError, ValueError):
+            started_at = 0
+        log_tail = raw.get("log_tail")
+        if isinstance(log_tail, str):
+            lines = log_tail.splitlines()
+        elif isinstance(log_tail, list):
+            lines = [str(line) for line in log_tail]
+        else:
+            lines = []
+        lines = lines[-self.DEPLOY_LOG_TAIL_LINES:]
+        while len(lines) > 1 and sum(len(line) + 1 for line in lines) > self.DEPLOY_LOG_TAIL_CHARS:
+            lines.pop(0)
+        return {
+            "state": state,
+            "target_revision": str(raw.get("target_revision") or ""),
+            "message": str(raw.get("message") or "")[:500],
+            "started_at": max(started_at, 0),
+            "log_tail": lines,
+            "error": str(raw.get("error") or "")[-self.DEPLOY_ERROR_CHARS:],
+        }
+
+    def _deploy_status(self, desired_rev: str, applied_rev: str, deploy: dict, canceled_rev: int = 0) -> str:
+        state = str(deploy.get("state") or "idle")
+        desired_num = self._revision_number(desired_rev)
+        is_canceled = bool(desired_rev) and desired_rev != applied_rev and canceled_rev > 0 and desired_num > 0 and desired_num <= canceled_rev
+        pending = bool(desired_rev) and desired_rev != applied_rev and not is_canceled
+        if state == "canceling":
+            return "Canceling…"
+        if state == "downloading_models":
+            return "Downloading models"
+        if state in self.DEPLOY_ACTIVE_STATES:
+            return state.capitalize()
+        if state == "canceled" and not pending:
+            return "Canceled"
+        if is_canceled:
+            return "Canceled"
+        if state == "failed" and (pending or deploy.get("target_revision") == applied_rev):
+            return "Failed"
+        if pending:
+            return "Pending"
+        return "Synced"
+
+    @staticmethod
+    def _revision_number(revision: str | None) -> int:
+        text = (revision or "").strip()
+        if text.startswith("rev-"):
+            text = text[4:]
+        if text.isdigit():
+            val = int(text)
+            return val if val > 0 else 0
+        return 0
+
+    def _next_revision(self, current: str | None) -> str:
+        text = (current or "").strip()
+        if text.startswith("rev-"):
+            try:
+                return f"rev-{int(text[4:]) + 1}"
+            except ValueError:
+                pass
+        return "rev-1"
+
+    def _detect_gpu_backend(self, hardware: dict) -> str:
+        gpus = hardware.get("gpus") if isinstance(hardware, dict) else None
+        if isinstance(gpus, list) and gpus:
+            for gpu in gpus:
+                name = str(gpu.get("name") or "").lower() if isinstance(gpu, dict) else ""
+                if any(tag in name for tag in ("nvidia", "geforce", "rtx", "gtx", "tesla", "quadro", "a100", "h100")):
+                    return "nvidia"
+                if any(tag in name for tag in ("amd", "radeon", "instinct")):
+                    return "amd"
+        return "cpu"
+
+    def _extract_host(self, url: str | None) -> str:
+        text = (url or "").strip()
+        if not text:
+            return ""
+        parsed = urlparse(text if "://" in text else f"https://{text}")
+        return parsed.hostname or ""
+
+    def _parse_json_list(self, raw: str | None) -> list:
+        try:
+            parsed = json.loads(raw or "[]")
+            return parsed if isinstance(parsed, list) else []
+        except json.JSONDecodeError:
+            return []
+
+    def _parse_json_dict(self, raw: str | None) -> dict:
+        try:
+            parsed = json.loads(raw or "{}")
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}

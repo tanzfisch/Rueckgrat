@@ -1,0 +1,14 @@
+[Unit]
+Description=Rueckgrat Node Agent
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/rueckgrat-agent --data-dir /var/lib/rueckgrat-agent --port 8443
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

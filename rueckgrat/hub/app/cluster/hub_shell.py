@@ -1,0 +1,655 @@
+from __future__ import annotations
+
+import html
+
+
+class HubShell:
+    """Shared dark-themed shell for the Hub Management sub-sites (Dashboard, Cluster, Users).
+
+    Owns the common CSS, the header with the sub-site navigation, the sign-in box and the
+    shared auth script (the JWT lives in sessionStorage, so it is kept when switching sub-sites).
+    A sub-site page supplies its own content, extra CSS and script; the script registers
+    `window.onHubLogin` which the shell calls once a token is available.
+    """
+
+    SUBSITES = (
+        ("dashboard", "/dashboard", "Dashboard"),
+        ("cluster", "/cluster", "Cluster"),
+        ("users", "/users", "Users"),
+    )
+
+    _CSS = r"""  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-alt: #12151b;
+    --border: #262b36;
+    --text: #e6e9ef;
+    --muted: #8b93a6;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+  main { max-width: 1080px; margin: 1.5rem auto; padding: 0 1.25rem 3rem; }
+  section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.25rem;
+    margin-bottom: 1.25rem;
+  }
+  h2 { margin: 0 0 .9rem; font-size: 1rem; font-weight: 600; }
+  .muted { color: var(--muted); font-size: .88rem; }
+  .row { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
+  .grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  label.field { display: flex; flex-direction: column; gap: .3rem; font-size: .82rem; color: var(--muted); }
+  input, select, button {
+    font: inherit;
+    font-size: .9rem;
+    padding: .5rem .7rem;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel-alt);
+    color: var(--text);
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  button:hover { background: var(--accent-hover); }
+  button.secondary { background: transparent; border-color: var(--border); color: var(--text); }
+  button.secondary:hover { background: #202531; }
+  button.danger { background: transparent; border-color: #5c2329; color: #f87171; }
+  button.danger:hover { background: #3b171b; }
+  .status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: .4rem;
+  }
+  .dot-ok { background: var(--ok); }
+  .dot-off { background: var(--muted); }
+  .node-card {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    margin-bottom: .9rem;
+  }
+  .node-card:last-child { margin-bottom: 0; }
+  .node-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: .75rem;
+    flex-wrap: wrap;
+    margin-bottom: .6rem;
+  }
+  .meta-line { font-size: .85rem; color: var(--muted); margin-bottom: .75rem; }
+  .role-desc { color: var(--muted); font-size: .84rem; }
+  pre.compose {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: .75rem;
+    overflow: auto;
+    max-height: 360px;
+    font-size: .8rem;
+    margin-top: .75rem;
+  }
+  .peer-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem;
+    flex-wrap: wrap;
+    padding: .7rem .85rem;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: .6rem;
+  }
+  .msg { font-size: .88rem; margin-top: .6rem; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  .hidden { display: none !important; }
+  #loginBox { max-width: 380px; margin: 4rem auto; }
+  .tabs { display: flex; gap: .4rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); }
+  .tabs button {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    color: var(--muted);
+    padding: .55rem .9rem;
+  }
+  .tabs button:hover { background: transparent; color: var(--text); }
+  .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+  details { margin-top: .75rem; }
+  .deploy-strip { margin: -.25rem 0 .75rem; font-size: .85rem; }
+  .deploy-head { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+  .deploy-phase { font-weight: 600; }
+  .deploy-strip.failed .deploy-phase { color: var(--err); }
+  .deploy-strip.canceled .deploy-phase, .deploy-strip.canceling .deploy-phase { color: var(--warn); }
+  .deploy-cancel-btn { margin-left: auto; padding: .2rem .55rem; font-size: .78rem; }
+  .deploy-bar {
+    position: relative;
+    height: 4px;
+    margin-top: .35rem;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .deploy-bar > span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 35%;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: deploy-slide 1.4s ease-in-out infinite;
+  }
+  .deploy-strip.failed .deploy-bar > span { animation: none; width: 100%; background: var(--err); }
+  .deploy-strip.canceled .deploy-bar > span { animation: none; left: 0; width: 100%; background: var(--warn); }
+  .deploy-strip.canceling .deploy-bar > span { background: var(--warn); }
+  @keyframes deploy-slide {
+    0% { left: -35%; }
+    100% { left: 100%; }
+  }
+  .deploy-strip details { margin-top: .35rem; }
+  pre.deploy-log {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: .5rem .6rem;
+    margin: .35rem 0 0;
+    max-height: 220px;
+    overflow: auto;
+    font-size: .76rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  summary { cursor: pointer; color: var(--muted); font-size: .88rem; }
+  .setup-intro { margin: -.4rem 0 .8rem; }
+  .setup-tree { display: flex; flex-direction: column; }
+  .tree-branch { border-top: 1px solid var(--border); }
+  .tree-branch:first-child { border-top: none; }
+  .tree-parent {
+    display: grid;
+    grid-template-columns: 20px auto minmax(150px, 1fr) auto;
+    align-items: center;
+    gap: .6rem;
+    padding: .55rem .4rem;
+    border-radius: 6px;
+  }
+  .tree-parent:hover { background: #1a1f29; }
+  .tree-toggle {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 0;
+    width: 20px;
+    font-size: .8rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .tree-toggle:hover { background: transparent; color: var(--text); }
+  .tree-parent input[type="checkbox"], .tree-child input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--accent);
+  }
+  .tree-title { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; min-width: 0; cursor: pointer; }
+  .tree-summary { color: var(--muted); font-size: .82rem; text-align: right; white-space: nowrap; }
+  .tree-children {
+    margin: 0 0 .45rem 36px;
+    padding-left: 0;
+  }
+  .tree-children.collapsed { display: none; }
+  .tree-child {
+    position: relative;
+    display: grid;
+    grid-template-columns: 16px minmax(150px, 200px) minmax(0, 1fr) minmax(245px, 300px);
+    grid-template-areas:
+      "check name hint node"
+      "check desc desc desc"
+      "check models models models";
+    grid-template-columns: 16px minmax(150px, 200px) minmax(0, 1fr) minmax(245px, 300px);
+    align-items: center;
+    column-gap: .65rem;
+    row-gap: .15rem;
+    padding: .38rem .4rem .38rem 1.5rem;
+    margin-left: 0;
+  }
+  .service-adv-toggle-wrap { margin-top: .25rem; }
+  .service-adv-toggle { font-size: .8rem; padding: .25rem .6rem; }
+  .service-adv {
+    margin: .2rem 0 .5rem 1.5rem;
+    padding: .55rem .75rem .7rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel-alt);
+  }
+  .service-adv.hidden { display: none; }
+  .service-models {
+    grid-area: models;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem .85rem;
+    align-items: center;
+    margin-top: .25rem;
+  }
+  .model-field {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    font-size: .8rem;
+    color: var(--muted);
+    max-width: 100%;
+  }
+  .model-field select.model-select {
+    font-size: .82rem;
+    padding: .28rem .45rem;
+    max-width: 340px;
+  }
+  .adv-group {
+    margin-top: .9rem;
+    padding: .65rem .85rem;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .adv-group > summary {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .adv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: .6rem;
+    margin-top: .65rem;
+  }
+  .adv-grid > .field-wide {
+    grid-column: 1 / -1;
+  }
+  .adv-grid > .field-wide input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .node-adv-section {
+    margin-top: .75rem;
+    padding-top: .65rem;
+    border-top: 1px solid var(--border);
+  }
+  .node-adv-title {
+    font-size: .8rem;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    margin-bottom: .45rem;
+  }
+  .tree-child::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid var(--border);
+  }
+  .tree-child:last-child::before {
+    bottom: 50%;
+  }
+  .tree-child::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  .tree-child:hover { background: #161a22; }
+  .tree-child > input[type="checkbox"] { grid-area: check; }
+  .tree-child > .service-name { grid-area: name; }
+  .tree-child > .resource-hint { grid-area: hint; }
+  .tree-child > select.node-select { grid-area: node; width: 100%; min-width: 245px; }
+  .tree-child select:disabled { opacity: .45; }
+  .service-name { font-size: .9rem; cursor: pointer; }
+  .service-desc {
+    grid-area: desc;
+    color: var(--muted);
+    font-size: .78rem;
+    line-height: 1.3;
+    min-width: 0;
+  }
+  .resource-hint { color: var(--muted); font-size: .8rem; white-space: nowrap; text-align: right; }
+  .feature-name { font-weight: 500; cursor: pointer; }
+  @media (max-width: 760px) {
+    .tree-child {
+      grid-template-columns: 16px 1fr;
+      grid-template-areas:
+        "check name"
+        "check desc"
+        "check hint"
+        "check node";
+    }
+    .resource-hint { text-align: left; }
+    .tree-parent { grid-template-columns: 20px auto 1fr; }
+    .tree-summary { grid-column: 3; text-align: left; }
+  }
+  .role-pills { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 .8rem; }
+  .role-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: .4rem;
+    flex-shrink: 0;
+    vertical-align: middle;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    font-size: .78rem;
+    padding: .12rem .55rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: #1a1f29;
+    color: var(--text);
+  }
+  .pill.pending { border-style: dashed; border-color: var(--accent); }
+  .pill.ok { color: var(--ok); border-color: #1f5a36; }
+  .pill.err { color: var(--err); border-color: #5c2329; }
+  .usage { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .4rem; }
+  .usage-row {
+    display: grid;
+    grid-template-columns: 46px 1fr 130px;
+    align-items: center;
+    gap: .6rem;
+    font-size: .82rem;
+  }
+  .usage-label { color: var(--muted); }
+  .usage-track {
+    display: flex;
+    gap: 1px;
+    height: 10px;
+    border-radius: 999px;
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .usage-track.over { border-color: var(--err); }
+  .usage-seg { height: 100%; min-width: 2px; transition: width .2s ease; }
+  .usage-value { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .usage-value.over { color: var(--err); font-weight: 500; }
+  .dot-warn { background: var(--warn); }
+  header { gap: 1rem; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
+  .site-nav { display: flex; gap: .25rem; }
+  .site-nav a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: .9rem;
+    font-weight: 500;
+    padding: .35rem .75rem;
+    border-radius: 7px;
+  }
+  .site-nav a:hover { color: var(--text); background: #202531; }
+  .site-nav a.active { color: var(--text); background: #1d2636; box-shadow: inset 0 -2px 0 var(--accent); }"""
+
+    _LOGIN = r"""  <section id="loginBox" class="hidden">
+    <h2 id="loginTitle">Sign in to Hub</h2>
+    <p id="loginSubtitle" class="muted">Use your R&uuml;ckgrat Hub account to open Hub Management.</p>
+    <form id="loginForm" class="grid" style="grid-template-columns:1fr">
+      <label class="field">Username
+        <input id="loginUser" autocomplete="username" required>
+      </label>
+      <label class="field">Password
+        <input id="loginPass" type="password" autocomplete="current-password" required>
+      </label>
+      <div class="row">
+        <button id="loginSubmitBtn" type="submit">Sign in</button>
+        <button id="signupBtn" type="button" class="secondary hidden">Create account</button>
+        <button id="setupAdminBtn" type="button" class="hidden">Create admin account</button>
+      </div>
+    </form>
+    <div id="loginMsg" class="msg"></div>
+  </section>
+"""
+
+    _AUTH_SCRIPT = r"""const TOKEN_KEY = "rg_cluster_jwt";
+
+function getToken() { return sessionStorage.getItem(TOKEN_KEY) || ""; }
+function setToken(t) { if (t) sessionStorage.setItem(TOKEN_KEY, t); else sessionStorage.removeItem(TOKEN_KEY); }
+
+async function apiFetch(url, opts) {
+  opts = opts || {};
+  const headers = Object.assign({ "Accept": "application/json" }, opts.headers || {});
+  const token = getToken();
+  if (token) headers["Authorization"] = "Bearer " + token;
+  if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+  const res = await fetch(url, Object.assign({}, opts, { headers: headers }));
+  if (res.status === 401) {
+    setToken("");
+    showLogin();
+    throw new Error("Unauthorized");
+  }
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (_) {}
+  if (!res.ok) throw new Error(data.detail || data.error || ("HTTP " + res.status));
+  return data;
+}
+
+function showLogin() {
+  document.getElementById("loginBox").classList.remove("hidden");
+  document.getElementById("appContent").classList.add("hidden");
+  document.getElementById("logoutBtn").classList.add("hidden");
+  document.getElementById("siteNav").classList.add("hidden");
+  fetch("/api/cluster/setup-status").then(r => r.json()).then(showLoginMode).catch(() => {
+    fetch("/signup-mode").then(r => r.json()).then(d => showLoginMode({ needs_admin: false, signup_mode: d.mode })).catch(() => {});
+  });
+}
+
+// no users yet: ask for the admin account. otherwise sign in, plus "Create account" only when signup is open.
+let adminSetupNeeded = false;
+function showLoginMode(status) {
+  adminSetupNeeded = Boolean(status.needs_admin);
+  document.getElementById("loginTitle").textContent = adminSetupNeeded ? "Create admin account" : "Sign in to Hub";
+  document.getElementById("loginSubtitle").textContent = adminSetupNeeded
+    ? "This first account gets all permissions and manages the Hub."
+    : "Use your Rückgrat Hub account to open Hub Management.";
+  document.getElementById("loginSubmitBtn").classList.toggle("hidden", adminSetupNeeded);
+  document.getElementById("setupAdminBtn").classList.toggle("hidden", !adminSetupNeeded);
+  document.getElementById("signupBtn").classList.toggle("hidden", adminSetupNeeded || status.signup_mode !== "open");
+  document.getElementById("loginPass").autocomplete = adminSetupNeeded ? "new-password" : "current-password";
+}
+
+function showApp() {
+  document.getElementById("loginBox").classList.add("hidden");
+  document.getElementById("appContent").classList.remove("hidden");
+  document.getElementById("logoutBtn").classList.remove("hidden");
+  document.getElementById("siteNav").classList.remove("hidden");
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+}
+
+const ROLE_COLORS = {
+  hub: "#64748b",
+  llama: "#3b82f6",
+  instruct_llama: "#8b5cf6",
+  embedding: "#14b8a6",
+  decision: "#06b6d4",
+  image_gen: "#ec4899",
+  tts: "#f59e0b",
+  stt: "#22c55e",
+  cameras: "#f97316",
+};
+
+function roleColor(role) { return ROLE_COLORS[role] || "#3b82f6"; }
+
+document.getElementById("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (adminSetupNeeded) { document.getElementById("setupAdminBtn").click(); return; }
+  const msg = document.getElementById("loginMsg");
+  msg.className = "msg";
+  msg.textContent = "Signing in...";
+  try {
+    const res = await fetch("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_name: document.getElementById("loginUser").value.trim(),
+        user_passwd: document.getElementById("loginPass").value,
+      }),
+    });
+    if (!res.ok) throw new Error("Invalid username or password");
+    const data = await res.json();
+    setToken(data.access_token);
+    msg.textContent = "";
+    window.onHubLogin();
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = err.message;
+  }
+});
+
+document.getElementById("signupBtn").addEventListener("click", async () => {
+  const msg = document.getElementById("loginMsg");
+  msg.className = "msg";
+  const user_name = document.getElementById("loginUser").value.trim();
+  const user_passwd = document.getElementById("loginPass").value;
+  if (!user_name || !user_passwd) { msg.className = "msg err"; msg.textContent = "Enter username and password first."; return; }
+  try {
+    const res = await fetch("/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_name: user_name, user_passwd: user_passwd }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.detail || "Signup failed");
+    }
+    msg.className = "msg ok";
+    msg.textContent = "Account created. Click Sign in.";
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = err.message;
+  }
+});
+
+document.getElementById("setupAdminBtn").addEventListener("click", async () => {
+  const msg = document.getElementById("loginMsg");
+  msg.className = "msg";
+  const user_name = document.getElementById("loginUser").value.trim();
+  const user_passwd = document.getElementById("loginPass").value;
+  if (!user_name || !user_passwd) { msg.className = "msg err"; msg.textContent = "Enter username and password first."; return; }
+  msg.textContent = "Creating admin account...";
+  try {
+    const res = await fetch("/api/cluster/setup-admin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: user_name, password: user_passwd }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 409) showLogin();
+      throw new Error(d.detail || "Could not create the admin account");
+    }
+    const login = await fetch("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_name: user_name, user_passwd: user_passwd }),
+    });
+    if (!login.ok) throw new Error("Admin account created. Please sign in.");
+    setToken((await login.json()).access_token);
+    document.getElementById("loginPass").value = "";
+    msg.textContent = "";
+    window.onHubLogin();
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = err.message;
+  }
+});
+
+document.getElementById("logoutBtn").addEventListener("click", () => { setToken(""); showLogin(); });
+"""
+
+    def render(
+        self,
+        active: str,
+        title: str,
+        cluster_name: str = "",
+        content: str = "",
+        styles: str = "",
+        script: str = "",
+    ) -> str:
+        safe_name = html.escape(cluster_name or "")
+        title_suffix = f" ({safe_name})" if safe_name else ""
+        header_cluster = f"&middot; {safe_name}" if safe_name else ""
+        nav = "\n".join(
+            '    <a href="' + href + '"' + (' class="active" aria-current="page"' if key == active else "") + ">" + label + "</a>"
+            for key, href, label in self.SUBSITES
+        )
+        return (
+            "<!doctype html>\n"
+            '<html lang="en">\n'
+            "<head>\n"
+            '<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+            "<title>R&uuml;ckgrat &middot; " + html.escape(title) + title_suffix + "</title>\n"
+            "<style>\n" + self._CSS + "\n" + styles + "</style>\n"
+            "</head>\n"
+            "<body>\n"
+            "<header>\n"
+            '  <div class="brand">\n'
+            '    <h1>R&uuml;ckgrat <span id="headerCluster" class="muted" style="font-weight:400">' + header_cluster + "</span></h1>\n"
+            '  <nav id="siteNav" class="site-nav hidden" aria-label="Hub Management">\n' + nav + "\n  </nav>\n"
+            "  </div>\n"
+            '  <button id="logoutBtn" class="secondary hidden" type="button">Sign out</button>\n'
+            "</header>\n"
+            "\n"
+            "<main>\n"
+            + self._LOGIN + "\n"
+            '  <div id="appContent" class="hidden">\n'
+            + content + "\n"
+            "  </div>\n"
+            "</main>\n"
+            "\n"
+            "<script>\n"
+            + self._AUTH_SCRIPT + "\n"
+            + script + "\n"
+            "\n"
+            "window.onHubLogin = window.onHubLogin || function () { showApp(); };\n"
+            "if (getToken()) { window.onHubLogin(); } else { showLogin(); }\n"
+            "</" "script>\n"
+            "</body>\n"
+            "</html>\n"
+        )

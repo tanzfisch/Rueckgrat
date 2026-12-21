@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.51.0
+------
+
+- #324 rethinking the installation process
+
 0.50.0
 ------
 

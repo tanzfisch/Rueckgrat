@@ -21,7 +21,7 @@ RUN python -c "import tree_sitter_language_pack as p; [p.get_language(n) for n i
 COPY requirements_browser.txt .
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN --mount=type=cache,target=/root/.cache/pip \
-    apt-get update && apt-get install -y --no-install-recommends libatomic1 && \
+    apt-get update && apt-get install -y --no-install-recommends libatomic1 openssl && \
     pip install -r requirements_browser.txt && \
     playwright install --with-deps --only-shell chromium && \
     rm -rf /var/lib/apt/lists/*
