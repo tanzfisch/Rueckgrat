@@ -57,7 +57,7 @@ def test_chats_preferences_show_the_software_video_rendering_switch(config):
     assert names.index("Chat") < names.index("Video") < names.index("Updates")
     assert preferences.software_video_switch.value is False
     preferences.software_video_switch.value = True
-    preferences.on_software_video_changed()
+    assert preferences.save() is True
     assert RueckgratConfig().software_video_rendering is True
     assert SettingsPage(lambda *a, **k: None).pages["Preferences"].software_video_switch.value is True
 

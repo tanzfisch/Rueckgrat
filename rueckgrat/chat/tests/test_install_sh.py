@@ -410,3 +410,24 @@ def test_the_info_block_shows_mainboard_ram_and_each_gpu_with_its_vram(tmp_path)
                     "GPU            Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XTX] (rev c8) (24 GB VRAM)"], result.stdout
     assert lines.index(next(l for l in lines if l.startswith("Mainboard"))) < lines.index(next(l for l in lines if l.startswith("CPU")))
 
+
+
+def _hub_round_trip(hub: dict) -> dict:
+    host = {"addr": "192.168.2.39", "hub": hub}
+    result = _bash(f"parse_host_config '{json.dumps(host)}'\nhost_json_from_selection 192.168.2.39")
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)["hub"]
+
+
+def test_meilisearch_port_on_the_nomad_host_is_optional_and_kept():
+    base = {"port": 14300, "signup_mode": "open",
+            "maintenance": {"start": "02:00", "end": "05:00", "batch": 10, "interval": 60, "small_batch": 2},
+            "tasks": {"max": 5, "min_interval": 15}, "file_share": {"kind": "none"},
+            "nomad_url": "http://192.168.2.158:8080"}
+    # an existing config without the port stays as it is (the hub uses 8600)
+    assert "meilisearch_port" not in _hub_round_trip(base)
+    assert "meilisearch_port" not in _hub_round_trip({**base, "meilisearch_port": 8600})
+    assert _hub_round_trip({**base, "meilisearch_port": 8700})["meilisearch_port"] == 8700
+    # without NOMAD the port is not saved
+    no_nomad = {k: v for k, v in base.items() if k != "nomad_url"}
+    assert "meilisearch_port" not in _hub_round_trip({**no_nomad, "meilisearch_port": 8700})

@@ -32,7 +32,7 @@ from app.ui.settings_page import chat_version
 from app.ui.widgets import ImageOverlay, TextPreview, AudioPlayer, MessageBox, ConnectionBanner, AlarmBox
 
 from rueckgrat_client.utils.camera_alarm_controller import CameraAlarmController
-from app.utils import Paths, Notifier, KeepAlive, Capabilities, Backroom, ConversationStatus
+from app.utils import Paths, Notifier, KeepAlive, AndroidLocation, Capabilities, Backroom, ConversationStatus
 from app.utils.config import RueckgratConfig, WindowPlacement
 from app.utils.android_installer import AndroidInstaller
 
@@ -440,6 +440,7 @@ def main():
         CameraAlarmController.attach(page)
         AlarmBox.attach(page)
         KeepAlive.attach(page)
+        AndroidLocation.attach(page)
         page.padding = 0
         # once per process on the desktop, on Android again for every reopen while the process lives on (#251)
         logger.info(f"session start, pid {os.getpid()}, config set up: {config.has_config()}")

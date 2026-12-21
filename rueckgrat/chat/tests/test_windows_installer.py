@@ -9,7 +9,7 @@ import pytest
 
 CHAT = Path(__file__).resolve().parents[1]
 ROOT = CHAT.parents[1]
-ANDROID_ONLY = {"flet-foreground-service", "flet-notifications", "flet-audio"}
+ANDROID_ONLY = {"flet-foreground-service", "flet-notifications", "flet-audio", "flet-geolocator"}
 
 
 def _names(dependencies: list[str]) -> set[str]:
@@ -72,3 +72,12 @@ def test_the_release_workflow_builds_and_uploads_the_windows_files():
     assert "./scripts/windows_installer.ps1 ${{ matrix.app }}" in runs     # #277 chat and the surveillance
     assert any("gh release upload" in run and "-x64*" in run for run in runs)
     assert {"ref", "upload"} <= set(workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"])
+
+
+def test_the_inno_script_clears_flet_runtime_env_and_sets_working_dir_on_relaunch():
+    script = (CHAT / "windows" / "rueckgrat-chat.iss").read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+    assert 'WorkingDir: "{app}"' in script
+    assert "SetEnvironmentVariableW@kernel32.dll stdcall" in script
+    for var in ("FLET_SERVER_PORT", "FLET_DART_BRIDGE_PORT", "PYTHONPATH", "PYTHONHOME", "SERIOUS_PYTHON_SITE_PACKAGES"):
+        assert f"ClearEnvVar('{var}', 0);" in script
+    assert "ClearRuntimeEnv;" in script

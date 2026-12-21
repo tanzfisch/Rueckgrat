@@ -45,6 +45,7 @@ from app.companion import CompanionScheduler
 from app.companion.outreach import Outreach
 from app.companion.user_tasks import UserTasks, TaskError, TaskNotFound
 from app.utils.clock import user_timezone_name, valid_timezone
+from app.utils.user_location import UserLocation
 from app.utils.document_render import Diagram, DiagramFailed
 from app.utils.camera_broker import CameraBroker
 from app.maintenance import MaintenanceSweeper, maintenance_tasks
@@ -520,6 +521,59 @@ def set_timezone(request: TimezoneRequest, username: str = Depends(get_current_u
 def clear_timezone(username: str = Depends(get_current_user)):
     """drops the chosen timezone: the user's time follows their device again (user_timezone_name)"""
     app.state.db.set_user_timezone(app.state.db.get_user_id(username), None)
+    return {"status": "ok"}
+
+class LocationRequest(BaseModel):
+    location: str
+
+class DeviceLocationRequest(BaseModel):
+    latitude: float
+    longitude: float
+
+@app.get("/users/me/location")
+def get_location(username: str = Depends(get_current_user)):
+    """#265 the user's websearch location and where it comes from: "setting" (manual), "device" (phone GPS), or "" """
+    user_id = app.state.db.get_user_id(username)
+    location, source = UserLocation.resolve(app.state.db, user_id)
+    device_location = app.state.db.get_device_location(user_id) or ""
+    return {"location": location, "source": source, "device_location": device_location}
+
+@app.put("/users/me/location")
+def set_location(request: LocationRequest, username: str = Depends(get_current_user)):
+    """#265 manual websearch location override (blank clears the override so phone location counts again)"""
+    cleaned = UserLocation.normalize(request.location)
+    if cleaned and len(cleaned) > UserLocation.MAX_LENGTH:
+        raise HTTPException(status_code=400, detail=f"location is too long (max {UserLocation.MAX_LENGTH} characters)")
+    user_id = app.state.db.get_user_id(username)
+    app.state.db.set_user_location(user_id, cleaned)
+    location, source = UserLocation.resolve(app.state.db, user_id)
+    return {"status": "ok", "location": location, "source": source}
+
+@app.delete("/users/me/location")
+def clear_location(username: str = Depends(get_current_user)):
+    """#265 clears the manual websearch location override so the phone's location counts again"""
+    user_id = app.state.db.get_user_id(username)
+    app.state.db.set_user_location(user_id, None)
+    location, source = UserLocation.resolve(app.state.db, user_id)
+    return {"status": "ok", "location": location, "source": source}
+
+@app.put("/users/me/device_location")
+def set_device_location(request: DeviceLocationRequest, username: str = Depends(get_current_user)):
+    """#265 updates the user's phone GPS location by reverse-geocoding coordinates to a locality name"""
+    if not UserLocation.valid_coordinates(request.latitude, request.longitude):
+        raise HTTPException(status_code=400, detail="invalid coordinates")
+    user_id = app.state.db.get_user_id(username)
+    online = app.state.infrastructure is None or app.state.infrastructure.available("internet")
+    resolved = UserLocation.reverse_geocode(request.latitude, request.longitude) if online else None
+    if not resolved:
+        return {"status": "unavailable", "location": app.state.db.get_device_location(user_id) or ""}
+    app.state.db.set_device_location(user_id, resolved)
+    return {"status": "ok", "location": resolved}
+
+@app.delete("/users/me/device_location")
+def clear_device_location(username: str = Depends(get_current_user)):
+    """#265 clears the stored phone GPS location"""
+    app.state.db.set_device_location(app.state.db.get_user_id(username), None)
     return {"status": "ok"}
 
 class TtsVoiceRequest(BaseModel):

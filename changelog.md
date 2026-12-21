@@ -4,6 +4,26 @@ Changelog
 0.50.0
 ------
 
+- #323 improve offline search
+  - offline library search uses Meilisearch when it runs on the NOMAD host: the hub finds it on its own on port 8600 (index kiwix), no extra configuration needed. Its hits come first and link to the articles in the Information Library, the kiwix-serve search adds hits when Meilisearch has fewer than asked for. Without Meilisearch, or when it fails, the search uses kiwix-serve only and tries Meilisearch again after 120 seconds. install.sh asks for the Meilisearch port on the NOMAD host after the NOMAD url, and the Rückgrat desktop application has a Meilisearch port field on the hub page (hub.meilisearch_port, default 8600, NOMAD_MEILISEARCH_PORT in .env)
+  - scripts/index_zims.py indexes selected ZIM books of NOMAD's Information Library (the DevDocs books by default, --include and --exclude choose others) into Meilisearch, unchanged books are skipped. DEVELOPMENT.md describes how to improve offline websearches: adding ZIM files to NOMAD's Information Library, Meilisearch as a Custom App in NOMAD's Supply Depot, and indexing selected books
+  - offline library search: the search no longer names all ~300 English books of the NOMAD library in one /search request but at most 20 books per request, and splits a request that kiwix-serve fails with "Internal Server Error" in halves and retries it. Reference books (DevDocs) the query names, by name or alias (c++, cpp, std::vector -> C++ Docs, python -> Python Docs, ...), are searched on their own first, with their title suggestions (/suggest, e.g. "std::vector" and "vector" find header/vector and std::vector) before their full text hits, so they come before Wikipedia and the Q&A sites. The full text query drops Xapian operator characters ("std::vector" -> "std vector", "C++" stays). The text of a library page keeps content tables (the member tables of DevDocs / cppreference pages), one line per row, and still drops Wikipedia infobox and navbox tables. The offline library search tries once more with the key words only when it found nothing useful, as the web search does
+- #265 local web searches: the user can set a manual location override in chat Settings -> Preferences (all platforms) and on Android the app also uses the phone's location via flet-geolocator when available (reverse-geocoded to city/country on the hub). The location is only passed to websearch tool prompts and never added to chat scene context
+- settings UI (chat and surveillance): each editable settings page (Account, Preferences, Network, Appearance) now has a single Save button instead of per-section save buttons, and switching tabs or leaving Settings with unsaved changes shows a warning dialog (Cancel / Discard / Save)
+- #322 Windows self-update: strip inherited Flet and embedded Python runtime environment variables (in both WindowsInstaller/LinuxInstaller and the shared Inno Setup script) and set WorkingDir before relaunching the updated app so chat and surveillance show the login screen on the first restart
+- #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
+- #311 new Rückgrat desktop application
+  - the Rückgrat desktop application has top-level tabs, the first one "Installation" holds the installation configuration editor
+  - the settings of the Installation tab are laid out like the alarm settings: each key with its value on the left, all value fields, dropdowns, switches and check boxes the same width, and a grey description of the setting on the right
+  - the value fields of the Installation tab are twice as wide (420 instead of 210)
+  - the switches and check boxes of the Installation tab have their normal size again, they were scaled up to the width of the value fields
+  - the Installation tab has a "Discovery" page that searches the LAN for machines Rückgrat can be installed on, like the LAN discovery of install.sh: machines with an open ssh port, checked with a read-only ssh key login (this machine directly). each usable machine can be added to the configuration with "Add host", the search runs in the background
+  - a new configuration in the Rückgrat desktop application starts without hosts, at startup and with the New button, instead of the example host 192.168.1.100
+  - the Installation tab has a "User" setting on its Discovery page: the user for the ssh login and sudo on the target machines, like install.sh -u, the user the application was started with by default. it is saved in the configuration as "sudo_user" and loaded back, and discovery logs in as this user
+  - "Add host" on the Discovery page adds the discovered host and stays on the Discovery page, so several hosts can be added before editing them
+  - a discovered machine that says "no ssh key login" has a "Set up SSH key" button on the Discovery page: a dialog in the app asks for the password of the configured user on that machine, installs the ssh key there with ssh-copy-id and checks the machine again. the password is not saved. a machine whose ssh host key changed shows that instead and gets no key setup
+  - fix: "Set up SSH key" failed the login even with the correct password, because ssh did not pass the pipe with the password on to the askpass program. the password now goes through a named pipe that the askpass program opens by its path. if passing the password fails, the dialog says so instead of "wrong password"
+- #320 fixed siren and spotlight on Reolink cameras
 - #317 a long chat opens faster: the chat shows the newest 30 messages of a conversation when it is opened (was the last 100)
 
 0.49.0
@@ -16,6 +36,11 @@ Changelog
 - #310 improve alarm settings
 - #310 camera spotlight and siren: each camera vendor is controlled by its own class, Reolink cameras through the official Reolink HTTP API (Login token, SetWhiteLed, AudioAlarmPlay) on the HTTPS or HTTP port enabled on the camera; a category's Test switches the camera spotlight and siren on the first camera as a real alarm does, and Stop, We're safe or a real alarm switches them off
 - #310 the check boxes "Camera spotlight" and "Camera siren" in the Alarms dialog are disabled for now
+- #320 Reolink camera siren: stopping the siren uses alarm_mode "manul", which the cameras accept; "manu" was refused with "param error", so Stop of a test or the end of an alarm could not stop the siren
+- #320 the check boxes "Camera spotlight" and "Camera siren" in the Alarms dialog are enabled again
+- #320 a category's Test in the Alarms dialog neither turns the camera spotlight on nor runs the camera siren, and a note under those check boxes says so; a real alarm still switches them on as configured
+- #320 the actions of each category in the Alarms dialog use the same layout as the settings above them: key as the label on the value field, value, and a grey description to the right; the descriptions of "Camera spotlight" and "Camera siren" say that they are not run during the test
+- #320 added a Border colour setting (preset colours and custom colour chooser) for each alarm category's flashing border
 
 0.48.0
 ------

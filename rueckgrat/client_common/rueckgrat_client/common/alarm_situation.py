@@ -15,6 +15,8 @@ class AlarmSituation:
     SCRIPT_EXTENSIONS = (".py", ".sh")
     CLIP_EXTENSIONS = (".wav", ".mp3", ".ogg", ".flac", ".m4a")
     _SAFE_FILENAME = re.compile(r"^[A-Za-z0-9._ -]+$")
+    DEFAULT_FLASH_COLOR = "#EF5350"
+    _HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
     DEFAULT_CONTROLS = {
         "persistence_seconds": 0.0,
@@ -31,6 +33,7 @@ class AlarmSituation:
         "sound_volume": 0.8,
         "sound_loop": False,
         "flash_overlay": False,
+        "flash_color": DEFAULT_FLASH_COLOR,
         "bring_to_front": False,
         "auto_switch_camera": False,
         "tts_announcement": False,
@@ -188,6 +191,14 @@ class AlarmSituation:
         return name.lower().endswith(cls.SCRIPT_EXTENSIONS)
 
     @classmethod
+    def normalize_flash_color(cls, color: str | None) -> str:
+        if isinstance(color, str):
+            text = color.strip()
+            if cls._HEX_COLOR.match(text):
+                return text.upper()
+        return cls.DEFAULT_FLASH_COLOR
+
+    @classmethod
     def valid_clip_name(cls, name: str | None) -> bool:
         if not name:
             return True
@@ -230,6 +241,7 @@ class AlarmSituation:
             "sound_volume": cls._clamp_float(raw.get("sound_volume"), cls.DEFAULT_CATEGORY_ACTIONS["sound_volume"], 0.0, 1.0),
             "sound_loop": bool(raw.get("sound_loop", cls.DEFAULT_CATEGORY_ACTIONS["sound_loop"])),
             "flash_overlay": bool(raw.get("flash_overlay", cls.DEFAULT_CATEGORY_ACTIONS["flash_overlay"])),
+            "flash_color": cls.normalize_flash_color(raw.get("flash_color")),
             "bring_to_front": bool(raw.get("bring_to_front", cls.DEFAULT_CATEGORY_ACTIONS["bring_to_front"])),
             "auto_switch_camera": bool(raw.get("auto_switch_camera", cls.DEFAULT_CATEGORY_ACTIONS["auto_switch_camera"])),
             "tts_announcement": bool(raw.get("tts_announcement", cls.DEFAULT_CATEGORY_ACTIONS["tts_announcement"])),

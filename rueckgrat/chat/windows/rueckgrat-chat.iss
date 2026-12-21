@@ -62,13 +62,44 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 ; #285 the app's self-update (WindowsInstaller) runs the setup with /VERYSILENT /RELAUNCH=1: the app starts again after it
-Filename: "{app}\{#AppExe}"; Flags: nowait; Check: Relaunch
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Flags: nowait; Check: Relaunch
 
 [Code]
+function ClearEnvVar(lpName: String; lpValue: LongInt): BOOL;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+// #322 drop Flet / embedded Python runtime variables inherited from an older app before [Run] starts the new one
+procedure ClearRuntimeEnv;
+begin
+  ClearEnvVar('FLET_SERVER_PORT', 0);
+  ClearEnvVar('FLET_SERVER_IP', 0);
+  ClearEnvVar('FLET_DART_BRIDGE_PORT', 0);
+  ClearEnvVar('FLET_SERVER_UDS_PATH', 0);
+  ClearEnvVar('FLET_PLATFORM', 0);
+  ClearEnvVar('FLET_ASSETS_DIR', 0);
+  ClearEnvVar('FLET_APP_CONSOLE', 0);
+  ClearEnvVar('FLET_APP_STORAGE_DATA', 0);
+  ClearEnvVar('FLET_APP_STORAGE_TEMP', 0);
+  ClearEnvVar('FLET_APP_STORAGE_CACHE', 0);
+  ClearEnvVar('FLET_SECRET_KEY', 0);
+  ClearEnvVar('FLET_WEB_APP_PATH', 0);
+  ClearEnvVar('FLET_DISPLAY_URL_PREFIX', 0);
+  ClearEnvVar('FLET_FORCE_WEB_SERVER', 0);
+  ClearEnvVar('FLET_LOG_LEVEL', 0);
+  ClearEnvVar('FLET_VIEW_PATH', 0);
+  ClearEnvVar('PYTHONPATH', 0);
+  ClearEnvVar('PYTHONHOME', 0);
+  ClearEnvVar('PYTHONEXECUTABLE', 0);
+  ClearEnvVar('PYTHONNOUSERSITE', 0);
+  ClearEnvVar('SERIOUS_PYTHON_SITE_PACKAGES', 0);
+end;
+
 // #285 /RELAUNCH=1 on the setup's command line
 function Relaunch: Boolean;
 begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+  if Result then
+    ClearRuntimeEnv;
 end;

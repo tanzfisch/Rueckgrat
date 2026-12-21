@@ -21,6 +21,9 @@ exclude = [".venv", "build", ".vscode", "app/build", "extensions", "tests"]
 "android.permission.MODIFY_AUDIO_SETTINGS" = true
 # #285 the app installs its own updates from the hub (flet_apk_installer), the user allows it once
 "android.permission.REQUEST_INSTALL_PACKAGES" = true
+# #265 optional phone location for localizing web searches (the user can also override the location manually)
+"android.permission.ACCESS_COARSE_LOCATION" = true
+"android.permission.ACCESS_FINE_LOCATION" = true
 
 # The local extension is pip installed from ./extensions, the shared code (rueckgrat-client, #274) from
 # ../client_common, both through [tool.flet.dev_packages]. flet ignores requirements.txt as soon as
@@ -49,6 +52,7 @@ dependencies = [
     "flet-foreground-service",
     "flet-notifications",
     "flet-apk-installer",
+    "flet-geolocator==1.0.4",
     "rueckgrat-client",
 ]
 

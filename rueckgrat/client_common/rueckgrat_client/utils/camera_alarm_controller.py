@@ -75,7 +75,7 @@ class CameraAlarmController:
                     camera_name: str = "test camera") -> None:
         """#310 a test alarm of a category from the Alarms dialog, labelled as a test: the category's client actions
         (sound, red border, bring to front, auto-switch, TTS, notification), its warning clip played by the hub on
-        camera_id's speaker and its camera spotlight and siren switched on by the hub, as for a real alarm. the script
+        camera_id's speaker. #320 the camera spotlight and the camera siren are not run during this test. the script
         is not run, no event is stored, and "We're safe" stops it without marking a false alarm or snoozing"""
         actions = actions or {}
         alert = {"test": True, "camera": camera_name, "category": category, "stage": "active",
@@ -95,13 +95,8 @@ class CameraAlarmController:
             cls._queue_test_clip(("play", int(camera_id), clip))
         else:
             cls._stop_test_clip()
-        spotlight, siren = bool(actions.get("camera_spotlight")), bool(actions.get("camera_siren"))
-        if (spotlight or siren) and camera_id is not None:
-            with cls._lock:
-                cls._test_deterrence_on_hub = True
-            cls._queue_test_deterrence(("start", int(camera_id), spotlight, siren))
-        else:
-            cls._stop_test_deterrence()
+        # #320 the UI test neither turns the camera spotlight on nor runs the camera siren
+        cls._stop_test_deterrence()
 
     @classmethod
     def _queue_test_deterrence(cls, job: tuple) -> None:
@@ -255,7 +250,7 @@ class CameraAlarmController:
         if flash or actions.get("sound_loop") or test:     # a test always shows the banner with "We're safe"
             if cls._overlay is not None:
                 title = f"TEST {category} alarm: {camera_name}" if test else f"{category} alarm: {camera_name}"
-                cls._overlay.show(title, message, flash=flash, pre_alarm=False)
+                cls._overlay.show(title, message, flash=flash, pre_alarm=False, color=actions.get("flash_color"))
 
         if actions.get("bring_to_front"):
             cls._bring_window_to_front()

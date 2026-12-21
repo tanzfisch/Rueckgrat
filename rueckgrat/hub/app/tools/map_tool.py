@@ -18,7 +18,9 @@ logger = get_logger()
 # identifying user agent (library defaults get blocked), nominatim at most 1 request per second, tiles cached >= 7 days
 USER_AGENT = "Rueckgrat/1.0 (self-hosted personal assistant)"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 PHOTON_URL = "https://photon.komoot.io/api/"
+PHOTON_REVERSE_URL = "https://photon.komoot.io/reverse"
 OPEN_METEO_URL = "https://geocoding-api.open-meteo.com/v1/search"
 TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 TILE_DIR = Path("/hub/images/map_tiles")
@@ -51,7 +53,9 @@ class Geocoder:
         self._lock = threading.Lock()
         self._last_request: Dict[str, float] = {}   # per service url
         self._cache: OrderedDict = OrderedDict()    # lower case query -> place or None, at most GEOCODE_CACHE_SIZE
+        self._reverse_cache: OrderedDict = OrderedDict()    # (round(lat, 2), round(lon, 2)) -> locality or None
         self._services = [("nominatim", self._nominatim), ("photon", self._photon), ("open-meteo", self._open_meteo)]
+        self._reverse_services = [("nominatim", self._reverse_nominatim), ("photon", self._reverse_photon)]
 
     def geocode(self, query: str) -> Optional[Dict[str, Any]]:
         """{"lat", "lon", "display_name", "zoom"} of the first service with a match: nominatim, photon, open-meteo.
@@ -81,6 +85,56 @@ class Geocoder:
             if len(self._cache) > GEOCODE_CACHE_SIZE:
                 self._cache.popitem(last=False)
             return place
+
+    def reverse_geocode(self, lat: float, lon: float) -> Optional[str]:
+        """#265 city/town + country for coordinates (rounded to ~1 km for caching), None if no service matched"""
+        key = (round(float(lat), 2), round(float(lon), 2))
+        with self._lock:
+            if key in self._reverse_cache:
+                self._reverse_cache.move_to_end(key)
+                return self._reverse_cache[key]
+
+            locality, error = None, None
+            for service, lookup in self._reverse_services:
+                try:
+                    locality = lookup(float(lat), float(lon))
+                except Exception as e:
+                    logger.warning(f"reverse geocoding ({key[0]}, {key[1]}) with {service} failed: {e!r}")
+                    error = e
+                    continue
+                if locality:
+                    if service != self._reverse_services[0][0]:
+                        logger.info(f"reverse geocoded ({key[0]}, {key[1]}) with fallback {service}")
+                    break
+
+            if not locality and error:
+                raise error
+            self._reverse_cache[key] = locality
+            if len(self._reverse_cache) > GEOCODE_CACHE_SIZE:
+                self._reverse_cache.popitem(last=False)
+            return locality
+
+    @staticmethod
+    def _format_locality(place: Optional[str], state: Optional[str], country: Optional[str]) -> Optional[str]:
+        parts = [p.strip() for p in (place, state if not place else None, country) if isinstance(p, str) and p.strip()]
+        unique = list(dict.fromkeys(parts))
+        return ", ".join(unique) if unique else None
+
+    def _reverse_nominatim(self, lat: float, lon: float) -> Optional[str]:
+        data = self._request(NOMINATIM_REVERSE_URL, {"lat": lat, "lon": lon, "format": "jsonv2", "zoom": 10, "addressdetails": 1})
+        if not isinstance(data, dict):
+            return None
+        addr = data.get("address") or {}
+        place = next((addr.get(k) for k in ("city", "town", "village", "municipality", "suburb", "county") if addr.get(k)), None)
+        return self._format_locality(place, addr.get("state"), addr.get("country"))
+
+    def _reverse_photon(self, lat: float, lon: float) -> Optional[str]:
+        features = (self._request(PHOTON_REVERSE_URL, {"lat": lat, "lon": lon, "limit": 1}) or {}).get("features") or []
+        if not features:
+            return None
+        props = features[0].get("properties") or {}
+        place = props.get("city") or props.get("locality") or props.get("county")
+        return self._format_locality(place, props.get("state"), props.get("country"))
 
     def geocode_offline(self, query: str, library: Library) -> Optional[Dict[str, Any]]:
         """the place from the offline library's Wikipedia: the article about query and its coordinates, None without them.

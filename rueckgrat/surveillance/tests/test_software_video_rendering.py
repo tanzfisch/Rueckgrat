@@ -63,7 +63,7 @@ def test_the_preferences_show_the_software_video_rendering_switch(config, hub):
     assert "Video" in [s.controls[0].value for s in sections]
     assert preferences.software_video_switch.value is False
     preferences.software_video_switch.value = True
-    preferences.on_software_video_changed()
+    assert preferences.save() is True
     assert SurveillanceConfig().software_video_rendering is True
     reopened = SettingsPage(lambda: None, lambda: None, lambda: None).pages["Preferences"]
     assert reopened.software_video_switch.value is True

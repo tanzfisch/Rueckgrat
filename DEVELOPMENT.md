@@ -48,6 +48,107 @@ You can also set or clear the address later, without a reinstall, with the hub m
 docker exec -it rueckgrat_hub python -m app.hub_management offline nomad [url | --clear | --reset]
 ```
 
+### Improving offline websearches
+
+Rückgrat's *websearch* searches the offline library of Project NOMAD (its kiwix-serve, the Information Library) when the internet is down, or next to the web when it is up. Two things make those offline searches better: more books in the library, for example the DevDocs coding references, and a Meilisearch index of selected books.
+
+#### More books in the Information Library
+
+Kiwix publishes ZIM files of many sites, for example the [DevDocs](https://download.kiwix.org/zim/devdocs/) coding references (C++ Docs from cppreference.com, Python Docs, CMake, Qt, ...), manuals and Stack Exchange sites.
+
+1. download the `.zim` files and copy them into the ZIM folder of NOMAD on the NOMAD machine:
+
+```bash
+sudo cp ~/Downloads/devdocs_*.zim /opt/project-nomad/storage/zim/
+```
+
+2. NOMAD's kiwix-serve runs in library mode (`--library /data/kiwix-library.xml --monitorLibrary`), so restarting `nomad_kiwix_server` alone does not pick up new files. Let NOMAD rebuild `kiwix-library.xml` from the folder, either with the reload button for the content files in NOMAD's [ZIM Remote Explorer](http://<nomad-host>:8080/settings/zim/remote-explorer), or on the NOMAD machine:
+
+```bash
+sudo rm /opt/project-nomad/storage/zim/kiwix-library.xml && sudo docker restart nomad_admin
+```
+
+3. check that the books are listed:
+
+```bash
+grep -c '<book ' /opt/project-nomad/storage/zim/kiwix-library.xml
+```
+
+With hundreds of books, kiwix-serve can run out of open files (the container's limit of open file descriptors) and answer searches or pages with "Internal Server Error" ("Error opening ZIM file"). Restarting it closes the files it holds:
+
+```bash
+sudo docker restart nomad_kiwix_server
+```
+
+Rückgrat's offline search asks kiwix-serve for at most 20 books per search request and searches the DevDocs books a query names (for example C++ Docs for `std::vector`) on their own first (#323).
+
+#### Meilisearch as a Custom App
+
+[Meilisearch](https://www.meilisearch.com/) is a search engine that ranks titles and code symbols well. It can be installed next to NOMAD as a Custom App:
+
+1. open NOMAD's Command Center at `http://<nomad-host>:8080` and go to the Supply Depot
+2. choose to install a Custom App and enter:
+   - image: `getmeili/meilisearch:latest`
+   - port: container port `7700` to host port `8600`
+   - volume: `/opt/project-nomad/storage/meilisearch` to `/meili_data`
+   - environment variables:
+     - `MEILI_ENV=development`, or `MEILI_ENV=production` together with `MEILI_MASTER_KEY=<a long secret key>` (production requires a master key of at least 16 bytes)
+     - `MEILI_NO_ANALYTICS=true`
+   - resource limits: `4096` MB of RAM and `2` to `4` CPUs
+3. install it and check that it answers:
+
+```bash
+curl -s http://<nomad-host>:8600/health
+```
+
+#### Indexing selected books into Meilisearch
+
+[`scripts/index_zims.py`](scripts/index_zims.py) reads the articles of selected ZIM files with `libzim` and stores their title, path, headings and text in the Meilisearch index `kiwix`. By default it indexes only the DevDocs books (`devdocs_*.zim`). `--include` and `--exclude` choose the books, so giant books such as the full Wikipedia can be left out while DevDocs, manuals and Q&A sites are indexed.
+
+Copy the script to the NOMAD machine, then make a virtual environment there and install what the script needs:
+
+```bash
+python3 -m venv ~/zim-indexer
+~/zim-indexer/bin/pip install libzim beautifulsoup4 requests
+```
+
+Index the DevDocs books (with `MEILI_ENV=production`, pass the master key with `--api-key` or set `MEILI_MASTER_KEY`):
+
+```bash
+~/zim-indexer/bin/python scripts/index_zims.py
+```
+
+More examples:
+
+```bash
+# DevDocs and the Stack Exchange books
+~/zim-indexer/bin/python scripts/index_zims.py --include 'devdocs_*.zim' --include '*stackexchange*.zim'
+
+# every book except Wikipedia and Gutenberg
+~/zim-indexer/bin/python scripts/index_zims.py --include '*.zim' --exclude 'wikipedia_*.zim' --exclude 'gutenberg_*.zim'
+
+# index the selected books again, also the unchanged ones
+~/zim-indexer/bin/python scripts/index_zims.py --force
+```
+
+`--help` lists all options (`--zim-dir`, `--meili-url`, `--api-key`, `--index`, `--max-chars`, `--batch-size`, `--state-file`). The script remembers the size and modification time of each indexed book in its state file (default `~/.cache/rueckgrat-zim-indexer/state.json`), so a later run skips unchanged books. A book that changed is deleted from the index and indexed again.
+
+Check the index with a search:
+
+```bash
+curl -s -X POST http://<nomad-host>:8600/indexes/kiwix/search \
+  -H 'Content-Type: application/json' \
+  -d '{"q": "std::vector", "limit": 5}'
+```
+
+The hits name the book (`book_id`) and the article (`path`), which is the page `http://<nomad-host>:8090/content/<book_id>/<path>` in the Information Library.
+
+#### Rückgrat's offline search with Meilisearch
+
+Rückgrat finds Meilisearch on its own: the hub's `Library` looks for it on the NOMAD host (the host of the library's kiwix-serve) on port `8600`, in the index `kiwix`. No extra Rückgrat configuration is needed once Meilisearch runs there on port `8600`. If Meilisearch runs on another port, set it next to the NOMAD url: `install.sh` asks for the "Meilisearch port on the NOMAD host" after the NOMAD url, and the Rückgrat desktop application has a "Meilisearch port" field on the hub page. It is saved as `hub.meilisearch_port` in the hub host's configuration (only when it is not `8600`) and written to `.env` as `NOMAD_MEILISEARCH_PORT`. An existing configuration without it uses `8600`.
+
+When Meilisearch answers, its hits come first, as links to the articles in the Information Library (`http://<nomad-host>:8090/content/<book_id>/<path>`), so the pages are still read from kiwix-serve. When Meilisearch has fewer hits than asked for, the kiwix-serve search adds its hits, without duplicates, which also covers books that are not in the Meilisearch index, such as Wikipedia. When Meilisearch is not installed, not reachable, or has no index `kiwix`, the offline search uses kiwix-serve only, and Meilisearch is tried again after 120 seconds, so a missing Meilisearch does not slow down every search.
+
 ## Chat on Android
 
 Build the APK by hand instead of with the installer
