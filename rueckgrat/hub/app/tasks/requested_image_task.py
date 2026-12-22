@@ -1,3 +1,4 @@
+import os
 from .task_queue import Task
 from .image_task import ImageTask, ImageRequest
 from ..utils.generic_image_prompt_compiler import GenericImagePromptCompiler
@@ -34,7 +35,7 @@ class RequestedImageTask(Task):
             height = 768,
             steps = 30.0,
             cfg = 5.0,
-            model = "DreamShaperXL_Turbo_V2-SFW",
+            model = os.getenv("IMAGE_MODEL_SFW", "").strip() or "DreamShaperXL_Turbo_V2-SFW",
             output = ""
         )
         self._request = image_request

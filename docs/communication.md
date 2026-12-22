@@ -2,11 +2,11 @@
 
 This document describes how the chat clients, the hub and the nodes talk to each other: the components, the ports and protocols, authentication, a typical chat turn, audio and files, and the difference between a direct LAN connection and an optional Cloudflare tunnel.
 
-It follows what the code and the installer actually do. It does not invent hostnames, DNS setup or Cloudflare dashboard settings that live only outside this repository.
+It follows what the code actually does. It does not invent hostnames, DNS setup or Cloudflare dashboard settings that live only outside this repository.
 
 # Components
 
-Rückgrat is split into a user-facing chat client and a Linux backend of one hub plus one or more nodes. The installer writes the layout into `rueckgrat/config/infrastructure.json` and deploys each machine from that file.
+Rückgrat is split into a user-facing chat client and a Linux backend of one hub plus one or more nodes. The machines are set up with rueckgrat-agent (see [rueckgrat/agent](../rueckgrat/agent/README.md)): the hub renders each machine's stack, including its `config/infrastructure.json`, from the cluster settings, and the machine's agent builds and starts it.
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,7 @@ The optional Cloudflare path and the LAN path can both be used at the same time.
 The chat app is the same codebase for:
 
 - the native desktop client (`rueckgrat/chat/run.sh`, also Windows via `run.ps1`)
-- the Android APK the installer can build
+- the Android APK from the releases, or built with `./install.sh --apk`
 - a local browser UI of that same app (`rueckgrat/chat/web_run.sh`, which runs `flet run --web`)
 
 The hub and Caddy do not serve the chat UI. The web mode is only a local front end of the client, which then connects to the hub the same way the desktop and Android apps do.
@@ -41,7 +41,7 @@ On first start the app opens a network settings page. Later the same host and po
 
 ## Caddy
 
-Caddy is deployed together with the hub (`docker compose up -d hub caddy`). It listens on host ports 80 and 443 and terminates TLS with the certificate in `rueckgrat/caddy/`. Its Caddyfile serves the names `rueckgrat.hub` and `localhost` and reverse-proxies everything to the hub container at `hub:{$HUB_PORT}`. Paths that start with `/ws` have their own `reverse_proxy` block so the websockets (`/ws`, `/ws/tts`, `/ws/audio`) are forwarded with the usual hop-by-hop headers.
+Caddy is deployed together with the hub (`docker compose up -d hub caddy`). It listens on host ports 80 and 443 and terminates TLS with a self-signed certificate the hub generates into `caddy/certs/` of the hub's stack folder. Its Caddyfile serves `rueckgrat.hub`, `localhost`, the hub machine's address and host name, and any extra hosts set on the Cluster page, and reverse-proxies everything to the hub container at `hub:{$HUB_PORT}`. Paths that start with `/ws` have their own `reverse_proxy` block so the websockets (`/ws`, `/ws/tts`, `/ws/audio`) are forwarded with the usual hop-by-hop headers.
 
 Caddy's admin API is published only as `127.0.0.1:2019` on the hub machine. The compose file notes that this API can rewrite the proxy config and has no auth, which is why it is bound to localhost.
 
@@ -53,7 +53,7 @@ The hub does not run the LLM, image generation, TTS, STT (Whisper), embeddings o
 
 ## Nodes
 
-A node is a FastAPI worker. Each host in `infrastructure.json` can run one node, with a list of services. The installer builds that node image with only the selected modules (the `USE_*` flags in the node Dockerfile). The default node port is `7346`.
+A node is a FastAPI worker. Each host in `infrastructure.json` can run one node, with a list of services. The node image installs the modules chosen for that node on the Cluster page (the `INSTALL_*` build flags). The default node port for nodes deployed by the hub is `8001` (change it per node on the Cluster page).
 
 Service types the hub knows, and the node modules behind them:
 
@@ -66,23 +66,23 @@ Service types the hub knows, and the node modules behind them:
 | `image` | `text_to_image` | Image generation |
 | `decision` | `text_to_decision` | Laya tool detection and similar judgements |
 | `embedding` | `text_to_embedding` | Text embeddings for memory search |
-| `cameras` | `camera_relay` | Finds IP cameras in the node's network (ONVIF, mDNS, RTSP probe), relays their streams with go2rtc. Off unless chosen in the installer, which puts this node on the host network (`compose.cameras.yml`, Docker Compose 2.24+). Adding cameras: [Cameras](cameras.md) |
+| `cameras` | `camera_relay` | Finds IP cameras in the node's network (ONVIF, mDNS, RTSP probe), relays their streams with go2rtc. Off unless **Security Cameras** is chosen for the node on the Cluster page, which puts this node on the host network (`compose.cameras.yml`, Docker Compose 2.24+). Adding cameras: [Cameras](cameras.md) |
 
 Only the LLM is mandatory. A missing or down optional module is a warning or a capability that is off, not a failed node: the other modules on that node keep working. If a module fails to load at startup, `GET /capabilities` reports it as not loaded.
 
-The node does not know about the hub. The hub looks the nodes up in `infrastructure.json` and connects to them.
+The node does not know about the hub. The hub looks the nodes up in its `infrastructure.json`, which it writes from the cluster settings, and connects to them.
 
 ## llama-server
 
 The LLM itself is the `llama-server` container on the same machine as the node that has `text_to_text`. That node calls `http://host.docker.internal:${LLAMA_SERVER_PORT}/v1/chat/completions` (and `/health` while the model loads). The default port is `8080`. Sampling settings come from the model's entry in the registry, not from the chat client.
 
-The optional instruct LLM is a second `llama-server` container (`instruct-server`, default port `8081`, `INSTRUCT_SERVER_PORT`) that the installer starts when you choose it. The same node serves it as `text_to_instruct` (only when it was built with `USE_INSTRUCT_LLAMA`), calling `http://host.docker.internal:${INSTRUCT_SERVER_PORT}`. It has no routes of its own: a chat request (`POST /chat` or the websocket message) names the LLM in its `llm` field, `"llm"` (the default, so older callers are unchanged) or `"instruct_llm"`. `infrastructure.chat(..., llm="instruct_llm")` sends it only when the instruct LLM is available (configured, its node connected, its llama-server loaded) and otherwise uses the general LLM. A node without the instruct LLM answers an `instruct_llm` request with its general LLM too.
+The optional instruct LLM is a second `llama-server` container (`instruct-server`, default port `8081`, `INSTRUCT_SERVER_PORT`) that the hub starts on the node chosen for it. The same node serves it as `text_to_instruct` (only when it was built with `USE_INSTRUCT_LLAMA`), calling `http://host.docker.internal:${INSTRUCT_SERVER_PORT}`. It has no routes of its own: a chat request (`POST /chat` or the websocket message) names the LLM in its `llm` field, `"llm"` (the default, so older callers are unchanged) or `"instruct_llm"`. `infrastructure.chat(..., llm="instruct_llm")` sends it only when the instruct LLM is available (configured, its node connected, its llama-server loaded) and otherwise uses the general LLM. A node without the instruct LLM answers an `instruct_llm` request with its general LLM too.
 
 ## cloudflared (optional)
 
-If you enable a Cloudflare node in the installer, a `cloudflare/cloudflared` container is started on the machine you chose, with Docker Compose profile `cloudflare`. It runs `tunnel --no-autoupdate run` with `TUNNEL_TOKEN` from the config. Inside the container, `rueckgrat.hub` is mapped (via `extra_hosts`) to the hub machine's address, or to `host-gateway` when cloudflared runs on the hub machine itself.
+If you turn on **Cloudflare Tunnel** on the hub's Cluster page (**Cluster Setup**), a `cloudflare/cloudflared` container is started on the hub machine. It runs `tunnel --no-autoupdate run` with the tunnel token from the cluster settings. Inside the container, `rueckgrat.hub` is mapped (via `extra_hosts`) to the **Hub address** set there (`host-gateway` by default).
 
-The public hostname and the tunnel ingress are not in this repository. After deploy, the installer prints the URL you should enter in Cloudflare Zero Trust as the tunnel's public hostname service:
+The public hostname and the tunnel ingress are not in this repository. The URL to enter in Cloudflare Zero Trust as the tunnel's public hostname service:
 
 ```
 http://rueckgrat.hub:<hub port>
@@ -92,7 +92,7 @@ That is HTTP to the hub's own port (default `14223`), not to Caddy on 443. Cloud
 
 # Ports and protocols
 
-Defaults are from `install.sh` (`HUB_PORT_DEFAULT`, `NODE_PORT_DEFAULT`, `LLAMA_SERVER_PORT_DEFAULT`) and the chat config. The installer can use other ports; they are stored in `infrastructure.json` and `rueckgrat/.env`.
+Defaults are from the hub's stack renderer and the chat config. Other ports can be set on the Cluster page; they are written to the stack's `.env` and `infrastructure.json`.
 
 | From | To | Port (default) | Protocol | TLS |
 | --- | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ Defaults are from `install.sh` (`HUB_PORT_DEFAULT`, `NODE_PORT_DEFAULT`, `LLAMA_
 | Chat | Cloudflare edge (when a tunnel is used) | 443 | HTTPS and WSS | public CAs |
 | Caddy | Hub | `HUB_PORT` (14223) | HTTP and WS | no, on the Docker network |
 | cloudflared | Hub | `HUB_PORT` (14223) | HTTP and WS | no, as configured in Zero Trust |
-| Hub | Node | `NODE_PORT` (7346) | HTTP and WS | no, on the LAN |
+| Hub | Node | `NODE_PORT` (8001) | HTTP and WS | no, on the LAN |
 | Node (LLM) | llama-server | `LLAMA_SERVER_PORT` (8080) | HTTP | no, on the node machine |
 | Caddy admin API | Caddy | 2019, localhost only | HTTP | no |
 
@@ -114,16 +114,16 @@ The client stores `rueckgrat_hub_host` and `rueckgrat_hub_port` in `~/.config/Ru
 
 For a machine that can resolve `rueckgrat.hub` (or `localhost` when the client runs on the hub machine) and reach port 443, those defaults talk to Caddy. From outside the LAN you set the public hostname you attached to the tunnel in Cloudflare Zero Trust, still on port 443.
 
-The installer does not write `rueckgrat.hub` into `/etc/hosts`. How other LAN machines and phones resolve that name is therefore up to your network.
+Nothing in Rückgrat writes `rueckgrat.hub` into `/etc/hosts`. How other LAN machines and phones resolve that name is therefore up to your network.
 
 ## Certificates
 
-The installer generates a self-signed certificate (unless you pass `--key` and `--cert`) with:
+The hub generates a self-signed certificate for Caddy with:
 
 - `CN=rueckgrat.hub`
-- SAN: `DNS:rueckgrat.hub`, `DNS:localhost`, `IP:192.168.2.39`
+- SAN: `DNS:rueckgrat.hub`, `DNS:localhost`, `IP:127.0.0.1`, plus the hub's address and host name from the hub URL, the hub node's address and host name, and the extra LAN hosts set on the Cluster page (**Advanced** tab, **HTTPS / Caddy**)
 
-That last address is hardcoded in `gen_caddy_cert`. The certificate is copied into the Caddy image, into `rueckgrat/chat/assets/rueckgrat-caddy.cert` (also bundled in the APK) and, for the native client, into `~/.ssh/rueckgrat-caddy.cert`.
+The certificate is mounted into the Caddy container. The chat and surveillance clients trust it on first use: at the first connection the app shows the certificate's fingerprint and asks you to trust it. A certificate copied next to the app by an older install is pinned without asking.
 
 The chat client builds a CA bundle that is the public CAs (certifi) plus this Caddy certificate, so both a direct Caddy connection and a connection through Cloudflare can verify. If the Caddy cert file is missing, it falls back to public CAs only (enough for Cloudflare, not for the self-signed Caddy cert).
 
@@ -137,7 +137,7 @@ Most hub routes need a logged-in user. These do not:
 - `POST /login` and `POST /refresh`
 - `GET /health` and `GET /capabilities`
 
-`SIGNUP_MODE` comes from the hub section of the config (`open` or `invite`). The hub source comments that invite mode is the one to use when the hub is reachable from the internet.
+`SIGNUP_MODE` (`open` or `invite`) is set in the hub's stack (`invite` by default) and can be changed on the Cluster page (**Advanced** tab, **Hub & Access**). While the hub has no users, its Hub Management sign-in screen creates the first admin account. The hub source comments that invite mode is the one to use when the hub is reachable from the internet.
 
 Login (`POST /login`) checks the password (argon2) and returns:
 
@@ -157,7 +157,7 @@ Interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are off unless `HUB_DO
 
 # How the hub talks to the nodes
 
-At startup the hub reads `/hub/config/infrastructure.json` (the same file the installer wrote, mounted from `rueckgrat/config`). For every host that has a `node` section it opens a websocket to `ws://{addr}:{port}/ws` and remembers each configured service type on that node.
+At startup the hub reads `/hub/config/infrastructure.json` (written by the hub from the cluster settings, mounted from the hub stack's `config` folder). For every host that has a `node` section it opens a websocket to `ws://{addr}:{port}/ws` and remembers each configured service type on that node.
 
 The LLM websocket stays up for streaming replies. If it drops, in-flight streams are failed and the supervisor reconnects. Other work is plain HTTP from the hub to the node, with no authentication:
 
@@ -299,7 +299,7 @@ The client never talks to a node for files. Everything goes through the hub, wit
 
 # LAN and Cloudflare
 
-Both setups start the same way: the hub and Caddy run on the hub machine, nodes run on the machines listed in `infrastructure.json`, and the hub always reaches nodes by their LAN addresses. The difference is only how a chat client reaches the hub.
+Both setups start the same way: the hub and Caddy run on the hub machine, nodes run on the paired machines listed in `infrastructure.json`, and the hub always reaches nodes by their LAN addresses. The difference is only how a chat client reaches the hub.
 
 ## Direct LAN (through Caddy)
 
@@ -308,18 +308,18 @@ flowchart LR
   chat["Chat client"]
   caddy["Caddy :443<br/>rueckgrat.hub or localhost"]
   hub["Hub :14223"]
-  nodes["Nodes :7346"]
+  nodes["Nodes :8001"]
 
   chat -->|"HTTPS / WSS<br/>Caddy certificate"| caddy
   caddy -->|"HTTP on the Docker network"| hub
   hub -->|"HTTP / WS on the LAN"| nodes
 ```
 
-Typical client settings: host `rueckgrat.hub` (or `localhost` on the hub machine), port `443`. TLS is the self-signed Caddy certificate the client already trusts. Caddy only has site blocks for the names `rueckgrat.hub` and `localhost`.
+Typical client settings: host `rueckgrat.hub` (or `localhost` on the hub machine), port `443`. TLS is the self-signed Caddy certificate the client already trusts. Caddy answers the names in its site list (`rueckgrat.hub`, `localhost`, the hub machine's address and host name, and extra hosts).
 
 ## With a Cloudflare tunnel
 
-The installer asks once, after the hosts are chosen, whether you also want a Cloudflare node, on which machine, and for the tunnel token. That becomes the `cloudflare` block of `infrastructure.json` (`enabled`, `addr`, `hub_addr`, `hub_port`, `token`). Deploy starts cloudflared on `addr` with `--no-deps`, so a machine that only runs the tunnel does not also get Caddy and the hub.
+Turn on **Cloudflare Tunnel** on the hub's Cluster page (**Cluster Setup**) and enter the optional public hostname, the hub address and the tunnel token. **Apply & Deploy** then starts cloudflared on the hub machine next to the hub and Caddy.
 
 ```mermaid
 flowchart LR
@@ -327,7 +327,7 @@ flowchart LR
   edge["Cloudflare edge"]
   cf["cloudflared<br/>on the chosen machine"]
   hub["Hub :14223"]
-  nodes["Nodes :7346"]
+  nodes["Nodes :8001"]
   caddy["Caddy :443<br/>still there for LAN clients"]
 
   chat -->|"HTTPS / WSS :443<br/>public hostname, public CAs"| edge
@@ -340,12 +340,12 @@ flowchart LR
 
 In this path cloudflared talks to the hub port itself, not to Caddy. LAN clients can keep using Caddy as before. For a phone or a client on another network, set the chat host to the public hostname from Zero Trust and leave the port at 443. The client then verifies TLS with public CAs.
 
-Invite signup mode is the one the hub comments recommend when the hub can be reached from the internet. The tunnel token lives in `infrastructure.json` and, on the cloudflared machine, in `rueckgrat/.env` as `CLOUDFLARE_TUNNEL_TOKEN`.
+Invite signup mode is the one the hub comments recommend when the hub can be reached from the internet. The tunnel token is kept in the cluster settings and written to the hub stack's `.env` as `CLOUDFLARE_TUNNEL_TOKEN`.
 
 # What is not decided in this repository
 
 A few operational facts have no setup step in the code:
 
-- Nothing in the installer writes `rueckgrat.hub` into `/etc/hosts` or any other DNS. On the hub machine, Caddy also answers `localhost`. Other LAN clients and Android need some way to resolve the name you type in the chat settings, or they need the Cloudflare public hostname.
-- The public hostname of the tunnel is only configured in Cloudflare Zero Trust. The project config stores the tunnel token and the hub address, not that hostname.
-- The generated certificate's SAN includes the hardcoded IP `192.168.2.39`. Caddy's site names do not include that IP. Whether a connection by raw IP on port 443 is accepted depends on Caddy, and is not set up explicitly here.
+- Nothing in Rückgrat writes `rueckgrat.hub` into `/etc/hosts` or any other DNS. On the hub machine, Caddy also answers `localhost`. Other LAN clients and Android need some way to resolve the name you type in the chat settings, or they need the Cloudflare public hostname.
+- The public hostname of the tunnel is only configured in Cloudflare Zero Trust. The cluster settings store the tunnel token and the hub address; the public hostname there is only a note for the dashboard.
+- Whether a client can connect by raw IP on port 443 depends on the certificate's SAN and Caddy's site list, which include the hub machine's address as the hub knows it. Extra addresses can be added on the Cluster page (**Advanced** tab, **HTTPS / Caddy**).

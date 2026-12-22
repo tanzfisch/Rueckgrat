@@ -38,7 +38,7 @@ services:
       - ../logs:/hub/logs
     group_add: ["989"]
     environment:
-      SIGNUP_MODE: ${SIGNUP_MODE:-open}
+      SIGNUP_MODE: ${SIGNUP_MODE:-invite}
       HUB_PORT: ${HUB_PORT}
       HUB_SECRET_KEY: ${HUB_SECRET_KEY:-}
       HUB_DOCS: ${HUB_DOCS:-false}
@@ -127,7 +127,7 @@ services:
         INSTALL_LLAMA: ${INSTALL_LLAMA:-false}
         INSTALL_INSTRUCT_LLAMA: ${INSTALL_INSTRUCT_LLAMA:-false}
         TORCH_BACKEND: ${TORCH_BACKEND:-cpu}
-        TORCH_CUDA_INDEX: ${TORCH_CUDA_INDEX:-cu121}
+        TORCH_CUDA_INDEX: ${TORCH_CUDA_INDEX:-cu128}
     ports:
       - "${NODE_PORT}:${NODE_PORT}"
     volumes:

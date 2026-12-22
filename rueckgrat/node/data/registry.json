@@ -28,7 +28,14 @@
         "path": ""
       }
     ],
-    "install_path": "voices/chatterbox"
+    "install_path": "voices/chatterbox",
+    "resources": {
+      "file_size_bytes": 3191966992,
+      "disk_gb": 3.0,
+      "vram_gb": 3.6,
+      "ram_gb": 1.8,
+      "estimated": true
+    }
   },
 
   "chatterbox_multilingual": {
@@ -60,7 +67,14 @@
         "path": ""
       }
     ],
-    "install_path": "voices/chatterbox_multilingual"
+    "install_path": "voices/chatterbox_multilingual",
+    "resources": {
+      "file_size_bytes": 3207031585,
+      "disk_gb": 3.0,
+      "vram_gb": 3.6,
+      "ram_gb": 1.8,
+      "estimated": true
+    }
   },
 
  "lustifySDXLNSFW_ggwpV7": {
@@ -78,7 +92,14 @@
         "path": ""
       }
     ],
-    "install_path": "image_gen/lustifySDXLNSFW_ggwpV7"
+    "install_path": "image_gen/lustifySDXLNSFW_ggwpV7",
+    "resources": {
+      "file_size_bytes": 6938099634,
+      "disk_gb": 6.5,
+      "vram_gb": 7.8,
+      "ram_gb": 2.6,
+      "estimated": true
+    }
   },
 
  "lustifyNSFWCheckpoint_zenithV9": {
@@ -96,7 +117,14 @@
         "path": ""
       }
     ],
-    "install_path": "image_gen/lustifyNSFWCheckpoint_zenithV9"
+    "install_path": "image_gen/lustifyNSFWCheckpoint_zenithV9",
+    "resources": {
+      "file_size_bytes": 6938143490,
+      "disk_gb": 6.5,
+      "vram_gb": 7.8,
+      "ram_gb": 2.6,
+      "estimated": true
+    }
   },
   
   "DreamShaperXL_Turbo_v2": {
@@ -166,7 +194,14 @@
         "path": "vae"
       }
     ],
-    "install_path": "image_gen/DreamShaperXL_Turbo_v2"
+    "install_path": "image_gen/DreamShaperXL_Turbo_v2",
+    "resources": {
+      "file_size_bytes": 6942396757,
+      "disk_gb": 6.5,
+      "vram_gb": 7.8,
+      "ram_gb": 2.6,
+      "estimated": true
+    }
   },
   "DreamShaperXL_Turbo_v2_1": {
     "description": "",
@@ -235,7 +270,14 @@
         "path": "vae"
       }
     ],
-    "install_path": "image_gen/DreamShaperXL_Turbo_v2_1"
+    "install_path": "image_gen/DreamShaperXL_Turbo_v2_1",
+    "resources": {
+      "file_size_bytes": 6942396757,
+      "disk_gb": 6.5,
+      "vram_gb": 7.8,
+      "ram_gb": 2.6,
+      "estimated": true
+    }
   },
   "DreamShaperXL_Turbo_V2-SFW": {
     "description": "",
@@ -305,7 +347,14 @@
         "path": "vae"
       }
     ],
-    "install_path": "image_gen/DreamShaperXL_Turbo_V2-SFW"
+    "install_path": "image_gen/DreamShaperXL_Turbo_V2-SFW",
+    "resources": {
+      "file_size_bytes": 6942396757,
+      "disk_gb": 6.5,
+      "vram_gb": 7.8,
+      "ram_gb": 2.6,
+      "estimated": true
+    }
   },
 
   "sdxl-base-config": {
@@ -371,7 +420,14 @@
         "path": "vae"
       }
     ],
-    "install_path": "image_gen/stable-diffusion-xl-base-1.0-config"
+    "install_path": "image_gen/stable-diffusion-xl-base-1.0-config",
+    "resources": {
+      "file_size_bytes": 3176106,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
   },
 
   "sd3.5_large": {
@@ -385,7 +441,14 @@
         "path": ""
       }
     ],
-    "install_path": "image_gen/sd3.5_large"
+    "install_path": "image_gen/sd3.5_large",
+    "resources": {
+      "file_size_bytes": 16460379262,
+      "disk_gb": 15.3,
+      "vram_gb": 18.4,
+      "ram_gb": 4.8,
+      "estimated": true
+    }
   },
 
   "flux-dev-fp8": {
@@ -399,7 +462,14 @@
         "path": ""
       }
     ],
-    "install_path": "image_gen/flux-dev-fp8"
+    "install_path": "image_gen/flux-dev-fp8",
+    "resources": {
+      "file_size_bytes": 11910808904,
+      "disk_gb": 11.1,
+      "vram_gb": 13.3,
+      "ram_gb": 3.8,
+      "estimated": true
+    }
   },
   "flux-dev": {
     "description": "",
@@ -412,7 +482,14 @@
         "path": ""
       }
     ],
-    "install_path": "image_gen/flux-dev"
+    "install_path": "image_gen/flux-dev",
+    "resources": {
+      "file_size_bytes": 23802932552,
+      "disk_gb": 22.2,
+      "vram_gb": 26.6,
+      "ram_gb": 6.6,
+      "estimated": true
+    }
   },
 
   "cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q4_K_L": {
@@ -435,7 +512,14 @@
       "n_parallel": 2,
       "extra_args": ""
     },
-    "install_path": "llm/cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q4_K_L"
+    "install_path": "llm/cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q4_K_L",
+    "resources": {
+      "file_size_bytes": 14831982976,
+      "disk_gb": 13.8,
+      "vram_gb": 18.1,
+      "ram_gb": 4.5,
+      "estimated": true
+    }
   },
   "cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L": {
     "description": "",
@@ -457,7 +541,14 @@
       "n_parallel": 2,
       "extra_args": ""
     },    
-    "install_path": "llm/cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L"
+    "install_path": "llm/cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L",
+    "resources": {
+      "file_size_bytes": 19670997376,
+      "disk_gb": 18.3,
+      "vram_gb": 23.5,
+      "ram_gb": 5.6,
+      "estimated": true
+    }
   },
   "cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-bf16": {
     "description": "",
@@ -479,29 +570,14 @@
       "n_parallel": 2,
       "extra_args": ""
     },    
-    "install_path": "llm/cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-bf16"
-  },
-
-  "dolphin3.0-mistral-24b-q4_k_m": {
-    "description": "",
-    "type": "llm",
-    "compatibility": ["llama.cpp"],
-    "comment": "not tested, seems to be gone from hf",
-    "files": [
-      {
-        "source": "https://huggingface.co/maglore46/Dolphin3.0-Mistral-24B-Q4_K_M-GGUF/resolve/main/dolphin3.0-mistral-24b-q4_k_m.gguf",
-        "path": ""
-      }
-    ],
-    "llama": {
-      "max_context": 16384,
-      "gpu_layers": -1,
-      "flash_attn": "on",
-      "temp": 0.7,
-      "n_parallel": 1,
-      "extra_args": ""
-    },
-    "install_path": "llm/dolphin3.0-mistral-24b-q4_k_m"
+    "install_path": "llm/cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-bf16",
+    "resources": {
+      "file_size_bytes": 47153518656,
+      "disk_gb": 43.9,
+      "vram_gb": 54.2,
+      "ram_gb": 12.0,
+      "estimated": true
+    }
   },
 
   "dolphin-2.9.1-yi-1.5-34b-Q3_K_L": {
@@ -523,7 +599,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/dolphin-2.9.1-yi-1.5-34b-Q3_K_L"
+    "install_path": "llm/dolphin-2.9.1-yi-1.5-34b-Q3_K_L",
+    "resources": {
+      "file_size_bytes": 18139445728,
+      "disk_gb": 16.9,
+      "vram_gb": 21.8,
+      "ram_gb": 5.2,
+      "estimated": true
+    }
   },
   "dolphin-2.9.1-yi-1.5-34b-Q4_K_M": {
     "description": "",
@@ -544,7 +627,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/dolphin-2.9.1-yi-1.5-34b-Q4_K_M"
+    "install_path": "llm/dolphin-2.9.1-yi-1.5-34b-Q4_K_M",
+    "resources": {
+      "file_size_bytes": 20658711008,
+      "disk_gb": 19.2,
+      "vram_gb": 24.5,
+      "ram_gb": 5.8,
+      "estimated": true
+    }
   },
   "dolphin-2.9.1-yi-1.5-34b-Q8_0": {
     "description": "",
@@ -565,7 +655,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/dolphin-2.9.1-yi-1.5-34b-Q8_0"
+    "install_path": "llm/dolphin-2.9.1-yi-1.5-34b-Q8_0",
+    "resources": {
+      "file_size_bytes": 36542282208,
+      "disk_gb": 34.0,
+      "vram_gb": 42.3,
+      "ram_gb": 9.5,
+      "estimated": true
+    }
   },
 
   "Huihui-Qwen3.6-27B-abliterated-ggml-model-Q4_K": {
@@ -587,7 +684,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Huihui-Qwen3.6-27B-abliterated-ggml-model-Q4_K"
+    "install_path": "llm/Huihui-Qwen3.6-27B-abliterated-ggml-model-Q4_K",
+    "resources": {
+      "file_size_bytes": 16810713408,
+      "disk_gb": 15.7,
+      "vram_gb": 20.3,
+      "ram_gb": 4.9,
+      "estimated": true
+    }
   },
   "Huihui-Qwen3.6-27B-abliterated-ggml-model-Q5_K": {
     "description": "",
@@ -608,7 +712,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Huihui-Qwen3.6-27B-abliterated-ggml-model-Q5_K"
+    "install_path": "llm/Huihui-Qwen3.6-27B-abliterated-ggml-model-Q5_K",
+    "resources": {
+      "file_size_bytes": 19535700288,
+      "disk_gb": 18.2,
+      "vram_gb": 23.3,
+      "ram_gb": 5.6,
+      "estimated": true
+    }
   },
   "Huihui-Qwen3.6-27B-abliterated-ggml-model-f16": {
     "description": "",
@@ -629,7 +740,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Huihui-Qwen3.6-27B-abliterated-ggml-model-f16"
+    "install_path": "llm/Huihui-Qwen3.6-27B-abliterated-ggml-model-f16",
+    "resources": {
+      "file_size_bytes": 54657732928,
+      "disk_gb": 50.9,
+      "vram_gb": 62.6,
+      "ram_gb": 13.7,
+      "estimated": true
+    }
   },
 
   "Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-Q3_K": {
@@ -652,7 +770,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-Q3_K"
+    "install_path": "llm/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-Q3_K",
+    "resources": {
+      "file_size_bytes": 17165606304,
+      "disk_gb": 16.0,
+      "vram_gb": 20.7,
+      "ram_gb": 5.0,
+      "estimated": true
+    }
   },
   "Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-Q4_K": {
     "description": "",
@@ -674,7 +799,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-Q4_K"
+    "install_path": "llm/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-Q4_K",
+    "resources": {
+      "file_size_bytes": 21712410016,
+      "disk_gb": 20.2,
+      "vram_gb": 25.7,
+      "ram_gb": 6.1,
+      "estimated": true
+    }
   },
   "Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-f16": {
     "description": "",
@@ -696,12 +828,19 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-f16"
+    "install_path": "llm/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-ggml-model-f16",
+    "resources": {
+      "file_size_bytes": 71065941728,
+      "disk_gb": 66.2,
+      "vram_gb": 80.9,
+      "ram_gb": 17.6,
+      "estimated": true
+    }
   },  
 
   "meta-llama-3.1-8b-instruct-abliterated.Q6_K": {
     "description": "",
-    "type": "llm",
+    "type": "instruct_llm",
     "compatibility": ["llama.cpp"],
     "comment": "No censoring found so far. Quite creative model.",
     "files": [
@@ -718,12 +857,19 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/meta-llama-3.1-8b-instruct-abliterated.Q6_K"
+    "install_path": "llm/meta-llama-3.1-8b-instruct-abliterated.Q6_K",
+    "resources": {
+      "file_size_bytes": 6596006976,
+      "disk_gb": 6.1,
+      "vram_gb": 8.8,
+      "ram_gb": 2.5,
+      "estimated": true
+    }
   },
 
   "Qwen3-4B-Instruct-2507-Q4_K_M": {
     "description": "",
-    "type": "llm",
+    "type": "instruct_llm",
     "compatibility": ["llama.cpp"],
     "comment": "small and fast, non-thinking, for tool detection next to Laya (fast LLM)",
     "files": [
@@ -740,7 +886,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Qwen3-4B-Instruct-2507-Q4_K_M"
+    "install_path": "llm/Qwen3-4B-Instruct-2507-Q4_K_M",
+    "resources": {
+      "file_size_bytes": 2497281120,
+      "disk_gb": 2.3,
+      "vram_gb": 4.3,
+      "ram_gb": 1.6,
+      "estimated": true
+    }
   },
 
   "L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q3_k_m": {
@@ -762,7 +915,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q3_k_m"
+    "install_path": "llm/L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q3_k_m",
+    "resources": {
+      "file_size_bytes": 9026655264,
+      "disk_gb": 8.4,
+      "vram_gb": 11.6,
+      "ram_gb": 3.1,
+      "estimated": true
+    }
   },
   "L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q8_0": {
     "description": "",
@@ -783,7 +943,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q8_0"
+    "install_path": "llm/L3.2-8X3B-MOE-Dark-Champion-Inst-18.4B-uncen-ablit_D_AU-Q8_0",
+    "resources": {
+      "file_size_bytes": 19565630496,
+      "disk_gb": 18.2,
+      "vram_gb": 23.3,
+      "ram_gb": 5.6,
+      "estimated": true
+    }
   },
 
   "Qwen3.6-35B-A3B-UD-Q4_K_M": {
@@ -805,7 +972,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Qwen3.6-35B-A3B-UD-Q4_K_M"
+    "install_path": "llm/Qwen3.6-35B-A3B-UD-Q4_K_M",
+    "resources": {
+      "file_size_bytes": 22134528992,
+      "disk_gb": 20.6,
+      "vram_gb": 26.2,
+      "ram_gb": 6.2,
+      "estimated": true
+    }
   },
   "Qwen3.6-35B-A3B-UD-Q4_K_S": {
     "description": "",
@@ -826,7 +1000,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Qwen3.6-35B-A3B-UD-Q4_K_S"
+    "install_path": "llm/Qwen3.6-35B-A3B-UD-Q4_K_S",
+    "resources": {
+      "file_size_bytes": 20893015008,
+      "disk_gb": 19.5,
+      "vram_gb": 24.9,
+      "ram_gb": 5.9,
+      "estimated": true
+    }
   },
   "Qwen3.6-35B-A3B-UD-Q8_K_XL": {
     "description": "",
@@ -847,7 +1028,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Qwen3.6-35B-A3B-UD-Q8_K_XL"
+    "install_path": "llm/Qwen3.6-35B-A3B-UD-Q8_K_XL",
+    "resources": {
+      "file_size_bytes": 38451182560,
+      "disk_gb": 35.8,
+      "vram_gb": 44.5,
+      "ram_gb": 10.0,
+      "estimated": true
+    }
   },
 
   "NousResearch_Hermes-4.3-36B-Q4_K_S": {
@@ -869,7 +1057,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/NousResearch_Hermes-4.3-36B-Q4_K_S"
+    "install_path": "llm/NousResearch_Hermes-4.3-36B-Q4_K_S",
+    "resources": {
+      "file_size_bytes": 20695220064,
+      "disk_gb": 19.3,
+      "vram_gb": 24.7,
+      "ram_gb": 5.8,
+      "estimated": true
+    }
   },
   "NousResearch_Hermes-4.3-36B-Q4_K_M": {
     "description": "",
@@ -890,7 +1085,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/NousResearch_Hermes-4.3-36B-Q4_K_M"
+    "install_path": "llm/NousResearch_Hermes-4.3-36B-Q4_K_M",
+    "resources": {
+      "file_size_bytes": 21762146144,
+      "disk_gb": 20.3,
+      "vram_gb": 25.9,
+      "ram_gb": 6.1,
+      "estimated": true
+    }
   },
   "NousResearch_Hermes-4.3-36B-Q8_0": {
     "description": "",
@@ -911,7 +1113,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/NousResearch_Hermes-4.3-36B-Q8_0"
+    "install_path": "llm/NousResearch_Hermes-4.3-36B-Q8_0",
+    "resources": {
+      "file_size_bytes": 38421090144,
+      "disk_gb": 35.8,
+      "vram_gb": 44.5,
+      "ram_gb": 10.0,
+      "estimated": true
+    }
   },
 
   "supergemma4-26b-uncensored-fast-v2-Q4_K_M": {
@@ -933,7 +1142,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/supergemma4-26b-uncensored-fast-v2-Q4_K_M"
+    "install_path": "llm/supergemma4-26b-uncensored-fast-v2-Q4_K_M",
+    "resources": {
+      "file_size_bytes": 16796015232,
+      "disk_gb": 15.6,
+      "vram_gb": 20.2,
+      "ram_gb": 4.9,
+      "estimated": true
+    }
   },
 
   "Ternary-Bonsai-27B-Q2_0": {
@@ -959,7 +1175,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/Ternary-Bonsai-27B-Q2_0"
+    "install_path": "llm/Ternary-Bonsai-27B-Q2_0",
+    "resources": {
+      "file_size_bytes": 7794368480,
+      "disk_gb": 7.3,
+      "vram_gb": 10.3,
+      "ram_gb": 2.8,
+      "estimated": true
+    }
   },
 
   "Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S": {
@@ -986,7 +1209,14 @@
       "n_parallel": 2,
       "extra_args": "--n-cpu-moe 36 -ot per_layer_token_embd.weight=CPU --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup --top-p 0.95 --top-k 20 -b 2048 -ub 2048"
     },    
-    "install_path": "llm/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S"
+    "install_path": "llm/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S",
+    "resources": {
+      "file_size_bytes": 89797676302,
+      "disk_gb": 83.6,
+      "vram_gb": 101.8,
+      "ram_gb": 21.9,
+      "estimated": true
+    }
   },
 
   "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M": {
@@ -1009,7 +1239,14 @@
       "n_parallel": 1,
       "extra_args": "-ot per_layer_token_embd.weight=CPU --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup"
     },
-    "install_path": "llm/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M"
+    "install_path": "llm/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M",
+    "resources": {
+      "file_size_bytes": 39483542464,
+      "disk_gb": 36.8,
+      "vram_gb": 45.7,
+      "ram_gb": 10.2,
+      "estimated": true
+    }
   },
 
   "Qwen4-35B-A3B-Uncensored-Q8_0": {
@@ -1032,7 +1269,14 @@
       "n_parallel": 1,
       "extra_args": "-ot per_layer_token_embd.weight=CPU --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup"
     },
-    "install_path": "llm/Qwen4-35B-A3B-Uncensored-Q8_0"
+    "install_path": "llm/Qwen4-35B-A3B-Uncensored-Q8_0",
+    "resources": {
+      "file_size_bytes": 60900060096,
+      "disk_gb": 56.7,
+      "vram_gb": 69.5,
+      "ram_gb": 15.2,
+      "estimated": true
+    }
   },
 
   "DeepSeek-V4.1-Flash-1017-abliterated-Mix-128G": {
@@ -1056,7 +1300,14 @@
       "n_parallel": 1,
       "extra_args": "--n-cpu-moe 35 --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup"
     },
-    "install_path": "llm/DeepSeek-V4.1-Flash-1017-abliterated-Mix-128G"
+    "install_path": "llm/DeepSeek-V4.1-Flash-1017-abliterated-Mix-128G",
+    "resources": {
+      "file_size_bytes": 224571284416,
+      "disk_gb": 209.1,
+      "vram_gb": 252.4,
+      "ram_gb": 53.3,
+      "estimated": true
+    }
   },
 
   "DeepSeek-V4.1-Flash-1017-abliterated-Mix-256G": {
@@ -1082,7 +1333,14 @@
       "n_parallel": 1,
       "extra_args": "--n-cpu-moe 34 --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup"
     },
-    "install_path": "llm/DeepSeek-V4.1-Flash-1017-abliterated-Mix-256G"
+    "install_path": "llm/DeepSeek-V4.1-Flash-1017-abliterated-Mix-256G",
+    "resources": {
+      "file_size_bytes": 346378296480,
+      "disk_gb": 322.6,
+      "vram_gb": 388.6,
+      "ram_gb": 81.7,
+      "estimated": true
+    }
   },
 
   "GLM-5.3-Flash-Uncensored-Q2_K_M": {
@@ -1104,7 +1362,14 @@
       "n_parallel": 1,
       "extra_args": "--n-cpu-moe 34 --cache-type-k q8_0 --cache-type-v q8_0 --no-warmup"
     },
-    "install_path": "llm/GLM-5.3-Flash-Uncensored-Q2_K_M"
+    "install_path": "llm/GLM-5.3-Flash-Uncensored-Q2_K_M",
+    "resources": {
+      "file_size_bytes": 116869939744,
+      "disk_gb": 108.8,
+      "vram_gb": 132.1,
+      "ram_gb": 28.2,
+      "estimated": true
+    }
   },
 
   "GLM-5.3-Flash-Uncensored-Q3_K_M": {
@@ -1127,7 +1392,14 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/GLM-5.3-Flash-Uncensored-Q3_K_M"
+    "install_path": "llm/GLM-5.3-Flash-Uncensored-Q3_K_M",
+    "resources": {
+      "file_size_bytes": 152732426944,
+      "disk_gb": 142.2,
+      "vram_gb": 172.1,
+      "ram_gb": 36.6,
+      "estimated": true
+    }
   },  
 
   "GLM-5.3-Flash-Uncensored-Q4_K_M": {
@@ -1151,12 +1423,19 @@
       "n_parallel": 1,
       "extra_args": ""
     },
-    "install_path": "llm/GLM-5.3-Flash-Uncensored-Q4_K_M"
+    "install_path": "llm/GLM-5.3-Flash-Uncensored-Q4_K_M",
+    "resources": {
+      "file_size_bytes": 192974979872,
+      "disk_gb": 179.7,
+      "vram_gb": 217.1,
+      "ram_gb": 45.9,
+      "estimated": true
+    }
   },
 
   "laya-F16": {
     "description": "",
-    "type": "llm",
+    "type": "decision",
     "compatibility": ["llama.cpp"],
     "comment": "not tested",
     "files": [
@@ -1170,11 +1449,18 @@
       "n_parallel": 2,
       "extra_args": ""
     },
-    "install_path": "llm/laya-F16"
+    "install_path": "llm/laya-F16",
+    "resources": {
+      "file_size_bytes": 791461088,
+      "disk_gb": 0.7,
+      "vram_gb": 2.3,
+      "ram_gb": 1.2,
+      "estimated": true
+    }
   },
   "laya-Q8_0": {
     "description": "",
-    "type": "llm",
+    "type": "decision",
     "compatibility": ["llama.cpp"],
     "comment": "not tested",
     "files": [
@@ -1188,7 +1474,14 @@
       "n_parallel": 2,
       "extra_args": ""
     },
-    "install_path": "llm/laya-Q8_0"
+    "install_path": "llm/laya-Q8_0",
+    "resources": {
+      "file_size_bytes": 421407968,
+      "disk_gb": 0.4,
+      "vram_gb": 2.0,
+      "ram_gb": 1.1,
+      "estimated": true
+    }
   },
 
   "faster-whisper-medium": {
@@ -1204,7 +1497,14 @@
       { "source": "https://huggingface.co/Systran/faster-whisper-medium/resolve/main/tokenizer.json", "path": "" },
       { "source": "https://huggingface.co/Systran/faster-whisper-medium/resolve/main/vocabulary.txt", "path": "" }
     ],
-    "install_path": "stt/faster-whisper-medium"
+    "install_path": "stt/faster-whisper-medium",
+    "resources": {
+      "file_size_bytes": 1530575217,
+      "disk_gb": 1.4,
+      "vram_gb": 1.7,
+      "ram_gb": 1.4,
+      "estimated": true
+    }
   },
   "faster-whisper-small": {
     "description": "",
@@ -1219,7 +1519,14 @@
       { "source": "https://huggingface.co/Systran/faster-whisper-small/resolve/main/tokenizer.json", "path": "" },
       { "source": "https://huggingface.co/Systran/faster-whisper-small/resolve/main/vocabulary.txt", "path": "" }
     ],
-    "install_path": "stt/faster-whisper-small"
+    "install_path": "stt/faster-whisper-small",
+    "resources": {
+      "file_size_bytes": 486215847,
+      "disk_gb": 0.5,
+      "vram_gb": 0.6,
+      "ram_gb": 1.1,
+      "estimated": true
+    }
   },  
   "faster-whisper-tiny": {
     "description": "",
@@ -1234,7 +1541,14 @@
       { "source": "https://huggingface.co/Systran/faster-whisper-tiny/resolve/main/tokenizer.json", "path": "" },
       { "source": "https://huggingface.co/Systran/faster-whisper-tiny/resolve/main/vocabulary.txt", "path": "" }
     ],
-    "install_path": "stt/faster-whisper-tiny"
+    "install_path": "stt/faster-whisper-tiny",
+    "resources": {
+      "file_size_bytes": 78207087,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
   },    
   "faster-whisper-base": {
     "description": "",
@@ -1249,7 +1563,14 @@
       { "source": "https://huggingface.co/Systran/faster-whisper-base/resolve/main/tokenizer.json", "path": "" },
       { "source": "https://huggingface.co/Systran/faster-whisper-base/resolve/main/vocabulary.txt", "path": "" }
     ],
-    "install_path": "stt/faster-whisper-base"
+    "install_path": "stt/faster-whisper-base",
+    "resources": {
+      "file_size_bytes": 147886409,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
   },
 
   "bge-small-en-v1.5": {
@@ -1268,7 +1589,14 @@
       "fastembed_model": "BAAI/bge-small-en-v1.5",
       "dims": 384
     },
-    "install_path": "embeddings/bge-small-en-v1.5"
+    "install_path": "embeddings/bge-small-en-v1.5",
+    "resources": {
+      "file_size_bytes": 67179163,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
   },
   "laya": {
     "description": "Convai Innovations Laya decision model (ModernBERT-large + decision head, 421M, English, 512 tokens): typed choice / score / yes-no answers over a text in one forward pass, no text generation",
@@ -1282,7 +1610,14 @@
       { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/tokenizer/tokenizer.json", "path": "tokenizer" },
       { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/tokenizer/tokenizer_config.json", "path": "tokenizer" }
     ],
-    "install_path": "decision/laya"
+    "install_path": "decision/laya",
+    "resources": {
+      "file_size_bytes": 846195574,
+      "disk_gb": 0.8,
+      "vram_gb": 1.0,
+      "ram_gb": 1.2,
+      "estimated": true
+    }
   },
   "faceid-plusv2-sdxl": {
     "description": "IP-Adapter FaceID PlusV2 for SDXL: adapter, its LoRA, CLIP ViT-H image encoder, insightface buffalo_l (detection + recognition only)",
@@ -1297,7 +1632,14 @@
       { "source": "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/det_10g.onnx", "path": "insightface/models/buffalo_l" },
       { "source": "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/w600k_r50.onnx", "path": "insightface/models/buffalo_l" }
     ],
-    "install_path": "image_gen/faceid-plusv2-sdxl"
+    "install_path": "image_gen/faceid-plusv2-sdxl",
+    "resources": {
+      "file_size_bytes": 4579079772,
+      "disk_gb": 4.3,
+      "vram_gb": 5.2,
+      "ram_gb": 2.1,
+      "estimated": true
+    }
   },
   "camera-detection": {
     "description": "#273 the camera detection on the cpu: D-FINE-S person and animal detection (#304, was YOLOX-S), YuNet face detection, SFace face features (OpenCV Zoo)",
@@ -1309,7 +1651,14 @@
       { "source": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx", "path": "" },
       { "source": "https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx", "path": "" }
     ],
-    "install_path": "cameras/detection"
+    "install_path": "cameras/detection",
+    "resources": {
+      "file_size_bytes": 80464139,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
   },
   "camera-audio": {
     "description": "#273 the camera sound detection on the cpu: CED-Mini (#306, was YAMNet; AudioSet, 527 classes) as ONNX, for breaking glass, alarms, barking and a baby crying",
@@ -1319,7 +1668,14 @@
     "files": [
       { "source": "https://huggingface.co/mispeech/ced-mini/resolve/26c3ebcae85d4330f4fc26763f029539a3afcda0/model.onnx", "path": "" }
     ],
-    "install_path": "cameras/audio"
+    "install_path": "cameras/audio",
+    "resources": {
+      "file_size_bytes": 10890069,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
   },
   "camera-fire": {
     "description": "#296 the camera fire and smoke detection on the cpu: YOLOv8n fine-tuned on the D-Fire dataset (classes smoke, fire)",
@@ -1329,7 +1685,14 @@
     "files": [
       { "source": "https://huggingface.co/tanzfisch/fire-smoke-yolov8n-onnx/resolve/209a8de93ad707768a2ed86a90fe99593b562ab5/fire-smoke-yolov8n.onnx", "path": "" }
     ],
-    "install_path": "cameras/fire"
+    "install_path": "cameras/fire",
+    "resources": {
+      "file_size_bytes": 12239248,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
   }
 }
 

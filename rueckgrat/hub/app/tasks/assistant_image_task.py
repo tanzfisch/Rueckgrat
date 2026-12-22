@@ -1,3 +1,4 @@
+import os
 from .task_queue import Task
 from pathlib import Path
 from .image_task import ImageTask, ImageRequest
@@ -44,9 +45,9 @@ class AssistantImageTask(Task):
         positive_prompt, negative_prompt = compiler.build()
 
         models = {
-            "default": "DreamShaperXL_Turbo_V2-SFW",
-            "nsfw-default": "lustifyNSFWCheckpoint_zenithV9"
-        }    
+            "default": os.getenv("IMAGE_MODEL_SFW", "").strip() or "DreamShaperXL_Turbo_V2-SFW",
+            "nsfw-default": os.getenv("IMAGE_MODEL_NSFW", "").strip() or "lustifyNSFWCheckpoint_zenithV9"
+        }
         model_name = image_parameters.get("model", "default")
         model = model_name if not model_name in models else models[model_name]
         if not nsfw_allowed:

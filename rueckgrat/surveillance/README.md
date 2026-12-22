@@ -31,12 +31,12 @@ How to prepare Reolink, Tapo and other IP cameras for Rückgrat is in [docs/came
 
 ## Installing
 
-./install.sh asks for both parts, and the default answer to each is no: "camera relay" under the node's services, and
-"native surveillance client". The client's answer is saved as "surveillance": {} in the host's config entry, the
-relay's as {"type": "camera_relay"} among the node's services, so a reinstall from the saved
-config (./install.sh -c FILE) asks nothing. The relay switches the node to the host network and needs Docker Compose
-2.24 or newer. The client installs the player libraries for your distro (Fedora has libmpv in RPM Fusion), a .venv here
-and requirements.txt. The rest of this page is what the installer does, by hand.
+The backend is installed with rueckgrat-agent (see the root [README](../../README.md#linux) and
+[rueckgrat/agent](../agent/README.md)). Turn on **Security Cameras** for one node on the hub's Cluster page
+(**Cluster Setup**) and click **Apply & Deploy**. The camera relay switches that node to the host network and needs
+Docker Compose 2.24 or newer. The surveillance client is a separate app: install a package from the
+[releases](https://github.com/tanzfisch/Rueckgrat/releases), or run it from a checkout as below. It needs the player
+libraries for your distro (Fedora has libmpv in RPM Fusion), a .venv here and requirements.txt.
 
 Packages (#277): `./install.sh --linux-packages surveillance` builds .deb, .rpm, Arch, .tar.gz and .AppImage (rueckgrat-surveillance,
 needs libmpv), `scripts\windows_installer.ps1 surveillance` the Windows installer and zip, both into dist/ like chat's. A published
@@ -44,9 +44,9 @@ release builds and attaches them too. The packaged app keeps its settings in the
 
 ## Getting go2rtc (on the node)
 
-Add the module to the node's services in the infrastructure config, as {"type": "camera_relay"}, and deploy the
-node again with the installer. The node image then downloads the go2rtc release binary (version and SHA-256 pinned
-in node/Dockerfile) to /usr/local/bin/go2rtc. The binary is used as released, not patched. The installer also adds
+Turn on **Security Cameras** for the node on the hub's Cluster page and deploy
+again with **Apply & Deploy**. The node image then downloads the go2rtc release binary (version and SHA-256 pinned
+in node/Dockerfile) to /usr/local/bin/go2rtc. The binary is used as released, not patched. The deploy also adds
 compose.cameras.yml, which puts the node on the host network so discovery can reach the cameras' LAN
 (multicast and broadcast don't cross Docker's bridge).
 
@@ -58,9 +58,8 @@ point GO2RTC_BIN at it, and set USE_CAMERAS=true. GO2RTC_API_PORT (default 1984)
 
 The app runs on its own, the chat client is not needed (and not read): its settings are in
 ~/.config/RueckgratSurveillance/surveillance.conf (the hub's host and port, the login session), next to the
-certificates it trusts. The installer asks for the hub and writes them (an IP address gets the hub's name rueckgrat.hub
-in /etc/hosts, the hub's certificate is made for that name). By hand: python -m app.surveillance_config HOST PORT, or
-start the app and it asks. At the first connection it shows the hub certificate's fingerprint and you trust it (trust
+certificates it trusts. To set the hub before the first start:
+python -m app.surveillance_config HOST PORT, or start the app and it asks. At the first connection it shows the hub certificate's fingerprint and you trust it (trust
 on first use, like chat). It needs only the libraries below and requirements.txt (sounddevice and PortAudio for push-to-talk).
 
     sudo apt install libmpv2 libgstreamer-plugins-base1.0-0 libportaudio2   # Debian/Ubuntu: the video player, the mic
