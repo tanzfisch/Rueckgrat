@@ -150,6 +150,8 @@ class UsersPage:
           </label>
           <button type="submit">Create invite</button>
         </div>
+        <!-- #330 invites are not sent by email (yet); an email only limits who can sign up with the invite -->
+        <p class="muted" style="margin:.6rem 0 0">Emails are currently not used to send invites. An email entered here only limits the invite to people who sign up with that email address.</p>
         <div class="perm-checks" style="margin-top:.85rem">
           <span class="muted" style="font-size:.82rem">Permissions:</span>
           <label><input type="checkbox" id="inviteNsfw"> NSFW content</label>
