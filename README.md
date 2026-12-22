@@ -218,6 +218,24 @@ cd rueckgrat/surveillance
 
 See [rueckgrat/surveillance](rueckgrat/surveillance/README.md) for how the parts fit together, and [Cameras](docs/cameras.md) for how to add Reolink, Tapo and other IP cameras.
 
+### Uninstall rueckgrat-agent
+
+On each machine, remove the agent and the Rückgrat containers it deployed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo bash
+```
+
+By default this keeps the data volumes (Hub DB, Caddy certs, files, contact backups) and the downloaded models (`/var/lib/Rueckgrat/models`, or the models directory set in **Cluster Setup**), so a later install can reuse them. Docker itself stays installed.
+
+To also delete them, set `RUECKGRAT_PURGE_VOLUMES=true` (data volumes, locally built images and contact backups), `RUECKGRAT_PURGE_MODELS=true` (downloaded models) or `RUECKGRAT_PURGE_ALL=true` (both):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo RUECKGRAT_PURGE_ALL=true bash
+```
+
+From a checkout, run `sudo ./uninstall.sh` in `rueckgrat/agent` with the flags `--purge-volumes`, `--purge-models` or `--purge-all`; the piped script takes the same flags with `| sudo bash -s -- --purge-all`. `--dry-run` (or `RUECKGRAT_DRY_RUN=true`) only shows what would be removed and can run without root.
+
 ## Android
 
 Download the APK from the [releases page](https://github.com/tanzfisch/Rueckgrat/releases), or build it from a checkout with the build script:

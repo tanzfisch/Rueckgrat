@@ -74,3 +74,21 @@ The agent prepares the source, writes a local-build Hub `compose.yml` (build con
 The bootstrap stack also starts Caddy in front of the Hub: the Hub serves plain HTTP on port 14223, Caddy serves HTTPS on port 443 (HTTP on port 80) with a self-signed certificate. `SIGNUP_MODE` is `invite`; while the Hub has no users, its Hub Management sign-in screen creates the first admin account.
 
 Other machines join from their own bootstrap page: it shows a 6-digit pairing code and the Hubs found on the LAN. On the Hub's Cluster page (`/cluster`) the machine shows up under **Add / Discovered Nodes** (or add it with **Probe host**); enter the code and click **Approve & Pair**. Services and models are chosen in **Cluster Setup** and deployed with **Apply & Deploy**. For NVIDIA nodes the Hub picks the PyTorch CUDA build (`TORCH_CUDA_INDEX`) from the driver CUDA version the agent reports, `cu128` when unknown.
+
+## Uninstall
+
+Remove the agent and the Rückgrat containers it deployed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo bash
+```
+
+By default this keeps the data volumes (Hub DB, Caddy certs, files, contact backups) and the downloaded models (`/var/lib/Rueckgrat/models`, or the models directory set in **Cluster Setup**), so a later install can reuse them. Docker itself stays installed.
+
+To also delete them, set `RUECKGRAT_PURGE_VOLUMES=true` (data volumes, locally built images and contact backups), `RUECKGRAT_PURGE_MODELS=true` (downloaded models) or `RUECKGRAT_PURGE_ALL=true` (both):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo RUECKGRAT_PURGE_ALL=true bash
+```
+
+From a checkout, run `sudo ./uninstall.sh` in `rueckgrat/agent` with the flags `--purge-volumes`, `--purge-models` or `--purge-all`; the piped script takes the same flags with `| sudo bash -s -- --purge-all`. `--dry-run` (or `RUECKGRAT_DRY_RUN=true`) only shows what would be removed and can run without root.
