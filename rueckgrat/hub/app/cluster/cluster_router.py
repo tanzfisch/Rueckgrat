@@ -61,6 +61,7 @@ class PlanApplyRequest(BaseModel):
     models: dict[str, str] | None = None
     nomad: dict | None = None
     service_settings: dict | None = None
+    enabled_roles: list[str] | None = None
 
 
 class UpdateSettingsRequest(BaseModel):
@@ -151,6 +152,14 @@ class ClusterRouter:
         if enabled and not url:
             raise ClusterError("Enter the NOMAD host or URL", status_code=400)
         return advanced
+
+    @staticmethod
+    def _with_enabled_roles(assignments: dict[str, str], enabled_roles: list[str]) -> dict[str, str]:
+        """Enabled services without a node stay ticked in Cluster Setup with no node selected."""
+        merged = dict(assignments)
+        for role in enabled_roles:
+            merged.setdefault(role, "")
+        return merged
 
     @staticmethod
     def _renderer_order(roles: list[str]) -> list[str]:
@@ -430,7 +439,10 @@ class ClusterRouter:
                 "estimates_source": self._planner.get_estimates_source(),
                 "estimates_are_placeholder": self._planner.get_estimates_source() != "registry.json",
                 "active_feature_assignments": self._planner.infer_active_feature_assignments(nodes),
-                "active_role_assignments": self._planner.infer_active_role_assignments(nodes),
+                "active_role_assignments": ClusterRouter._with_enabled_roles(
+                    self._planner.infer_active_role_assignments(nodes), manager.get_enabled_roles()
+                ),
+                "enabled_roles": manager.get_enabled_roles(),
             }
 
         @router.post("/api/cluster/plan")
@@ -519,6 +531,21 @@ class ClusterRouter:
                         bumped = manager.bump_node_revision(nid)
                         if bumped is not None:
                             updated_by_id[nid] = bumped
+
+            # Cluster Setup was applied: its ticked services become the stored selection, so unticked ones stay off
+            try:
+                if payload.enabled_roles is not None:
+                    manager.set_enabled_roles(payload.enabled_roles)
+                elif payload.role_assignments is not None:
+                    manager.set_enabled_roles(list(payload.role_assignments.keys()))
+                else:
+                    manager.set_enabled_roles([
+                        role
+                        for node in manager.list_nodes()
+                        for role in (node.get("roles") or [])
+                    ])
+            except ClusterError as exc:
+                raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 
             updated_nodes = [updated_by_id[n["node_id"]] for n in nodes if n["node_id"] in updated_by_id]
             return {"updated_nodes": updated_nodes, "nodes": manager.list_nodes(), "settings": manager.get_settings()}

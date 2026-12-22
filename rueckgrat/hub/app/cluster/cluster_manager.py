@@ -60,6 +60,8 @@ class ClusterManager:
     # Service-level settings live in cluster settings (advanced_json["service_settings"]) so they follow the
     # service when it moves to another node. Older installs kept them per node; those are the fallback.
     SERVICE_SETTINGS_KEY = "service_settings"
+    # JSON list of non-hub services ticked in Cluster Setup, kept in cluster_settings
+    ENABLED_ROLES_KEY = "enabled_roles_json"
     SERVICE_LEGACY_NODE_KEYS = {
         "llama": "llama_server_port",
         "instruct_llama": "instruct_server_port",
@@ -266,7 +268,50 @@ class ClusterManager:
         }
         result["nomad"] = self._renderer.resolve_nomad(self._with_legacy_nomad_node(result["advanced"], raw_advanced))
         result["service_settings"] = self._effective_service_settings(raw_advanced)
+        # Services switched on in Cluster Setup; None until Cluster Setup was applied or settings were imported
+        result["enabled_roles"] = self._stored_enabled_roles(data)
         return result
+
+    def _stored_enabled_roles(self, data: dict[str, str] | None = None) -> list[str] | None:
+        raw = (self._raw_settings_map() if data is None else data).get(self.ENABLED_ROLES_KEY)
+        if raw is None:
+            return None
+        return [r for r in self._parse_json_list(raw) if isinstance(r, str) and r != "hub"]
+
+    def _assigned_service_roles(self, nodes: list[dict]) -> set[str]:
+        return {
+            str(role).strip().lower()
+            for node in nodes
+            for role in (node.get("roles") or [])
+            if str(role).strip().lower() != "hub"
+        }
+
+    def get_enabled_roles(self) -> list[str]:
+        """Services Cluster Setup should show ticked: the stored selection plus every service assigned to a node."""
+        stored = self._stored_enabled_roles() or []
+        enabled = set(stored) | self._assigned_service_roles(self.list_nodes())
+        return [role for role in StackRenderer.VALID_ROLES if role in enabled and role != "hub"]
+
+    def _normalize_enabled_roles(self, raw) -> list[str]:
+        if not isinstance(raw, list):
+            raise ClusterError("cluster.enabled_roles must be a list", status_code=400)
+        try:
+            cleaned = self._renderer.validate_roles(raw)
+        except ValueError as exc:
+            raise ClusterError(f"cluster.enabled_roles: {exc}", status_code=400) from exc
+        return [role for role in StackRenderer.VALID_ROLES if role in cleaned and role != "hub"]
+
+    def set_enabled_roles(self, roles: list[str]) -> list[str]:
+        """Stores the Cluster Setup selection as it was applied (ticked services, assigned or not)."""
+        clean = self._normalize_enabled_roles(list(roles))
+        with self._db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (self.ENABLED_ROLES_KEY, json.dumps(clean)),
+            )
+            conn.commit()
+        return clean
 
     def _stored_service_settings(self, raw_advanced: dict) -> dict:
         stored = raw_advanced.get(self.SERVICE_SETTINGS_KEY)
@@ -545,6 +590,7 @@ class ClusterManager:
             nodes.append({
                 "node_id": node["node_id"],
                 "hostname": node["hostname"],
+                "ip": node["ip"],
                 "mode": node["mode"],
                 "roles": list(node["roles"]),
                 "gpu_backend": node["gpu_backend"],
@@ -563,6 +609,7 @@ class ClusterManager:
                 "models": dict(settings["models"]),
                 "advanced": advanced,
                 "service_settings": settings["service_settings"],
+                "enabled_roles": self.get_enabled_roles(),
                 "secrets": secrets_out,
             },
             "nodes": nodes,
@@ -572,20 +619,41 @@ class ClusterManager:
     def _is_blank_secret(value) -> bool:
         return value is None or (isinstance(value, str) and value.strip() in ("", "***"))
 
-    def _match_import_node(self, exported: dict, nodes: list[dict], taken: set[str]) -> dict | None:
-        free = [n for n in nodes if n["node_id"] not in taken]
+    def _match_import_node_in(self, exported: dict, candidates: list[dict]) -> tuple[dict | None, bool]:
+        """Match by node id, then by a unique hostname/name, then by a unique ip.
+        Returns (match, ambiguous); ambiguous means a hostname or ip fitted more than one candidate."""
         node_id = str(exported.get("node_id") or "").strip()
-        for node in free:
+        for node in candidates:
             if node_id and node["node_id"] == node_id:
-                return node
+                return node, False
+        ambiguous = False
         for field in ("hostname", "name"):
             wanted = str(exported.get(field) or "").strip().lower()
             if not wanted:
                 continue
-            hits = [n for n in free if str(n["hostname"] or "").strip().lower() == wanted]
+            hits = [n for n in candidates if str(n["hostname"] or "").strip().lower() == wanted]
             if len(hits) == 1:
-                return hits[0]
-        return None
+                return hits[0], False
+            ambiguous = ambiguous or len(hits) > 1
+        for field in ("ip", "address"):
+            wanted = str(exported.get(field) or "").strip().lower()
+            if not wanted:
+                continue
+            hits = [n for n in candidates if str(n.get("ip") or "").strip().lower() == wanted]
+            if len(hits) == 1:
+                return hits[0], False
+            ambiguous = ambiguous or len(hits) > 1
+        return None, ambiguous
+
+    def _match_import_node(self, exported: dict, nodes: list[dict], taken: set[str]) -> dict | None:
+        """Prefers online nodes, so a re-paired host gets the settings instead of its stale offline duplicate
+        (even when the exported node id belongs to that duplicate)."""
+        free = [n for n in nodes if n["node_id"] not in taken]
+        online_free = [n for n in free if n.get("online")]
+        match, ambiguous = self._match_import_node_in(exported, online_free)
+        if match is not None or ambiguous:
+            return match
+        return self._match_import_node_in(exported, free)[0]
 
     def import_settings(self, document: dict) -> dict:
         """Restores an exported document onto the Hub without deploying: revisions are not bumped,
@@ -668,6 +736,15 @@ class ClusterManager:
                 self._normalize_service_settings(service_settings)
             except ClusterError:
                 raise
+        enabled_roles = cluster.get("enabled_roles")
+        if enabled_roles is not None:
+            enabled_roles = self._normalize_enabled_roles(enabled_roles)
+        elif any(not isinstance(n.get("roles") or [], list) for n in exported_nodes):
+            raise ClusterError("roles of exported nodes must be a list", status_code=400)
+        # older exports have no enabled_roles: the services of all exported nodes (matched or not) were the selection
+        legacy_enabled = self._assigned_service_roles([
+            n for n in exported_nodes if isinstance(n.get("roles") or [], list)
+        ])
         secrets_in = cluster.get("secrets", {})
         if not isinstance(secrets_in, dict):
             raise ClusterError("cluster.secrets must be an object", status_code=400)
@@ -738,6 +815,11 @@ class ClusterManager:
                 bump_revision=False,
             )
             matched.append({"node_id": target["node_id"], "hostname": target["hostname"]})
+
+        # keep services that could not be placed (unmatched nodes) ticked in Cluster Setup
+        if enabled_roles is None:
+            enabled_roles = [r for r in legacy_enabled if r in StackRenderer.VALID_ROLES]
+        self.set_enabled_roles(sorted(set(enabled_roles) | legacy_enabled))
 
         return {
             "ok": True,

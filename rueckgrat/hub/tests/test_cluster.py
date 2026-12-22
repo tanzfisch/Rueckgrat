@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -2731,3 +2732,112 @@ def test_settings_backup_restore_preserves_cloudflare_node(client, db, manager):
     envs = manager.render_node_compose("hub-amd")["env_file"] + manager.render_node_compose("worker-nv")["env_file"]
     assert "192.168.2.177" not in envs
     assert "CLOUDFLARE_HUB_ADDR=" in envs
+
+
+def _insert_node_row(db, node_id, hostname, agent_url, mode="worker", roles=None, online=False):
+    with db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO cluster_nodes
+                (node_id, hostname, agent_url, auth_token, mode, roles_json, gpu_backend, last_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'cpu', ?)
+            """,
+            (node_id, hostname, agent_url, "tok-" + node_id, mode, json.dumps(roles or []),
+             datetime.now(timezone.utc).isoformat() if online else "2020-01-01T00:00:00+00:00"),
+        )
+        conn.commit()
+
+
+def _roles_by_id(manager):
+    return {n["node_id"]: n["roles"] for n in manager.list_nodes()}
+
+
+def test_import_prefers_online_node_over_offline_duplicate(client, db, manager):
+    headers = {"Authorization": "Bearer admin-jwt"}
+    _insert_node_row(db, "hub-new", "devbox", "https://192.168.2.39:8443", mode="hub", roles=["hub"], online=True)
+    _insert_node_row(db, "dev-old", "devbox", "https://192.168.2.39:8443", roles=["tts"], online=False)
+    _insert_node_row(db, "chat-new", "chatterbox", "https://192.168.2.177:8443", online=True)
+    _insert_node_row(db, "chat-old", "chatterbox", "https://192.168.2.177:8443", online=False)
+    doc = {
+        "schema_version": 1,
+        "cluster": {},
+        "nodes": [
+            # exported id belongs to the offline duplicate
+            {"node_id": "dev-old", "hostname": "devbox", "roles": ["hub", "llama"]},
+            # exported id is new; online and offline share the hostname
+            {"node_id": "chat-exported", "hostname": "ChatterBox", "roles": ["tts", "stt"]},
+        ],
+    }
+    res = client.post("/api/cluster/settings/import", headers=headers, json=doc)
+    assert res.status_code == 200, res.text
+    assert sorted(n["node_id"] for n in res.json()["matched_nodes"]) == ["chat-new", "hub-new"]
+    roles = _roles_by_id(manager)
+    assert roles["hub-new"] == ["hub", "llama"]
+    assert roles["chat-new"] == ["tts", "stt"]
+    assert roles["dev-old"] == ["tts"]
+    assert roles["chat-old"] == []
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["active_role_assignments"]["llama"] == "hub-new"
+
+
+def test_import_matches_online_node_by_ip_and_falls_back_to_offline(manager, db):
+    _insert_node_row(db, "live", "renamed", "https://10.0.0.5:8443", online=True)
+    _insert_node_row(db, "stale", "old-name", "https://10.0.0.5:8443", online=False)
+    _insert_node_row(db, "gone", "gone-host", "https://10.0.0.9:8443", online=False)
+    nodes = manager.list_nodes()
+    assert manager._match_import_node({"node_id": "stale", "hostname": "other", "ip": "10.0.0.5"}, nodes, set())["node_id"] == "live"
+    # no online candidate: the offline node still matches
+    assert manager._match_import_node({"node_id": "x", "hostname": "gone-host"}, nodes, set())["node_id"] == "gone"
+    exported = {n["node_id"]: n for n in manager.export_settings()["nodes"]}
+    assert exported["live"]["ip"] == "10.0.0.5"
+
+
+def test_export_import_enabled_roles_survive_unmatched_nodes(client, db, manager):
+    headers = {"Authorization": "Bearer admin-jwt"}
+    _settings_transfer_setup(client, db)
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert doc["cluster"]["enabled_roles"] == ["tts", "llama"]
+
+    # reinstalled cluster: the exported worker is not paired any more, a differently named worker is
+    with db.get_connection() as conn:
+        conn.execute("DELETE FROM cluster_nodes WHERE node_id = 'worker-nv'")
+        conn.commit()
+    client.put("/api/cluster/nodes/hub-amd/roles", headers=headers, json={"roles": ["hub"]})
+    _insert_node_row(db, "worker-new", "other-box", "https://10.0.0.7:8443", online=True)
+
+    res = client.post("/api/cluster/settings/import", headers=headers, json=doc).json()
+    assert [n["hostname"] for n in res["unmatched_nodes"]] == ["chatterbox"]
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["enabled_roles"] == ["tts", "llama"]
+    assert listed["active_role_assignments"]["llama"] == "hub-amd"
+    assert listed["active_role_assignments"]["tts"] == ""
+
+    # legacy export without enabled_roles: derived from the exported nodes' roles
+    legacy = json.loads(json.dumps(doc))
+    legacy["cluster"].pop("enabled_roles")
+    client.put("/api/cluster/nodes/hub-amd/roles", headers=headers, json={"roles": ["hub"]})
+    assert client.post("/api/cluster/settings/import", headers=headers, json=legacy).status_code == 200
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["enabled_roles"] == ["tts", "llama"]
+    assert listed["active_role_assignments"]["tts"] == ""
+
+    bad = json.loads(json.dumps(doc))
+    bad["cluster"]["enabled_roles"] = ["bogus"]
+    assert client.post("/api/cluster/settings/import", headers=headers, json=bad).status_code == 400
+
+    # Auto-suggest places the ticked but unassigned service; Apply & Deploy stores exactly the applied selection
+    plan = client.post("/api/cluster/plan", headers=headers, json={"roles": ["llama", "tts"]}).json()
+    assert set(plan["role_assignments"]) == {"llama", "tts"}
+    applied = client.post("/api/cluster/plan/apply", headers=headers,
+                          json={"role_assignments": {"llama": "hub-amd", "tts": "worker-new"}})
+    assert applied.status_code == 200, applied.text
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["active_role_assignments"]["tts"] == "worker-new"
+
+    # unticking tts and applying removes it from the stored selection
+    assert client.post("/api/cluster/plan/apply", headers=headers,
+                       json={"role_assignments": {"llama": "hub-amd"}}).status_code == 200
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["enabled_roles"] == ["llama"]
+    assert "tts" not in listed["active_role_assignments"]
+    assert client.get("/api/cluster/settings/export", headers=headers).json()["cluster"]["enabled_roles"] == ["llama"]
