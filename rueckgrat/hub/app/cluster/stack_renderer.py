@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 class StackRenderer:
     """Renders local-build docker compose files, .env, and infrastructure.json for a cluster node."""
 
-    DEFAULT_SOURCE_URL = "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/feature/%23324_rethinking_installation.tar.gz"
+    DEFAULT_SOURCE_URL = "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz"
     VALID_ROLES = (
         "hub",
         "image_gen",

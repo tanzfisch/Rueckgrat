@@ -20,7 +20,7 @@ namespace rueckgrat::agent {
 class StackManager {
 public:
     static constexpr const char* kDefaultSourceUrl =
-        "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/feature/%23324_rethinking_installation.tar.gz";
+        "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz";
 
     struct ModelDownload {
         std::string modelId;

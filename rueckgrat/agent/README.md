@@ -67,7 +67,7 @@ Rückgrat keeps one `node` container per host and builds its images locally from
 While the node is `unpaired`, open `https://<host>:8443` and use **Start a new Hub here**:
 
 - **Cluster name**: e.g. `production`.
-- **Source**: pre-filled with `https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/feature/%23324_rethinking_installation.tar.gz`. A GitHub tarball URL or a local checkout path such as `/home/<user>/dev/Rueckgrat` both work.
+- **Source**: pre-filled with `https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz`. A GitHub tarball URL or a local checkout path such as `/home/<user>/dev/Rueckgrat` both work.
 
 The agent prepares the source, writes a local-build Hub `compose.yml` (build context `${RUECKGRAT_SRC_DIR}/rueckgrat/hub`, with the `characters`, `changelog.md` and `client_common` mounts from `rueckgrat/compose.yml`) plus a minimal `config/infrastructure.json` into `<data_dir>/stack/`, and runs `docker compose up -d --build --remove-orphans`. If it fails, the page shows the error and the compose output.
 

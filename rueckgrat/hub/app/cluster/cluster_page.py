@@ -23,7 +23,7 @@ class ClusterPage:
             <input id="setHubUrl" placeholder="http://192.168.2.39:14223">
           </label>
           <label class="field">Default Source URL or checkout path
-            <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/feature/%23324_rethinking_installation.tar.gz">
+            <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz">
           </label>
           <label class="field">Source SHA-256 (optional)
             <input id="setSourceSha" placeholder="Optional tarball SHA-256">
