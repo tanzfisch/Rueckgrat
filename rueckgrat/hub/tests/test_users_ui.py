@@ -75,6 +75,7 @@ def test_users_page_renders_in_shared_shell_and_keeps_the_apps_user_list(client)
     assert '<a href="/users" class="active" aria-current="page">Users</a>' in html
     assert 'id="loginBox"' in html and "rg_cluster_jwt" in html
     assert 'id="createUserForm"' in html and 'id="usersBody"' in html and 'id="usersSummary"' in html
+    assert 'id="inviteEmail"' in html and "Emails are currently not used to send invites." in html
     assert "/api/cluster/users" in html
 
     # the nav link is on the other sub-sites too

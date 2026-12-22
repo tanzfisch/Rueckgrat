@@ -950,7 +950,9 @@ class ClusterRouter:
 
         @router.get("/", include_in_schema=False)
         def root_redirect():
-            return RedirectResponse(url="/dashboard", status_code=302)
+            # #330 once the cluster is installed and all in sync the Dashboard is the default page, before that Cluster
+            target = "/dashboard" if self._get_manager().is_cluster_installed() else "/cluster"
+            return RedirectResponse(url=target, status_code=302)
 
         @router.get("/dashboard", response_class=HTMLResponse)
         def dashboard_ui():

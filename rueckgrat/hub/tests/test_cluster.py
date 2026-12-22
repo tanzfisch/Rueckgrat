@@ -1349,10 +1349,101 @@ def test_planner_instruct_choices_fall_back_to_llms_without_instruct_entries(tmp
     assert [m["id"] for m in choices["instruct_llama"]] == ["small-instruct"]
 
 
-def test_root_redirects_to_dashboard(client):
+def _root_location(client):
     root = client.get("/", follow_redirects=False)
     assert root.status_code == 302
-    assert root.headers["location"] == "/dashboard"
+    return root.headers["location"]
+
+
+def _set_node(db, node_id, **columns):
+    with db.get_connection() as conn:
+        for name, value in columns.items():
+            conn.execute(f"UPDATE cluster_nodes SET {name} = ? WHERE node_id = ?", (value, node_id))
+        conn.commit()
+
+
+def test_root_redirects_to_cluster_while_cluster_is_empty(client, manager):
+    # #330 nothing paired or deployed yet: "/" opens Cluster
+    assert manager.list_nodes() == []
+    assert _root_location(client) == "/cluster"
+
+
+def test_root_redirects_to_cluster_until_bootstrap_hub_is_deployed(client, db, manager, monkeypatch):
+    monkeypatch.setenv("RUECKGRAT_HUB_NODE_ID", "hub-node-1")
+    monkeypatch.setenv("RUECKGRAT_HUB_AGENT_TOKEN", "hub-token")
+    hub_mgr = ClusterManager(db, agent_client=manager._agent_client)
+    app = FastAPI()
+    app.include_router(ClusterRouter(lambda: hub_mgr, lambda request: "martin").get_router())
+    hub_client = TestClient(app)
+    # freshly installed hub: only the bootstrap hub stack, Cluster Setup never deployed it
+    assert _root_location(hub_client) == "/cluster"
+
+    _set_node(db, "hub-node-1", desired_revision="rev-1")
+    assert _root_location(hub_client) == "/cluster"
+
+    _set_node(db, "hub-node-1", applied_revision="rev-1")
+    assert hub_mgr.get_node("hub-node-1")["deploy_status"] == "Synced"
+    assert _root_location(hub_client) == "/dashboard"
+
+
+def test_root_redirects_to_cluster_while_nodes_are_not_in_sync(client, db, manager, fake_agent):
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    token = fake_agent.pair_calls[0][2]["auth_token"]
+    # freshly paired node, never deployed
+    assert _root_location(client) == "/cluster"
+
+    manager.update_node_roles("worker-gpu-1", ["stt", "tts"], gpu_backend="nvidia")
+    assert manager.get_node("worker-gpu-1")["deploy_status"] == "Pending"
+    assert _root_location(client) == "/cluster"
+
+    # deploying
+    client.post("/api/cluster/heartbeat", headers={"Authorization": f"Bearer {token}"},
+                json={"node_id": "worker-gpu-1", "applied_revision": "", "deploy": {"state": "building", "target_revision": "rev-1"}})
+    assert manager.get_node("worker-gpu-1")["deploy_status"] == "Building"
+    assert _root_location(client) == "/cluster"
+
+    # failed
+    client.post("/api/cluster/heartbeat", headers={"Authorization": f"Bearer {token}"},
+                json={"node_id": "worker-gpu-1", "applied_revision": "", "deploy": {"state": "failed", "target_revision": "rev-1"}})
+    assert manager.get_node("worker-gpu-1")["deploy_status"] == "Failed"
+    assert _root_location(client) == "/cluster"
+
+    # applied: installed and in sync -> Dashboard
+    client.post("/api/cluster/heartbeat", headers={"Authorization": f"Bearer {token}"},
+                json={"node_id": "worker-gpu-1", "applied_revision": "rev-1", "deploy": {"state": "done", "target_revision": "rev-1"}})
+    assert manager.get_node("worker-gpu-1")["deploy_status"] == "Synced"
+    assert manager.is_cluster_installed()
+    assert _root_location(client) == "/dashboard"
+
+    # settings saved without a deploy (pending_deploy) -> Cluster again until Apply & Deploy
+    manager._mark_pending_deploy()
+    assert _root_location(client) == "/cluster"
+    manager.deploy_undeployed_nodes()
+    assert _root_location(client) == "/cluster"
+    _set_node(db, "worker-gpu-1", applied_revision=manager.get_node("worker-gpu-1")["desired_revision"])
+    assert _root_location(client) == "/dashboard"
+
+
+def test_root_redirects_to_cluster_when_one_of_several_nodes_is_out_of_sync(client, db, manager, fake_agent):
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    _set_node(db, "worker-gpu-1", desired_revision="rev-2", applied_revision="rev-2")
+    assert _root_location(client) == "/dashboard"
+
+    with db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO cluster_nodes (node_id, hostname, agent_url, auth_token, mode, roles_json) "
+            "VALUES ('worker-2', 'second', 'https://192.168.2.239:8443', 'tok', 'worker', '[\"tts\"]')"
+        )
+        conn.commit()
+    # the second node is paired but never deployed
+    assert _root_location(client) == "/cluster"
+    _set_node(db, "worker-2", desired_revision="rev-1", applied_revision="rev-1", canceled_revision=0)
+    assert _root_location(client) == "/dashboard"
+
+    # canceled deploy on one node
+    _set_node(db, "worker-2", desired_revision="rev-2", canceled_revision=2)
+    assert manager.get_node("worker-2")["deploy_status"] == "Canceled"
+    assert _root_location(client) == "/cluster"
 
 
 def test_dashboard_ui_uses_shared_hub_management_shell(client):

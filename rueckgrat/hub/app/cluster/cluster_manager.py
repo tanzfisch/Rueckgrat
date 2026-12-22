@@ -938,6 +938,22 @@ class ClusterManager:
             roles.add("cloudflared")
         return bool(roles - {"hub"}) or ("cloudflared" in roles)
 
+    def is_cluster_installed(self) -> bool:
+        """#330 True once the cluster is installed and all in sync: it has nodes, none of them still waits for its first
+        Cluster Setup deploy (freshly paired, or the bootstrap hub stack), none has saved settings waiting for
+        Apply & Deploy, and every node is Synced (nothing pending, deploying, failed or canceled)."""
+        nodes = self.list_nodes()
+        if not nodes:
+            return False
+        pending = self._pending_deploy_node_ids()
+        for node in nodes:
+            applied = node.get("applied_revision") or ""
+            if applied in ("", "bootstrap-1") or node["node_id"] in pending:
+                return False
+            if node.get("deploy_status") != "Synced":
+                return False
+        return True
+
     def deploy_undeployed_nodes(self, skip_node_ids: set[str] | None = None) -> list[dict]:
         """Apply & Deploy: bumps nodes whose saved settings are not deployed yet although the form matches the DB,
         i.e. imported or auto-saved settings (pending_deploy) and nodes never deployed by Cluster Setup."""

@@ -331,7 +331,7 @@ int main() {
     const auto rootPaired = client.Get("/");
     EXPECT_TRUE(rootPaired && rootPaired->status == 302);
     if (rootPaired) {
-        EXPECT_EQ(rootPaired->get_header_value("Location"), "https://127.0.0.1:8000/cluster");
+        EXPECT_EQ(rootPaired->get_header_value("Location"), "https://127.0.0.1:8000/");
     }
 
     // 6. GET /api/peers once paired -> 403
@@ -535,7 +535,7 @@ int main() {
         cancelSrv.stop();
     }
 
-    // 8. Discovered Hubs on the bootstrap page link to the Hub's /cluster page.
+    // 8. Discovered Hubs on the bootstrap page link to the Hub's root (Cluster until installed, then Dashboard).
     //    The beacon's optional hub_url is used when present; older Hubs without it fall back
     //    to http://<ip>:14223 (the same default the bootstrap uses for hub_url).
     {
@@ -589,10 +589,10 @@ int main() {
         EXPECT_TRUE(pageRes && pageRes->status == 200);
         if (pageRes) {
             const std::string& page = pageRes->body;
-            // Each discovered Hub becomes <a target="_blank" rel="noopener"> pointing at <hub>/cluster
+            // Each discovered Hub becomes <a target="_blank" rel="noopener"> pointing at <hub>/
             EXPECT_TRUE(page.find("const a=document.createElement('a');") != std::string::npos);
             EXPECT_TRUE(page.find("h.hub_url:'http://'+h.ip+':14223'") != std::string::npos);
-            EXPECT_TRUE(page.find("a.href=/\\/cluster$/i.test(base)?base:base+'/cluster';") != std::string::npos);
+            EXPECT_TRUE(page.find("a.href=base+'/';") != std::string::npos);
             EXPECT_TRUE(page.find("a.target='_blank';a.rel='noopener';") != std::string::npos);
             // Label set via textContent, so cluster names from LAN beacons are escaped by the DOM
             EXPECT_TRUE(page.find("a.textContent=(h.cluster_name||h.hostname||'unnamed')") != std::string::npos);
