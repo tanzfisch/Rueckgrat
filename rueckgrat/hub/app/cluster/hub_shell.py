@@ -48,6 +48,7 @@ class HubShell:
     background: var(--panel);
   }
   header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+  .brand-logo { height: 1.25em; width: auto; vertical-align: -0.22em; }
   main { max-width: 1440px; margin: 1.5rem auto; padding: 0 1.25rem 3rem; }
   section {
     background: var(--panel);
@@ -641,12 +642,13 @@ document.getElementById("logoutBtn").addEventListener("click", () => { setToken(
             '<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
             "<title>R&uuml;ckgrat &middot; " + html.escape(title) + title_suffix + "</title>\n"
+            "<link rel=\"icon\" type=\"image/png\" href=\"/hub-favicon.png\">\n"
             "<style>\n" + self._CSS + "\n" + styles + "</style>\n"
             "</head>\n"
             "<body>\n"
             "<header>\n"
             '  <div class="brand">\n'
-            '    <h1>R&uuml;ckgrat <span id="headerCluster" class="muted" style="font-weight:400">' + header_cluster + "</span></h1>\n"
+            '    <h1><img class="brand-logo" src="/hub-logo.png" alt="R">ückgrat <span id="headerCluster" class="muted" style="font-weight:400">' + header_cluster + "</span></h1>\n"
             '  <nav id="siteNav" class="site-nav hidden" aria-label="Hub Management">\n' + nav + "\n  </nav>\n"
             "  </div>\n"
             '  <button id="logoutBtn" class="secondary hidden" type="button">Sign out</button>\n'

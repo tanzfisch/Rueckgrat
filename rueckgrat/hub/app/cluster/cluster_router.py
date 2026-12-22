@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from pathlib import Path
 from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -612,6 +613,17 @@ class ClusterRouter:
                 return manager.render_node_compose(node_id)
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
+
+        @router.get("/hub-logo.png", include_in_schema=False)
+        def hub_logo():
+            # the chat app's logo, recoloured to the header text colour, used as the R of Rückgrat in the top bar
+            return Response(content=Path(__file__).with_name("logo.png").read_bytes(), media_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400"})
+
+        @router.get("/hub-favicon.png", include_in_schema=False)
+        def hub_favicon():
+            return Response(content=Path(__file__).with_name("favicon.png").read_bytes(), media_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400"})
 
         @router.get("/", include_in_schema=False)
         def root_redirect():
