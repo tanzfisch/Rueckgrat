@@ -54,6 +54,7 @@ class LLamaCppInterface:
             "seed": request.seed,
             "max_tokens": request.max_new_tokens,
             "stream": request.stream,
+            **({"stream_options": {"include_usage": True}} if request.stream else {}),   # token counts on the last chunk
             # thinking off on every call (Qwen's template reads this, other templates ignore it)
             "chat_template_kwargs": {"enable_thinking": False}
         }
@@ -84,6 +85,8 @@ class LLamaCppInterface:
 
                 full_content = ""
                 full_reasoning = ""
+                usage = {}
+                model = ""
                 with requests.post(self.url, json=payload, headers=headers, stream=True, timeout=request.timeout or LLAMA_TIMEOUT) as http_response:
                     http_response.raise_for_status()
                     for line in http_response.iter_lines():
@@ -100,6 +103,9 @@ class LLamaCppInterface:
                         if data_str.strip() == "[DONE]":
                             break
                         data = json.loads(data_str)
+                        if isinstance(data.get("usage"), dict):
+                            usage = data["usage"]
+                        model = data.get("model") or model
                         choices = data.get("choices")
                         if not choices:
                             continue
@@ -121,14 +127,19 @@ class LLamaCppInterface:
                         finish_reason = choices[0].get("finish_reason")
                         if finish_reason:
                             self._check_finish_reason(finish_reason)
-                            break
+                            if usage:
+                                break
+                            # the usage may come in a chunk after the finish_reason: read on until [DONE]
 
                 think, resp = self._split(full_content, full_reasoning)
                 callback(json.dumps({
                     "conversation_id": request.conversation_id,
                     "stream_id": request.stream_id,
                     "response": resp,
-                    "thinking": think
+                    "thinking": think,
+                    "model": model,
+                    "prompt_tokens": usage.get("prompt_tokens") or 0,           # 0 when llama-server sent no usage
+                    "completion_tokens": usage.get("completion_tokens") or 0
                 }))
                 return ChatResponse(role="assistant", content=resp, think=think)
 
@@ -148,7 +159,8 @@ class LLamaCppInterface:
                 think, resp = self._split(message.get("content"), message.get("reasoning_content"))
                 usage = data.get("usage") or {}     # the hub sees a cut off reply and what the call cost
                 return ChatResponse(role="assistant", content=resp, think=think, finish_reason=choice.get("finish_reason") or "",
-                                    prompt_tokens=usage.get("prompt_tokens") or 0, completion_tokens=usage.get("completion_tokens") or 0)
+                                    prompt_tokens=usage.get("prompt_tokens") or 0, completion_tokens=usage.get("completion_tokens") or 0,
+                                    model=data.get("model") or "")
 
         except requests.exceptions.RequestException as e:
             return self._fail(request, callback, f"Request failed: {str(e)}")

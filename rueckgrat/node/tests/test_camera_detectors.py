@@ -141,9 +141,11 @@ def smoke(score: float = 0.7, box=(0.0, 0.5, 0.6, 1.0)) -> dict:
     return {"label": "smoke", "box": list(box), "score": score}
 
 
-def run_fire(frames, zones=None) -> list[list[dict]]:
+def run_fire(frames, zones=None, image=None) -> list[list[dict]]:
+    """image(i): the picture of frame i, default a black one"""
     detector = FireDetector(ScriptedNet(frames))
-    return [detector.detect(Image.new("RGB", (320, 180)), zones) for _ in frames]
+    image = image or (lambda i: Image.new("RGB", (320, 180)))
+    return [detector.detect(image(i), zones) for i in range(len(frames))]
 
 
 def test_flames_are_a_fire_once_seen_in_three_of_the_last_five_frames_in_their_place():
@@ -161,9 +163,15 @@ def test_unsure_flames_are_no_fire():
     assert not any(run_fire([[{**FLAME, "score": FireDetector.FIRE_SCORE - 0.01}]] * 5))
 
 
+def changing_picture(i: int) -> Image.Image:
+    """#326 smoke counts only where the picture changed against the background: every other frame is light grey"""
+    return Image.new("RGB", (320, 180), (200, 200, 200) if i % 2 else (20, 20, 20))
+
+
 def test_the_score_is_the_third_best_of_the_frames_it_was_seen_in():
-    found = run_fire([[smoke(0.9)], [smoke(0.5)], [smoke(0.7)], [smoke(0.8, (0.1, 0.6, 0.5, 0.9))]])
-    assert found[-1] == [{"kind": "fire", "label": "smoke", "box": [0.1, 0.6, 0.5, 0.9], "score": 0.7}]
+    # the first frame is the background, its smoke (0.9) does not count: the third best of 0.5, 0.7 and 0.8 is 0.5
+    found = run_fire([[smoke(0.9)], [smoke(0.5)], [smoke(0.7)], [smoke(0.8, (0.1, 0.6, 0.5, 0.9))]], image=changing_picture)
+    assert found[-1] == [{"kind": "fire", "label": "smoke", "box": [0.1, 0.6, 0.5, 0.9], "score": 0.5}]
 
 
 def test_a_fire_inside_a_fire_zone_is_left_out_other_zones_do_not_matter():

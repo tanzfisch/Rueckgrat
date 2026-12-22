@@ -63,7 +63,7 @@ int main() {
     PairingManager pairing(state);
     StackManager stack(tmp.path(), runner);
 
-    HttpServer server(state, identity, probe, discovery, pairing, stack, 0, "127.0.0.1");
+    HttpServer server(state, identity, probe, discovery, pairing, stack, runner, 0, "127.0.0.1");
     EXPECT_TRUE(server.start());
     const uint16_t port = server.getBoundPort();
     EXPECT_TRUE(port > 0);
@@ -143,7 +143,7 @@ int main() {
         LanDiscovery bootDiscovery(bootState, bootIdentity, bootProbe, 0);
         PairingManager bootPairing(bootState);
         StackManager bootStack(bootDir.path(), bootRunner);
-        HttpServer bootServer(bootState, bootIdentity, bootProbe, bootDiscovery, bootPairing, bootStack, 0, "127.0.0.1");
+        HttpServer bootServer(bootState, bootIdentity, bootProbe, bootDiscovery, bootPairing, bootStack, bootRunner, 0, "127.0.0.1");
         EXPECT_TRUE(bootServer.start());
 
         httplib::SSLClient bootClient("127.0.0.1", bootServer.getBoundPort());
@@ -272,7 +272,7 @@ int main() {
         okStack.setAppliedRevisionCallback([&](const std::string& revision) {
             okState.setAppliedRevision(revision);
         });
-        HttpServer okServer(okState, okIdentity, okProbe, okDiscovery, okPairing, okStack, 0, "127.0.0.1");
+        HttpServer okServer(okState, okIdentity, okProbe, okDiscovery, okPairing, okStack, okRunner, 0, "127.0.0.1");
         EXPECT_TRUE(okServer.start());
 
         httplib::SSLClient okClient("127.0.0.1", okServer.getBoundPort());
@@ -331,12 +331,36 @@ int main() {
     const auto rootPaired = client.Get("/");
     EXPECT_TRUE(rootPaired && rootPaired->status == 302);
     if (rootPaired) {
-        EXPECT_EQ(rootPaired->get_header_value("Location"), "https://127.0.0.1:8000/cluster");
+        EXPECT_EQ(rootPaired->get_header_value("Location"), "https://127.0.0.1:8000/");
     }
 
     // 6. GET /api/peers once paired -> 403
     const auto peersRes = client.Get("/api/peers");
     EXPECT_TRUE(peersRes && peersRes->status == 403);
+
+    // 7. GET /api/logs requires the bearer token assigned at pairing
+    {
+        const auto noAuth = client.Get("/api/logs");
+        EXPECT_TRUE(noAuth && noAuth->status == 401);
+        httplib::Headers wrongAuth = {{"Authorization", "Bearer wrong-token"}};
+        const auto badAuth = client.Get("/api/logs", wrongAuth);
+        EXPECT_TRUE(badAuth && badAuth->status == 401);
+        httplib::Headers goodAuth = {{"Authorization", "Bearer " + state.getAuthToken()}};
+        EXPECT_TRUE(!state.getAuthToken().empty());
+        const auto logsRes = client.Get("/api/logs?tail=10&since=1h", goodAuth);
+        EXPECT_TRUE(logsRes && logsRes->status == 200);
+        if (logsRes && logsRes->status == 200) {
+            const auto body = nlohmann::json::parse(logsRes->body);
+            EXPECT_TRUE(body["entries"].is_array());
+            EXPECT_TRUE(body["services"].is_array());
+        }
+        const auto badTail = client.Get("/api/logs?tail=abc", goodAuth);
+        EXPECT_TRUE(badTail && badTail->status == 400);
+        const auto badSince = client.Get("/api/logs?since=%3Bid", goodAuth);
+        EXPECT_TRUE(badSince && badSince->status == 400);
+        const auto badService = client.Get("/api/logs?service=hub%3Bid", goodAuth);
+        EXPECT_TRUE(badService && badService->status == 400);
+    }
 
     server.stop();
 
@@ -451,7 +475,7 @@ int main() {
         }
 
         HttpServer cancelSrv(cancelState, cancelId, cancelProbe, cancelDisc,
-                             cancelPairing, cancelStack, 0, "127.0.0.1");
+                             cancelPairing, cancelStack, cancelRunner, 0, "127.0.0.1");
         EXPECT_TRUE(cancelSrv.start());
         const uint16_t cancelPort = cancelSrv.getBoundPort();
 
@@ -511,7 +535,7 @@ int main() {
         cancelSrv.stop();
     }
 
-    // 8. Discovered Hubs on the bootstrap page link to the Hub's /cluster page.
+    // 8. Discovered Hubs on the bootstrap page link to the Hub's root (Cluster until installed, then Dashboard).
     //    The beacon's optional hub_url is used when present; older Hubs without it fall back
     //    to http://<ip>:14223 (the same default the bootstrap uses for hub_url).
     {
@@ -538,7 +562,7 @@ int main() {
         EXPECT_TRUE(linkDiscovery.ingestBeacon(hubWithUrl.dump(), "192.168.2.10"));
         EXPECT_TRUE(linkDiscovery.ingestBeacon(hubLegacy.dump(), "192.168.2.11"));
 
-        HttpServer linkServer(linkState, linkIdentity, linkProbe, linkDiscovery, linkPairing, linkStack, 0, "127.0.0.1");
+        HttpServer linkServer(linkState, linkIdentity, linkProbe, linkDiscovery, linkPairing, linkStack, linkRunner, 0, "127.0.0.1");
         EXPECT_TRUE(linkServer.start());
         httplib::SSLClient linkClient("127.0.0.1", linkServer.getBoundPort());
         linkClient.enable_server_certificate_verification(false);
@@ -565,10 +589,10 @@ int main() {
         EXPECT_TRUE(pageRes && pageRes->status == 200);
         if (pageRes) {
             const std::string& page = pageRes->body;
-            // Each discovered Hub becomes <a target="_blank" rel="noopener"> pointing at <hub>/cluster
+            // Each discovered Hub becomes <a target="_blank" rel="noopener"> pointing at <hub>/
             EXPECT_TRUE(page.find("const a=document.createElement('a');") != std::string::npos);
             EXPECT_TRUE(page.find("h.hub_url:'http://'+h.ip+':14223'") != std::string::npos);
-            EXPECT_TRUE(page.find("a.href=/\\/cluster$/i.test(base)?base:base+'/cluster';") != std::string::npos);
+            EXPECT_TRUE(page.find("a.href=base+'/';") != std::string::npos);
             EXPECT_TRUE(page.find("a.target='_blank';a.rel='noopener';") != std::string::npos);
             // Label set via textContent, so cluster names from LAN beacons are escaped by the DOM
             EXPECT_TRUE(page.find("a.textContent=(h.cluster_name||h.hostname||'unnamed')") != std::string::npos);

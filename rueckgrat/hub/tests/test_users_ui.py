@@ -1,5 +1,5 @@
 """Hub Management Users sub-site (/users): the page in the shared HubShell and the /api/cluster/users API that replaces
-the hub management tool's user commands (list, create, modify) plus password reset and delete."""
+the former hub management tool's user commands (list, create, modify) plus password reset and delete."""
 from __future__ import annotations
 
 import re
@@ -24,7 +24,7 @@ HASHER = PasswordHasher()
 @pytest.fixture
 def db(tmp_path):
     db = ChatDB(str(tmp_path / "users.db"))
-    db.create_user("martin", HASHER.hash("old-secret"), surveillance_manage_allowed=True)
+    db.create_user("martin", HASHER.hash("old-secret"), surveillance_manage_allowed=True, is_admin=True)
     db.create_user("guest", HASHER.hash("guest-secret"))
     return db
 
@@ -75,6 +75,7 @@ def test_users_page_renders_in_shared_shell_and_keeps_the_apps_user_list(client)
     assert '<a href="/users" class="active" aria-current="page">Users</a>' in html
     assert 'id="loginBox"' in html and "rg_cluster_jwt" in html
     assert 'id="createUserForm"' in html and 'id="usersBody"' in html and 'id="usersSummary"' in html
+    assert 'id="inviteEmail"' in html and "Emails are currently not used to send invites." in html
     assert "/api/cluster/users" in html
 
     # the nav link is on the other sub-sites too
@@ -157,7 +158,7 @@ def test_reset_password_lets_the_user_log_in_with_the_new_one(client, db):
     assert client.post("/api/cluster/users/9999/password", headers=AUTH, json={"password": "x"}).status_code == 404
 
 
-def test_change_permissions_logs_the_user_out_like_hub_management(client, db):
+def test_change_permissions_logs_the_user_out_like_the_former_hub_management(client, db):
     guest = db.get_user("guest")
     before = db.session_version("guest")
     res = client.put(f"/api/cluster/users/{guest['id']}/permissions", headers=AUTH,
@@ -283,3 +284,254 @@ def test_sign_in_screen_admin_setup_and_create_account_visibility(client):
     assert 'adminSetupNeeded ? "Create admin account" : "Sign in to Hub"' in mode
     # in admin setup the normal Sign in button is hidden
     assert 'loginSubmitBtn").classList.toggle("hidden", adminSetupNeeded)' in mode
+
+
+# #326 Hub Management is for admins (users.is_admin) only
+
+GUEST = {"Authorization": "Bearer guest-jwt"}
+
+
+@pytest.fixture
+def admin_client(db, tmp_path):
+    """like client, but the token picks the user: admin-jwt = martin (admin), guest-jwt = guest (not admin)"""
+    app = FastAPI()
+    users = {"Bearer admin-jwt": "martin", "Bearer guest-jwt": "guest"}
+
+    def fake_user(request: Request) -> str:
+        name = users.get(request.headers.get("authorization", ""))
+        if name is None:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        return name
+
+    app.state.db = db
+    manager = ClusterManager(db)
+    app.state.cluster = manager
+    app.include_router(ClusterRouter(lambda: manager, fake_user, hash_password=HASHER.hash).get_router())
+    return TestClient(app)
+
+
+def test_non_admin_gets_403_on_hub_management_endpoints(admin_client, db):
+    assert db.user_is_admin("martin") and not db.user_is_admin("guest")
+    guest_id = db.get_user("guest")["id"]
+    calls = [
+        ("get", "/api/dashboard", None),
+        ("get", "/api/cluster/nodes", None),
+        ("get", "/api/cluster/users", None),
+        ("get", "/api/cluster/logs", None),
+        ("put", "/api/cluster/settings", {"cluster_name": "x"}),
+        ("get", "/api/cluster/settings/export", None),
+        ("post", "/api/cluster/plan", {}),
+        ("post", "/api/cluster/users", {"username": "x", "password": "y"}),
+        ("put", f"/api/cluster/users/{guest_id}/permissions", {"is_admin": True}),
+        ("delete", f"/api/cluster/users/{guest_id}", None),
+    ]
+    for method, path, body in calls:
+        kwargs = {"json": body} if body is not None else {}
+        res = getattr(admin_client, method)(path, headers=GUEST, **kwargs)
+        assert res.status_code == 403 and res.json()["detail"] == "Admin access required", (path, res.text)
+        assert getattr(admin_client, method)(path, **kwargs).status_code == 401, path
+    assert not db.user_is_admin("guest") and db.get_user("x") is None
+
+    # the admin still gets in
+    for path in ("/api/dashboard", "/api/cluster/nodes", "/api/cluster/users", "/api/cluster/logs"):
+        assert admin_client.get(path, headers=AUTH).status_code == 200, path
+
+    # the pages themselves stay public shells that ask for the sign-in
+    for path in ("/dashboard", "/cluster", "/logs"):
+        assert admin_client.get(path).status_code == 200
+
+
+def test_admin_grants_and_revokes_admin_but_not_their_own_or_the_last(admin_client, db):
+    guest = db.get_user("guest")
+    martin = db.get_user("martin")
+    users = {u["username"]: u for u in admin_client.get("/api/cluster/users", headers=AUTH).json()["users"]}
+    assert users["martin"]["is_admin"] is True and users["guest"]["is_admin"] is False
+    assert users["martin"]["admin_count"] == 1
+
+    res = admin_client.put(f"/api/cluster/users/{guest['id']}/permissions", headers=AUTH, json={"is_admin": True})
+    assert res.status_code == 200 and res.json()["is_admin"] is True
+    assert db.user_is_admin("guest")
+    assert admin_client.get("/api/cluster/users", headers=GUEST).status_code == 200     # guest is an admin now
+
+    res = admin_client.put(f"/api/cluster/users/{guest['id']}/permissions", headers=AUTH, json={"is_admin": False})
+    assert res.status_code == 200 and res.json()["is_admin"] is False
+    assert not db.user_is_admin("guest")
+    assert admin_client.get("/api/cluster/users", headers=GUEST).status_code == 403
+
+    # own admin access stays
+    res = admin_client.put(f"/api/cluster/users/{martin['id']}/permissions", headers=AUTH, json={"is_admin": False})
+    assert res.status_code == 409 and "own admin" in res.json()["detail"]
+    assert db.user_is_admin("martin")
+
+    # another admin cannot take admin from the last one either: guest admin, martin gives his own... covered above.
+    db.set_user_admin("guest", True)
+    assert admin_client.put(f"/api/cluster/users/{martin['id']}/permissions", headers=GUEST,
+                            json={"is_admin": False}).status_code == 200
+    assert not db.user_is_admin("martin") and db.count_admins() == 1
+    res = admin_client.put(f"/api/cluster/users/{guest['id']}/permissions", headers=GUEST, json={"is_admin": False})
+    assert res.status_code == 409
+    assert db.user_is_admin("guest")
+
+
+def test_last_admin_cannot_be_deleted(admin_client, db):
+    # guest is the only admin, martin is not: guest may not delete martin? martin is not admin, fine.
+    db.set_user_admin("martin", False)
+    db.set_user_admin("guest", True)
+    martin = db.get_user("martin")
+    db.create_user("other", HASHER.hash("pw"), is_admin=True)
+    # two admins: deleting one admin is fine
+    other = db.get_user("other")
+    assert admin_client.delete(f"/api/cluster/users/{other['id']}", headers=GUEST).status_code == 200
+    assert db.count_admins() == 1
+    # the last admin (guest) cannot be deleted by ... only guest is admin, and guest cannot delete itself
+    guest = db.get_user("guest")
+    assert admin_client.delete(f"/api/cluster/users/{guest['id']}", headers=GUEST).status_code == 409
+    assert admin_client.delete(f"/api/cluster/users/{martin['id']}", headers=GUEST).status_code == 200
+
+
+def test_create_user_as_admin(admin_client, db):
+    res = admin_client.post("/api/cluster/users", headers=AUTH,
+                            json={"username": "boss", "password": "boss-pw", "is_admin": True})
+    assert res.status_code == 201, res.text
+    assert db.user_is_admin("boss")
+    html = UsersPage().render()
+    assert 'id="newAdmin"' in html and 'permCell(u, "is_admin"' in html
+
+
+def test_setup_admin_creates_an_admin_and_migration_promotes_the_oldest_user(tmp_path):
+    path = tmp_path / "old.db"
+    db = ChatDB(str(path))
+    db.create_user("first", HASHER.hash("pw"))
+    db.create_user("second", HASHER.hash("pw"))
+    # a db from before is_admin: drop the column, nobody is admin
+    with db.get_connection() as conn:
+        conn.execute("ALTER TABLE users DROP COLUMN is_admin")
+    db = ChatDB(str(path))
+    assert db.user_is_admin("first") and not db.user_is_admin("second")
+
+    # a db with the column but no admin left promotes the oldest user too
+    db.set_user_admin("first", False)
+    db = ChatDB(str(path))
+    assert db.user_is_admin("first")
+
+    # fresh hub: setup-admin makes the first account an admin
+    fresh = ChatDB(str(tmp_path / "fresh.db"))
+    app = FastAPI()
+    app.state.db = fresh
+    manager = ClusterManager(fresh)
+    app.include_router(ClusterRouter(lambda: manager, lambda: "", hash_password=HASHER.hash).get_router())
+    res = TestClient(app).post("/api/cluster/setup-admin", json={"username": "martin", "password": "admin-pw"})
+    assert res.status_code == 201, res.text
+    assert fresh.user_is_admin("martin")
+
+
+# #326 Invites on the Users page: the former hub management tool's invite create / list / modify / remove
+
+def _invite_calls(invite_id=1):
+    return [
+        ("get", "/api/cluster/invites", None),
+        ("post", "/api/cluster/invites", {}),
+        ("put", f"/api/cluster/invites/{invite_id}/permissions", {"allow_nsfw": True}),
+        ("delete", f"/api/cluster/invites/{invite_id}", None),
+    ]
+
+
+def test_invites_section_on_users_page_with_auto_saving_permissions(client, tmp_path):
+    html = client.get("/users", headers=HTML).text
+    for marker in ('id="createInviteForm"', 'id="inviteTokenBox"', 'id="copyInviteToken"', 'id="invitesBody"',
+                   'id="inviteDays" type="number" min="0" step="any" value="7"', 'id="inviteMaxUses"',
+                   "/api/cluster/invites", '"/permissions"', "only shown once"):
+        assert marker in html, marker
+    # the Invites section comes below the Users table
+    assert html.index('id="usersSection"') < html.index('id="createInviteSection"') < html.index('id="invitesSection"')
+    script = script_of(html)
+    change = script[script.index('document.getElementById("invitesBody").addEventListener("change"'):]
+    change = change[:change.index("});") + 3]
+    assert 'method: "PUT"' in change and "data-invite-perm" in change     # saves on change, no Save button
+    gjs = shutil.which("gjs")
+    if gjs:
+        js = tmp_path / "users_invites.js"
+        js.write_text(script)
+        check = subprocess.run(
+            [gjs, "-c", "new Function(new TextDecoder().decode(imports.gi.GLib.file_get_contents('"
+                 + str(js) + "')[1]));"],
+            capture_output=True, text=True, timeout=20,
+        )
+        assert check.returncode == 0 and "SyntaxError" not in check.stderr, check.stderr
+
+
+def test_admin_creates_lists_modifies_and_removes_invites(admin_client, db):
+    assert admin_client.get("/api/cluster/invites", headers=AUTH).json() == {"invites": []}
+
+    res = admin_client.post("/api/cluster/invites", headers=AUTH,
+                            json={"email": " Friend@Example.com ", "days": 3, "max_uses": 2, "allow_surveillance": True})
+    assert res.status_code == 201, res.text
+    created = res.json()
+    token = created["token"]
+    assert token and created["signup_url"].endswith("?invite=" + token)
+    assert created["email"] == "friend@example.com" and created["created_by"] == "martin"
+    assert created["uses"] == 0 and created["max_uses"] == 2 and created["status"] == "open"
+    assert created["expires_at"] is not None
+    assert created["allow_surveillance"] is True and created["allow_nsfw"] is False
+    invite_id = created["id"]
+    # the token works for a signup, and only its hash is stored
+    assert db.create_user_with_invite("friend", HASHER.hash("pw"), token, "friend@example.com")[0]
+
+    # defaults: 7 days, 1 use, no permissions, any email; days 0 = never
+    default = admin_client.post("/api/cluster/invites", headers=AUTH, json={}).json()
+    assert default["email"] is None and default["max_uses"] == 1 and default["expires_at"] is not None
+    assert not any(default[k] for k in ("allow_nsfw", "allow_cameras", "allow_surveillance", "allow_surveillance_manage"))
+    never = admin_client.post("/api/cluster/invites", headers=AUTH, json={"days": 0, "allow_surveillance_manage": True}).json()
+    assert never["expires_at"] is None and never["status"] == "open" and never["allow_surveillance_manage"] is True
+    expired_token = db.create_invite("martin", None, -1)
+    assert expired_token
+
+    assert admin_client.post("/api/cluster/invites", headers=AUTH, json={"max_uses": 0}).status_code == 400
+    assert admin_client.post("/api/cluster/invites", headers=AUTH, json={"days": -2}).status_code == 400
+
+    listed = admin_client.get("/api/cluster/invites", headers=AUTH).json()["invites"]
+    assert [i["id"] for i in listed] == [i["id"] for i in db.get_invites()]
+    by_id = {i["id"]: i for i in listed}
+    assert by_id[invite_id]["uses"] == 1 and by_id[invite_id]["status"] == "open"
+    assert by_id[listed[-1]["id"]]["status"] == "expired"
+    for invite in listed:
+        assert "token" not in invite and "token_hash" not in invite
+        assert set(invite) == {"id", "created_by", "email", "uses", "max_uses", "expires_at", "status", "allow_nsfw",
+                               "allow_cameras", "allow_surveillance", "allow_surveillance_manage", "created_at"}
+    assert token not in admin_client.get("/api/cluster/invites", headers=AUTH).text
+
+    # modify permissions like "invite modify", one or several at a time
+    res = admin_client.put(f"/api/cluster/invites/{default['id']}/permissions", headers=AUTH,
+                           json={"allow_nsfw": True, "allow_cameras": True})
+    assert res.status_code == 200, res.text
+    assert res.json()["allow_nsfw"] is True and res.json()["allow_cameras"] is True
+    res = admin_client.put(f"/api/cluster/invites/{default['id']}/permissions", headers=AUTH, json={"allow_cameras": False})
+    assert res.status_code == 200 and res.json()["allow_cameras"] is False and res.json()["allow_nsfw"] is True
+    row = next(i for i in db.get_invites() if i["id"] == default["id"])
+    assert row["nsfw_allowed"] == 1 and row["cameras_allowed"] == 0
+    res = admin_client.put(f"/api/cluster/invites/{default['id']}/permissions", headers=AUTH,
+                           json={"allow_surveillance_manage": True})
+    assert res.status_code == 200 and res.json()["allow_surveillance_manage"] is True
+    assert admin_client.put(f"/api/cluster/invites/{default['id']}/permissions", headers=AUTH, json={}).status_code == 400
+    assert admin_client.put("/api/cluster/invites/9999/permissions", headers=AUTH,
+                            json={"allow_nsfw": True}).status_code == 404
+
+    res = admin_client.delete(f"/api/cluster/invites/{invite_id}", headers=AUTH)
+    assert res.status_code == 200 and res.json() == {"ok": True}
+    assert invite_id not in [i["id"] for i in db.get_invites()]
+    missing = admin_client.delete(f"/api/cluster/invites/{invite_id}", headers=AUTH)
+    assert missing.status_code == 404 and missing.json()["detail"] == "Invite not found"
+    assert admin_client.delete("/api/cluster/invites/9999", headers=AUTH).status_code == 404
+
+
+def test_invite_endpoints_are_admin_only(admin_client, db):
+    invite_id = db.get_invites()[0]["id"] if db.get_invites() else None
+    token = db.create_invite("martin")
+    invite_id = db.get_invites()[-1]["id"]
+    for method, path, body in _invite_calls(invite_id):
+        kwargs = {"json": body} if body is not None else {}
+        res = getattr(admin_client, method)(path, headers=GUEST, **kwargs)
+        assert res.status_code == 403 and res.json()["detail"] == "Admin access required", (path, res.text)
+        assert getattr(admin_client, method)(path, **kwargs).status_code == 401, path
+    assert [i["id"] for i in db.get_invites()] == [invite_id]
+    assert db.get_invites()[0]["nsfw_allowed"] == 0 and token

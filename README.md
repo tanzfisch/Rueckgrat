@@ -306,25 +306,15 @@ Models default location is `/var/lib/Rueckgrat/models` on the host.
 
 # Hub management
 
-Users can be managed on the hub's Users page (`/users`). Invites and users are also managed with the hub management tool. Run the hub container, then use it inside the hub container as follows
+The hub is managed in the browser on the Hub Management pages. Sign in with an admin account.
 
-```bash
-docker exec -it rueckgrat_hub python -m app.hub_management --help
-docker exec -it rueckgrat_hub python -m app.hub_management invite create --email [e-mail]
-docker exec -it rueckgrat_hub python -m app.hub_management invite list
-docker exec -it rueckgrat_hub python -m app.hub_management user create [user_name]
-docker exec -it rueckgrat_hub python -m app.hub_management user list
-docker exec -it rueckgrat_hub python -m app.hub_management companion status [contact_id]
-docker exec -it rueckgrat_hub python -m app.hub_management maintenance status
-docker exec -it rueckgrat_hub python -m app.hub_management stats
-docker exec -it rueckgrat_hub python -m app.hub_management offline status
-docker exec -it rueckgrat_hub python -m app.hub_management offline nomad [url | --clear | --reset]
-docker exec -it rueckgrat_hub python -m app.hub_management offline simulate [on | off]
-docker exec -it rueckgrat_hub python -m app.hub_management log-level [debug | info | warning | error | critical]
-docker exec -it rueckgrat_hub python -m app.hub_management protocol list
-```
+- **Dashboard** (`/dashboard`): overview of the hub, the nodes, the services and their state, hub activity and maintenance
+- **Cluster** (`/cluster`): nodes, services, [Project NOMAD](#offline-with-project-nomad) and the cluster settings
+- **Logs** (`/logs`): the combined logs of all nodes, and the log level of the hub and its nodes
+- **Users** (`/users`): create users, reset passwords, set permissions and admin access, and manage signup invites
+- **Debug** (`/debug`): offline simulation, maintenance status and run now, and the agent protocols
 
-**Note: The invite token is printed only once, copy it immediately.**
+**Note: A new invite token is shown only once, copy it immediately.**
 
 To let the AI read websites on your home network or on the hub machine, see [Local web pages](DEVELOPMENT.md#local-web-pages).
 

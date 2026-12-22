@@ -32,7 +32,7 @@ class MaintenanceTask:
         raise NotImplementedError
 
     def status(self) -> dict:
-        """counts for hub management"""
+        """counts for Hub Management"""
         return {}
 
 def in_window(local: datetime, start=QUIET_START, end=QUIET_END) -> bool:

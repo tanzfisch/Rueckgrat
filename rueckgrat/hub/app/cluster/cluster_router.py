@@ -3,18 +3,25 @@ from __future__ import annotations
 import json
 import os
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
+from .analytics_page import AnalyticsPage
+from .cluster_log_collector import ClusterLogCollector
 from .cluster_manager import ClusterError, ClusterManager
 from .cluster_planner import ClusterPlanner
 from .cluster_page import ClusterPage
 from .dashboard_page import DashboardPage
+from .hub_manager_access import HubManagerAccess
+from .debug_page import DebugPage
+from .logs_page import LogsPage
 from .stack_renderer import StackRenderer
+from .update_checker import UpdateChecker
 
 
 class HeartbeatRequest(BaseModel):
@@ -76,6 +83,9 @@ class UpdateSettingsRequest(BaseModel):
     cluster_name: str | None = None
     default_source_url: str | None = None
     default_source_sha256: str | None = None
+    local_source_node_id: str | None = None
+    local_source_dir: str | None = None
+    allow_internet_hub_manager: bool | None = None
     hub_url: str | None = None
     hub_cert_fingerprint: str | None = None
     agent_update_version: str | None = None
@@ -100,6 +110,7 @@ class CreateUserRequest(BaseModel):
     cameras_allowed: bool = False
     surveillance_allowed: bool = False
     surveillance_manage_allowed: bool = False
+    is_admin: bool = False
 
 
 class ResetPasswordRequest(BaseModel):
@@ -111,13 +122,52 @@ class UpdatePermissionsRequest(BaseModel):
     cameras_allowed: bool | None = None
     surveillance_allowed: bool | None = None
     surveillance_manage_allowed: bool | None = None
+    is_admin: bool | None = None
+
+
+class CreateInviteRequest(BaseModel):
+    email: str | None = None
+    days: float = 7                 # 0 = never expires, like "invite create --days 0"
+    max_uses: int = 1
+    allow_nsfw: bool = False
+    allow_cameras: bool = False
+    allow_surveillance: bool = False
+    allow_surveillance_manage: bool = False
+
+
+class UpdateInvitePermissionsRequest(BaseModel):
+    allow_nsfw: bool | None = None
+    allow_cameras: bool | None = None
+    allow_surveillance: bool | None = None
+    allow_surveillance_manage: bool | None = None
+
+
+class UpdateLogLevelRequest(BaseModel):
+    level: str
+
+
+class UpdateOfflineSimulateRequest(BaseModel):
+    enabled: bool
+
+
+class MaintenanceRunRequest(BaseModel):
+    job: str | None = None
+    all: bool = False
+    user: str | None = None
 
 
 class ClusterRouter:
     """FastAPI router exposing cluster heartbeat, admin API, and the Hub Management web UI (/dashboard, /cluster, /users)."""
 
-    # the user permission columns the hub management tool sets (user create / user modify), and their ChatDB setters
+    # the user permission columns the Users page sets (user create / user modify), and their ChatDB setters
     _USER_PERMISSIONS = ("nsfw_allowed", "cameras_allowed", "surveillance_allowed", "surveillance_manage_allowed")
+    _ADMIN_PERMISSION = "is_admin"     # #326 may open Hub Management
+    # #326 invite permissions of the Invites API (allow_*) -> their invites columns
+    _INVITE_PERMISSIONS = {"allow_nsfw": "nsfw_allowed", "allow_cameras": "cameras_allowed",
+                           "allow_surveillance": "surveillance_allowed",
+                           "allow_surveillance_manage": "surveillance_manage_allowed"}
+    _INVITE_SIGNUP_URL = "https://rickratz.com/?invite={token}"     # the signup url placeholder of the former hub management tool
+    ADMIN_REQUIRED = "Admin access required"
 
     def __init__(
         self,
@@ -134,19 +184,55 @@ class ClusterRouter:
         self._get_current_user = get_current_user
         self._page = page or ClusterPage()
         self._dashboard_page = dashboard_page or DashboardPage()
+        self._logs_page = LogsPage()
+        self._debug_page = DebugPage()
+        self._analytics_page = AnalyticsPage()
+        from app.maintenance.manual_maintenance_run import ManualMaintenanceRun
+        self._manual_maintenance = ManualMaintenanceRun()
         self._hash_password = hash_password
         self._on_user_created = on_user_created
         self._on_password_set = on_password_set
         self._hub_version = hub_version
         self._planner = ClusterPlanner()
-        self._router = APIRouter()
+        self._update_checker: UpdateChecker | None = None
+        # #326 Hub Management is LAN-only unless allow_internet_hub_manager is on
+        self._router = APIRouter(dependencies=[Depends(self._enforce_hub_manager_access)])
         self._setup_lock = threading.Lock()   # first-run admin account: one creation at a time
         self._register_routes()
         self._register_setup_routes()
         self._register_user_routes()
+        self._register_invite_routes()
+        self._register_debug_routes()
+        self._register_analytics_routes()
+
+    def _enforce_hub_manager_access(self, request: Request) -> None:
+        HubManagerAccess(self._get_manager()).enforce(request)
 
     def get_router(self) -> APIRouter:
         return self._router
+
+    def _updates(self) -> UpdateChecker:
+        """#326 the Dashboard's GitHub update check (one per router, so its cache is shared)"""
+        if self._update_checker is None:
+            self._update_checker = UpdateChecker(self._get_manager(), ClusterRouter._simulate_offline)
+        return self._update_checker
+
+    # #326 the log levels the former hub management's "log-level" takes (formerly hub_management.LOG_LEVELS)
+    _LOG_LEVELS = ("debug", "info", "warning", "error", "critical")
+    _DEFAULT_LOG_LEVEL = "debug"       # get_logger() starts the hub and the nodes at DEBUG
+
+    @classmethod
+    def _log_level_state(cls) -> dict:
+        from app.utils.hub_settings import HubSettings, SETTINGS_PATH
+        from app.utils.infrastructure import LOG_LEVEL
+        stored = (HubSettings(SETTINGS_PATH).stored(LOG_LEVEL) or "").strip().lower()
+        is_set = stored in cls._LOG_LEVELS
+        return {
+            "level": stored if is_set else cls._DEFAULT_LOG_LEVEL,
+            "stored": is_set,
+            "default": cls._DEFAULT_LOG_LEVEL,
+            "choices": list(cls._LOG_LEVELS),
+        }
 
     @staticmethod
     def _nomad_advanced(nomad: dict) -> dict:
@@ -244,6 +330,35 @@ class ClusterRouter:
             pass
         return status
 
+    @staticmethod
+    def _simulate_offline() -> bool:
+        """#326 the hub setting simulate_offline, as the former hub management's "offline status" reads it"""
+        from app.utils.hub_settings import HubSettings, SETTINGS_PATH
+        from app.utils.infrastructure import SIMULATE_OFFLINE
+        return HubSettings(SETTINGS_PATH).get(SIMULATE_OFFLINE) == "1"
+
+    def _maintenance_tasks(self, request: Request, db) -> list:
+        """the hub's maintenance jobs (summaries, files), with the running hub's infrastructure when there is one"""
+        from app.maintenance import maintenance_tasks
+        return maintenance_tasks(db, getattr(request.app.state, "infrastructure", None))
+
+    def _maintenance_sweeper(self, request: Request, db, tasks):
+        """the running hub's MaintenanceSweeper (waits while a reply is being made, uses the hub's nodes), else one like
+        the former hub management's "maintenance run" makes: its own node lookup over http and its own task queue"""
+        sweeper = getattr(request.app.state, "maintenance", None)
+        if sweeper is not None:
+            return sweeper
+        import asyncio
+        from app.maintenance import MaintenanceSweeper, maintenance_tasks
+        from app.tasks import TaskQueue
+        from app.utils import Infrastructure
+        infrastructure = getattr(request.app.state, "infrastructure", None)
+        if infrastructure is None:
+            infrastructure = Infrastructure()
+            asyncio.run(infrastructure.connect_nodes(connect=False))
+        return MaintenanceSweeper(db, getattr(request.app.state, "task_queue", None) or TaskQueue(),
+                                  maintenance_tasks(db, infrastructure))
+
     def _services(self, nodes: list[dict], models: dict) -> list[dict]:
         """One row per enabled service: the node hosting it and the selected model(s)."""
         slot_by_role = {
@@ -277,6 +392,21 @@ class ClusterRouter:
             })
         return rows
 
+    def _get_admin_user(self) -> Callable:
+        """#326 dependency for the Hub Management routes: the signed-in user, who must be an admin (users.is_admin).
+        401 without a valid sign-in (from get_current_user), 403 "Admin access required" for a signed-in non-admin.
+        The admin flag is read on every request, so a change on the Users page counts at once."""
+        current_user = Depends(self._get_current_user)
+
+        def get_admin_user(request: Request, username: str = current_user) -> str:
+            db = getattr(request.app.state, "db", None)
+            # an app without a user db (lightweight tests) has no admins to check; the hub always has one
+            if db is not None and not db.user_is_admin(username):
+                raise HTTPException(status_code=403, detail=self.ADMIN_REQUIRED)
+            return username
+
+        return get_admin_user
+
     def _users_db(self, request: Request):
         """the hub's ChatDB (app.state.db), 503 in an app without one"""
         db = getattr(request.app.state, "db", None)
@@ -297,6 +427,28 @@ class ClusterRouter:
         if user is None:
             raise HTTPException(status_code=404, detail="User not found")
         return user
+
+    @staticmethod
+    def _find_invite(db, invite_id: int) -> dict:
+        invite = next((row for row in db.get_invites() if row["id"] == invite_id), None)
+        if invite is None:
+            raise HTTPException(status_code=404, detail="Invite not found")
+        return invite
+
+    @classmethod
+    def _invite_json(cls, row: dict) -> dict:
+        """one invite of get_invites for the Invites table, without any token (only its hash is stored).
+        Status as in the former hub management's "invite list"."""
+        if row["uses"] >= row["max_uses"]:
+            status = "used"
+        elif row["expires_at"] is not None and row["expires_at"] <= datetime.now(timezone.utc).isoformat(timespec="seconds"):
+            status = "expired"
+        else:
+            status = "open"
+        invite = {k: row[k] for k in ("id", "created_by", "email", "uses", "max_uses", "expires_at", "created_at")}
+        invite["status"] = status
+        invite.update({allow: bool(row[column]) for allow, column in cls._INVITE_PERMISSIONS.items()})
+        return invite
 
     def _register_setup_routes(self) -> None:
         """First-run admin account for Hub Management, without sign-in. While the hub has no users at all, the
@@ -320,9 +472,9 @@ class ClusterRouter:
             with self._setup_lock:
                 if db.get_users():
                     raise HTTPException(status_code=409, detail="The admin account already exists. Please sign in.")
-                # the first account gets every permission (the hub management tool's user permission columns)
+                # the first account gets every permission (the former hub management tool's user permission columns)
                 perms = {perm: True for perm in self._USER_PERMISSIONS}
-                user_id = db.create_user(name, self._hash_user_password(payload.password), **perms)
+                user_id = db.create_user(name, self._hash_user_password(payload.password), is_admin=True, **perms)
             if not user_id:
                 raise HTTPException(status_code=409, detail="Username already exists")
             if self._on_user_created is not None:
@@ -332,18 +484,21 @@ class ClusterRouter:
             return {"ok": True, "user_id": user_id, "username": name}
 
     def _register_user_routes(self) -> None:
-        """Hub Management Users (/users): the hub management tool's user commands over HTTP, for signed-in users like
+        """Hub Management Users (/users): the former hub management tool's user commands over HTTP, for signed-in users like
         the other /api/cluster routes. Never returns password hashes."""
         router = self._router
-        user_dep = Depends(self._get_current_user)
+        user_dep = Depends(self._get_admin_user())
 
         @router.get("/api/cluster/users")
         def list_users(request: Request, username: str = user_dep):
             db = self._users_db(request)
             users = []
-            for row in db.get_users_admin():
+            db_rows = db.get_users_admin()
+            for row in db_rows:
                 user = {k: row[k] for k in ("id", "username", "created_at")}
                 user.update({k: bool(row[k]) for k in self._USER_PERMISSIONS})
+                user[self._ADMIN_PERMISSION] = bool(row[self._ADMIN_PERMISSION])
+                user["admin_count"] = sum(1 for r in db_rows if r[self._ADMIN_PERMISSION])
                 user["is_self"] = row["username"] == username
                 users.append(user)
             return {"users": users, "current_user": username}
@@ -358,10 +513,10 @@ class ClusterRouter:
                 raise HTTPException(status_code=400, detail="Password must not be empty")
             if db.get_user(name) is not None:
                 raise HTTPException(status_code=409, detail="Username already exists")
-            # same as hub management's "user create": argon2 hash and the chosen permissions
+            # same as the former hub management's "user create": argon2 hash and the chosen permissions
             user_id = db.create_user(name, self._hash_user_password(payload.password), payload.nsfw_allowed,
                                      payload.cameras_allowed, payload.surveillance_allowed,
-                                     payload.surveillance_manage_allowed)
+                                     payload.surveillance_manage_allowed, is_admin=payload.is_admin)
             if not user_id:
                 raise HTTPException(status_code=409, detail="Username already exists")
             if self._on_user_created is not None:
@@ -393,15 +548,21 @@ class ClusterRouter:
                 "cameras_allowed": db.set_user_cameras,
                 "surveillance_allowed": db.set_user_surveillance,
                 "surveillance_manage_allowed": db.set_user_surveillance_manage,
+                self._ADMIN_PERMISSION: db.set_user_admin,
             }
             changes = payload.model_dump(exclude_none=True)
             if not changes:
                 raise HTTPException(status_code=400, detail="No permission given")
-            for key in self._USER_PERMISSIONS:
+            if changes.get(self._ADMIN_PERMISSION) is False and user[self._ADMIN_PERMISSION]:
+                if user["username"] == _username:
+                    raise HTTPException(status_code=409, detail="You cannot remove your own admin access")
+                if db.count_admins() <= 1:
+                    raise HTTPException(status_code=409, detail="The last admin cannot lose admin access")
+            for key in self._USER_PERMISSIONS + (self._ADMIN_PERMISSION,):
                 if key in changes:
                     setters[key](user["username"], bool(changes[key]))
             updated = self._find_user(db, user_id)
-            return {"ok": True, **{k: bool(updated[k]) for k in self._USER_PERMISSIONS}}
+            return {"ok": True, **{k: bool(updated[k]) for k in self._USER_PERMISSIONS + (self._ADMIN_PERMISSION,)}}
 
         @router.delete("/api/cluster/users/{user_id}")
         def delete_user(user_id: int, request: Request, username: str = user_dep):
@@ -411,12 +572,78 @@ class ClusterRouter:
                 raise HTTPException(status_code=409, detail="You cannot delete your own account")
             if len(db.get_users_admin()) <= 1:
                 raise HTTPException(status_code=409, detail="The last user cannot be deleted")
+            if user[self._ADMIN_PERMISSION] and db.count_admins() <= 1:
+                raise HTTPException(status_code=409, detail="The last admin cannot be deleted")
             db.remove_user_by_id(user_id)
             return {"ok": True}
 
+    def _register_invite_routes(self) -> None:
+        """#326 Hub Management Users (/users), Invites: the former hub management tool's invite commands (create / list /
+        remove / modify) over HTTP, for admins only. The db stores only a hash of each token, so a token is returned
+        once, in the answer to its creation."""
+        router = self._router
+        user_dep = Depends(self._get_admin_user())
+
+        @router.get("/api/cluster/invites")
+        def list_invites(request: Request, _username: str = user_dep):
+            db = self._users_db(request)
+            return {"invites": [self._invite_json(row) for row in db.get_invites()]}
+
+        @router.post("/api/cluster/invites", status_code=201)
+        def create_invite(payload: CreateInviteRequest, request: Request, username: str = user_dep):
+            db = self._users_db(request)
+            if payload.max_uses < 1:
+                raise HTTPException(status_code=400, detail="Max uses must be at least 1")
+            if payload.days < 0:
+                raise HTTPException(status_code=400, detail="Days must not be negative")
+            email = (payload.email or "").strip() or None
+            before = {row["id"] for row in db.get_invites()}
+            # same as the former hub management's "invite create": 0 days = never, the token is only stored as a hash
+            token = db.create_invite(username, email, payload.days or None, payload.max_uses, payload.allow_nsfw,
+                                     payload.allow_cameras, payload.allow_surveillance,
+                                     payload.allow_surveillance_manage)
+            created = [row for row in db.get_invites() if row["id"] not in before]
+            if not created:
+                raise HTTPException(status_code=500, detail="Failed to create the invite")
+            return {**self._invite_json(created[-1]), "token": token,
+                    "signup_url": self._INVITE_SIGNUP_URL.format(token=token)}
+
+        @router.put("/api/cluster/invites/{invite_id}/permissions")
+        def update_invite_permissions(invite_id: int, payload: UpdateInvitePermissionsRequest, request: Request,
+                                      _username: str = user_dep):
+            db = self._users_db(request)
+            self._find_invite(db, invite_id)
+            # same setters as the former hub management's "invite modify" (only affects signups from now on)
+            setters = {
+                "allow_nsfw": db.set_invite_nsfw,
+                "allow_cameras": db.set_invite_cameras,
+                "allow_surveillance": db.set_invite_surveillance,
+                "allow_surveillance_manage": db.set_invite_surveillance_manage,
+            }
+            changes = payload.model_dump(exclude_none=True)
+            if not changes:
+                raise HTTPException(status_code=400, detail="No permission given")
+            for key, setter in setters.items():
+                if key in changes:
+                    setter(invite_id, bool(changes[key]))
+            return {"ok": True, **self._invite_json(self._find_invite(db, invite_id))}
+
+        @router.delete("/api/cluster/invites/{invite_id}")
+        def delete_invite(invite_id: int, request: Request, _username: str = user_dep):
+            db = self._users_db(request)
+            if not db.remove_invite(invite_id):
+                raise HTTPException(status_code=404, detail="Invite not found")
+            return {"ok": True}
+
+    @staticmethod
+    def _llm_telemetry() -> dict:
+        """live LLM queue depth and tokens per second per model of the hub"""
+        from app.utils.llm_telemetry import get_llm_telemetry
+        return get_llm_telemetry().snapshot()
+
     def _register_routes(self) -> None:
         router = self._router
-        user_dep = Depends(self._get_current_user)
+        user_dep = Depends(self._get_admin_user())
 
         @router.post("/api/cluster/heartbeat")
         def cluster_heartbeat(payload: HeartbeatRequest, request: Request):
@@ -473,8 +700,19 @@ class ClusterRouter:
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        @router.get("/api/cluster/local-source/{token}")
+        def download_local_source_tarball(token: str):
+            archive_path = self._get_manager().get_local_source_archive(token)
+            if archive_path is None:
+                raise HTTPException(status_code=404, detail="Local source archive not found or expired")
+            return FileResponse(
+                path=str(archive_path),
+                media_type="application/gzip",
+                filename="rueckgrat-local.tar.gz",
+            )
+
         @router.post("/api/cluster/plan/apply")
-        def apply_cluster_plan(payload: PlanApplyRequest, _username: str = user_dep):
+        def apply_cluster_plan(payload: PlanApplyRequest, request: Request, _username: str = user_dep):
             manager = self._get_manager()
             nodes = manager.list_nodes()
             try:
@@ -484,6 +722,13 @@ class ClusterRouter:
                     node_roles = self._planner.build_node_roles(nodes, payload.feature_assignments or {})
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+            try:
+                local_source = manager.prepare_local_source_deploy(
+                    fallback_hub_url=str(request.base_url).rstrip("/"),
+                )
+            except ClusterError as exc:
+                raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 
             nomad_bumped: set[str] = set()
             if payload.nomad is not None:
@@ -564,14 +809,29 @@ class ClusterRouter:
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 
-            for node in manager.deploy_undeployed_nodes(set(updated_by_id) | nomad_bumped):
-                updated_by_id[node["node_id"]] = node
+            if local_source is not None:
+                for node in manager.bump_all_nodes_for_deploy(set(updated_by_id) | nomad_bumped):
+                    updated_by_id[node["node_id"]] = node
+            else:
+                for node in manager.deploy_undeployed_nodes(set(updated_by_id) | nomad_bumped):
+                    updated_by_id[node["node_id"]] = node
             for node in manager.list_nodes():
                 if node["node_id"] in nomad_bumped:
                     updated_by_id[node["node_id"]] = node
 
             updated_nodes = [updated_by_id[n["node_id"]] for n in nodes if n["node_id"] in updated_by_id]
-            return {"updated_nodes": updated_nodes, "nodes": manager.list_nodes(), "settings": manager.get_settings()}
+            if local_source is None and updated_nodes:
+                # #326 remember the source archive that was just deployed, to spot newer archives later
+                self._updates().record_deployed_source()
+            result = {"updated_nodes": updated_nodes, "nodes": manager.list_nodes(), "settings": manager.get_settings()}
+            if local_source is not None:
+                result["local_source"] = {
+                    "node_id": local_source["node_id"],
+                    "hostname": local_source["hostname"],
+                    "path": local_source["path"],
+                    "size_bytes": local_source["size_bytes"],
+                }
+            return result
 
         @router.post("/api/cluster/nodes/probe")
         def probe_cluster_node(payload: ProbeNodeRequest, _username: str = user_dep):
@@ -690,7 +950,9 @@ class ClusterRouter:
 
         @router.get("/", include_in_schema=False)
         def root_redirect():
-            return RedirectResponse(url="/dashboard", status_code=302)
+            # #330 once the cluster is installed and all in sync the Dashboard is the default page, before that Cluster
+            target = "/dashboard" if self._get_manager().is_cluster_installed() else "/cluster"
+            return RedirectResponse(url=target, status_code=302)
 
         @router.get("/dashboard", response_class=HTMLResponse)
         def dashboard_ui():
@@ -734,9 +996,179 @@ class ClusterRouter:
                 "services": self._services(nodes, models),
                 "stats": self._hub_stats(request),
                 "nomad": self._nomad_status(request, settings.get("nomad") or {}),
+                "simulate_offline": self._simulate_offline(),
+                "gpu_telemetry": manager.get_gpu_telemetry(),
+                "llm_telemetry": self._llm_telemetry(),
+                "updates": self._updates().get_cached(),
             }
+
+        @router.post("/api/cluster/updates/check")
+        def check_cluster_updates(_username: str = user_dep):
+            """#326 runs the GitHub update checks now (source archive and agent releases) and returns the result"""
+            return self._updates().refresh()
+
+
+        @router.get("/api/cluster/logs")
+        def cluster_logs(
+            node_id: str = "",
+            service: str = "",
+            level: str = "",
+            q: str = "",
+            since: str = "1h",
+            tail: int = ClusterLogCollector.DEFAULT_TAIL,
+            include_agent: bool = True,
+            _username: str = user_dep,
+        ):
+            try:
+                return ClusterLogCollector(self._get_manager()).collect(
+                    node_id=node_id,
+                    service=service,
+                    level=level,
+                    q=q,
+                    since=since,
+                    tail=tail,
+                    include_agent=include_agent,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        @router.get("/api/cluster/log-level")
+        def get_log_level(_username: str = user_dep):
+            """#326 the log level of the running hub and its nodes (the former hub management's "log-level"): the stored hub setting,
+            else the default DEBUG the hub and nodes start with"""
+            return self._log_level_state()
+
+        @router.put("/api/cluster/log-level")
+        def set_log_level(payload: UpdateLogLevelRequest, _username: str = user_dep):
+            """#326 stores the level like the former hub management's "log-level LEVEL" (hub setting log_level, upper case). the running
+            hub reads it within a few seconds and passes it on to its nodes, no restart"""
+            from app.utils.hub_settings import HubSettings, SETTINGS_PATH
+            from app.utils.infrastructure import LOG_LEVEL
+            level = payload.level.strip().lower()
+            if level not in self._LOG_LEVELS:
+                raise HTTPException(status_code=400,
+                                    detail="Invalid log level: " + payload.level + " (one of " + ", ".join(self._LOG_LEVELS) + ")")
+            HubSettings(SETTINGS_PATH).set(LOG_LEVEL, level.upper())
+            return self._log_level_state()
+
+        @router.get("/logs", response_class=HTMLResponse)
+        def logs_ui():
+            cluster_name = self._get_manager().get_settings().get("cluster_name", "")
+            return HTMLResponse(content=self._logs_page.render(cluster_name=cluster_name))
+
+        @router.get("/debug", response_class=HTMLResponse)
+        def debug_ui():
+            cluster_name = self._get_manager().get_settings().get("cluster_name", "")
+            return HTMLResponse(content=self._debug_page.render(cluster_name=cluster_name))
+
+        @router.get("/analytics", response_class=HTMLResponse)
+        def analytics_ui():
+            cluster_name = self._get_manager().get_settings().get("cluster_name", "")
+            return HTMLResponse(content=self._analytics_page.render(cluster_name=cluster_name))
 
         @router.get("/cluster", response_class=HTMLResponse)
         def cluster_ui():
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
             return HTMLResponse(content=self._page.render(cluster_name=cluster_name))
+
+    def _register_debug_routes(self) -> None:
+        """#326 the Debug Tools sub-site (/debug): the former hub management's "offline simulate", "maintenance status/run" and
+        "protocol list/show/tools", for admins only"""
+        router = self._router
+        user_dep = Depends(self._get_admin_user())
+
+        @router.get("/api/cluster/debug/offline-simulate")
+        def get_offline_simulate(_username: str = user_dep):
+            return {"enabled": self._simulate_offline()}
+
+        @router.put("/api/cluster/debug/offline-simulate")
+        def set_offline_simulate(payload: UpdateOfflineSimulateRequest, _username: str = user_dep):
+            """stores it like the former hub management's "offline simulate on|off", the running hub picks it up within seconds"""
+            from app.utils.hub_settings import HubSettings, SETTINGS_PATH
+            from app.utils.infrastructure import SIMULATE_OFFLINE
+            HubSettings(SETTINGS_PATH).set(SIMULATE_OFFLINE, "1" if payload.enabled else "")
+            return {"enabled": self._simulate_offline()}
+
+        @router.get("/api/cluster/debug/maintenance")
+        def get_maintenance(request: Request, _username: str = user_dep):
+            from app.maintenance import sweeper
+            from app.maintenance.manual_maintenance_run import ManualMaintenanceRun
+            db = self._users_db(request)
+            tasks = self._maintenance_tasks(request, db)
+            return {
+                "window": {
+                    "start": f"{sweeper.QUIET_START:%H:%M}",
+                    "end": f"{sweeper.QUIET_END:%H:%M}",
+                    "batch": sweeper.BATCH,
+                    "interval_minutes": sweeper.INTERVAL_MINUTES,
+                    "small_batch": sweeper.SMALL_BATCH,
+                },
+                "jobs": [{"name": name, "status": status}
+                         for name, status in ManualMaintenanceRun.job_status(tasks).items()],
+                "users": sorted(u["username"] for u in db.get_users()),
+                "run": self._manual_maintenance.state(),
+            }
+
+        @router.post("/api/cluster/debug/maintenance/run", status_code=202)
+        def run_maintenance(payload: MaintenanceRunRequest, request: Request, _username: str = user_dep):
+            """starts the waiting maintenance now in the background, like the former hub management's
+            "maintenance run [--job NAME] [--all] [--user NAME]". 409 while a manual run is going"""
+            db = self._users_db(request)
+            tasks = self._maintenance_tasks(request, db)
+            job = (payload.job or "").strip() or None
+            names = [t.name for t in tasks]
+            if job is not None and job not in names:
+                raise HTTPException(status_code=400, detail=f"Unknown job {job}, known: {', '.join(names)}")
+            user = (payload.user or "").strip() or None
+            user_id = None
+            if user is not None:
+                user_id = db.get_user_id(user)
+                if user_id is None:
+                    raise HTTPException(status_code=404, detail="User not found")
+            sweeper = self._maintenance_sweeper(request, db, tasks)
+            if not self._manual_maintenance.start(sweeper, tasks, job, payload.all, user, user_id):
+                raise HTTPException(status_code=409, detail="A maintenance run is already going")
+            return {"started": True, "run": self._manual_maintenance.state()}
+
+        @router.get("/api/cluster/debug/protocols")
+        def list_protocols(request: Request, limit: int = 50, _username: str = user_dep):
+            """the newest protocols first, like the former hub management's "protocol list --limit N" """
+            if limit < 1 or limit > 500:
+                raise HTTPException(status_code=400, detail="limit must be between 1 and 500")
+            return {"protocols": self._users_db(request).get_protocols(limit)}
+
+        # before /protocols/{protocol_id}, so "tools" is not taken as a protocol id
+        @router.get("/api/cluster/debug/protocols/tools")
+        def protocol_tools(request: Request, _username: str = user_dep):
+            """per tool: calls, failures, durations and the last error, like the former hub management's "protocol tools" """
+            return {"tools": self._users_db(request).protocol_tool_stats()}
+
+        @router.get("/api/cluster/debug/protocols/{protocol_id}")
+        def show_protocol(protocol_id: int, request: Request, _username: str = user_dep):
+            """one protocol with its plan, lines, tool calls and outputs, like the former hub management's "protocol show ID --json" """
+            protocol = self._users_db(request).get_protocol(protocol_id)
+            if protocol is None:
+                raise HTTPException(status_code=404, detail="Protocol not found")
+            return protocol
+
+    def _usage_analytics(self, request: Request):
+        """the hub's UsageAnalytics (app.state.usage_analytics); an app without one reads the hub's ChatDB directly"""
+        analytics = getattr(request.app.state, "usage_analytics", None)
+        if analytics is None:
+            from app.utils.usage_analytics import UsageAnalytics
+            analytics = UsageAnalytics(self._users_db(request))
+        return analytics
+
+    def _register_analytics_routes(self) -> None:
+        """#326 the Analytics sub-site (/analytics): usage of the hub's LLM inferences per model, per user and per
+        conversation, for admins only"""
+        router = self._router
+        user_dep = Depends(self._get_admin_user())
+
+        @router.get("/api/cluster/analytics")
+        def usage_analytics(request: Request, range: str = "7d", _username: str = user_dep):
+            """summary, model dominance, per-user usage and the heaviest conversations of a range (24h, 7d, 30d, all)"""
+            from app.utils.usage_analytics import UsageAnalytics
+            if range not in UsageAnalytics.get_ranges():
+                raise HTTPException(status_code=400, detail="range must be one of " + ", ".join(UsageAnalytics.get_ranges()))
+            return self._usage_analytics(request).get_analytics(range)

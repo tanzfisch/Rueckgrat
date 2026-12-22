@@ -51,7 +51,7 @@ class CompanionJob(AgentJob):
         self.now = now
         self.outcome = None
         self.settings = None    # CompanionSettings of the contact, read at the start of the pass
-        self.log = {}   # what this pass decided, short texts. the scheduler keeps it in companion_log (hub management)
+        self.log = {}   # what this pass decided, short texts. the scheduler keeps it in companion_log (companion log)
 
     def step(self) -> bool:
         try:

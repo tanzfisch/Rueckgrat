@@ -4,8 +4,9 @@ from .hub_shell import HubShell
 
 
 class UsersPage:
-    """Renders the Hub Management Users sub-site (/users): the browser version of the hub management tool's user
-    commands (user list / create / modify) plus password reset and delete, talking to /api/cluster/users."""
+    """Renders the Hub Management Users sub-site (/users): the browser version of the former hub management tool's user
+    commands (user list / create / modify) plus password reset and delete, talking to /api/cluster/users, and
+    (#326) the invite commands (invite create / list / modify / remove) in the Invites section, via /api/cluster/invites."""
 
     _STYLES = r"""
   .stat-grid { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 1.25rem; }
@@ -49,6 +50,36 @@ class UsersPage:
   tr.pw-row form { display: flex; gap: .6rem; flex-wrap: wrap; align-items: end; }
   tr.pw-row input { min-width: 220px; }
   #usersMsg { margin: 0 0 1rem; }
+  /* #326 Invites */
+  #invitesSection, #createInviteSection { margin-top: 1.25rem; }
+  .invite-token {
+    margin-top: 1rem;
+    padding: .85rem 1rem;
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    background: var(--panel-alt);
+  }
+  .invite-token .token-row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-top: .4rem; }
+  .invite-token code {
+    flex: 1 1 260px;
+    padding: .4rem .6rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: .95rem;
+    word-break: break-all;
+    user-select: all;
+  }
+  .invite-token .signup-url { margin: .5rem 0 0; font-size: .82rem; word-break: break-all; }
+  .badge {
+    display: inline-block;
+    padding: .1rem .5rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: .78rem;
+    color: var(--muted);
+  }
+  .badge.open { color: var(--ok); border-color: #1f5a36; }
+  .badge.expired { color: var(--err); border-color: #5c2329; }
 """
 
     _CONTENT = r"""    <div id="usersMsg" class="msg hidden"></div>
@@ -75,6 +106,7 @@ class UsersPage:
           <label><input type="checkbox" id="newCameras"> Cameras</label>
           <label><input type="checkbox" id="newSurveillance"> Surveillance tool</label>
           <label><input type="checkbox" id="newManage"> Manage surveillance</label>
+          <label><input type="checkbox" id="newAdmin"> Admin (Hub Management)</label>
         </div>
         <p class="muted" style="margin:.6rem 0 0">The surveillance tool includes the cameras, managing the surveillance includes the surveillance tool. A new user gets the default contact, like a signup in the app.</p>
       </form>
@@ -92,14 +124,76 @@ class UsersPage:
               <th>Cameras</th>
               <th>Surveillance</th>
               <th>Manage</th>
+              <th>Admin</th>
               <th>Created (UTC)</th>
               <th></th>
             </tr>
           </thead>
-          <tbody id="usersBody"><tr><td colspan="8" class="muted">Loading users...</td></tr></tbody>
+          <tbody id="usersBody"><tr><td colspan="9" class="muted">Loading users...</td></tr></tbody>
         </table>
       </div>
-      <p class="muted" style="margin:.75rem 0 0">Changing a permission logs that user out of every app; they log in again with the new access. A password reset logs the user out of their stay-logged-in sessions.</p>
+      <p class="muted" style="margin:.75rem 0 0">Changing a permission logs that user out of every app; they log in again with the new access. Admins may open Hub Management; you cannot remove your own admin access or the last admin's. A password reset logs the user out of their stay-logged-in sessions.</p>
+    </section>
+
+    <section id="createInviteSection">
+      <h2>Create invite</h2>
+      <form id="createInviteForm">
+        <div class="create-grid">
+          <label class="field">Email (optional)
+            <input id="inviteEmail" type="email" autocomplete="off" placeholder="Any email">
+          </label>
+          <label class="field">Expires in days (0 = never)
+            <input id="inviteDays" type="number" min="0" step="any" value="7">
+          </label>
+          <label class="field">Max uses
+            <input id="inviteMaxUses" type="number" min="1" step="1" value="1">
+          </label>
+          <button type="submit">Create invite</button>
+        </div>
+        <!-- #330 invites are not sent by email (yet); an email only limits who can sign up with the invite -->
+        <p class="muted" style="margin:.6rem 0 0">Emails are currently not used to send invites. An email entered here only limits the invite to people who sign up with that email address.</p>
+        <div class="perm-checks" style="margin-top:.85rem">
+          <span class="muted" style="font-size:.82rem">Permissions:</span>
+          <label><input type="checkbox" id="inviteNsfw"> NSFW content</label>
+          <label><input type="checkbox" id="inviteCameras"> Cameras</label>
+          <label><input type="checkbox" id="inviteSurveillance"> Surveillance tool</label>
+          <label><input type="checkbox" id="inviteManage"> Manage surveillance</label>
+        </div>
+      </form>
+      <div id="inviteTokenBox" class="invite-token hidden">
+        <strong>New invite <span id="inviteTokenId"></span> created</strong>
+        <div class="token-row">
+          <code id="inviteToken"></code>
+          <button type="button" class="secondary" id="copyInviteToken">Copy</button>
+        </div>
+        <p class="signup-url muted">Signup link: <span id="inviteSignupUrl"></span></p>
+        <p class="muted" style="margin:.4rem 0 0;font-size:.82rem">This token is only shown once. Copy it now and give it to the person who signs up.</p>
+      </div>
+    </section>
+
+    <section id="invitesSection">
+      <h2>Invites</h2>
+      <div class="table-wrap">
+        <table class="users-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Email</th>
+              <th>Uses</th>
+              <th>Expires (UTC)</th>
+              <th>Status</th>
+              <th>NSFW</th>
+              <th>Cameras</th>
+              <th>Surveillance</th>
+              <th>Manage</th>
+              <th>Created (UTC)</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="invitesBody"><tr><td colspan="11" class="muted">Loading invites...</td></tr></tbody>
+        </table>
+      </div>
+      <p class="muted" style="margin:.75rem 0 0">Invites are needed for signups only when signup is set to invite (Cluster, Advanced). Changing an invite's permissions only affects users who sign up with it from now on. Removing an invite stops further signups with it.</p>
     </section>
 """
 
@@ -129,9 +223,16 @@ function renderUsersSummary(users) {
     statCard("NSFW allowed", nsfw);
 }
 
-function permCell(u, key, label) {
+function permCell(u, key, label, locked) {
   return '<td class="perm"><input type="checkbox" data-perm="' + key + '" data-id="' + u.id + '"' +
-    (u[key] ? " checked" : "") + ' aria-label="' + label + ' for ' + escapeHtml(u.username) + '"></td>';
+    (u[key] ? " checked" : "") + (locked ? ' disabled title="' + locked + '"' : "") +
+    ' aria-label="' + label + ' for ' + escapeHtml(u.username) + '"></td>';
+}
+
+function adminLock(u) {
+  if (!u.is_admin) return "";
+  if (u.is_self) return "You cannot remove your own admin access";
+  return u.admin_count <= 1 ? "The last admin cannot lose admin access" : "";
 }
 
 function renderUsers(data) {
@@ -140,7 +241,7 @@ function renderUsers(data) {
   renderUsersSummary(users);
   const body = document.getElementById("usersBody");
   if (!users.length) {
-    body.innerHTML = '<tr><td colspan="8" class="muted">No users</td></tr>';
+    body.innerHTML = '<tr><td colspan="9" class="muted">No users</td></tr>';
     return;
   }
   const last = users.length <= 1;
@@ -153,6 +254,7 @@ function renderUsers(data) {
       permCell(u, "cameras_allowed", "Cameras") +
       permCell(u, "surveillance_allowed", "Surveillance tool") +
       permCell(u, "surveillance_manage_allowed", "Manage surveillance") +
+      permCell(u, "is_admin", "Admin (Hub Management)", adminLock(u)) +
       '<td class="muted">' + escapeHtml(String(u.created_at || "").slice(0, 16).replace("T", " ")) + '</td>' +
       '<td class="actions">' +
         '<button type="button" class="secondary" data-action="password" data-id="' + u.id + '">Reset password</button>' +
@@ -160,7 +262,7 @@ function renderUsers(data) {
           ((u.is_self || last) ? ' disabled' : '') + ' title="' + deleteTitle + '">Delete</button>' +
       '</td></tr>';
     if (passwordRowFor === u.id) {
-      row += '<tr class="pw-row"><td colspan="8"><form data-pw-form="' + u.id + '">' +
+      row += '<tr class="pw-row"><td colspan="9"><form data-pw-form="' + u.id + '">' +
         '<label class="field">New password for ' + escapeHtml(u.username) +
         '<input type="password" autocomplete="new-password" required></label>' +
         '<button type="submit">Set password</button>' +
@@ -202,6 +304,7 @@ document.getElementById("createUserForm").addEventListener("submit", async (ev) 
         cameras_allowed: document.getElementById("newCameras").checked,
         surveillance_allowed: document.getElementById("newSurveillance").checked,
         surveillance_manage_allowed: document.getElementById("newManage").checked,
+        is_admin: document.getElementById("newAdmin").checked,
       }),
     });
     document.getElementById("createUserForm").reset();
@@ -272,7 +375,139 @@ document.getElementById("usersBody").addEventListener("submit", async (ev) => {
   }
 });
 
-window.onHubLogin = loadUsers;
+// #326 Invites: the former hub management tool's invite create / list / modify / remove
+let invitesData = null;
+const INVITE_PERMS = [
+  ["allow_nsfw", "NSFW content"],
+  ["allow_cameras", "Cameras"],
+  ["allow_surveillance", "Surveillance tool"],
+  ["allow_surveillance_manage", "Manage surveillance"],
+];
+
+function utcText(value) {
+  return escapeHtml(String(value || "").slice(0, 16).replace("T", " "));
+}
+
+function invitePermCell(inv, key, label) {
+  return '<td class="perm"><input type="checkbox" data-invite-perm="' + key + '" data-id="' + inv.id + '"' +
+    (inv[key] ? " checked" : "") + ' aria-label="' + label + ' for invite ' + inv.id + '"></td>';
+}
+
+function renderInvites(data) {
+  invitesData = data;
+  const invites = data.invites || [];
+  const body = document.getElementById("invitesBody");
+  if (!invites.length) {
+    body.innerHTML = '<tr><td colspan="11" class="muted">No invites</td></tr>';
+    return;
+  }
+  body.innerHTML = invites.map(inv => {
+    const status = String(inv.status || "");
+    return '<tr data-invite="' + inv.id + '">' +
+      '<td class="muted">' + inv.id + '</td>' +
+      '<td>' + (inv.email ? escapeHtml(inv.email) : '<span class="muted">Any</span>') + '</td>' +
+      '<td>' + inv.uses + '/' + inv.max_uses + '</td>' +
+      '<td class="muted">' + (inv.expires_at ? utcText(inv.expires_at) : "never") + '</td>' +
+      '<td><span class="badge ' + escapeHtml(status) + '">' + escapeHtml(status) + '</span></td>' +
+      INVITE_PERMS.map(([key, label]) => invitePermCell(inv, key, label)).join("") +
+      '<td class="muted">' + utcText(inv.created_at) + '</td>' +
+      '<td class="actions"><button type="button" class="danger" data-invite-action="remove" data-id="' + inv.id + '">Remove</button></td>' +
+      '</tr>';
+  }).join("");
+}
+
+async function loadInvites() {
+  try {
+    renderInvites(await apiFetch("/api/cluster/invites"));
+  } catch (err) {
+    if (err.message !== "Unauthorized") showUsersMsg("Could not load invites: " + err.message, "err");
+  }
+}
+
+function findInvite(id) {
+  return ((invitesData && invitesData.invites) || []).find(inv => inv.id === id);
+}
+
+document.getElementById("createInviteForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const daysText = document.getElementById("inviteDays").value.trim();
+  const usesText = document.getElementById("inviteMaxUses").value.trim();
+  const days = daysText === "" ? 7 : Number(daysText);
+  const maxUses = usesText === "" ? 1 : Number(usesText);
+  if (!(days >= 0)) { showUsersMsg("Days must be 0 (never) or more.", "err"); return; }
+  if (!(maxUses >= 1)) { showUsersMsg("Max uses must be at least 1.", "err"); return; }
+  try {
+    const inv = await apiFetch("/api/cluster/invites", {
+      method: "POST",
+      body: JSON.stringify({
+        email: document.getElementById("inviteEmail").value.trim() || null,
+        days: days,
+        max_uses: maxUses,
+        allow_nsfw: document.getElementById("inviteNsfw").checked,
+        allow_cameras: document.getElementById("inviteCameras").checked,
+        allow_surveillance: document.getElementById("inviteSurveillance").checked,
+        allow_surveillance_manage: document.getElementById("inviteManage").checked,
+      }),
+    });
+    document.getElementById("createInviteForm").reset();
+    document.getElementById("inviteTokenId").textContent = "#" + inv.id;
+    document.getElementById("inviteToken").textContent = inv.token || "";
+    document.getElementById("inviteSignupUrl").textContent = inv.signup_url || "";
+    document.getElementById("inviteTokenBox").classList.remove("hidden");
+    showUsersMsg("Created invite #" + inv.id + ".", "ok");
+    await loadInvites();
+  } catch (err) {
+    if (err.message !== "Unauthorized") showUsersMsg("Could not create invite: " + err.message, "err");
+  }
+});
+
+document.getElementById("copyInviteToken").addEventListener("click", async () => {
+  const token = document.getElementById("inviteToken").textContent;
+  try {
+    await navigator.clipboard.writeText(token);
+    showUsersMsg("Copied the invite token.", "ok");
+  } catch (_) {
+    // no clipboard access (e.g. plain http): select the token so it can be copied by hand
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById("inviteToken"));
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    showUsersMsg("The token is selected, copy it with Ctrl+C.", "ok");
+  }
+});
+
+document.getElementById("invitesBody").addEventListener("change", async (ev) => {
+  const box = ev.target;
+  if (!box.matches('input[type="checkbox"][data-invite-perm]')) return;
+  const id = Number(box.dataset.id);
+  const change = {};
+  change[box.dataset.invitePerm] = box.checked;
+  try {
+    await apiFetch("/api/cluster/invites/" + id + "/permissions", { method: "PUT", body: JSON.stringify(change) });
+    showUsersMsg("Updated permissions of invite #" + id + ".", "ok");
+  } catch (err) {
+    if (err.message !== "Unauthorized") showUsersMsg("Could not change invite permissions: " + err.message, "err");
+  }
+  await loadInvites();
+});
+
+document.getElementById("invitesBody").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest('button[data-invite-action="remove"]');
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  const inv = findInvite(id);
+  if (!confirm("Remove invite #" + id + (inv && inv.email ? " for " + inv.email : "") + "? It can no longer be used to sign up.")) return;
+  try {
+    await apiFetch("/api/cluster/invites/" + id, { method: "DELETE" });
+    showUsersMsg("Removed invite #" + id + ".", "ok");
+  } catch (err) {
+    if (err.message !== "Unauthorized") showUsersMsg("Could not remove invite: " + err.message, "err");
+  }
+  await loadInvites();
+});
+
+window.onHubLogin = () => { loadUsers(); loadInvites(); };
 """
 
     def __init__(self, shell: HubShell | None = None) -> None:
