@@ -35,7 +35,7 @@ class TaskTool(Tool):
 
     @classmethod
     def user_tasks(cls, db) -> UserTasks:
-        """the hub's UserTasks, one of its own without a hub (tests, hub management)"""
+        """the hub's UserTasks, one of its own without a hub (tests)"""
         return cls.tasks if cls.tasks is not None else UserTasks(db)
 
     def execute(self) -> None:

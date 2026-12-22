@@ -63,7 +63,7 @@ int main() {
     PairingManager pairing(state);
     StackManager stack(tmp.path(), runner);
 
-    HttpServer server(state, identity, probe, discovery, pairing, stack, 0, "127.0.0.1");
+    HttpServer server(state, identity, probe, discovery, pairing, stack, runner, 0, "127.0.0.1");
     EXPECT_TRUE(server.start());
     const uint16_t port = server.getBoundPort();
     EXPECT_TRUE(port > 0);
@@ -143,7 +143,7 @@ int main() {
         LanDiscovery bootDiscovery(bootState, bootIdentity, bootProbe, 0);
         PairingManager bootPairing(bootState);
         StackManager bootStack(bootDir.path(), bootRunner);
-        HttpServer bootServer(bootState, bootIdentity, bootProbe, bootDiscovery, bootPairing, bootStack, 0, "127.0.0.1");
+        HttpServer bootServer(bootState, bootIdentity, bootProbe, bootDiscovery, bootPairing, bootStack, bootRunner, 0, "127.0.0.1");
         EXPECT_TRUE(bootServer.start());
 
         httplib::SSLClient bootClient("127.0.0.1", bootServer.getBoundPort());
@@ -272,7 +272,7 @@ int main() {
         okStack.setAppliedRevisionCallback([&](const std::string& revision) {
             okState.setAppliedRevision(revision);
         });
-        HttpServer okServer(okState, okIdentity, okProbe, okDiscovery, okPairing, okStack, 0, "127.0.0.1");
+        HttpServer okServer(okState, okIdentity, okProbe, okDiscovery, okPairing, okStack, okRunner, 0, "127.0.0.1");
         EXPECT_TRUE(okServer.start());
 
         httplib::SSLClient okClient("127.0.0.1", okServer.getBoundPort());
@@ -337,6 +337,30 @@ int main() {
     // 6. GET /api/peers once paired -> 403
     const auto peersRes = client.Get("/api/peers");
     EXPECT_TRUE(peersRes && peersRes->status == 403);
+
+    // 7. GET /api/logs requires the bearer token assigned at pairing
+    {
+        const auto noAuth = client.Get("/api/logs");
+        EXPECT_TRUE(noAuth && noAuth->status == 401);
+        httplib::Headers wrongAuth = {{"Authorization", "Bearer wrong-token"}};
+        const auto badAuth = client.Get("/api/logs", wrongAuth);
+        EXPECT_TRUE(badAuth && badAuth->status == 401);
+        httplib::Headers goodAuth = {{"Authorization", "Bearer " + state.getAuthToken()}};
+        EXPECT_TRUE(!state.getAuthToken().empty());
+        const auto logsRes = client.Get("/api/logs?tail=10&since=1h", goodAuth);
+        EXPECT_TRUE(logsRes && logsRes->status == 200);
+        if (logsRes && logsRes->status == 200) {
+            const auto body = nlohmann::json::parse(logsRes->body);
+            EXPECT_TRUE(body["entries"].is_array());
+            EXPECT_TRUE(body["services"].is_array());
+        }
+        const auto badTail = client.Get("/api/logs?tail=abc", goodAuth);
+        EXPECT_TRUE(badTail && badTail->status == 400);
+        const auto badSince = client.Get("/api/logs?since=%3Bid", goodAuth);
+        EXPECT_TRUE(badSince && badSince->status == 400);
+        const auto badService = client.Get("/api/logs?service=hub%3Bid", goodAuth);
+        EXPECT_TRUE(badService && badService->status == 400);
+    }
 
     server.stop();
 
@@ -451,7 +475,7 @@ int main() {
         }
 
         HttpServer cancelSrv(cancelState, cancelId, cancelProbe, cancelDisc,
-                             cancelPairing, cancelStack, 0, "127.0.0.1");
+                             cancelPairing, cancelStack, cancelRunner, 0, "127.0.0.1");
         EXPECT_TRUE(cancelSrv.start());
         const uint16_t cancelPort = cancelSrv.getBoundPort();
 
@@ -538,7 +562,7 @@ int main() {
         EXPECT_TRUE(linkDiscovery.ingestBeacon(hubWithUrl.dump(), "192.168.2.10"));
         EXPECT_TRUE(linkDiscovery.ingestBeacon(hubLegacy.dump(), "192.168.2.11"));
 
-        HttpServer linkServer(linkState, linkIdentity, linkProbe, linkDiscovery, linkPairing, linkStack, 0, "127.0.0.1");
+        HttpServer linkServer(linkState, linkIdentity, linkProbe, linkDiscovery, linkPairing, linkStack, linkRunner, 0, "127.0.0.1");
         EXPECT_TRUE(linkServer.start());
         httplib::SSLClient linkClient("127.0.0.1", linkServer.getBoundPort());
         linkClient.enable_server_certificate_verification(false);

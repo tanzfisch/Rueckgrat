@@ -37,11 +37,7 @@ Project NOMAD (see [Project NOMAD](#project-nomad)) does not need to be listed: 
 
 If you run [Project NOMAD](https://www.projectnomad.us/) in your network, you can connect it to the hub on the hub's Cluster page (**Cluster Setup**, **NOMAD (Offline Knowledge)**). The hub then falls back on it for *websearch* and *show_map* when the internet is down.
 
-You can also set or clear the address later, without a reinstall, with the hub management tool (see [Hub management](README.md#hub-management)):
-
-```bash
-docker exec -it rueckgrat_hub python -m app.hub_management offline nomad [url | --clear | --reset]
-```
+You can also change or clear the address there later, without a reinstall.
 
 ### Improving offline websearches
 
@@ -302,7 +298,7 @@ docker compose --profile smb up -d --build hub smb
 How it fits together:
 
 - The hub writes the users and shares into the volume `hub_smb` (`/hub/smb` in the hub, `/state` in the smb service): `passwd` (one unix user `rg<user id>` per hub user, uid 20000 + id), `smbpasswd` (their NT hashes), `users.map` (the hub user name each logs in with) and `shares.conf` (the shares, included by `smb.conf`). It refreshes them every 15 s and right after a login. The smb service reloads its config when `shares.conf` changes. No restarts.
-- SMB logins check an NT hash (MD4 of the password), and the hub keeps only the argon2 hash. So the hub takes the NT hash when the password is typed: signup, login, password change. It's dropped when the hub password changes another way, for example through hub management, until the user logs in again. Empty passwords get no SMB login.
+- SMB logins check an NT hash (MD4 of the password), and the hub keeps only the argon2 hash. So the hub takes the NT hash when the password is typed: signup, login, password change. It's dropped when the hub password changes another way, for example a password reset on the hub's Users page, until the user logs in again. Empty passwords get no SMB login.
 - The shares are the contacts' docker volumes, read straight from docker's volumes folder. The folder is passed to the smb service as `HUB_SMB_VOLUMES` (`docker info`'s root plus `/volumes`, default `/var/lib/docker/volumes`). Samba works in them as the sandbox user (uid 1000), so what you create belongs to the AI's sandbox user too. A share exists once the contact's volume does, which is after the AI first used its files.
 - Excluded names are `veto files`: hidden, can't be opened or created, and a folder holding only those can still be deleted.
 - SMB3 only, signing required, encryption when the client supports it. No guests. Clients from private addresses only (`hosts allow`), published on IPv4 at `HUB_SMB_PORT` (default 445; the container listens on 445 either way). Set it in `rueckgrat/.env` when something on the host already uses 445.

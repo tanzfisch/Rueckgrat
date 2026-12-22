@@ -10,11 +10,73 @@
 
 namespace rueckgrat::agent {
 
+namespace {
+
+constexpr const char* kNvidiaSmiTimeoutSeconds = "3";   // a hung nvidia-smi must not stall heartbeats
+
+std::string trimCopy(std::string s) {
+    const auto start = s.find_first_not_of(" \t\r\n");
+    const auto end = s.find_last_not_of(" \t\r\n");
+    if (start == std::string::npos) {
+        return {};
+    }
+    return s.substr(start, end - start + 1);
+}
+
+std::vector<std::string> splitCsv(const std::string& line) {
+    std::vector<std::string> fields;
+    std::istringstream stream(line);
+    std::string field;
+    while (std::getline(stream, field, ',')) {
+        fields.push_back(trimCopy(field));
+    }
+    if (!line.empty() && line.back() == ',') {
+        fields.emplace_back();
+    }
+    return fields;
+}
+
+std::optional<uint64_t> parseUint(const std::string& text) {
+    if (text.empty() || !std::isdigit(static_cast<unsigned char>(text.front()))) {
+        return std::nullopt;   // e.g. "[N/A]" or "[Not Supported]"
+    }
+    try {
+        return std::stoull(text);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<double> parsePercent(const std::string& text) {
+    const auto value = parseUint(text);
+    if (!value.has_value()) {
+        return std::nullopt;
+    }
+    return static_cast<double>(std::min<uint64_t>(*value, 100));
+}
+
+} // namespace
+
+CommandRunner::Result HardwareProbe::runNvidiaSmi(const std::vector<std::string>& query) const {
+    std::vector<std::string> args{"timeout", kNvidiaSmiTimeoutSeconds, "nvidia-smi"};
+    args.insert(args.end(), query.begin(), query.end());
+    auto result = m_runner.run(args);
+    if (result.exitCode == 127) {
+        // no timeout(1) on this system: run nvidia-smi directly
+        args.erase(args.begin(), args.begin() + 2);
+        result = m_runner.run(args);
+    }
+    return result;
+}
+
 nlohmann::json HardwareProbe::GpuInfo::toJson() const {
+    // live fields are null when the GPU (or an older driver) does not report them
     return nlohmann::json{
         {"name", name},
         {"vram_total_mb", vramTotalMb},
-        {"vram_free_mb", vramFreeMb}
+        {"vram_free_mb", vramFreeMb},
+        {"vram_used_mb", vramUsedMb.has_value() ? nlohmann::json(*vramUsedMb) : nlohmann::json(nullptr)},
+        {"utilization_pct", utilizationPct.has_value() ? nlohmann::json(*utilizationPct) : nlohmann::json(nullptr)}
     };
 }
 
@@ -24,6 +86,12 @@ HardwareProbe::GpuInfo HardwareProbe::GpuInfo::fromJson(const nlohmann::json& da
         info.name = data.value("name", std::string{});
         info.vramTotalMb = data.value("vram_total_mb", uint64_t{0});
         info.vramFreeMb = data.value("vram_free_mb", uint64_t{0});
+        if (data.contains("vram_used_mb") && data["vram_used_mb"].is_number_unsigned()) {
+            info.vramUsedMb = data["vram_used_mb"].get<uint64_t>();
+        }
+        if (data.contains("utilization_pct") && data["utilization_pct"].is_number()) {
+            info.utilizationPct = data["utilization_pct"].get<double>();
+        }
     }
     return info;
 }
@@ -167,9 +235,8 @@ std::string HardwareProbe::probeCudaVersion() const {
 }
 
 void HardwareProbe::probeNvidiaGpus(Snapshot& snapshot) const {
-    const auto result = m_runner.run({
-        "nvidia-smi",
-        "--query-gpu=name,memory.total,memory.free",
+    const auto result = runNvidiaSmi({
+        "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,memory.free",
         "--format=csv,noheader,nounits"
     });
     if (result.exitCode != 0 || result.output.empty()) {
@@ -179,48 +246,50 @@ void HardwareProbe::probeNvidiaGpus(Snapshot& snapshot) const {
     std::istringstream lines(result.output);
     std::string line;
     while (std::getline(lines, line)) {
-        if (line.empty()) {
-            continue;
-        }
-        std::istringstream fields(line);
-        std::string name;
-        std::string totalStr;
-        std::string freeStr;
-        if (!std::getline(fields, name, ',') ||
-            !std::getline(fields, totalStr, ',') ||
-            !std::getline(fields, freeStr)) {
+        const auto fields = splitCsv(line);
+        if (fields.size() < 3) {
             continue;
         }
 
-        auto trim = [](std::string& s) {
-            const auto start = s.find_first_not_of(" \t\r\n");
-            const auto end = s.find_last_not_of(" \t\r\n");
-            if (start == std::string::npos) {
-                s.clear();
-            } else {
-                s = s.substr(start, end - start + 1);
+        GpuInfo gpu;
+        std::optional<uint64_t> used;
+        std::optional<uint64_t> total;
+        std::optional<uint64_t> free;
+        if (fields.size() >= 6) {
+            // index, name (may itself contain commas), utilization, used, total, free
+            const size_t n = fields.size();
+            gpu.name = fields[1];
+            for (size_t i = 2; i + 4 < n; ++i) {
+                gpu.name += ", " + fields[i];
             }
-        };
-        trim(name);
-        trim(totalStr);
-        trim(freeStr);
-
-        if (name.empty()) {
-            continue;
+            gpu.utilizationPct = parsePercent(fields[n - 4]);
+            used = parseUint(fields[n - 3]);
+            total = parseUint(fields[n - 2]);
+            free = parseUint(fields[n - 1]);
+        } else {
+            // older nvidia-smi output without live fields: name, total, free
+            gpu.name = fields[0];
+            total = parseUint(fields[1]);
+            free = parseUint(fields[2]);
         }
 
-        try {
-            GpuInfo gpu;
-            gpu.name = std::move(name);
-            gpu.vramTotalMb = std::stoull(totalStr);
-            gpu.vramFreeMb = std::stoull(freeStr);
-            snapshot.gpus.push_back(std::move(gpu));
-        } catch (const std::exception&) {
+        if (gpu.name.empty() || !total.has_value()) {
             continue;
         }
+        gpu.vramTotalMb = *total;
+        if (free.has_value()) {
+            gpu.vramFreeMb = *free;
+        } else if (used.has_value()) {
+            gpu.vramFreeMb = *total > *used ? *total - *used : 0;
+        }
+        if (used.has_value()) {
+            gpu.vramUsedMb = *used;
+        } else if (free.has_value()) {
+            gpu.vramUsedMb = *total > *free ? *total - *free : 0;
+        }
+        snapshot.gpus.push_back(std::move(gpu));
     }
 }
-
 
 void HardwareProbe::probeAmdGpus(Snapshot& snapshot) const {
     std::error_code ec;
@@ -320,6 +389,7 @@ void HardwareProbe::probeAmdGpus(Snapshot& snapshot) const {
         }
 
         const uint64_t totalBytes = readUint64(deviceDir / "mem_info_vram_total");
+        const std::string usedText = readTrimmed(deviceDir / "mem_info_vram_used");
         const uint64_t usedBytes = readUint64(deviceDir / "mem_info_vram_used");
         constexpr uint64_t kBytesPerMb = 1024ULL * 1024ULL;
 
@@ -327,6 +397,11 @@ void HardwareProbe::probeAmdGpus(Snapshot& snapshot) const {
         gpu.name = std::move(name);
         gpu.vramTotalMb = totalBytes / kBytesPerMb;
         gpu.vramFreeMb = (totalBytes > usedBytes) ? ((totalBytes - usedBytes) / kBytesPerMb) : 0;
+        if (!usedText.empty() && totalBytes > 0) {
+            gpu.vramUsedMb = usedBytes / kBytesPerMb;
+        }
+        const std::string busyText = readTrimmed(deviceDir / "gpu_busy_percent");
+        gpu.utilizationPct = parsePercent(busyText);
         snapshot.gpus.push_back(std::move(gpu));
     }
 }

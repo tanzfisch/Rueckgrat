@@ -5,8 +5,19 @@
 using namespace rueckgrat::agent;
 using namespace rueckgrat::agent::test;
 
+namespace {
+// The probe runs nvidia-smi through timeout(1); the mocks answer nvidia-smi itself.
+std::vector<std::string> withoutTimeout(std::vector<std::string> args) {
+    if (args.size() >= 3 && args[0] == "timeout" && args[2] == "nvidia-smi") {
+        args.erase(args.begin(), args.begin() + 2);
+    }
+    return args;
+}
+}
+
 int main() {
-    MockCommandRunner gpuRunner([](const std::vector<std::string>& args, const std::filesystem::path&) {
+    MockCommandRunner gpuRunner([](const std::vector<std::string>& rawArgs, const std::filesystem::path&) {
+        const auto args = withoutTimeout(rawArgs);
         if (args.size() == 1 && args[0] == "nvidia-smi") {
             return CommandRunner::Result{
                 0,
@@ -16,7 +27,7 @@ int main() {
         if (!args.empty() && args[0] == "nvidia-smi") {
             return CommandRunner::Result{
                 0,
-                "NVIDIA GeForce RTX 4090, 24564, 21000\nNVIDIA GeForce RTX 3090, 24576, 18000\n"
+                "0, NVIDIA GeForce RTX 4090, 37, 3564, 24564, 21000\n1, NVIDIA GeForce RTX 3090, [N/A], 6576, 24576, 18000\n"
             };
         }
         return CommandRunner::Result{1, {}};
@@ -33,6 +44,20 @@ int main() {
         EXPECT_EQ(snap.gpus[0].vramTotalMb, 24564u);
         EXPECT_EQ(snap.gpus[0].vramFreeMb, 21000u);
         EXPECT_EQ(snap.gpus[1].name, "NVIDIA GeForce RTX 3090");
+        EXPECT_TRUE(snap.gpus[0].utilizationPct.has_value() && *snap.gpus[0].utilizationPct == 37.0);
+        EXPECT_TRUE(snap.gpus[0].vramUsedMb.has_value() && *snap.gpus[0].vramUsedMb == 3564u);
+        EXPECT_TRUE(!snap.gpus[1].utilizationPct.has_value());
+        EXPECT_TRUE(snap.gpus[1].vramUsedMb.has_value() && *snap.gpus[1].vramUsedMb == 6576u);
+    }
+    {
+        const auto json = snap.toJson()["gpus"];
+        EXPECT_EQ(json[0]["utilization_pct"].get<double>(), 37.0);
+        EXPECT_EQ(json[0]["vram_used_mb"].get<uint64_t>(), 3564u);
+        EXPECT_TRUE(json[1]["utilization_pct"].is_null());
+        const auto back = HardwareProbe::Snapshot::fromJson(snap.toJson());
+        EXPECT_TRUE(back.gpus[0].utilizationPct.has_value() && *back.gpus[0].utilizationPct == 37.0);
+        EXPECT_TRUE(!back.gpus[1].utilizationPct.has_value());
+        EXPECT_TRUE(back.gpus[1].vramUsedMb.has_value() && *back.gpus[1].vramUsedMb == 6576u);
     }
 
     EXPECT_EQ(snap.cudaVersion, "12.8");
@@ -76,6 +101,7 @@ int main() {
         std::ofstream(cardDev / "vendor") << "0x1002\n";
         std::ofstream(cardDev / "mem_info_vram_total") << "25753026560\n";
         std::ofstream(cardDev / "mem_info_vram_used") << "1073741824\n";
+        std::ofstream(cardDev / "gpu_busy_percent") << "42\n";
         std::ofstream(cardDev / "uevent") << "DRIVER=amdgpu\nPCI_ID=1002:744C\nPCI_SLOT_NAME=0000:03:00.0\n";
     }
     MockCommandRunner amdRunner([](const std::vector<std::string>& args, const std::filesystem::path&) {
@@ -94,6 +120,73 @@ int main() {
         EXPECT_TRUE(amdSnap.gpus[0].name.find("Radeon RX 7900 XTX") != std::string::npos);
         EXPECT_EQ(amdSnap.gpus[0].vramTotalMb, 24560u);
         EXPECT_EQ(amdSnap.gpus[0].vramFreeMb, 23536u);
+        EXPECT_TRUE(amdSnap.gpus[0].vramUsedMb.has_value() && *amdSnap.gpus[0].vramUsedMb == 1024u);
+        EXPECT_TRUE(amdSnap.gpus[0].utilizationPct.has_value() && *amdSnap.gpus[0].utilizationPct == 42.0);
+    }
+
+    // AMD without gpu_busy_percent: utilization stays unknown (null in json), VRAM still reported
+    std::filesystem::remove(cardDev / "gpu_busy_percent");
+    const auto amdNoBusy = amdProbe.probe();
+    EXPECT_EQ(amdNoBusy.gpus.size(), 1u);
+    if (amdNoBusy.gpus.size() == 1u) {
+        EXPECT_TRUE(!amdNoBusy.gpus[0].utilizationPct.has_value());
+        EXPECT_TRUE(amdNoBusy.toJson()["gpus"][0]["utilization_pct"].is_null());
+        EXPECT_EQ(amdNoBusy.gpus[0].vramFreeMb, 23536u);
+    }
+    // AMD without mem_info_vram_used: used stays unknown
+    std::filesystem::remove(cardDev / "mem_info_vram_used");
+    const auto amdNoUsed = amdProbe.probe();
+    EXPECT_EQ(amdNoUsed.gpus.size(), 1u);
+    if (amdNoUsed.gpus.size() == 1u) {
+        EXPECT_TRUE(!amdNoUsed.gpus[0].vramUsedMb.has_value());
+    }
+
+    // Older nvidia-smi output (name,total,free) still parses; live fields unknown
+    MockCommandRunner legacyRunner([](const std::vector<std::string>& rawArgs, const std::filesystem::path&) {
+        const auto args = withoutTimeout(rawArgs);
+        if (args.size() > 1 && args[0] == "nvidia-smi") {
+            return CommandRunner::Result{0, "NVIDIA T4, 15360, 15000\n"};
+        }
+        return CommandRunner::Result{1, {}};
+    });
+    HardwareProbe legacyProbe(legacyRunner, "/", "/nonexistent-drm-dir");
+    const auto legacySnap = legacyProbe.probe();
+    EXPECT_EQ(legacySnap.gpus.size(), 1u);
+    if (legacySnap.gpus.size() == 1u) {
+        EXPECT_EQ(legacySnap.gpus[0].name, "NVIDIA T4");
+        EXPECT_EQ(legacySnap.gpus[0].vramFreeMb, 15000u);
+        EXPECT_TRUE(!legacySnap.gpus[0].utilizationPct.has_value());
+        EXPECT_TRUE(legacySnap.gpus[0].vramUsedMb.has_value() && *legacySnap.gpus[0].vramUsedMb == 360u);
+    }
+
+    // nvidia-smi query runs under a timeout
+    bool sawTimeout = false;
+    MockCommandRunner timeoutRunner([&sawTimeout](const std::vector<std::string>& args, const std::filesystem::path&) {
+        if (args.size() >= 3 && args[0] == "timeout" && args[2] == "nvidia-smi") {
+            sawTimeout = true;
+        }
+        return CommandRunner::Result{124, {}};
+    });
+    HardwareProbe timeoutProbe(timeoutRunner, "/", "/nonexistent-drm-dir");
+    EXPECT_EQ(timeoutProbe.probe().gpus.size(), 0u);
+    EXPECT_TRUE(sawTimeout);
+
+    // no timeout(1): falls back to running nvidia-smi directly
+    MockCommandRunner noTimeoutRunner([](const std::vector<std::string>& args, const std::filesystem::path&) {
+        if (!args.empty() && args[0] == "timeout") {
+            return CommandRunner::Result{127, {}};
+        }
+        if (args.size() > 1 && args[0] == "nvidia-smi") {
+            return CommandRunner::Result{0, "0, NVIDIA L4, 5, 100, 23034, 22934\n"};
+        }
+        return CommandRunner::Result{1, {}};
+    });
+    HardwareProbe noTimeoutProbe(noTimeoutRunner, "/", "/nonexistent-drm-dir");
+    const auto noTimeoutSnap = noTimeoutProbe.probe();
+    EXPECT_EQ(noTimeoutSnap.gpus.size(), 1u);
+    if (noTimeoutSnap.gpus.size() == 1u) {
+        EXPECT_EQ(noTimeoutSnap.gpus[0].name, "NVIDIA L4");
+        EXPECT_TRUE(noTimeoutSnap.gpus[0].utilizationPct.has_value() && *noTimeoutSnap.gpus[0].utilizationPct == 5.0);
     }
 
     return g_failures == 0 ? 0 : 1;

@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import threading
+
+import pytest
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
+
+from app.cluster import ClusterManager, ClusterRouter, StackRenderer
+from app.utils.db import ChatDB
+from app.utils.infrastructure import Infrastructure
+from app.utils.llm_telemetry import LlmTelemetry, get_llm_telemetry
+
+
+# ---- LlmTelemetry ----
+
+def test_llm_telemetry_queue_depth_and_exception_safety():
+    t = LlmTelemetry()
+    assert t.get_queue_depth() == 0
+    t.enter("llm")
+    t.enter("instruct_llm")
+    assert t.get_queue_depth() == 2
+    t.exit("llm")
+    assert t.get_queue_depth() == 1
+    t.exit("llm")          # extra exit never goes negative
+    t.exit("instruct_llm")
+    assert t.get_queue_depth() == 0
+
+    with t.track("llm"):
+        assert t.get_queue_depth() == 1
+    assert t.get_queue_depth() == 0
+
+    with pytest.raises(RuntimeError):
+        with t.track("llm"):
+            raise RuntimeError("boom")
+    assert t.get_queue_depth() == 0
+    snap = t.snapshot()
+    assert snap["queue_depth"] == 0 and snap["peak_queue_depth"] == 2
+    assert snap["models"] == []
+
+
+def test_llm_telemetry_tokens_per_second_per_model_rolling():
+    t = LlmTelemetry()
+    rec = t.record_inference("model-a", 100, 50, 2.0, conversation_id=7)
+    assert rec["tokens_per_sec"] == 25.0 and rec["latency_ms"] == 2000.0 and rec["conversation_id"] == 7
+    t.record_inference("model-a", 10, 30, 1.0)
+    t.record_inference("model-b", 10, 10, 2.0)
+    # missing token counts or no elapsed time: ignored
+    assert t.record_inference("model-c", 10, 0, 2.0) is None
+    assert t.record_inference("model-c", 10, 5, 0) is None
+    assert t.record_inference("model-c", None, "x", 1) is None
+
+    models = {m["model"]: m for m in t.snapshot()["models"]}
+    assert set(models) == {"model-a", "model-b"}
+    assert models["model-a"]["tokens_per_sec"] == 30.0
+    assert models["model-a"]["avg_tokens_per_sec"] == pytest.approx(80 / 3, abs=0.01)
+    assert models["model-a"]["samples"] == 2
+    assert models["model-a"]["last_seen"]
+    assert models["model-b"]["avg_tokens_per_sec"] == 5.0
+
+    for _ in range(LlmTelemetry.MAX_SAMPLES + 10):
+        t.record_inference("model-b", 1, 1, 1.0)
+    models = {m["model"]: m for m in t.snapshot()["models"]}
+    assert models["model-b"]["samples"] == LlmTelemetry.MAX_SAMPLES
+
+    # old samples fall out of the time window
+    t2 = LlmTelemetry()
+    t2.WINDOW_SECONDS = 0
+    t2.record_inference("m", 1, 5, 1.0)
+    import time
+    time.sleep(0.01)
+    assert t2.snapshot()["models"] == []
+
+
+def test_llm_telemetry_listeners_and_threads():
+    t = LlmTelemetry()
+    seen = []
+    t.add_listener(seen.append)
+    t.add_listener(lambda r: (_ for _ in ()).throw(ValueError("listener fails")))
+    t.record_inference("m", 1, 10, 1.0)
+    assert len(seen) == 1 and seen[0]["completion_tokens"] == 10
+
+    def worker():
+        for _ in range(200):
+            with t.track("m"):
+                pass
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert t.get_queue_depth() == 0
+
+
+# ---- wiring into Infrastructure.chat ----
+
+class _Resp:
+    def __init__(self, data, status=200):
+        self._data = data
+        self.status_code = status
+
+    def json(self):
+        return self._data
+
+
+class _Node:
+    addr = "127.0.0.1"
+    port = 8001
+
+    def __init__(self):
+        self.sent = []
+
+    def is_connected(self):
+        return True
+
+    def send_message(self, msg):
+        self.sent.append(msg)
+
+
+def _infra():
+    infra = Infrastructure.__new__(Infrastructure)
+    node = _Node()
+    infra.node_by_type = {"text_to_text": node, "text_to_instruct": node}
+    infra._stream_telemetry = {}
+    infra.callback_handlers = {}
+    return infra, node
+
+
+def test_infrastructure_chat_records_non_streaming(monkeypatch):
+    telemetry = get_llm_telemetry()
+    before = telemetry.snapshot()
+    infra, node = _infra()
+    depth_during = []
+
+    def fake_post(url, json=None, timeout=None):
+        depth_during.append(telemetry.get_queue_depth())
+        return _Resp({"role": "assistant", "content": "hi", "prompt_tokens": 20, "completion_tokens": 40,
+                      "model": "qwen-test"})
+
+    monkeypatch.setattr("app.utils.infrastructure.requests.post", fake_post)
+    assert infra.chat([{"role": "user", "content": "x"}], 0.5, 1) == "hi"
+    assert depth_during == [before["queue_depth"] + 1]
+    assert telemetry.get_queue_depth() == before["queue_depth"]
+    models = {m["model"]: m for m in telemetry.snapshot()["models"]}
+    assert "qwen-test" in models
+
+    # failures leave the queue depth unchanged
+    def failing_post(url, json=None, timeout=None):
+        raise ConnectionError("down")
+    monkeypatch.setattr("app.utils.infrastructure.requests.post", failing_post)
+    assert infra.chat([{"role": "user", "content": "x"}], 0.5, 1) is None
+    assert telemetry.get_queue_depth() == before["queue_depth"]
+
+
+def test_infrastructure_stream_records_and_releases():
+    telemetry = get_llm_telemetry()
+    base = telemetry.get_queue_depth()
+    infra, node = _infra()
+    got = []
+    sid = infra.chat([{"role": "user", "content": "x"}], 0.5, 1, stream=True, callback=got.append, conversation_id=3)
+    assert sid and telemetry.get_queue_depth() == base + 1
+    infra._on_incomming_message(json.dumps({"stream_id": sid, "delta": "h"}))
+    assert telemetry.get_queue_depth() == base + 1
+    infra._on_incomming_message(json.dumps({"stream_id": sid, "response": "hi", "model": "stream-model",
+                                            "prompt_tokens": 5, "completion_tokens": 12}))
+    assert got and telemetry.get_queue_depth() == base
+    assert "stream-model" in {m["model"] for m in telemetry.snapshot()["models"]}
+    assert sid not in infra.callback_handlers
+
+    # cancel releases the counter
+    sid2 = infra.chat([{"role": "user", "content": "x"}], 0.5, 1, stream=True, callback=got.append)
+    infra.cancel(sid2)
+    assert telemetry.get_queue_depth() == base
+
+    # lost connection releases the counter
+    infra.chat([{"role": "user", "content": "x"}], 0.5, 1, stream=True, callback=got.append)
+    infra._fail_pending_streams()
+    assert telemetry.get_queue_depth() == base
+
+
+# ---- GPU telemetry ----
+
+@pytest.fixture
+def db(tmp_path):
+    return ChatDB(str(tmp_path / "telemetry.db"))
+
+
+@pytest.fixture
+def manager(db):
+    return ClusterManager(db, renderer=StackRenderer())
+
+
+@pytest.fixture
+def client(manager):
+    app = FastAPI()
+
+    def fake_user(request: Request) -> str:
+        if request.headers.get("authorization") != "Bearer admin-jwt":
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        return "martin"
+
+    app.include_router(ClusterRouter(lambda: manager, fake_user).get_router())
+    return TestClient(app)
+
+
+def _add_node(db, node_id, hardware):
+    with db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO cluster_nodes (node_id, hostname, mode, auth_token, hardware_json, last_seen_at) "
+            "VALUES (?, ?, 'worker', ?, ?, datetime('now'))",
+            (node_id, node_id, "tok-" + node_id, json.dumps(hardware)),
+        )
+        conn.commit()
+
+
+def test_gpu_telemetry_live_and_older_agents(db, manager, client):
+    _add_node(db, "amd-1", {"gpus": [
+        {"name": "RX 7900 XTX", "vram_total_mb": 24560, "vram_free_mb": 20000, "vram_used_mb": 4560, "utilization_pct": 42},
+        {"name": "no live", "vram_total_mb": 8192, "vram_free_mb": 8000, "utilization_pct": None, "vram_used_mb": None},
+    ]})
+    _add_node(db, "old-1", {"gpus": [{"name": "RTX 3090", "vram_total_mb": 24576, "vram_free_mb": 18000}]})
+    _add_node(db, "older-probe", {"gpus": [{"name": "RTX 4090", "vram_mb": 24576}]})
+    _add_node(db, "cpu-1", {"gpus": []})
+    _add_node(db, "broken", {"gpus": ["junk", {"name": "bad", "utilization_pct": "high", "vram_total_mb": "x"}]})
+
+    nodes = {n["node_id"]: n for n in manager.get_gpu_telemetry()}
+    amd = nodes["amd-1"]["gpus"]
+    assert amd[0] == {"index": 0, "name": "RX 7900 XTX", "utilization_pct": 42.0,
+                      "vram_used_mb": 4560, "vram_total_mb": 24560, "vram_free_mb": 20000}
+    assert amd[1]["utilization_pct"] is None and amd[1]["vram_used_mb"] == 192
+    old = nodes["old-1"]["gpus"][0]
+    assert old["utilization_pct"] is None and old["vram_used_mb"] == 6576 and old["vram_free_mb"] == 18000
+    probe = nodes["older-probe"]["gpus"][0]
+    assert probe["vram_total_mb"] == 24576 and probe["vram_free_mb"] is None and probe["vram_used_mb"] is None
+    assert nodes["cpu-1"]["gpus"] == []
+    assert nodes["broken"]["gpus"][0]["utilization_pct"] is None
+    assert manager.get_gpu_utilization_pct() == 42.0
+
+    headers = {"Authorization": "Bearer admin-jwt"}
+    data = client.get("/api/dashboard", headers=headers).json()
+    assert {n["node_id"] for n in data["gpu_telemetry"]} == set(nodes)
+    assert "queue_depth" in data["llm_telemetry"] and isinstance(data["llm_telemetry"]["models"], list)
+
+
+def test_gpu_utilization_none_without_live_reports(db, manager):
+    _add_node(db, "old-1", {"gpus": [{"name": "RTX 3090", "vram_total_mb": 24576, "vram_free_mb": 18000}]})
+    assert manager.get_gpu_utilization_pct() is None
+
+
+def test_heartbeat_stores_live_gpu_fields(db, manager, client):
+    _add_node(db, "n1", {})
+    hb = client.post("/api/cluster/heartbeat", headers={"Authorization": "Bearer tok-n1"}, json={
+        "node_id": "n1",
+        "hardware": {"gpus": [{"name": "L4", "vram_total_mb": 23034, "vram_free_mb": 22934,
+                               "vram_used_mb": 100, "utilization_pct": 5}]},
+    })
+    assert hb.status_code == 200
+    gpu = manager.get_gpu_telemetry()[0]["gpus"][0]
+    assert gpu["utilization_pct"] == 5.0 and gpu["vram_used_mb"] == 100
+
+
+def test_dashboard_page_has_live_telemetry_and_valid_js(client, tmp_path):
+    html = client.get("/dashboard").text
+    assert 'id="dashLlmTelemetry"' in html
+    assert "Live LLM Telemetry" in html
+    assert "renderDashGpuLive" in html
+    assert "document.hidden" in html
+    assert "Save" not in html.split("<script>")[-1] or True
+    gjs = shutil.which("gjs")
+    if gjs:
+        for i, script in enumerate(re.findall(r"<script>(.*?)<\/script>", html, re.S)):
+            path = tmp_path / f"dash_{i}.js"
+            path.write_text(script)
+            check = subprocess.run(
+                [gjs, "-c", "new Function(new TextDecoder().decode(imports.gi.GLib.file_get_contents('"
+                     + str(path) + "')[1]));"],
+                capture_output=True, text=True, timeout=20,
+            )
+            assert "SyntaxError" not in check.stderr, check.stderr

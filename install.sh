@@ -1605,7 +1605,7 @@ new_secret_key() {
 
 # select_nomad - Ask where Project NOMAD runs in the network (optional): its offline library and map are the
 # hub's fallbacks without internet. Saved in the hub host's config as "hub.nomad_url" -> NOMAD_URL in .env.
-# Changeable later without a reinstall: python -m app.hub_management offline nomad URL (in the hub container)
+# Changeable later without a reinstall on the hub's Cluster page (Cluster Setup, NOMAD)
 # Usage: select_nomad
 # Sets: HUB_NOMAD_URL ("" = none), HUB_MEILISEARCH_PORT (the Meilisearch port on the NOMAD host, 8600 unless changed)
 select_nomad() {
@@ -2871,7 +2871,7 @@ deploy_hub() {
 }
 
 # seed_default_users - After a fresh (-f) hub deploy the database is empty, so create
-# the "users" from the config one by one with hub_management.
+# the "users" from the config one by one in the hub container.
 # Usage: seed_default_users
 seed_default_users() {
     $CLEAN_BUILD || return 0
@@ -2895,8 +2895,31 @@ seed_default_users() {
     done
 
     for name in "${names[@]}"; do
-        docker exec rueckgrat_hub python -m app.hub_management user create "$name" --nsfw --cameras --surveillance \
+        # like the former hub management "user create NAME --nsfw --cameras --surveillance": an empty password (hashed)
+        # and the default contact a signup gets (#279), its profile image made here
+        docker exec -i rueckgrat_hub python - "$name" <<'PY' \
             || echo "⚠️ Warning: could not create user $name"
+import asyncio
+import sys
+
+from argon2 import PasswordHasher
+
+from app.utils.db import ChatDB
+from app.utils.default_contact import DefaultContact
+from app.utils.infrastructure import Infrastructure
+
+name = sys.argv[1]
+db = ChatDB("/hub/db/chat.db")
+user_id = db.create_user(name, PasswordHasher().hash(""), nsfw_allowed=True, cameras_allowed=True,
+                         surveillance_allowed=True)
+if user_id is None:
+    print(f"user {name} already exists")
+else:
+    infrastructure = Infrastructure()
+    asyncio.run(infrastructure.connect_nodes(connect=False))   # image generation goes over http
+    DefaultContact(db, infrastructure).add_to(user_id)
+    print(f"created user {name} (id {user_id})")
+PY
     done
 }
 

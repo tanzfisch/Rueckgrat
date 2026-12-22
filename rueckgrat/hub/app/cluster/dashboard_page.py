@@ -50,14 +50,37 @@ class DashboardPage:
   .activity-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .activity-item { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; padding: .7rem .85rem; }
   .activity-item .stat-value { font-size: 1.2rem; }
+  .gpu-live { margin-top: .55rem; display: grid; gap: .35rem; }
+  .gpu-live-row { display: grid; grid-template-columns: minmax(70px, 1.2fr) 1fr minmax(90px, auto); gap: .5rem; align-items: center; font-size: .82rem; }
+  .gpu-live-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gpu-bar { height: 7px; border-radius: 4px; background: var(--panel-alt); border: 1px solid var(--border); overflow: hidden; }
+  .gpu-bar > span { display: block; height: 100%; background: var(--accent); }
+  .gpu-bar > span.hot { background: #f59e0b; }
+  .gpu-live-val { text-align: right; font-variant-numeric: tabular-nums; }
+  .llm-live-head { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
   .section-head h2 { margin-bottom: .9rem; }
+  .update-notice {
+    display: flex; flex-direction: column; gap: .45rem;
+    border: 1px solid #6b4f12; background: rgba(245, 158, 11, .08);
+    border-radius: 10px; padding: .7rem 1rem; margin-bottom: 1rem; font-size: .9rem;
+  }
+  .update-notice a { color: var(--accent); text-decoration: none; }
+  .update-notice a:hover { text-decoration: underline; }
+  .update-line { display: flex; align-items: center; justify-content: flex-end; gap: .6rem; margin: -.6rem 0 1rem; font-size: .8rem; }
+  .update-line button { font-size: .78rem; padding: .2rem .6rem; }
   @media (max-width: 900px) {
     .dash-node-grid { grid-template-columns: 1fr; }
   }
 """
 
     _CONTENT = r"""    <div id="dashError" class="msg err hidden"></div>
+
+    <div id="dashUpdates" class="update-notice hidden"></div>
+    <div class="update-line">
+      <span id="dashUpdatesChecked" class="muted"></span>
+      <button type="button" id="dashCheckUpdates" class="secondary" onclick="checkDashUpdates()">Check for updates</button>
+    </div>
 
     <div id="dashSummary" class="stat-grid">
       <div class="stat-card"><div class="stat-label">Hub Status</div><div class="stat-value muted">Loading...</div></div>
@@ -66,6 +89,7 @@ class DashboardPage:
     <section id="dashCapabilities">
       <h2>Capabilities</h2>
       <div id="capStrip" class="cap-strip"><span class="muted">Loading...</span></div>
+      <div id="dashSimulatedOffline" class="hidden" style="margin-top:.6rem"><span class="cap" style="color:#fbbf24;border-color:#6b4f12" title="Debug Tools: Offline Simulation"><span class="status-dot dot-warn"></span>Simulated offline is on: the hub acts as if there were no internet</span></div>
       <div id="dashNomad" class="muted" style="margin-top:.6rem;font-size:.9rem"></div>
     </section>
 
@@ -75,6 +99,11 @@ class DashboardPage:
         <a class="manage-link" href="/cluster">Manage in Cluster</a>
       </div>
       <div id="dashNodeGrid" class="dash-node-grid"><p class="muted">Loading nodes...</p></div>
+    </section>
+
+    <section id="dashLlmTelemetry">
+      <h2>Live LLM Telemetry</h2>
+      <div id="dashLlmLive"><p class="muted">Loading LLM telemetry...</p></div>
     </section>
 
     <section id="dashServices">
@@ -270,6 +299,61 @@ function statCard(label, valueHtml, subHtml) {
   );
 }
 
+let dashUpdatesOverride = null;
+let dashUpdatesChecking = false;
+
+function renderDashUpdates(data) {
+  const box = document.getElementById("dashUpdates");
+  const checked = document.getElementById("dashUpdatesChecked");
+  const btn = document.getElementById("dashCheckUpdates");
+  if (!box) return;
+  let u = data.updates || {};
+  if (dashUpdatesOverride && (!u.checked_at || dashUpdatesOverride.checked_at >= u.checked_at)) u = dashUpdatesOverride;
+  const src = u.source || {};
+  const ag = u.agents || {};
+  const lines = [];
+  if (src.status === "update_available") {
+    lines.push('<div><span class="status-dot dot-warn"></span>The source archive on GitHub changed since the last deploy. ' +
+      '<a href="/cluster">Apply &amp; Deploy in Cluster</a> to rebuild hub and nodes from it.</div>');
+  }
+  const outdated = Array.isArray(ag.outdated_nodes) ? ag.outdated_nodes : [];
+  if (ag.status === "update_available" && outdated.length) {
+    const names = outdated.map(n => escapeHtml(n.hostname || n.node_id) + " (" + escapeHtml(n.agent_version || "?") + ")").join(", ");
+    lines.push('<div><span class="status-dot dot-warn"></span>' + outdated.length + ' node' + (outdated.length === 1 ? "" : "s") +
+      ' run' + (outdated.length === 1 ? "s" : "") + ' a rueckgrat-agent older than the latest GitHub release v' +
+      escapeHtml(ag.latest_agent_version || "") + ': ' + names + '</div>');
+  }
+  box.innerHTML = lines.join("");
+  box.classList.toggle("hidden", !lines.length);
+  let info = "";
+  if (u.offline) info = "Update checks paused (offline)";
+  else if (dashUpdatesChecking || u.checking) info = "Checking for updates\u2026";
+  else if (u.checked_at) {
+    const d = new Date(u.checked_at);
+    if (!isNaN(d)) info = "Updates checked " + d.toLocaleString();
+  }
+  checked.textContent = info;
+  if (btn) btn.disabled = dashUpdatesChecking || !!u.offline;
+}
+
+async function checkDashUpdates() {
+  if (dashUpdatesChecking) return;
+  dashUpdatesChecking = true;
+  if (dashData) renderDashUpdates(dashData);
+  try {
+    dashUpdatesOverride = await apiFetch("/api/cluster/updates/check", { method: "POST" });
+  } catch (err) {
+    if (err.message !== "Unauthorized") {
+      const errBox = document.getElementById("dashError");
+      errBox.classList.remove("hidden");
+      errBox.textContent = "Could not check for updates: " + err.message;
+    }
+  } finally {
+    dashUpdatesChecking = false;
+    if (dashData) renderDashUpdates(dashData);
+  }
+}
+
 function renderDashSummary(data) {
   const hub = data.hub || {};
   const cluster = data.cluster || {};
@@ -356,7 +440,81 @@ function renderDashCapabilities(hub) {
   }).join("");
 }
 
-function renderDashNodes(nodes) {
+function fmtMb(v) {
+  if (v === null || v === undefined) return "?";
+  return v >= 1024 ? (v / 1024).toFixed(1) + " GB" : Math.round(v) + " MB";
+}
+
+function gpuBar(pct) {
+  const v = Math.max(0, Math.min(100, Number(pct) || 0));
+  return '<div class="gpu-bar"><span class="' + (v >= 90 ? "hot" : "") + '" style="width:' + v.toFixed(1) + '%"></span></div>';
+}
+
+function renderDashGpuLive(n, telemetry) {
+  const node = (telemetry || []).find(t => t.node_id === n.node_id);
+  const gpus = node && Array.isArray(node.gpus) ? node.gpus : [];
+  if (!gpus.length) return "";
+  const rows = gpus.map(g => {
+    const util = g.utilization_pct;
+    const utilText = (util === null || util === undefined) ? '<span class="muted">n/a</span>' : Math.round(util) + " %";
+    const vram = (g.vram_free_mb === null || g.vram_free_mb === undefined)
+      ? '<span class="muted">VRAM n/a</span>'
+      : fmtMb(g.vram_free_mb) + ' <span class="muted">free / ' + fmtMb(g.vram_total_mb) + '</span>';
+    const usedPct = (g.vram_total_mb > 0 && g.vram_used_mb !== null && g.vram_used_mb !== undefined) ? (g.vram_used_mb / g.vram_total_mb) * 100 : 0;
+    return (
+      '<div class="gpu-live-row" title="' + escapeHtml(g.name || "GPU") + '">' +
+        '<span class="gpu-live-name muted">' + escapeHtml(g.name || "GPU") + '</span>' +
+        gpuBar(util) +
+        '<span class="gpu-live-val">GPU ' + utilText + '</span>' +
+      '</div>' +
+      '<div class="gpu-live-row">' +
+        '<span class="gpu-live-name muted">VRAM headroom</span>' +
+        gpuBar(usedPct) +
+        '<span class="gpu-live-val">' + vram + '</span>' +
+      '</div>'
+    );
+  }).join("");
+  const stale = node && !node.online ? ' <span class="muted">(last seen before going offline)</span>' : "";
+  return '<div class="gpu-live"><div class="stat-label" style="margin-bottom:0">Live GPU' + stale + '</div>' + rows + '</div>';
+}
+
+function renderDashLlmTelemetry(t) {
+  const el = document.getElementById("dashLlmLive");
+  if (!el) return;
+  t = t || {};
+  const depth = Number(t.queue_depth) || 0;
+  const peak = Number(t.peak_queue_depth) || 0;
+  let html = (
+    '<div class="llm-live-head">' +
+      '<div><div class="stat-label">LLM queue depth</div><div class="stat-value">' + depth + '</div>' +
+        '<div class="stat-sub">requests in flight &middot; peak ' + peak + '</div></div>' +
+    '</div>'
+  );
+  const models = Array.isArray(t.models) ? t.models : [];
+  if (!models.length) {
+    html += '<p class="muted">No LLM inferences recorded yet. Tokens per second appear here after the first reply.</p>';
+  } else {
+    html += '<table class="svc-table"><thead><tr><th>Model</th><th>Tokens/s (last)</th><th>Tokens/s (avg)</th><th>Calls</th><th>In flight</th><th>Last seen</th></tr></thead><tbody>' +
+      models.map(m => {
+        const seen = m.last_seen ? new Date(m.last_seen) : null;
+        return (
+          '<tr>' +
+            '<td>' + escapeHtml(m.model || "unknown") + '</td>' +
+            '<td>' + (Number(m.tokens_per_sec) || 0).toFixed(1) + '</td>' +
+            '<td>' + (Number(m.avg_tokens_per_sec) || 0).toFixed(1) + '</td>' +
+            '<td>' + (Number(m.samples) || 0) + '</td>' +
+            '<td>' + (Number(m.in_flight) || 0) + '</td>' +
+            '<td class="muted">' + (seen && !isNaN(seen) ? escapeHtml(seen.toLocaleTimeString()) : "-") + '</td>' +
+          '</tr>'
+        );
+      }).join("") +
+      '</tbody></table>' +
+      '<div class="stat-sub">Average over the last ' + Math.round((Number(t.window_seconds) || 300) / 60) + ' minutes.</div>';
+  }
+  el.innerHTML = html;
+}
+
+function renderDashNodes(nodes, gpuTelemetry) {
   const grid = document.getElementById("dashNodeGrid");
   if (!nodes.length) {
     grid.innerHTML = '<p class="muted">No paired nodes yet. <a class="manage-link" href="/cluster">Pair a node in Cluster</a>.</p>';
@@ -386,6 +544,7 @@ function renderDashNodes(nodes) {
         '<div class="role-pills">' + renderDashRolePills(roles) + '</div>' +
         '<div class="meta-line">' + fmtDashContainers(n.containers) + '</div>' +
         renderDashUsage(n) +
+        renderDashGpuLive(n, gpuTelemetry) +
         (n.last_error ? '<div class="msg err">' + escapeHtml(n.last_error) + '</div>' : '') +
         '<div style="margin-top:.4rem"><a class="manage-link" href="/cluster">Manage in Cluster</a></div>' +
       '</div>'
@@ -452,10 +611,14 @@ function renderDashboard(data) {
   const cname = (data.cluster && data.cluster.name) || "";
   document.getElementById("headerCluster").textContent = cname ? ("· " + cname) : "";
   document.title = cname ? ("Rückgrat · Dashboard (" + cname + ")") : "Rückgrat · Dashboard";
+  renderDashUpdates(data);
   renderDashSummary(data);
   renderDashCapabilities(data.hub || {});
+  const simulated = document.getElementById("dashSimulatedOffline");
+  if (simulated) simulated.classList.toggle("hidden", !data.simulate_offline);
   renderDashNomad(data.nomad || {}, data.hub || {});
-  renderDashNodes(data.nodes || []);
+  renderDashNodes(data.nodes || [], data.gpu_telemetry || []);
+  renderDashLlmTelemetry(data.llm_telemetry);
   renderDashServices(data.services || [], data.models || {});
   renderDashActivity(data.stats || {});
 }
@@ -480,7 +643,8 @@ async function loadDashboard() {
 }
 
 window.onHubLogin = loadDashboard;
-setInterval(() => { if (getToken()) loadDashboard(); }, 5000);
+setInterval(() => { if (getToken() && !document.hidden) loadDashboard(); }, 3000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && getToken()) loadDashboard(); });
 setInterval(updateDeployElapsed, 1000);
 """
 

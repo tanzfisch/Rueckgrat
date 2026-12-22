@@ -22,7 +22,17 @@ class ClusterPage:
           <label class="field">Source SHA-256 (optional)
             <input id="setSourceSha" placeholder="Optional tarball SHA-256">
           </label>
+          <label class="field">Local source node
+            <select id="setLocalSourceNodeId"></select>
+          </label>
+          <label class="field">Local source directory (optional)
+            <div class="row" style="gap:.4rem;align-items:center">
+              <input id="setLocalSourceDir" placeholder="/home/martin/dev/Rueckgrat" style="flex:1">
+              <button id="clearLocalSourceBtn" type="button" class="secondary hidden" onclick="clearLocalSourceDir()">Clear</button>
+            </div>
+          </label>
         </div>
+        <div id="localSourceBadge" class="msg ok hidden" style="margin-top:.5rem"></div>
         <h2 style="margin-top:1.1rem">Agent self-update</h2>
         <div class="row" style="margin-top:.6rem;gap:.6rem;align-items:center">
           <span class="muted">Agents install the latest R&uuml;ckgrat release from GitHub (binary and SHA-256 picked per node architecture).</span>
@@ -52,6 +62,14 @@ class ClusterPage:
             </label>
             <label class="field">Hugging Face token (HF_TOKEN)
               <input id="advHfToken" type="password" autocomplete="new-password" placeholder="Optional gated model token">
+            </label>
+            <label class="field">Hub Management access
+              <span class="row" style="gap:.4rem;align-items:center">
+                <input id="advAllowInternetHubManager" type="checkbox" style="width:auto">
+                <span>Allow Hub Management from the internet</span>
+              </span>
+              <span class="muted" style="font-size:.85em">Off by default (LAN only). Turn on only if you intentionally want to reach Hub Management through your tunnel or public hostname.</span>
+              <span id="internetHubManagerMsg" class="msg autosave-msg" style="margin:0"></span>
             </label>
           </div>
         </details>
@@ -431,6 +449,12 @@ function renderSettings(s) {
   document.getElementById("setClusterName").value = s.cluster_name || "";
   document.getElementById("setSourceUrl").value = s.default_source_url || "";
   document.getElementById("setSourceSha").value = s.default_source_sha256 || "";
+  savedLocalSourceNodeId = s.local_source_node_id || "";
+  document.getElementById("setLocalSourceDir").value = s.local_source_dir || "";
+  const internetHubManager = document.getElementById("advAllowInternetHubManager");
+  if (internetHubManager && document.activeElement !== internetHubManager) internetHubManager.checked = s.allow_internet_hub_manager === true;
+  renderLocalSourceNodeOptions(currentNodes);
+  updateLocalSourceBadge();
   const adv = s.advanced || {};
   const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = (val !== undefined && val !== null) ? String(val) : ""; };
   setVal("advSignupMode", adv.signup_mode || "invite");
@@ -1291,6 +1315,8 @@ async function loadState() {
     renderPeers(data.discovered_peers || []);
     currentNodes = data.nodes || [];
     renderCloudflareNodeOptions(currentNodes);
+    renderLocalSourceNodeOptions(currentNodes);
+    updateLocalSourceBadge();
     roleEstimates = data.role_estimates || {};
     modelChoices = data.model_choices || {};
     selectedModels = data.models || (data.settings && data.settings.models) || {};
@@ -1572,6 +1598,11 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
     return;
   }
   try {
+    if (settingsDirty && !(await saveAdvancedSettings())) {
+      msg.className = "msg err";
+      msg.textContent = "Cluster settings could not be saved. Fix them first.";
+      return;
+    }
     if (cloudflareDirty && !(await saveCloudflareSetup())) {
       msg.className = "msg err";
       msg.textContent = "Cloudflare Tunnel settings could not be saved. Fix them first.";
@@ -1603,6 +1634,52 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
 
 let cloudflareDirty = false;
 let savedCloudflareNodeId = "";
+let savedLocalSourceNodeId = "";
+function renderLocalSourceNodeOptions(nodes) {
+  const sel = document.getElementById("setLocalSourceNodeId");
+  if (!sel) return;
+  const list = nodes || [];
+  const hub = list.find(isHubNode);
+  const previous = settingsDirty ? sel.value : savedLocalSourceNodeId;
+  const hubLabel = hub ? ((hub.hostname || hub.ip || "Hub") + " (Hub)") : "Hub";
+  const options = ['<option value="">' + escapeHtml(hubLabel) + '</option>'];
+  for (const n of list) {
+    if (isHubNode(n)) continue;
+    const name = n.hostname || n.node_id;
+    const label = n.ip && n.ip !== name ? (name + " (" + n.ip + ")") : name;
+    options.push('<option value="' + escapeHtml(n.node_id) + '">' + escapeHtml(label) + '</option>');
+  }
+  sel.innerHTML = options.join("");
+  const wanted = previous && !(hub && previous === hub.node_id) ? previous : "";
+  sel.value = wanted;
+  if (sel.value !== wanted) sel.value = "";
+}
+function updateLocalSourceBadge() {
+  const dirEl = document.getElementById("setLocalSourceDir");
+  const nodeEl = document.getElementById("setLocalSourceNodeId");
+  const badge = document.getElementById("localSourceBadge");
+  const clearBtn = document.getElementById("clearLocalSourceBtn");
+  if (!dirEl || !badge) return;
+  const dir = (dirEl.value || "").trim();
+  if (clearBtn) clearBtn.classList.toggle("hidden", !dir);
+  if (!dir) {
+    badge.classList.add("hidden");
+    badge.textContent = "";
+    return;
+  }
+  const selectedOpt = nodeEl && nodeEl.selectedOptions && nodeEl.selectedOptions[0];
+  const nodeLabel = selectedOpt ? selectedOpt.textContent : "Hub";
+  badge.textContent = "Local source deploy active: Apply & Deploy will pack " + nodeLabel + ":" + dir + " and deploy it to all nodes instead of the Source URL.";
+  badge.classList.remove("hidden");
+}
+function clearLocalSourceDir() {
+  const dirEl = document.getElementById("setLocalSourceDir");
+  if (!dirEl) return;
+  dirEl.value = "";
+  settingsDirty = true;
+  updateLocalSourceBadge();
+  saveAdvancedSettings();
+}
 function isHubNode(n) {
   return n.mode === "hub" || (n.roles || []).includes("hub");
 }
@@ -1837,10 +1914,11 @@ document.getElementById("importSettingsFile").addEventListener("change", async (
   }
 });
 
-document.getElementById("settingsForm").addEventListener("input", () => { settingsDirty = true; });
+document.getElementById("settingsForm").addEventListener("input", e => { if (e.target && e.target.id === "advAllowInternetHubManager") return; settingsDirty = true; updateLocalSourceBadge(); });
 document.getElementById("settingsForm").addEventListener("change", e => {
   // password fields save only when a new value was typed (blank keeps the stored secret)
   if (e.target && e.target.type === "password" && !(e.target.value || "").trim()) return;
+  if (e.target && e.target.id === "advAllowInternetHubManager") return;   // saved on its own, see below
   saveAdvancedSettings();
 });
 document.getElementById("settingsForm").addEventListener("keydown", e => {
@@ -1852,6 +1930,25 @@ document.getElementById("settingsForm").addEventListener("submit", e => { e.prev
 
 function saveAdvancedSettings() {
   return queueAutosave("settings", doSaveAdvancedSettings);
+}
+
+// #326 LAN-only Hub Management: the switch saves immediately on change and counts at once, no deploy needed
+document.getElementById("advAllowInternetHubManager").addEventListener("change", () => {
+  queueAutosave("internetHubManager", doSaveInternetHubManager);
+});
+
+async function doSaveInternetHubManager() {
+  const box = document.getElementById("advAllowInternetHubManager");
+  showAutosaveMsg("internetHubManagerMsg", "Saving\u2026", "");
+  try {
+    const saved = await putDeferredSettings({ allow_internet_hub_manager: box.checked });
+    box.checked = saved.allow_internet_hub_manager === true;
+    showAutosaveMsg("internetHubManagerMsg", box.checked ? "Saved \u2014 Hub Management can be reached from the internet" : "Saved \u2014 Hub Management is LAN only", "ok");
+    return true;
+  } catch (err) {
+    showAutosaveMsg("internetHubManagerMsg", err.message, "err");
+    return false;
+  }
 }
 
 async function doSaveAdvancedSettings() {
@@ -1896,6 +1993,8 @@ async function doSaveAdvancedSettings() {
     await putDeferredSettings({
       default_source_url: val("setSourceUrl"),
       default_source_sha256: val("setSourceSha"),
+      local_source_node_id: val("setLocalSourceNodeId"),
+      local_source_dir: val("setLocalSourceDir"),
       advanced: advanced,
     });
     settingsDirty = false;

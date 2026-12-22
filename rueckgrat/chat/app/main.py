@@ -299,10 +299,14 @@ class App:
             else:
                 Hub.decline_certificate()
         elif state == HubTrust.CHANGED:
-            MessageBox.error(self.page, f"The hub {trust.key()} shows a different certificate than the one trusted before, "
-                                        f"the app does not connect to it.\n\ntrusted: SHA-256 {trust.pinned_fingerprint()}\n"
-                                        f"shown now: SHA-256 {trust.fingerprint()}\n\nIf the hub got a new certificate on purpose, "
-                                        f"forget the old one under Settings, Network.", title="Hub certificate changed")
+            # #326 like the surveillance app: forget the old certificate here, then the new one is asked to be trusted
+            if await MessageBox.open(self.page, f"The hub {trust.key()} shows a different certificate than the one trusted before, "
+                                                f"the app does not connect to it.\n\ntrusted: SHA-256 {trust.pinned_fingerprint()}\n"
+                                                f"shown now: SHA-256 {trust.fingerprint()}\n\n"
+                                                f"Forget the old one only if the hub got a new certificate on purpose.",
+                                     title="Hub certificate changed", ok_text="Forget the old one"):
+                Hub.forget_certificate()
+                await self._ask_trust()
         elif state == HubTrust.INVALID:
             MessageBox.error(self.page, f"The certificate of the hub {trust.key()} can not be used: {trust.error()}\n\n"
                                         f"Connect with a name the certificate is made for (e.g. rueckgrat.hub) or renew it "

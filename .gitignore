@@ -226,6 +226,7 @@ rueckgrat/config
 rueckgrat/caddy/*.cert
 rueckgrat/caddy/*.key
 rueckgrat/chat/app/*.cert
+rueckgrat/agent/build-debug
 .dart_tool
 
 notes.txt

@@ -95,7 +95,7 @@ class CompanionSettings:
         }
 
     def limits_text(self) -> str:
-        """the limits in one line, for the hub management"""
+        """the limits in one line, for the companion status"""
         quiet = "never quiet" if self.quiet_from == self.quiet_until else f"quiet {self.quiet_from}-{self.quiet_until}h"
         return (f"{self.chattiness_name}: {self.chattiness.max_per_day}/day, {self.chattiness.min_hours:g}h apart, {quiet}, "
                 f"not within {USER_ACTIVE_MINUTES} min of the user writing, {self.chattiness.max_rows} rows per pass, "

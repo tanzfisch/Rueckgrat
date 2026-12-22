@@ -14,8 +14,10 @@
 #include "agent_state.h"
 #include "hardware_probe.h"
 #include "lan_discovery.h"
+#include "log_collector.h"
 #include "node_identity.h"
 #include "pairing_manager.h"
+#include "source_packer.h"
 #include "stack_manager.h"
 
 namespace rueckgrat::agent {
@@ -28,6 +30,7 @@ public:
                const LanDiscovery& discovery,
                PairingManager& pairingManager,
                StackManager& stackManager,
+               const CommandRunner& commandRunner,
                uint16_t port = 8443,
                std::string bindAddress = "0.0.0.0");
 
@@ -49,6 +52,8 @@ private:
     // unpaired so the bootstrap page can be retried.
     void finishBootstrap();
     nlohmann::json redactSecrets(nlohmann::json deploy) const;
+    // True when the request carries the bearer token the Hub assigned at pairing.
+    bool isAuthorizedHubRequest(const httplib::Request& req) const;
 
     AgentState& m_state;
     const NodeIdentity& m_identity;
@@ -56,6 +61,8 @@ private:
     const LanDiscovery& m_discovery;
     PairingManager& m_pairingManager;
     StackManager& m_stackManager;
+    LogCollector m_logCollector;
+    SourcePacker m_sourcePacker;
 
     uint16_t m_requestedPort;
     std::atomic<uint16_t> m_boundPort{0};

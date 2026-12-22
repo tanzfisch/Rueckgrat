@@ -6,7 +6,7 @@ import http.client
 import json
 import socket
 import ssl
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 
 class AgentClientError(RuntimeError):
@@ -63,6 +63,67 @@ class AgentClient:
             raise AgentClientError(f"Agent pairing rejected ({status}): {detail}")
         return self._parse_json(body)
 
+    def fetch_node_logs(
+        self,
+        agent_url: str,
+        auth_token: str,
+        cert_fingerprint: str,
+        tail: int = 200,
+        since: str = "",
+        service: str = "",
+        include_agent: bool = True,
+    ) -> tuple[int, dict]:
+        """Asks a paired agent for its recent logs (GET /api/logs) with the node's bearer token.
+
+        Returns (HTTP status, parsed body). Older agents without the endpoint answer 404.
+        """
+        normalized = self.normalize_url(agent_url)
+        params: dict[str, str] = {"tail": str(int(tail)), "include_agent": "true" if include_agent else "false"}
+        if since:
+            params["since"] = since
+        if service:
+            params["service"] = service
+        status, body, _cert_fp = self._request(
+            "GET",
+            normalized,
+            "/api/logs?" + urlencode(params),
+            expected_fingerprint=(cert_fingerprint or "").strip().lower(),
+            headers={"Authorization": "Bearer " + auth_token},
+            timeout=5.0,   # a slow node must not hold up the combined log view
+        )
+        try:
+            data = json.loads(body) if body else {}
+        except json.JSONDecodeError:
+            data = {}
+        return status, data if isinstance(data, dict) else {}
+
+    def fetch_source_tarball(
+        self,
+        agent_url: str,
+        auth_token: str,
+        cert_fingerprint: str,
+        path: str,
+    ) -> bytes:
+        """Asks a paired agent to pack a local checkout directory as a .tar.gz archive."""
+        normalized = self.normalize_url(agent_url)
+        status, raw, _cert_fp = self._request_raw(
+            "GET",
+            normalized,
+            "/api/source-tarball?" + urlencode({"path": path}),
+            expected_fingerprint=(cert_fingerprint or "").strip().lower(),
+            headers={
+                "Authorization": "Bearer " + auth_token,
+                "Accept": "application/gzip, application/json",
+            },
+            timeout=120.0,
+        )
+        if status != 200:
+            detail = self._extract_error(raw.decode("utf-8", errors="replace")) or f"HTTP {status}"
+            raise AgentClientError(f"Agent failed to pack local source ({status}): {detail}")
+        if not raw:
+            raise AgentClientError("Agent returned an empty source archive")
+        return raw
+
     def _request(
         self,
         method: str,
@@ -70,13 +131,37 @@ class AgentClient:
         path: str,
         body: bytes | None = None,
         expected_fingerprint: str = "",
+        headers: dict[str, str] | None = None,
+        timeout: float | None = None,
     ) -> tuple[int, str, str]:
+        status, raw, cert_fp = self._request_raw(
+            method,
+            base_url,
+            path,
+            body=body,
+            expected_fingerprint=expected_fingerprint,
+            headers=headers,
+            timeout=timeout,
+        )
+        return status, raw.decode("utf-8", errors="replace"), cert_fp
+
+    def _request_raw(
+        self,
+        method: str,
+        base_url: str,
+        path: str,
+        body: bytes | None = None,
+        expected_fingerprint: str = "",
+        headers: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> tuple[int, bytes, str]:
         parsed = urlparse(base_url)
         host = parsed.hostname or ""
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        headers = {"Accept": "application/json"}
+        request_headers = {"Accept": "application/json"}
+        request_headers.update(headers or {})
         if body is not None:
-            headers["Content-Type"] = "application/json"
+            request_headers["Content-Type"] = "application/json"
 
         conn: http.client.HTTPConnection | None = None
         try:
@@ -85,7 +170,7 @@ class AgentClient:
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
                 context.check_hostname = False
                 context.verify_mode = ssl.CERT_NONE
-                conn = http.client.HTTPSConnection(host, port, timeout=self._timeout, context=context)
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout or self._timeout, context=context)
                 conn.connect()
                 der_cert = conn.sock.getpeercert(binary_form=True)
                 if not der_cert:
@@ -94,12 +179,12 @@ class AgentClient:
                 if expected_fingerprint and not hmac.compare_digest(cert_fp, expected_fingerprint):
                     raise AgentClientError("Pinned agent TLS certificate fingerprint mismatch")
             else:
-                conn = http.client.HTTPConnection(host, port, timeout=self._timeout)
+                conn = http.client.HTTPConnection(host, port, timeout=timeout or self._timeout)
                 conn.connect()
 
-            conn.request(method, path, body=body, headers=headers)
+            conn.request(method, path, body=body, headers=request_headers)
             resp = conn.getresponse()
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read()
             return resp.status, raw, cert_fp
         except AgentClientError:
             raise

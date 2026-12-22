@@ -4,7 +4,7 @@ import html
 
 
 class HubShell:
-    """Shared dark-themed shell for the Hub Management sub-sites (Dashboard, Cluster, Users).
+    """Shared dark-themed shell for the Hub Management sub-sites (Dashboard, Cluster, Logs, Users, Debug).
 
     Owns the common CSS, the header with the sub-site navigation, the sign-in box and the
     shared auth script (the JWT lives in sessionStorage, so it is kept when switching sub-sites).
@@ -15,7 +15,10 @@ class HubShell:
     SUBSITES = (
         ("dashboard", "/dashboard", "Dashboard"),
         ("cluster", "/cluster", "Cluster"),
+        ("logs", "/logs", "Logs"),
         ("users", "/users", "Users"),
+        ("analytics", "/analytics", "Analytics"),
+        ("debug", "/debug", "Debug"),
     )
 
     _CSS = r"""  :root {
@@ -467,14 +470,23 @@ async function apiFetch(url, opts) {
   if (token) headers["Authorization"] = "Bearer " + token;
   if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const res = await fetch(url, Object.assign({}, opts, { headers: headers }));
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (_) {}
   if (res.status === 401) {
     setToken("");
     showLogin();
     throw new Error("Unauthorized");
   }
-  const text = await res.text();
-  let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch (_) {}
+  // #326 signed in, but not a Hub Management admin: back to the sign-in with a clear message
+  if (res.status === 403 && data.detail === "Admin access required") {
+    setToken("");
+    showLogin();
+    const msg = document.getElementById("loginMsg");
+    msg.className = "msg err";
+    msg.textContent = "Admin access required. Sign in with an admin account.";
+    throw new Error("Unauthorized");
+  }
   if (!res.ok) throw new Error(data.detail || data.error || ("HTTP " + res.status));
   return data;
 }

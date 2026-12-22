@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -17,6 +18,8 @@ public:
         std::string name;
         uint64_t vramTotalMb = 0;
         uint64_t vramFreeMb = 0;
+        std::optional<uint64_t> vramUsedMb;      // live, empty when the GPU does not report it
+        std::optional<double> utilizationPct;    // live GPU utilization in percent, empty when not reported
 
         nlohmann::json toJson() const;
         static GpuInfo fromJson(const nlohmann::json& data);
@@ -52,6 +55,7 @@ private:
     void probeGpus(Snapshot& snapshot) const;
     void probeNvidiaGpus(Snapshot& snapshot) const;
     void probeAmdGpus(Snapshot& snapshot) const;
+    CommandRunner::Result runNvidiaSmi(const std::vector<std::string>& query) const;
     std::string probeCudaVersion() const;
 
     const CommandRunner& m_runner;
