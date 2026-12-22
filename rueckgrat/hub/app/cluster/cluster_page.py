@@ -1058,7 +1058,7 @@ function renderDeployStrip(n, openLogs, logScroll) {
       '<div class="deploy-head">' +
         (target ? '<span class="muted">' + escapeHtml(target) + '</span>' : '') +
         (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
-        (message ? '<span class="muted">&middot; ' + escapeHtml(message) + '</span>' : '') +
+        (message ? '<span class="muted">' + ((target || started) ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
         (canCancel ? '<button type="button" class="secondary deploy-cancel-btn" onclick="cancelNodeDeploy(\'' + nid + '\', this)">Cancel</button>' : '') +
       '</div>' +
       '<div class="deploy-bar"><span></span></div>' +

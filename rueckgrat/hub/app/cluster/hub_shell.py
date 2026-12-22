@@ -48,7 +48,7 @@ class HubShell:
     background: var(--panel);
   }
   header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
-  main { max-width: 1080px; margin: 1.5rem auto; padding: 0 1.25rem 3rem; }
+  main { max-width: 1440px; margin: 1.5rem auto; padding: 0 1.25rem 3rem; }
   section {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -58,6 +58,8 @@ class HubShell:
   }
   h2 { margin: 0 0 .9rem; font-size: 1rem; font-weight: 600; }
   .muted { color: var(--muted); font-size: .88rem; }
+  a, a:visited { color: #60a5fa; text-decoration: none; }
+  a:hover { text-decoration: underline; }
   .row { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
   .grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
   label.field { display: flex; flex-direction: column; gap: .3rem; font-size: .82rem; color: var(--muted); }
@@ -103,6 +105,17 @@ class HubShell:
     margin-bottom: .9rem;
   }
   .node-card:last-child { margin-bottom: 0; }
+  #nodesList {
+    display: grid;
+    gap: .9rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  #nodesList > .node-card { margin-bottom: 0; }
+  #nodesList > p { grid-column: 1 / -1; }
+  @media (max-width: 900px) {
+    #nodesList { grid-template-columns: 1fr; }
+  }
   .node-head {
     display: flex;
     justify-content: space-between;

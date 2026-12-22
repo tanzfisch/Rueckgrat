@@ -32,7 +32,8 @@ class DashboardPage:
   }
   .cap.off { color: var(--muted); }
   .cap .status-dot { margin-right: .45rem; }
-  .dash-node-grid { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  .dash-node-grid { display: grid; gap: .9rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .dash-node-grid > p { grid-column: 1 / -1; }
   .dash-node { margin-bottom: 0; }
   .dash-node .meta-line { margin-bottom: .5rem; }
   table.svc-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
@@ -51,7 +52,7 @@ class DashboardPage:
   .activity-item .stat-value { font-size: 1.2rem; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
   .section-head h2 { margin-bottom: .9rem; }
-  @media (max-width: 600px) {
+  @media (max-width: 900px) {
     .dash-node-grid { grid-template-columns: 1fr; }
   }
 """
@@ -244,10 +245,9 @@ function renderDashDeployStrip(n, openLogs) {
   return (
     '<div class="' + cls + '">' +
       '<div class="deploy-head">' +
-        '<span class="deploy-phase">' + escapeHtml(status) + '</span>' +
         (target ? '<span class="muted">' + escapeHtml(target) + '</span>' : '') +
         (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
-        (message ? '<span class="muted">&middot; ' + escapeHtml(message) + '</span>' : '') +
+        (message ? '<span class="muted">' + ((target || started) ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
       '</div>' +
       '<div class="deploy-bar"><span></span></div>' +
       (showLog
