@@ -59,6 +59,14 @@ int main() {
     EXPECT_EQ(noGpuSnap.gpus.size(), 0u);
     EXPECT_EQ(noGpuSnap.cudaVersion, "");
 
+    EXPECT_TRUE(!snap.arch.empty());
+    EXPECT_EQ(snap.arch, HardwareProbe::detectArch());
+    EXPECT_EQ(HardwareProbe::Snapshot::fromJson(snap.toJson()).arch, snap.arch);
+    EXPECT_EQ(HardwareProbe::normalizeArch("amd64"), "x86_64");
+    EXPECT_EQ(HardwareProbe::normalizeArch("X86_64"), "x86_64");
+    EXPECT_EQ(HardwareProbe::normalizeArch("arm64"), "aarch64");
+    EXPECT_EQ(HardwareProbe::normalizeArch("aarch64"), "aarch64");
+
 
     // AMD GPU detection via sysfs + lspci
     TempDir fakeDrm("hw-amd");

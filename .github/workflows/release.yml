@@ -156,7 +156,10 @@ jobs:
 
       - name: Build and test the agent
         run: |
-          cmake -S rueckgrat/agent -B rueckgrat/agent/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          # stamp the release version into the binary so the hub can tell which agents are up to date
+          AGENT_VERSION="${TAG#v}"
+          cmake -S rueckgrat/agent -B rueckgrat/agent/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DRUECKGRAT_AGENT_VERSION="${AGENT_VERSION}"
           cmake --build rueckgrat/agent/build
           ctest --test-dir rueckgrat/agent/build --output-on-failure
           mkdir -p dist

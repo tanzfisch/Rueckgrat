@@ -16,12 +16,6 @@ class ClusterPage:
       <h2>Cluster Settings</h2>
       <form id="settingsForm">
         <div class="grid">
-          <label class="field">Cluster name
-            <input id="setClusterName" placeholder="production">
-          </label>
-          <label class="field">Hub URL (reachable by worker nodes)
-            <input id="setHubUrl" placeholder="http://192.168.2.39:14223">
-          </label>
           <label class="field">Default Source URL or checkout path
             <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz">
           </label>
@@ -30,18 +24,10 @@ class ClusterPage:
           </label>
         </div>
         <h2 style="margin-top:1.1rem">Agent self-update</h2>
-        <div>
-          <div class="grid" style="margin-top:.75rem">
-            <label class="field">Target agent version
-              <input id="setAgentVer" placeholder="0.2.0">
-            </label>
-            <label class="field">Binary download URL
-              <input id="setAgentUrl" placeholder="https://.../rueckgrat-agent">
-            </label>
-            <label class="field">Binary SHA-256
-              <input id="setAgentSha" placeholder="64-hex SHA-256">
-            </label>
-          </div>
+        <div class="row" style="margin-top:.6rem;gap:.6rem;align-items:center">
+          <span class="muted">Agents install the latest R&uuml;ckgrat release from GitHub (binary and SHA-256 picked per node architecture).</span>
+          <button id="updateAllAgentsBtn" type="button" class="secondary" onclick="updateAgents()">Update all agents</button>
+          <span id="agentUpdateMsg" class="msg" style="margin:0"></span>
         </div>
         <details class="adv-group">
           <summary>Hub &amp; Access</summary>
@@ -206,6 +192,13 @@ class ClusterPage:
     </section>
 
     <section id="setupSection">
+      <div class="row" style="gap:.5rem;align-items:flex-end;margin-bottom:.9rem">
+        <label class="field">Cluster name
+          <input id="setClusterName" placeholder="production">
+        </label>
+        <button id="saveClusterNameBtn" type="button" class="secondary" onclick="saveClusterName()">Save</button>
+        <span id="clusterNameMsg" class="msg" style="margin:0"></span>
+      </div>
       <h2>Cluster Setup</h2>
       <p class="muted setup-intro">Choose what R&uuml;ckgrat should do and tick the individual services underneath. Use Auto-suggest to place each service on a node that has room for it, or pick the node yourself on the right.</p>
       <div id="setupFeatures"><p class="muted">Loading features...</p></div>
@@ -304,6 +297,46 @@ function showTab(name) {
 }
 
 let settingsDirty = false;
+let clusterNameDirty = false;
+document.getElementById("setClusterName").addEventListener("input", () => { clusterNameDirty = true; });
+document.getElementById("setClusterName").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); saveClusterName(); } });
+
+async function saveClusterName() {
+  const msg = document.getElementById("clusterNameMsg");
+  msg.className = "msg";
+  msg.textContent = "Saving...";
+  try {
+    await apiFetch("/api/cluster/settings", {
+      method: "PUT",
+      body: JSON.stringify({ cluster_name: document.getElementById("setClusterName").value.trim() }),
+    });
+    clusterNameDirty = false;
+    msg.className = "msg ok";
+    msg.textContent = "Saved.";
+    await loadState();
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = err.message;
+  }
+}
+
+async function updateAgents(nodeId) {
+  const msg = document.getElementById("agentUpdateMsg");
+  if (!nodeId && !confirm("Update the agent on every paired node to the latest GitHub release?")) return;
+  try {
+    const res = await apiFetch("/api/cluster/agents/update", {
+      method: "POST",
+      body: JSON.stringify(nodeId ? { node_id: nodeId } : {}),
+    });
+    const nodes = res.nodes || [];
+    const text = nodes.length
+      ? ("Agent update to v" + nodes[0].version + " queued for " + nodes.map(n => n.hostname || n.node_id).join(", ") + "; applied on the next heartbeat.")
+      : "No paired nodes to update.";
+    if (msg) { msg.className = "msg ok"; msg.textContent = text; } else { alert(text); }
+  } catch (err) {
+    if (msg) { msg.className = "msg err"; msg.textContent = err.message; } else { alert("Agent update failed: " + err.message); }
+  }
+}
 let hfTokenSet = false;
 
 function jumpToHfToken(e) {
@@ -357,15 +390,10 @@ function renderSettings(s) {
   document.title = cname ? ("Rückgrat · Cluster (" + cname + ")") : "Rückgrat · Cluster";
   hfTokenSet = Boolean((s.advanced || {}).hf_token_set);
   updateHfTokenNotice();
-  if (settingsDirty || cloudflareDirty || (document.activeElement && (document.activeElement.closest("#settingsForm") || document.activeElement.closest("#setupCloudflare")))) return;
+  if (settingsDirty || clusterNameDirty || cloudflareDirty || (document.activeElement && (document.activeElement.closest("#settingsForm") || document.activeElement.closest("#setupCloudflare")))) return;
   document.getElementById("setClusterName").value = s.cluster_name || "";
-  document.getElementById("setHubUrl").value = s.hub_url || window.location.origin;
   document.getElementById("setSourceUrl").value = s.default_source_url || "";
   document.getElementById("setSourceSha").value = s.default_source_sha256 || "";
-  const upd = s.agent_update || {};
-  document.getElementById("setAgentVer").value = upd.version || "";
-  document.getElementById("setAgentUrl").value = upd.download_url || "";
-  document.getElementById("setAgentSha").value = upd.sha256 || "";
   const adv = s.advanced || {};
   const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = (val !== undefined && val !== null) ? String(val) : ""; };
   setVal("advSignupMode", adv.signup_mode || "invite");
@@ -1136,6 +1164,7 @@ function renderNodes(nodes, validBackends) {
           '</div>' +
           '<div class="node-head-actions" style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">' +
             '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span><span class="muted"> &middot; ' + escapeHtml(syncText) + ' &middot; rev ' + escapeHtml(n.applied_revision || "-") + '</span>' +
+            '<button type="button" class="secondary" style="padding:.2rem .55rem;font-size:.8rem" onclick="updateAgents(\'' + nid + '\')">Update agent</button>' +
             '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" onclick="removeNode(\'' + nid + '\')">Remove node</button>' +
           '</div>' +
         '</div>' +
@@ -1247,7 +1276,7 @@ async function pairHost(agentUrl, inputId) {
   msg.className = "msg";
   msg.textContent = "Pairing " + agentUrl + "...";
   try {
-    const hubUrl = (document.getElementById("setHubUrl").value || window.location.origin).trim();
+    const hubUrl = window.location.origin;
     await apiFetch("/api/cluster/nodes/pair", {
       method: "POST",
       body: JSON.stringify({ agent_url: agentUrl, pairing_code: code, hub_url: hubUrl }),
@@ -1720,12 +1749,8 @@ document.getElementById("settingsForm").addEventListener("submit", async e => {
       method: "PUT",
       body: JSON.stringify({
         cluster_name: document.getElementById("setClusterName").value.trim(),
-        hub_url: document.getElementById("setHubUrl").value.trim(),
         default_source_url: document.getElementById("setSourceUrl").value.trim(),
         default_source_sha256: document.getElementById("setSourceSha").value.trim(),
-        agent_update_version: document.getElementById("setAgentVer").value.trim(),
-        agent_update_url: document.getElementById("setAgentUrl").value.trim(),
-        agent_update_sha256: document.getElementById("setAgentSha").value.trim(),
         advanced: advanced,
       }),
     });

@@ -9,6 +9,8 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import urllib.error
+import urllib.request
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -99,6 +101,7 @@ class ClusterManager:
         self._renderer = renderer or StackRenderer()
         self._agent_client = agent_client or AgentClient()
         self._lock = threading.Lock()
+        self._agent_release_cache: dict[tuple[str, str], dict] = {}
         self._discovered_peers: dict[str, tuple[float, dict]] = {}
         self._init_tables()
         self._ensure_default_settings()
@@ -1140,14 +1143,208 @@ class ClusterManager:
                 "download_url": update_cfg["download_url"],
                 "sha256": update_cfg["sha256"],
             }
+        else:
+            pending_update = self._take_pending_agent_update(node_id, agent_version)
+            if pending_update is not None:
+                response["agent_update"] = pending_update
 
         return response
+
+    # ---- agent self-update from GitHub Releases ----------------------------------------------
+
+    AGENT_RELEASES_URL = "https://github.com/tanzfisch/Rueckgrat/releases"
+    AGENT_UPDATE_PENDING_KEY = "agent_update_pending"
+    AGENT_RELEASE_CACHE_SECONDS = 600.0
+
+    @staticmethod
+    def normalize_agent_arch(value: str) -> str:
+        arch = str(value or "").strip().lower()
+        if arch in ("x86_64", "amd64", "x64"):
+            return "x86_64"
+        if arch in ("aarch64", "arm64"):
+            return "aarch64"
+        return ""
+
+    def _node_agent_arch(self, node: dict) -> str:
+        """Release architecture of a node; agents that do not report it yet (v0.1.0) are treated as x86_64."""
+        hardware = node.get("hardware") if isinstance(node.get("hardware"), dict) else {}
+        return self.normalize_agent_arch(hardware.get("arch", "")) or "x86_64"
+
+    @staticmethod
+    def _agent_release_asset_url(tag: str, arch: str, checksum: bool = False) -> str:
+        name = f"rueckgrat-agent-linux-{arch}" + (".sha256" if checksum else "")
+        if not tag or tag == "latest":
+            return f"{ClusterManager.AGENT_RELEASES_URL}/latest/download/{name}"
+        return f"{ClusterManager.AGENT_RELEASES_URL}/download/{tag}/{name}"
+
+    def _fetch_release_text(self, url: str) -> str:
+        """Downloads a small release asset (follows GitHub's redirect to the asset storage)."""
+        request = urllib.request.Request(url, headers={"User-Agent": "rueckgrat-hub"})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as resp:
+                return resp.read(4096).decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError) as exc:
+            raise ClusterError(f"Could not download {url}: {exc}", status_code=502) from exc
+
+    def _latest_release_tag(self, arch: str) -> str:
+        """Learns the latest release tag from GitHub's first redirect (/releases/latest/... -> /releases/download/<tag>/...)."""
+        url = self._agent_release_asset_url("latest", arch, checksum=True)
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(_NoRedirect)
+        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "rueckgrat-hub"})
+        location = ""
+        try:
+            with opener.open(request, timeout=20) as resp:
+                location = resp.headers.get("Location") or ""
+        except urllib.error.HTTPError as exc:
+            location = (exc.headers.get("Location") or "") if exc.headers else ""
+        except (urllib.error.URLError, OSError) as exc:
+            raise ClusterError(f"Could not reach GitHub Releases: {exc}", status_code=502) from exc
+        marker = "/releases/download/"
+        if marker not in location:
+            raise ClusterError("Could not determine the latest Rückgrat release on GitHub", status_code=502)
+        tag = location.split(marker, 1)[1].split("/", 1)[0].strip()
+        if not tag:
+            raise ClusterError("Could not determine the latest Rückgrat release on GitHub", status_code=502)
+        return tag
+
+    @staticmethod
+    def parse_sha256_file(text: str) -> str:
+        """First 64-hex token of a sha256sum output line ("<digest>  <filename>")."""
+        for token in (text or "").replace("*", " ").split():
+            candidate = token.strip().lower()
+            if len(candidate) == 64 and all(c in "0123456789abcdef" for c in candidate):
+                return candidate
+        raise ClusterError("Release SHA-256 file did not contain a 64-hex digest", status_code=502)
+
+    def resolve_agent_release(self, arch: str, tag: str = "latest", cache: dict | None = None) -> dict:
+        """Agent update directive ({version, download_url, sha256}) for one architecture from GitHub Releases."""
+        arch = self.normalize_agent_arch(arch) or "x86_64"
+        tag = (tag or "latest").strip() or "latest"
+        store = self._agent_release_cache if cache is None else cache
+        key = (tag, arch)
+        cached = store.get(key)
+        if cached is not None and (cache is not None or time.monotonic() - cached["_at"] < self.AGENT_RELEASE_CACHE_SECONDS):
+            return {k: v for k, v in cached.items() if k != "_at"}
+        resolved_tag = self._latest_release_tag(arch) if tag == "latest" else tag
+        sha_text = self._fetch_release_text(self._agent_release_asset_url(resolved_tag, arch, checksum=True))
+        directive = {
+            "version": resolved_tag[1:] if resolved_tag.startswith("v") else resolved_tag,
+            "download_url": self._agent_release_asset_url(resolved_tag, arch),
+            "sha256": self.parse_sha256_file(sha_text),
+        }
+        entry = dict(directive)
+        entry["_at"] = time.monotonic()
+        store[key] = entry
+        if tag == "latest":
+            store[("latest", arch)] = entry
+        return directive
+
+    def _pending_agent_updates(self) -> dict:
+        return self._parse_json_dict(self._raw_settings_map().get(self.AGENT_UPDATE_PENDING_KEY))
+
+    def _store_pending_agent_updates(self, pending: dict) -> None:
+        with self._db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (self.AGENT_UPDATE_PENDING_KEY, json.dumps(pending)),
+            )
+            conn.commit()
+
+    def request_agent_update(
+        self,
+        node_id: str | None = None,
+        *,
+        tag: str = "latest",
+        version: str = "",
+        url: str = "",
+        sha256: str = "",
+    ) -> dict:
+        """Queues an agent self-update for one node (or every paired node). Without an explicit url + sha256
+        the binary and checksum come from GitHub Releases for each node's CPU architecture. The queued
+        directive is handed to the node on its next heartbeat, once."""
+        nodes = self.list_nodes()
+        if node_id:
+            nodes = [n for n in nodes if n["node_id"] == node_id]
+            if not nodes:
+                raise ClusterError("Node not found", status_code=404)
+        url = (url or "").strip()
+        sha256 = (sha256 or "").strip().lower()
+        version = (version or "").strip()
+        if bool(url) != bool(sha256):
+            raise ClusterError("url and sha256 must be given together", status_code=400)
+        if sha256 and (len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256)):
+            raise ClusterError("sha256 must be 64 hex characters", status_code=400)
+        if url and not version:
+            raise ClusterError("version is required with an explicit url", status_code=400)
+
+        cache: dict = {}
+        pending = self._pending_agent_updates()
+        queued = []
+        for node in nodes:
+            if url:
+                directive = {"version": version, "download_url": url, "sha256": sha256}
+            else:
+                directive = self.resolve_agent_release(self._node_agent_arch(node), tag, cache)
+            pending[node["node_id"]] = directive
+            queued.append({
+                "node_id": node["node_id"],
+                "hostname": node.get("hostname", ""),
+                "arch": self._node_agent_arch(node),
+                **directive,
+            })
+        self._store_pending_agent_updates(pending)
+        return {"ok": True, "nodes": queued}
+
+    def _take_pending_agent_update(self, node_id: str, agent_version: str) -> dict | None:
+        pending = self._pending_agent_updates()
+        directive = pending.pop(node_id, None)
+        if directive is None:
+            return None
+        self._store_pending_agent_updates(pending)
+        if not isinstance(directive, dict):
+            return None
+        version = str(directive.get("version") or "")
+        if not version or not directive.get("download_url") or version == agent_version:
+            return None
+        return {
+            "version": version,
+            "download_url": str(directive.get("download_url") or ""),
+            "sha256": str(directive.get("sha256") or ""),
+        }
 
     def probe_node(self, agent_url: str) -> dict:
         try:
             return self._agent_client.probe(agent_url)
         except AgentClientError as exc:
             raise ClusterError(str(exc), status_code=502) from exc
+
+    def resolve_hub_url(self, settings: dict | None = None, fallback: str = "") -> str:
+        """Hub URL worker agents use: the Hub node's LAN IP + Hub port, else RUECKGRAT_HUB_URL / the stored
+        hub_url / the given fallback (e.g. the request's base URL)."""
+        cfg = settings if settings is not None else self.get_settings()
+        lan_ip = self._renderer.hub_lan_address(self.list_nodes(), "")
+        if lan_ip:
+            adv = cfg.get("advanced") or {}
+            try:
+                port = int(adv.get("hub_port") or os.environ.get("HUB_PORT") or 14223)
+            except (TypeError, ValueError):
+                port = 14223
+            host = f"[{lan_ip}]" if ":" in lan_ip and not lan_ip.startswith("[") else lan_ip
+            return f"http://{host}:{port}"
+        for candidate in (
+            os.environ.get("RUECKGRAT_HUB_URL", "").strip(),
+            str(cfg.get("hub_url") or "").strip(),
+            (fallback or "").strip(),
+        ):
+            if candidate:
+                return candidate.rstrip("/")
+        return ""
 
     def pair_node(self, agent_url: str, pairing_code: str, hub_url: str = "") -> dict:
         code = (pairing_code or "").strip()
@@ -1163,9 +1360,9 @@ class ClusterManager:
             raise ClusterError(f"Agent is already in mode '{info.get('mode')}'", status_code=409)
 
         settings = self.get_settings()
-        resolved_hub_url = (hub_url or settings["hub_url"] or "").strip()
+        resolved_hub_url = self.resolve_hub_url(settings, fallback=hub_url)
         if not resolved_hub_url:
-            raise ClusterError("Hub URL could not be determined; set hub_url in Cluster Settings", status_code=400)
+            raise ClusterError("Hub URL could not be determined; the Hub node has not reported its LAN IP yet", status_code=400)
 
         auth_token = secrets.token_hex(32)
         cert_fp = str(info.get("cert_fingerprint") or "").strip().lower()
@@ -1418,7 +1615,7 @@ class ClusterManager:
             cluster_name=row["cluster_name"] or settings["cluster_name"],
             source_url=source_url,
             source_sha256=source_sha256,
-            hub_url=settings["hub_url"],
+            hub_url=self.resolve_hub_url(settings),
             models=settings.get("models"),
             node_settings=node_settings,
             cluster_advanced=adv,

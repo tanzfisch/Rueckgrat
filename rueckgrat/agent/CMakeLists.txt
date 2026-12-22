@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(rueckgrat_agent VERSION 0.1.0 LANGUAGES CXX)
 
+# Release builds pass the release version (tag without the leading "v") via -DRUECKGRAT_AGENT_VERSION=...
+set(RUECKGRAT_AGENT_VERSION "${PROJECT_VERSION}" CACHE STRING "Version reported by rueckgrat-agent")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -53,7 +56,7 @@ set(AGENT_LIB_SOURCES
 add_library(rueckgrat_agent_lib STATIC ${AGENT_LIB_SOURCES})
 target_include_directories(rueckgrat_agent_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(rueckgrat_agent_lib PUBLIC
-    RUECKGRAT_AGENT_VERSION="${PROJECT_VERSION}"
+    RUECKGRAT_AGENT_VERSION="${RUECKGRAT_AGENT_VERSION}"
     CPPHTTPLIB_OPENSSL_SUPPORT
 )
 target_compile_options(rueckgrat_agent_lib PRIVATE -Wall -Wextra -Wpedantic)

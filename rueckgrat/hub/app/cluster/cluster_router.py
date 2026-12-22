@@ -64,6 +64,14 @@ class PlanApplyRequest(BaseModel):
     enabled_roles: list[str] | None = None
 
 
+class AgentUpdateRequest(BaseModel):
+    node_id: str | None = None
+    tag: str = "latest"
+    version: str = ""
+    url: str = ""
+    sha256: str = ""
+
+
 class UpdateSettingsRequest(BaseModel):
     cluster_name: str | None = None
     default_source_url: str | None = None
@@ -604,6 +612,16 @@ class ClusterRouter:
             if not manager.remove_node(node_id):
                 raise HTTPException(status_code=404, detail="Node not found")
             return {"ok": True}
+
+        @router.post("/api/cluster/agents/update")
+        def update_cluster_agents(payload: AgentUpdateRequest | None = None, _username: str = user_dep):
+            req = payload or AgentUpdateRequest()
+            try:
+                return self._get_manager().request_agent_update(
+                    req.node_id, tag=req.tag, version=req.version, url=req.url, sha256=req.sha256
+                )
+            except ClusterError as exc:
+                raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 
         @router.get("/api/cluster/settings/export")
         def export_cluster_settings(include_secrets: bool = False, _username: str = user_dep):

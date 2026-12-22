@@ -134,6 +134,12 @@ SelfUpdater::Result SelfUpdater::downloadAndApply(const UpdateDirective& directi
         return {false, false, "Incomplete update directive"};
     }
 
+    // Release binaries built before version stamping all report 0.1.0; skip when we already run the offered binary.
+    const std::string runningSha = computeFileSha256(m_targetBinaryPath);
+    if (!runningSha.empty() && runningSha == toLowerHex(directive.sha256)) {
+        return {true, false, {}};
+    }
+
     const auto schemePos = directive.downloadUrl.find("://");
     if (schemePos == std::string::npos) {
         return {false, false, "Invalid download URL"};

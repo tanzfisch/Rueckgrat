@@ -6,6 +6,7 @@
 #include <sstream>
 #include <sys/statvfs.h>
 #include <thread>
+#include <sys/utsname.h>
 
 namespace rueckgrat::agent {
 
@@ -40,7 +41,8 @@ nlohmann::json HardwareProbe::Snapshot::toJson() const {
         {"disk_total_gb", diskTotalGb},
         {"disk_free_gb", diskFreeGb},
         {"gpus", std::move(gpuArray)},
-        {"cuda_version", cudaVersion}
+        {"cuda_version", cudaVersion},
+        {"arch", arch}
     };
 }
 
@@ -62,6 +64,7 @@ HardwareProbe::Snapshot HardwareProbe::Snapshot::fromJson(const nlohmann::json& 
         }
     }
     snap.cudaVersion = data.value("cuda_version", std::string{});
+    snap.arch = data.value("arch", std::string{});
     return snap;
 }
 
@@ -81,6 +84,7 @@ HardwareProbe::Snapshot HardwareProbe::probe() const {
     if (!snapshot.gpus.empty()) {
         snapshot.cudaVersion = probeCudaVersion();
     }
+    snapshot.arch = detectArch();
     return snapshot;
 }
 
@@ -325,6 +329,26 @@ void HardwareProbe::probeAmdGpus(Snapshot& snapshot) const {
         gpu.vramFreeMb = (totalBytes > usedBytes) ? ((totalBytes - usedBytes) / kBytesPerMb) : 0;
         snapshot.gpus.push_back(std::move(gpu));
     }
+}
+
+std::string HardwareProbe::normalizeArch(const std::string& machine) {
+    std::string arch = machine;
+    std::transform(arch.begin(), arch.end(), arch.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (arch == "x86_64" || arch == "amd64" || arch == "x64") {
+        return "x86_64";
+    }
+    if (arch == "aarch64" || arch == "arm64") {
+        return "aarch64";
+    }
+    return arch;
+}
+
+std::string HardwareProbe::detectArch() {
+    utsname info{};
+    if (::uname(&info) != 0) {
+        return {};
+    }
+    return normalizeArch(info.machine);
 }
 
 } // namespace rueckgrat::agent

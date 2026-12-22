@@ -30,6 +30,7 @@ public:
         uint64_t diskFreeGb = 0;
         std::vector<GpuInfo> gpus;
         std::string cudaVersion;
+        std::string arch;
 
         nlohmann::json toJson() const;
         static Snapshot fromJson(const nlohmann::json& data);
@@ -42,6 +43,8 @@ public:
     Snapshot probe() const;
 
     static std::string parseCudaVersion(const std::string& nvidiaSmiOutput);
+    static std::string normalizeArch(const std::string& machine);
+    static std::string detectArch();
 
 private:
     void probeMemory(Snapshot& snapshot) const;

@@ -2841,3 +2841,174 @@ def test_export_import_enabled_roles_survive_unmatched_nodes(client, db, manager
     assert listed["enabled_roles"] == ["llama"]
     assert "tts" not in listed["active_role_assignments"]
     assert client.get("/api/cluster/settings/export", headers=headers).json()["cluster"]["enabled_roles"] == ["llama"]
+
+
+def _fake_github(monkeypatch, calls, tag="v0.52.0"):
+    import email.message
+    import io
+    import urllib.error
+    import urllib.request
+
+    digests = {"x86_64": "ab" * 32, "aarch64": "cd" * 32}
+
+    class _Resp(io.BytesIO):
+        def __init__(self, body, url):
+            super().__init__(body)
+            self._url = url
+            self.headers = email.message.Message()
+
+        def geturl(self):
+            return self._url
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        calls.append(url)
+        assert "github.com/tanzfisch/Rueckgrat/releases/" in url
+        name = url.rsplit("/", 1)[1]
+        arch = "aarch64" if "aarch64" in name else "x86_64"
+        return _Resp((digests[arch] + "  " + name.replace(".sha256", "") + "\n").encode(), "https://release-assets.githubusercontent.com/x")
+
+    def fake_open(self, request, timeout=None):
+        url = request.full_url
+        calls.append("HEAD " + url)
+        hdrs = email.message.Message()
+        if "/latest/" in url:
+            name = url.rsplit("/", 1)[1]
+            hdrs["Location"] = "https://github.com/tanzfisch/Rueckgrat/releases/download/" + tag + "/" + name
+            raise urllib.error.HTTPError(url, 302, "Found", hdrs, None)
+        return _Resp(b"", url)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", fake_open)
+    return digests
+
+
+def _hb(client, token, version="0.1.0"):
+    return client.post(
+        "/api/cluster/heartbeat",
+        headers={"Authorization": "Bearer " + token},
+        json={"node_id": "worker-gpu-1", "agent_version": version, "applied_revision": ""},
+    ).json()
+
+
+def test_agent_update_resolves_github_release_per_arch(client, manager, fake_agent, monkeypatch):
+    calls = []
+    digests = _fake_github(monkeypatch, calls)
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    token = fake_agent.pair_calls[0][2]["auth_token"]
+    headers = {"Authorization": "Bearer admin-jwt"}
+
+    assert client.post("/api/cluster/agents/update", json={}).status_code == 401
+
+    # no arch reported by the agent -> x86_64
+    res = client.post("/api/cluster/agents/update", headers=headers, json={})
+    assert res.status_code == 200, res.text
+    queued = res.json()["nodes"]
+    assert len(queued) == 1 and queued[0]["arch"] == "x86_64"
+    assert queued[0]["version"] == "0.52.0"
+    assert queued[0]["download_url"] == "https://github.com/tanzfisch/Rueckgrat/releases/download/v0.52.0/rueckgrat-agent-linux-x86_64"
+    assert queued[0]["sha256"] == digests["x86_64"]
+
+    body = _hb(client, token)
+    assert body["agent_update"] == {
+        "version": "0.52.0",
+        "download_url": "https://github.com/tanzfisch/Rueckgrat/releases/download/v0.52.0/rueckgrat-agent-linux-x86_64",
+        "sha256": digests["x86_64"],
+    }
+    # delivered once
+    assert "agent_update" not in _hb(client, token)
+
+    # aarch64 node, specific tag
+    with manager._db.get_connection() as conn:
+        conn.execute("UPDATE cluster_nodes SET hardware_json = ? WHERE node_id = ?", (json.dumps({"arch": "arm64"}), "worker-gpu-1"))
+        conn.commit()
+    res = client.post("/api/cluster/agents/update", headers=headers, json={"node_id": "worker-gpu-1", "tag": "v0.51.0"})
+    assert res.status_code == 200, res.text
+    node = res.json()["nodes"][0]
+    assert node["arch"] == "aarch64" and node["version"] == "0.51.0"
+    assert node["download_url"].endswith("/releases/download/v0.51.0/rueckgrat-agent-linux-aarch64")
+    assert _hb(client, token)["agent_update"]["sha256"] == digests["aarch64"]
+    assert not any("/latest/" in c for c in calls if "v0.51.0" in c)
+
+    assert client.post("/api/cluster/agents/update", headers=headers, json={"node_id": "missing"}).status_code == 404
+
+
+def test_agent_update_batch_fetches_sha_once_per_arch_and_override(client, manager, fake_agent, monkeypatch):
+    calls = []
+    _fake_github(monkeypatch, calls)
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    token = fake_agent.pair_calls[0][2]["auth_token"]
+    headers = {"Authorization": "Bearer admin-jwt"}
+    with manager._db.get_connection() as conn:
+        for nid in ("worker-2", "worker-3"):
+            conn.execute(
+                "INSERT INTO cluster_nodes (node_id, hostname, auth_token, mode, hardware_json) VALUES (?, ?, 'x', 'worker', '{}')",
+                (nid, nid),
+            )
+        conn.commit()
+    manager._agent_release_cache.clear()
+    res = client.post("/api/cluster/agents/update", headers=headers, json={})
+    assert res.status_code == 200, res.text
+    assert len(res.json()["nodes"]) == 3
+    sha_fetches = [c for c in calls if c.endswith(".sha256") and not c.startswith("HEAD")]
+    assert len(sha_fetches) == 1
+
+    # explicit override still works and does not touch GitHub
+    before = len(calls)
+    res = client.post(
+        "/api/cluster/agents/update",
+        headers=headers,
+        json={"node_id": "worker-gpu-1", "version": "dev-1", "url": "http://192.168.2.39/dev-agent", "sha256": "EE" * 32},
+    )
+    assert res.status_code == 200, res.text
+    assert len(calls) == before
+    assert _hb(client, token)["agent_update"] == {
+        "version": "dev-1",
+        "download_url": "http://192.168.2.39/dev-agent",
+        "sha256": "ee" * 32,
+    }
+    assert client.post(
+        "/api/cluster/agents/update", headers=headers, json={"url": "http://x/agent"}
+    ).status_code == 400
+
+
+def test_parse_sha256_file_and_arch_normalization():
+    from app.cluster import ClusterManager as CM
+    assert CM.parse_sha256_file("9a62bb" + "0" * 58 + "  rueckgrat-agent-linux-x86_64\n") == "9a62bb" + "0" * 58
+    assert CM.normalize_agent_arch("amd64") == "x86_64"
+    assert CM.normalize_agent_arch("arm64") == "aarch64"
+    assert CM.normalize_agent_arch("") == ""
+
+
+def test_hub_url_derived_from_hub_node_lan_ip(client, manager, fake_agent, monkeypatch):
+    monkeypatch.delenv("RUECKGRAT_HUB_URL", raising=False)
+    # no hub node known -> falls back to the hub_url passed by the caller (request base url)
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://fallback:14223")
+    assert fake_agent.pair_calls[0][2]["hub_url"] == "http://fallback:14223"
+
+    with manager._db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO cluster_nodes (node_id, hostname, agent_url, auth_token, mode, roles_json) "
+            "VALUES ('hub-1', 'hub', 'https://192.168.2.39:8443', 'x', 'hub', '[\"hub\"]')"
+        )
+        conn.execute("DELETE FROM cluster_nodes WHERE node_id = 'worker-gpu-1'")
+        conn.commit()
+    fake_agent.probes["https://192.168.2.177:8443"]["mode"] = "unpaired"
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://fallback:14223")
+    assert fake_agent.pair_calls[-1][2]["hub_url"] == "http://192.168.2.39:14223"
+    assert manager.resolve_hub_url() == "http://192.168.2.39:14223"
+
+
+def test_cluster_page_without_manual_agent_and_hub_url_fields():
+    from app.cluster.cluster_page import ClusterPage
+    html = ClusterPage().render("home")
+    for gone in ("setHubUrl", "setAgentVer", "setAgentUrl", "setAgentSha"):
+        assert gone not in html
+    assert "Update all agents" in html
+    assert 'id="setClusterName"' in html
