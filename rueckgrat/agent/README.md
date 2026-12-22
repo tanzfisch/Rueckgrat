@@ -40,11 +40,25 @@ ctest --test-dir build --output-on-failure
 ./build/rueckgrat-agent --data-dir /tmp/rg-agent --port 8443
 ```
 
-To install as a `systemd` service on a host:
+To install as a `systemd` service on a host, install the prebuilt agent from the latest [GitHub release](https://github.com/tanzfisch/Rueckgrat/releases):
 
 ```bash
-sudo ./install.sh
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/install.sh | sudo bash
 ```
+
+The installer downloads the prebuilt `rueckgrat-agent-linux-<arch>` binary for the machine's CPU (`x86_64` or `aarch64`) and its `.sha256` file from the latest release, checks the checksum and installs the binary to `/usr/local/bin/rueckgrat-agent`.
+
+`install.sh` chooses the binary in this order:
+
+1. `RUECKGRAT_AGENT_URL=<url>`: download from that address, checked against `RUECKGRAT_AGENT_SHA256=<hash>` when given.
+2. A local `build/rueckgrat-agent` next to `install.sh` (when run from a checkout, e.g. `sudo ./install.sh` after building from source).
+3. Otherwise the GitHub release: the latest one, or the tag in `RUECKGRAT_AGENT_TAG=<tag>` (e.g. `v0.51.0`), from the repository `RUECKGRAT_REPO=<owner>/<repo>` (default `tanzfisch/Rueckgrat`).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/install.sh | sudo RUECKGRAT_AGENT_TAG=v0.51.0 bash
+```
+
+`RUECKGRAT_AGENT_PORT=<port>` changes the port the agent serves HTTPS on (default `8443`).
 
 ## Starting a Hub
 

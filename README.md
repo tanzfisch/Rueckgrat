@@ -129,7 +129,7 @@ Some screenhots of the app ...
 
 ## Linux
 
-The backend (hub, nodes and services) is installed with **rueckgrat-agent**, a small service that runs on every Rückgrat machine. Install the agent on each machine, then set up the hub and the nodes in a browser. The machines find each other on the LAN, so there is no ssh setup between them.
+The backend (hub, nodes and services) is installed with **rueckgrat-agent**, a small service that runs on every Rückgrat machine. Install the agent on each machine, then set up the hub and the nodes in a browser. The machines find each other on the LAN.
 
 ### Prerequisites
 
@@ -141,29 +141,27 @@ The backend (hub, nodes and services) is installed with **rueckgrat-agent**, a s
 
 ### Install rueckgrat-agent
 
-Get the agent's installer from the repository:
+On each machine, install the prebuilt agent from the latest [GitHub release](https://github.com/tanzfisch/Rueckgrat/releases):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/install.sh | sudo bash
+```
+
+The installer picks the prebuilt `rueckgrat-agent-linux-<arch>` binary for the machine's CPU (`x86_64` or `aarch64`), downloads it together with its `.sha256` file from the latest release, checks the checksum and installs it as a systemd service.
+
+To install the agent from a specific release tag instead of the latest one:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/install.sh | sudo RUECKGRAT_AGENT_TAG=v0.51.0 bash
+```
+
+`RUECKGRAT_AGENT_URL=<url>` installs a binary from another address instead, optionally checked against `RUECKGRAT_AGENT_SHA256=<hash>`. `RUECKGRAT_REPO=<owner>/<repo>` uses another GitHub repository (default `tanzfisch/Rueckgrat`), and `RUECKGRAT_AGENT_PORT=<port>` changes the agent's port (default `8443`).
+
+**From source**: build the agent and install the local build (used when `rueckgrat/agent/build/rueckgrat-agent` exists next to `install.sh`):
 
 ```bash
 git clone https://github.com/tanzfisch/Rueckgrat.git
 cd Rueckgrat/rueckgrat/agent
-```
-
-**From a release binary** (x86_64 or aarch64): download `rueckgrat-agent-linux-<arch>` and `rueckgrat-agent-linux-<arch>.sha256` from the [releases page](https://github.com/tanzfisch/Rueckgrat/releases), check the download and install it:
-
-```bash
-ARCH=$(uname -m)   # x86_64 or aarch64
-BASE=https://github.com/tanzfisch/Rueckgrat/releases/latest/download
-curl -fsSLO $BASE/rueckgrat-agent-linux-$ARCH
-curl -fsSLO $BASE/rueckgrat-agent-linux-$ARCH.sha256
-sha256sum -c rueckgrat-agent-linux-$ARCH.sha256
-sudo RUECKGRAT_AGENT_URL=$BASE/rueckgrat-agent-linux-$ARCH \
-     RUECKGRAT_AGENT_SHA256=$(cut -d' ' -f1 rueckgrat-agent-linux-$ARCH.sha256) \
-     ./install.sh
-```
-
-**From source**: build the agent and install the local build:
-
-```bash
 sudo apt install build-essential cmake ninja-build pkg-config libssl-dev git   # Debian/Ubuntu
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
