@@ -1,6 +1,18 @@
 Changelog
 =========
 
+0.51.2
+------
+
+- #330 improve hub management further
+  - Hub Manager Dashboard agent status: the Dashboard always shows the status of the rueckgrat-agents above the Paired Nodes, not only when an agent is outdated. A green dot reads e.g. All 4 agents are up to date (latest release v0.51.1), or lists each node's version when they differ; an amber dot keeps the earlier notice when nodes run an agent older than the latest GitHub release, with a link to Cluster to update them; while the latest release has not been checked yet, the check failed, or update checks are paused while offline, a grey dot shows the agents' current versions with the reason. With no paired nodes it reads No paired agents yet. Agents with a queued self-update are listed as update queued for <node> (to vX.Y.Z), and their node card notes the queued version. For this, GET /api/dashboard adds agent_update_pending (the queued version, or empty) to each node without consuming the queued update
+  - Cluster Advanced cleanup: removed the Source SHA-256 (optional) field from Cluster Settings, since the SHA of the master branch tarball keeps changing; the Cluster page no longer reads or sends it, while the Hub still accepts and keeps a stored or imported default_source_sha256, and the agent self-update keeps checking the GitHub release binary SHA-256
+  - Cluster Advanced local source directory: the Local source directory (optional) field shows the generic placeholder /path/to/Rueckgrat instead of a personal path
+  - Cluster Advanced Hub & Access: the fields sit in a roomier grid so labels and placeholders are no longer cut off (the Local web fetch allowlist spans two columns), and Allow Hub Management from the internet has its own full-width row below them with its note underneath; it still saves on change. The other Advanced sections use the same grid
+  - Cluster Advanced sections: the combined Sandbox, Jobs, Indexing & Cameras section is split into separate Jobs, Sandbox, Project Indexing and Cameras sections, and Index max KB is now labelled Max indexed file size (KB) (HUB_INDEX_MAX_KB, larger project files are not indexed)
+  - Cluster tokens: when a Hugging Face token or Cloudflare tunnel token is already stored, its empty password field shows **************** instead of Token set (leave blank to keep); leaving it blank still keeps the stored token
+  - Cluster Services tree: the vertical connector line of the service tree on Cluster, Nodes no longer disappears while the mouse hovers over a service row, and no longer breaks between a service and the next one while its Advanced panel is open; the checkbox, service name, VRAM / HDD estimate and node dropdown of each service row are now vertically centred on each other, and the horizontal tick of the tree line meets them at that centre
+
 0.51.1
 ------
 

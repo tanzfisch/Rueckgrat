@@ -246,10 +246,11 @@ class HubShell:
     grid-template-columns: 16px minmax(150px, 200px) minmax(0, 1fr) minmax(245px, 300px);
     grid-template-areas:
       "check name hint node"
-      "check desc desc desc"
-      "check models models models";
+      ". desc desc desc"
+      ". models models models";
     grid-template-columns: 16px minmax(150px, 200px) minmax(0, 1fr) minmax(245px, 300px);
-    align-items: start;
+    /* checkbox, name, resource hint and node select share the first row and are vertically centred on it */
+    align-items: center;
     column-gap: .65rem;
     row-gap: .15rem;
     padding: .38rem .4rem .38rem 1.5rem;
@@ -323,11 +324,12 @@ class HubShell:
     letter-spacing: .04em;
     margin-bottom: .45rem;
   }
-  /* the trunk and elbow lines live on .tree-item (the role row plus its Advanced panel), so the trunk
-     stays continuous when Advanced is open; --tree-elbow is the centre of the top-aligned checkbox */
+  /* the trunk lives on .tree-item (the role row plus its Advanced panel), so it stays continuous when
+     Advanced is open; the elbow lives on .tree-child, centred on the first grid row */
   .tree-item {
     position: relative;
-    --tree-elbow: calc(.38rem + .2rem + 8px);
+    /* keep the bottom margin of an open Advanced panel inside the item, so the trunk reaches the next row */
+    display: flow-root;
   }
   .tree-item::before {
     content: "";
@@ -336,21 +338,28 @@ class HubShell:
     top: 0;
     bottom: 0;
     border-left: 1px solid var(--border);
+    /* above the row's hover background, which the positioned .tree-child would otherwise paint over it */
+    z-index: 1;
   }
   .tree-item:last-child::before {
     bottom: auto;
-    height: var(--tree-elbow);
+    /* down to the elbow: row padding + half the first grid row (at least the node select) */
+    height: calc(.38rem + 18px);
   }
-  .tree-item::after {
+  /* the elbow lives on .tree-child and spans its first grid row, so it stays centred on the checkbox,
+     name, resource hint and node select even when the service name wraps */
+  .tree-child::after {
     content: "";
     position: absolute;
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
     left: 0;
-    top: var(--tree-elbow);
     width: 1rem;
     border-top: 1px solid var(--border);
   }
   .tree-child:hover { background: #161a22; }
-  .tree-child > input[type="checkbox"] { grid-area: check; margin-top: .2rem; }
+  .tree-child > input[type="checkbox"] { grid-area: check; }
   .tree-child > .service-name { grid-area: name; }
   .tree-child > .resource-hint { grid-area: hint; }
   .tree-child > select.node-select { grid-area: node; width: 100%; min-width: 245px; }
@@ -370,9 +379,9 @@ class HubShell:
       grid-template-columns: 16px 1fr;
       grid-template-areas:
         "check name"
-        "check desc"
-        "check hint"
-        "check node";
+        ". desc"
+        ". hint"
+        ". node";
     }
     .resource-hint { text-align: left; }
     .tree-parent { grid-template-columns: 20px auto 1fr; }

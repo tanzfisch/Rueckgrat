@@ -1602,6 +1602,22 @@ class ClusterManager:
     def _pending_agent_updates(self) -> dict:
         return self._parse_json_dict(self._raw_settings_map().get(self.AGENT_UPDATE_PENDING_KEY))
 
+    def get_pending_agent_update_versions(self) -> dict[str, str]:
+        """#330 node_id -> version of the agent self-update queued for that node (read-only; a queued update
+        whose version the node already runs is not listed). Unlike _take_pending_agent_update nothing is consumed."""
+        pending = self._pending_agent_updates()
+        if not pending:
+            return {}
+        versions = {n["node_id"]: str(n.get("agent_version") or "") for n in self.list_nodes()}
+        result: dict[str, str] = {}
+        for node_id, directive in pending.items():
+            if not isinstance(directive, dict) or node_id not in versions:
+                continue
+            version = str(directive.get("version") or "")
+            if version and directive.get("download_url") and version != versions[node_id]:
+                result[node_id] = version
+        return result
+
     def _store_pending_agent_updates(self, pending: dict) -> None:
         with self._db.get_connection() as conn:
             conn.execute(

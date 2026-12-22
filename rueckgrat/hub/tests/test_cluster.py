@@ -1302,7 +1302,10 @@ def test_cluster_ui_renders_model_pickers_and_advanced_sections(client):
         "Hub &amp; Access",
         "Maintenance &amp; Tasks",
         "File Sharing",
-        "Sandbox, Jobs, Indexing &amp; Cameras",
+        "<summary>Jobs</summary>",
+        "<summary>Sandbox</summary>",
+        "<summary>Project Indexing</summary>",
+        "<summary>Cameras</summary>",
         "advHfToken",
     ):
         if needle == "model_select":
