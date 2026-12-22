@@ -963,6 +963,9 @@ class ClusterRouter:
         def dashboard_data(request: Request, _username: str = user_dep):
             manager = self._get_manager()
             nodes = manager.list_nodes()
+            pending_agent_updates = manager.get_pending_agent_update_versions()
+            for node in nodes:
+                node["agent_update_pending"] = pending_agent_updates.get(node["node_id"], "")
             settings = manager.get_settings()
             models = settings.get("models") or self._planner.get_default_models()
             containers = [c for n in nodes for c in (n.get("containers") or []) if isinstance(c, dict)]

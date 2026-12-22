@@ -19,15 +19,12 @@ class ClusterPage:
           <label class="field">Default Source URL or checkout path
             <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz">
           </label>
-          <label class="field">Source SHA-256 (optional)
-            <input id="setSourceSha" placeholder="Optional tarball SHA-256">
-          </label>
           <label class="field">Local source node
             <select id="setLocalSourceNodeId"></select>
           </label>
           <label class="field">Local source directory (optional)
             <div class="row" style="gap:.4rem;align-items:center">
-              <input id="setLocalSourceDir" placeholder="/home/martin/dev/Rueckgrat" style="flex:1">
+              <input id="setLocalSourceDir" placeholder="/path/to/Rueckgrat" style="flex:1">
               <button id="clearLocalSourceBtn" type="button" class="secondary hidden" onclick="clearLocalSourceDir()">Clear</button>
             </div>
           </label>
@@ -41,7 +38,7 @@ class ClusterPage:
         </div>
         <details class="adv-group">
           <summary>Hub &amp; Access</summary>
-          <div class="adv-grid">
+          <div class="adv-grid adv-grid-access">
             <label class="field">Signup mode
               <select id="advSignupMode">
                 <option value="open">open</option>
@@ -57,20 +54,20 @@ class ClusterPage:
                 <option value="true">true</option>
               </select>
             </label>
-            <label class="field">Local web fetch allowlist (HUB_FETCH_ALLOW)
+            <label class="field field-span2">Local web fetch allowlist (HUB_FETCH_ALLOW)
               <input id="advHubFetchAllow" placeholder="Public only when blank (e.g. 192.168.2.0/24, private)" title="Blank: the hub may fetch public websites only; local/LAN, loopback and link-local targets are blocked. Comma-separated IPs or CIDRs (e.g. 192.168.2.0/24, 127.0.0.1), exact host names (e.g. nas.local), or private (all private/LAN ranges) open those local targets.">
             </label>
             <label class="field">Hugging Face token (HF_TOKEN)
               <input id="advHfToken" type="password" autocomplete="new-password" placeholder="Optional gated model token">
             </label>
-            <label class="field">Hub Management access
-              <span class="row" style="gap:.4rem;align-items:center">
-                <input id="advAllowInternetHubManager" type="checkbox" style="width:auto">
-                <span>Allow Hub Management from the internet</span>
-              </span>
-              <span class="muted" style="font-size:.85em">Off by default (LAN only). Turn on only if you intentionally want to reach Hub Management through your tunnel or public hostname.</span>
+          </div>
+          <div class="adv-check">
+            <label class="adv-check-row" for="advAllowInternetHubManager">
+              <input id="advAllowInternetHubManager" type="checkbox">
+              <span>Allow Hub Management from the internet</span>
               <span id="internetHubManagerMsg" class="msg autosave-msg" style="margin:0"></span>
             </label>
+            <span class="muted adv-check-help">Off by default (LAN only). Turn on only if you intentionally want to reach Hub Management through your tunnel or public hostname.</span>
           </div>
         </details>
 
@@ -148,7 +145,7 @@ class ClusterPage:
         </details>
 
         <details class="adv-group">
-          <summary>Sandbox, Jobs, Indexing &amp; Cameras</summary>
+          <summary>Jobs</summary>
           <div class="adv-grid">
             <label class="field">Job worker max calls
               <input id="advJobCalls" type="number" min="1" placeholder="1000">
@@ -162,6 +159,12 @@ class ClusterPage:
                 <option value="false">false</option>
               </select>
             </label>
+          </div>
+        </details>
+
+        <details class="adv-group">
+          <summary>Sandbox</summary>
+          <div class="adv-grid">
             <label class="field">Sandbox runtime
               <input id="advSandboxRuntime" placeholder="runsc">
             </label>
@@ -171,9 +174,21 @@ class ClusterPage:
             <label class="field">Sandbox backup max MB (0=off)
               <input id="advSandboxBackupMb" type="number" min="0" placeholder="0">
             </label>
-            <label class="field">Index max KB
-              <input id="advIndexMaxKb" type="number" min="1" placeholder="256">
+          </div>
+        </details>
+
+        <details class="adv-group">
+          <summary>Project Indexing</summary>
+          <div class="adv-grid">
+            <label class="field">Max indexed file size (KB)
+              <input id="advIndexMaxKb" type="number" min="1" placeholder="256" title="Project files larger than this are skipped when the project index is built (HUB_INDEX_MAX_KB).">
             </label>
+          </div>
+        </details>
+
+        <details class="adv-group">
+          <summary>Cameras</summary>
+          <div class="adv-grid">
             <label class="field">Camera event retention (days)
               <input id="advCamEventDays" type="number" min="1" placeholder="14">
             </label>
@@ -448,7 +463,6 @@ function renderSettings(s) {
   if (settingsDirty || clusterNameDirty || cloudflareDirty || (document.activeElement && (document.activeElement.closest("#settingsForm") || document.activeElement.closest("#setupCloudflare")))) return;
   document.getElementById("setClusterName").value = s.cluster_name || "";
   document.getElementById("setSourceUrl").value = s.default_source_url || "";
-  document.getElementById("setSourceSha").value = s.default_source_sha256 || "";
   savedLocalSourceNodeId = s.local_source_node_id || "";
   document.getElementById("setLocalSourceDir").value = s.local_source_dir || "";
   const internetHubManager = document.getElementById("advAllowInternetHubManager");
@@ -464,7 +478,7 @@ function renderSettings(s) {
   const hfInput = document.getElementById("advHfToken");
   if (hfInput) {
     hfInput.value = "";
-    hfInput.placeholder = adv.hf_token_set ? "Token set (leave blank to keep)" : "Optional gated model token";
+    hfInput.placeholder = adv.hf_token_set ? "****************" : "Optional gated model token";
   }
   setVal("advCaddyEnabled", adv.caddy_enabled || "true");
   setVal("advCaddyHttpsPort", adv.caddy_https_port ?? 443);
@@ -480,7 +494,7 @@ function renderSettings(s) {
   const cfInput = document.getElementById("advCfToken");
   if (cfInput) {
     cfInput.value = "";
-    cfInput.placeholder = adv.cloudflare_tunnel_token_set ? "Token set (leave blank to keep)" : "Optional Cloudflare tunnel token";
+    cfInput.placeholder = adv.cloudflare_tunnel_token_set ? "****************" : "Optional Cloudflare tunnel token";
   }
   setVal("advMaintStart", adv.maintenance_start || "02:00");
   setVal("advMaintEnd", adv.maintenance_end || "05:00");
@@ -1992,7 +2006,6 @@ async function doSaveAdvancedSettings() {
   try {
     await putDeferredSettings({
       default_source_url: val("setSourceUrl"),
-      default_source_sha256: val("setSourceSha"),
       local_source_node_id: val("setLocalSourceNodeId"),
       local_source_dir: val("setLocalSourceDir"),
       advanced: advanced,
@@ -2052,6 +2065,17 @@ setInterval(updateDeployElapsed, 1000);
   .grid > .field, .adv-grid > .field { justify-content: flex-end; }
   .autosave-msg { transition: opacity .6s ease; }
   .autosave-msg.faded { opacity: 0; }
+  /* Advanced sections: roomier columns so long labels and placeholders are not cut off; auto-fill keeps a lone field at column width */
+  .adv-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .8rem 1rem; align-items: start; }
+  .adv-grid > .field { justify-content: flex-start; }
+  .adv-grid > .field > input, .adv-grid > .field > select { width: 100%; box-sizing: border-box; }
+  .adv-grid > .field-span2 { grid-column: span 2; }
+  @media (max-width: 560px) { .adv-grid > .field-span2 { grid-column: auto; } }
+  /* checkbox option on its own full-width row below the inputs */
+  .adv-check { margin-top: .9rem; display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
+  .adv-check-row { display: flex; flex-direction: row; align-items: center; gap: .45rem; font-size: .9rem; color: var(--text); cursor: pointer; }
+  .adv-check-row > input[type=checkbox] { width: auto; margin: 0; }
+  .adv-check-help { font-size: .82rem; padding-left: 1.45rem; }
 """
 
     def render(self, cluster_name: str = "") -> str:

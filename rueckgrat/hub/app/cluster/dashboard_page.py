@@ -67,6 +67,8 @@ class DashboardPage:
   }
   .update-notice a { color: var(--accent); text-decoration: none; }
   .update-notice a:hover { text-decoration: underline; }
+  .agent-status { font-size: .88rem; margin: -.4rem 0 .8rem; }
+  .agent-status .status-dot { margin-right: .45rem; }
   .update-line { display: flex; align-items: center; justify-content: flex-end; gap: .6rem; margin: -.6rem 0 1rem; font-size: .8rem; }
   .update-line button { font-size: .78rem; padding: .2rem .6rem; }
   @media (max-width: 900px) {
@@ -98,6 +100,7 @@ class DashboardPage:
         <h2>Paired Nodes</h2>
         <a class="manage-link" href="/cluster">Manage in Cluster</a>
       </div>
+      <div id="dashAgentStatus" class="agent-status"><span class="muted">Loading agent status...</span></div>
       <div id="dashNodeGrid" class="dash-node-grid"><p class="muted">Loading nodes...</p></div>
     </section>
 
@@ -302,6 +305,61 @@ function statCard(label, valueHtml, subHtml) {
 let dashUpdatesOverride = null;
 let dashUpdatesChecking = false;
 
+function dashAgentVersion(v) {
+  v = String(v || "").trim();
+  return v ? ("v" + v.replace(/^v/, "")) : "an unknown version";
+}
+
+function renderDashAgentStatus(data, ag) {
+  // #330 always shows the agents' status above the Paired Nodes, whether or not an update is available
+  const el = document.getElementById("dashAgentStatus");
+  if (!el) return;
+  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+  if (!nodes.length) {
+    el.innerHTML = '<span class="status-dot dot-off"></span><span class="muted">No paired agents yet</span>';
+    return;
+  }
+  const name = n => escapeHtml(n.hostname || n.node_id);
+  const outdatedIds = new Set((Array.isArray(ag.outdated_nodes) ? ag.outdated_nodes : []).map(n => n.node_id));
+  const outdated = nodes.filter(n => outdatedIds.has(n.node_id));
+  const latest = ag.latest_agent_version ? " (latest release " + escapeHtml(dashAgentVersion(ag.latest_agent_version)) + ")" : "";
+  const versions = nodes.map(n => dashAgentVersion(n.agent_version));
+  const same = versions.every(v => v === versions[0]);
+  const count = nodes.length + " agent" + (nodes.length === 1 ? "" : "s");
+  const listed = same
+    ? (count + " running " + escapeHtml(versions[0]))
+    : nodes.map(n => name(n) + " " + escapeHtml(dashAgentVersion(n.agent_version))).join(", ");
+  let dot = "dot-off";
+  let text = "";
+  if (ag.status === "update_available" && outdated.length) {
+    dot = "dot-warn";
+    text = outdated.length + " node" + (outdated.length === 1 ? "" : "s") +
+      " run" + (outdated.length === 1 ? "s" : "") + " a rueckgrat-agent older than the latest GitHub release " +
+      escapeHtml(dashAgentVersion(ag.latest_agent_version)) + ": " +
+      outdated.map(n => name(n) + " (" + escapeHtml(n.agent_version || "?") + ")").join(", ") +
+      ' &middot; <a class="manage-link" href="/cluster">Update agents in Cluster</a>';
+  } else if (ag.status === "up_to_date") {
+    dot = "dot-ok";
+    const unknown = nodes.filter(n => !String(n.agent_version || "").trim()).length;
+    text = "All " + count + " " + (nodes.length === 1 ? "is" : "are") + " up to date" + latest;
+    if (!same && versions.every(v => v !== "an unknown version")) text = count + " up to date" + latest + ": " +
+      nodes.map(n => name(n) + " " + escapeHtml(dashAgentVersion(n.agent_version))).join(", ");
+    if (unknown) text += " &middot; " + unknown + " with an unknown version";
+  } else {
+    let why = "latest release not checked yet";
+    if (ag.status === "error") why = "latest release check failed";
+    else if (ag.status === "offline") why = "update checks paused while offline";
+    else if (ag.status === "unknown") why = "latest release unknown";
+    text = listed + ' <span class="muted">(' + why + ')</span>';
+  }
+  const queued = nodes.filter(n => n.agent_update_pending);
+  if (queued.length) {
+    text += " &middot; update queued for " +
+      queued.map(n => name(n) + " (to " + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ")").join(", ");
+  }
+  el.innerHTML = '<span class="status-dot ' + dot + '"></span>' + text;
+}
+
 function renderDashUpdates(data) {
   const box = document.getElementById("dashUpdates");
   const checked = document.getElementById("dashUpdatesChecked");
@@ -316,13 +374,7 @@ function renderDashUpdates(data) {
     lines.push('<div><span class="status-dot dot-warn"></span>The source archive on GitHub changed since the last deploy. ' +
       '<a href="/cluster">Apply &amp; Deploy in Cluster</a> to rebuild hub and nodes from it.</div>');
   }
-  const outdated = Array.isArray(ag.outdated_nodes) ? ag.outdated_nodes : [];
-  if (ag.status === "update_available" && outdated.length) {
-    const names = outdated.map(n => escapeHtml(n.hostname || n.node_id) + " (" + escapeHtml(n.agent_version || "?") + ")").join(", ");
-    lines.push('<div><span class="status-dot dot-warn"></span>' + outdated.length + ' node' + (outdated.length === 1 ? "" : "s") +
-      ' run' + (outdated.length === 1 ? "s" : "") + ' a rueckgrat-agent older than the latest GitHub release v' +
-      escapeHtml(ag.latest_agent_version || "") + ': ' + names + '</div>');
-  }
+  renderDashAgentStatus(data, ag);
   box.innerHTML = lines.join("");
   box.classList.toggle("hidden", !lines.length);
   let info = "";
@@ -538,6 +590,7 @@ function renderDashNodes(nodes, gpuTelemetry) {
         '<div class="meta-line">' +
           '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? "Online" : "Offline") + '</span> &middot; ' + escapeHtml(n.mode || "") +
           (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") +
+          (n.agent_update_pending ? ' &middot; <span style="color:#fbbf24">update to ' + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ' queued</span>' : "") +
           ' &middot; rev ' + escapeHtml(n.applied_revision || "-") +
         '</div>' +
         renderDashDeployStrip(n, openLogs) +

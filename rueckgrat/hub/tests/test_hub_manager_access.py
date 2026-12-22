@@ -244,3 +244,34 @@ def test_cluster_page_has_autosaving_internet_toggle(client, tmp_path):
             capture_output=True, text=True, timeout=20,
         )
         assert check.returncode == 0 and "SyntaxError" not in check.stderr, check.stderr
+
+
+def test_cluster_advanced_cleanup(client, manager):
+    """#330: no Source SHA-256 field, generic local source placeholder, split Advanced sections, tidy Hub & Access."""
+    html = client.get("/cluster").text
+    assert "Source SHA-256 (optional)" not in html
+    assert 'id="setSourceSha"' not in html
+    assert "setSourceSha" not in html
+    assert "/home/martin" not in html
+    assert 'id="setLocalSourceDir" placeholder="/path/to/Rueckgrat"' in html
+
+    assert "Sandbox, Jobs, Indexing &amp; Cameras" not in html
+    for title in ("Hub &amp; Access", "HTTPS / Caddy", "Maintenance &amp; Tasks", "File Sharing", "Jobs", "Sandbox", "Project Indexing", "Cameras"):
+        assert f"<summary>{title}</summary>" in html, title
+    assert "Max indexed file size (KB)" in html
+    assert "Index max KB" not in html
+
+    # the internet-access switch sits on its own row below the Hub & Access inputs
+    assert 'class="adv-grid adv-grid-access"' in html
+    assert html.index('id="advHfToken"') < html.index('<div class="adv-check">') < html.index('id="advAllowInternetHubManager"')
+    assert "Hub Management access" not in html
+
+    # a stored token shows as asterisks; the input itself stays empty so a blank save keeps the token
+    assert "Token set (leave blank to keep)" not in html
+    assert html.count('"****************"') == 2
+
+    # old saved settings / API clients may still send default_source_sha256; it stays accepted
+    manager.update_settings(default_source_sha256="a" * 64, bump_affected=False)
+    assert manager.get_settings()["default_source_sha256"] == "a" * 64
+    manager.update_settings(default_source_url="https://example.com/src.tar.gz", bump_affected=False)
+    assert manager.get_settings()["default_source_sha256"] == "a" * 64
