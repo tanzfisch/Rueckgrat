@@ -27,7 +27,7 @@ class ChatDB:
 
     @classmethod
     def read_only(cls, db_path):
-        """an existing db for queries only, e.g. hub management next to a running hub: no table setup, writes fail"""
+        """an existing db for queries only, e.g. a separate process next to a running hub: no table setup, writes fail"""
         db = cls.__new__(cls)
         db.db_path = db_path
         db._read_only = True
@@ -74,6 +74,8 @@ class ChatDB:
             FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE
         );
         """)
+
+        self._ensure_inference_usage_table(cursor)
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS conversations (
@@ -303,7 +305,7 @@ class ChatDB:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_companion_due ON companion_calendar(status, due_at)")
 
         # what each companion pass decided (json, see CompanionJob.log), the last COMPANION_LOG_KEEP per contact.
-        # at = the companion's clock (may be simulated), created_at = the wall clock. only for hub management
+        # at = the companion's clock (may be simulated), created_at = the wall clock. only for the Hub Management Debug page
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS companion_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -334,7 +336,7 @@ class ChatDB:
         )""")
 
         # #174 #215 the decision trace of an agent job, a user's task pass or a companion pass (app.agent_jobs.protocol, its
-        # comment has the fields), written as it happens. id is the protocol id of hub management, job_id the job's own id
+        # comment has the fields), written as it happens. id is the protocol id of the Hub Management Debug page, job_id the job's own id
         # (jobs.id of an agent job, the AgentJob id of a pass: no jobs row, so no foreign key). kind: job / task / companion.
         # conversation_id, message_id: an agent job's conversation and the user message that started it (no foreign key: an
         # edited or deleted message keeps its job's protocol until the retention ends). report_message_id: the message that
@@ -675,9 +677,9 @@ class ChatDB:
         # group (suppressed) and how far the companions heard of it (notified, CameraBroker._notify). additive: a db made
         # before has the columns added (off / no group for everybody), SCHEMA_VERSION stays put. COD-95: the same for
         # surveillance_manage_allowed (changing the surveillance: cameras, settings, people, groups, deleting events), so
-        # users who had the surveillance tool only look at it until the hub management tool lets them change it
+        # users who had the surveillance tool only look at it until Hub Management lets them change it
         added = [(table, column, "INTEGER NOT NULL DEFAULT 0") for table in ("users", "invites") for column in self.CAMERA_PERMISSIONS]
-        # a user's session version: the hub management tool raises it when the user's access changes, tokens made before
+        # a user's session version: Hub Management raises it when the user's access changes, tokens made before
         # it are refused (the apps go back to the login). additive like the above
         added += [("users", "session_version", "INTEGER NOT NULL DEFAULT 0")]
         added += [("camera_faces", "group_id", "INTEGER REFERENCES camera_face_groups(id) ON DELETE SET NULL"),
@@ -716,6 +718,13 @@ class ChatDB:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
                 cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
+        # #326 who may open Hub Management (the cluster, users, logs): users.is_admin. additive like the permissions above.
+        # A db without the column yet (or without any admin) makes its oldest user the admin, so nobody is locked out
+        if "is_admin" not in {row["name"] for row in cursor.execute("PRAGMA table_info(users)")}:
+            cursor.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+        if not cursor.execute("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1").fetchone():
+            cursor.execute("UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)")
+
         if rules_table_new:
             from app.common.camera_alarm_rules import CameraAlarmRules
             # once only: the table itself says it was made, so rules the user deleted later stay deleted
@@ -751,14 +760,15 @@ class ChatDB:
         return conn
 
     def create_user(self, username: str, passwd: str = None, nsfw_allowed: bool = False, cameras_allowed: bool = False,
-                    surveillance_allowed: bool = False, surveillance_manage_allowed: bool = False) -> int:
+                    surveillance_allowed: bool = False, surveillance_manage_allowed: bool = False,
+                    is_admin: bool = False) -> int:
         with self.get_connection() as conn:
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    "INSERT INTO users (username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO users (username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (username, passwd, 1 if nsfw_allowed else 0, 1 if cameras_allowed else 0, 1 if surveillance_allowed else 0,
-                     1 if surveillance_manage_allowed else 0)
+                     1 if surveillance_manage_allowed else 0, 1 if is_admin else 0)
                 )
                 conn.commit()
                 logger.info("created user")
@@ -782,7 +792,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, session_version, created_at FROM users WHERE username = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, session_version, created_at FROM users WHERE username = ?",
                 (user_name,)
             )
             row = cursor.fetchone()
@@ -919,7 +929,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, session_version, created_at FROM users WHERE id = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, session_version, created_at FROM users WHERE id = ?",
                 (user_id,)
             )
             row = cursor.fetchone()
@@ -1201,10 +1211,10 @@ class ChatDB:
         return dict(row) if row else None
 
     def get_protocols(self, limit: int = 20) -> list:
-        """the newest protocols first: id, created_at (UTC), kind, user_id, conversation_id, message_id, job_id, status, name
+        """the newest protocols first: id, created_at and finished_at (UTC), kind, user_id, conversation_id, message_id, job_id, status, name
         (the plan's, else the start of the job's prompt), lines, tool calls and failed tool calls"""
         with self.get_connection() as conn:
-            rows = conn.execute("""SELECT p.id, p.created_at, p.kind, p.user_id, p.conversation_id, p.message_id, p.job_id, p.status,
+            rows = conn.execute("""SELECT p.id, p.created_at, p.finished_at, p.kind, p.user_id, p.conversation_id, p.message_id, p.job_id, p.status,
                                           COALESCE(NULLIF(p.name, ''), j.prompt) AS name,
                                           (SELECT COUNT(*) FROM protocol_lines l WHERE l.protocol_id = p.id) AS lines,
                                           (SELECT COUNT(*) FROM protocol_tool_calls c WHERE c.protocol_id = p.id) AS tool_calls,
@@ -3561,7 +3571,7 @@ class ChatDB:
             return [dict(row) for row in rows]
 
     def summary_status(self) -> dict:
-        """hub management: how many conversations (with messages) are summarized, stale or without a vector"""
+        """Hub Management: how many conversations (with messages) are summarized, stale or without a vector"""
         with self.get_connection() as conn:
             row = conn.execute(f"""
                 SELECT COUNT(*) AS conversations, COUNT(summary) AS summarized,
@@ -4075,7 +4085,7 @@ class ChatDB:
             cursor = conn.execute("DELETE FROM invites WHERE id = ?", (invite_id,))
             return cursor.rowcount > 0
 
-    # hub management: change the NSFW permission after creation
+    # Hub Management: change the NSFW permission after creation
     def set_invite_nsfw(self, invite_id: int, nsfw_allowed: bool) -> bool:
         """only affects users who sign up with this invite from now on. False if the invite doesn't exist."""
         with self.get_connection() as conn:
@@ -4130,14 +4140,38 @@ class ChatDB:
     def set_invite_surveillance_manage(self, invite_id: int, allowed: bool) -> bool:
         return self._set_permission("invites", "id", invite_id, "surveillance_manage_allowed", allowed)
 
-    def get_users_admin(self) -> list:
-        """users with their NSFW and camera permissions, for the hub management tool only (not exposed over HTTP)"""
+    def user_is_admin(self, username: str) -> bool:
+        """#326 True if the user may open Hub Management. Unknown user = False. A hub whose users were all made after
+        its start without an admin (e.g. signups before the first-run setup) makes its oldest user the admin here, so
+        nobody is locked out of Hub Management."""
         with self.get_connection() as conn:
-            cursor = conn.execute("SELECT id, username, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, created_at FROM users ORDER BY id")
+            if not conn.execute("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1").fetchone():
+                conn.execute("UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)")
+                conn.commit()
+            row = conn.execute("SELECT is_admin FROM users WHERE username = ?", (username,)).fetchone()
+            return bool(row and row["is_admin"])
+
+    def set_user_admin(self, username: str, is_admin: bool) -> bool:
+        """#326 the user may open Hub Management. Unlike the app permissions this does not log the user out of the apps.
+        False if the user doesn't exist."""
+        with self.get_connection() as conn:
+            cursor = conn.execute("UPDATE users SET is_admin = ? WHERE username = ?", (1 if is_admin else 0, username))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def count_admins(self) -> int:
+        """#326 how many users may open Hub Management"""
+        with self.get_connection() as conn:
+            return conn.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1").fetchone()[0]
+
+    def get_users_admin(self) -> list:
+        """users with their NSFW and camera permissions, for Hub Management only (not exposed to the apps)"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("SELECT id, username, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, created_at FROM users ORDER BY id")
             return [dict(row) for row in cursor.fetchall()]
 
     def hub_stats(self, active_minutes: int = 10) -> dict:
-        """counts for the hub management tool: running agent jobs, users, users active in the last active_minutes.
+        """counts for Hub Management: running agent jobs, users, users active in the last active_minutes.
         active = wrote a message, logged in or refreshed their login in that time (an open app that only reads is not seen)"""
         since = datetime.now(timezone.utc) - timedelta(minutes=active_minutes)
         since_message = since.strftime("%Y-%m-%d %H:%M:%S")       # messages.timestamp: CURRENT_TIMESTAMP format
@@ -4483,7 +4517,7 @@ class ChatDB:
             return [{**dict(row), "record": json.loads(row["record"])} for row in reversed(rows)]
 
     def companion_contacts(self, user_name: str | None = None, contact_id: int | None = None) -> list[dict]:
-        """hub management: one contact, all contacts of a user, or else the companions and contacts with a companion log"""
+        """one contact, all contacts of a user, or else the companions and contacts with a companion log"""
         with self.get_connection() as conn:
             rows = conn.execute(f"""
                 SELECT c.id, c.name, c.user_id, u.username, {self._COMPANION} AS companion,
@@ -4568,3 +4602,199 @@ class ChatDB:
                 WHERE c.contact_id = ? AND m.role = 'user'
             """, (contact_id,)).fetchone()
             return row[0]
+
+
+    # ---- #326 usage analytics: one row per finished LLM inference ----
+
+    USAGE_RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30), "all": None}
+    USAGE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S+00:00"     # UTC, sorts as text like LlmTelemetry's created_at
+    HEAVIEST_CONVERSATIONS = 50
+
+    def _ensure_inference_usage_table(self, cursor) -> None:
+        """the inference_usage table and its indexes, created when missing (additive, SCHEMA_VERSION stays)"""
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS inference_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                user_id INTEGER,
+                conversation_id INTEGER,
+                model TEXT NOT NULL DEFAULT '',
+                llm TEXT NOT NULL DEFAULT '',
+                stream INTEGER NOT NULL DEFAULT 0,
+                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                latency_ms REAL,
+                tokens_per_sec REAL,
+                gpu_util_pct REAL
+            )""")
+        for column in ("created_at", "conversation_id", "user_id", "model"):
+            cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_inference_usage_{column} ON inference_usage({column})")
+
+    @classmethod
+    def _usage_time(cls, value) -> str:
+        """a timestamp as UTC text in USAGE_TIME_FORMAT (now when missing or unreadable)"""
+        try:
+            moment = datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else datetime.now(timezone.utc)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            return moment.astimezone(timezone.utc).strftime(cls.USAGE_TIME_FORMAT)
+        except (TypeError, ValueError):
+            return datetime.now(timezone.utc).strftime(cls.USAGE_TIME_FORMAT)
+
+    @staticmethod
+    def _usage_int(value) -> int | None:
+        try:
+            return int(value) if value is not None and value != "" else None
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _usage_float(value) -> float | None:
+        try:
+            number = float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+        return None if number is None or number != number else round(number, 2)
+
+    def record_inference_usage(self, model: str = "", prompt_tokens: int = 0, completion_tokens: int = 0,
+                               latency_ms: float | None = None, tokens_per_sec: float | None = None,
+                               gpu_util_pct: float | None = None, created_at: str | None = None,
+                               user_id: int | None = None, conversation_id: int | None = None,
+                               llm: str = "", stream: bool = False) -> int | None:
+        """#326 logs one finished LLM inference for the usage analytics. Without user_id, the user of conversation_id
+        is used; a call without a conversation (background / system) or of a deleted conversation keeps user_id NULL.
+        conversation_id -1 (no conversation) is stored as NULL. Returns the row id, None on error."""
+        conversation_id = self._usage_int(conversation_id)
+        if conversation_id is not None and conversation_id <= 0:
+            conversation_id = None
+        user_id = self._usage_int(user_id)
+        prompt_tokens = max(0, self._usage_int(prompt_tokens) or 0)
+        completion_tokens = max(0, self._usage_int(completion_tokens) or 0)
+        try:
+            with self.get_connection() as conn:
+                if user_id is None and conversation_id is not None:
+                    row = conn.execute("SELECT user_id FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+                    user_id = row["user_id"] if row else None
+                cursor = conn.execute("""
+                    INSERT INTO inference_usage (created_at, user_id, conversation_id, model, llm, stream, prompt_tokens,
+                                                 completion_tokens, total_tokens, latency_ms, tokens_per_sec, gpu_util_pct)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (self._usage_time(created_at), user_id, conversation_id, str(model or ""), str(llm or ""),
+                      int(bool(stream)), prompt_tokens, completion_tokens, prompt_tokens + completion_tokens,
+                      self._usage_float(latency_ms), self._usage_float(tokens_per_sec), self._usage_float(gpu_util_pct)))
+                conn.commit()
+                return cursor.lastrowid
+        except Exception as e:
+            logger.error(f"failed recording inference usage: {e}")
+            return None
+
+    @classmethod
+    def usage_range_start(cls, range_key: str) -> str | None:
+        """the first created_at of a usage range (24h, 7d, 30d), None for all; ValueError for another range"""
+        if range_key not in cls.USAGE_RANGES:
+            raise ValueError(f"unknown usage range {range_key!r}")
+        span = cls.USAGE_RANGES[range_key]
+        return None if span is None else (datetime.now(timezone.utc) - span).strftime(cls.USAGE_TIME_FORMAT)
+
+    @staticmethod
+    def _usage_round(value) -> float | None:
+        return None if value is None else round(float(value), 1)
+
+    def get_usage_analytics(self, range_key: str = "7d") -> dict:
+        """#326 usage analytics of a range: overall summary, per-model breakdown (models that dominate, by total
+        tokens), per-user breakdown and the heaviest conversations (top HEAVIEST_CONVERSATIONS). ValueError for an
+        unknown range."""
+        since = self.usage_range_start(range_key)
+        where = "WHERE u.created_at >= ?" if since else ""
+        args = (since,) if since else ()
+        sums = """COUNT(*) AS calls, COALESCE(SUM(u.prompt_tokens), 0) AS prompt_tokens,
+                  COALESCE(SUM(u.completion_tokens), 0) AS completion_tokens, COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
+                  AVG(u.latency_ms) AS avg_latency_ms, AVG(u.tokens_per_sec) AS avg_tokens_per_sec,
+                  AVG(u.gpu_util_pct) AS avg_gpu_util_pct"""
+        with self.get_connection() as conn:
+            row = conn.execute(f"SELECT {sums} FROM inference_usage u {where}", args).fetchone()
+            summary = {
+                "calls": row["calls"],
+                "prompt_tokens": row["prompt_tokens"],
+                "completion_tokens": row["completion_tokens"],
+                "total_tokens": row["total_tokens"],
+                "avg_latency_ms": self._usage_round(row["avg_latency_ms"]),
+                "avg_tokens_per_sec": self._usage_round(row["avg_tokens_per_sec"]),
+                "avg_gpu_util_pct": self._usage_round(row["avg_gpu_util_pct"]),
+            }
+            overall = summary["total_tokens"]
+
+            models = []
+            for r in conn.execute(f"""SELECT u.model, {sums} FROM inference_usage u {where}
+                                      GROUP BY u.model ORDER BY total_tokens DESC, calls DESC, u.model""", args):
+                models.append({
+                    "model": r["model"],
+                    "calls": r["calls"],
+                    "prompt_tokens": r["prompt_tokens"],
+                    "completion_tokens": r["completion_tokens"],
+                    "total_tokens": r["total_tokens"],
+                    "token_share_pct": round(100.0 * r["total_tokens"] / overall, 1) if overall else 0.0,
+                    "avg_latency_ms": self._usage_round(r["avg_latency_ms"]),
+                    "avg_tokens_per_sec": self._usage_round(r["avg_tokens_per_sec"]),
+                    "avg_gpu_util_pct": self._usage_round(r["avg_gpu_util_pct"]),
+                })
+
+            # the model with the most tokens per user / conversation
+            top_models = f"""
+                SELECT key, model FROM (
+                    SELECT key, model, ROW_NUMBER() OVER (PARTITION BY key ORDER BY tokens DESC, model) AS rank FROM (
+                        SELECT {{key}} AS key, u.model AS model, SUM(u.total_tokens) AS tokens
+                        FROM inference_usage u {where} GROUP BY {{key}}, u.model))
+                WHERE rank = 1"""
+
+            users = []
+            for r in conn.execute(f"""
+                SELECT g.*, usr.username, t.model AS top_model FROM (
+                    SELECT u.user_id, MAX(u.created_at) AS last_active, {sums}
+                    FROM inference_usage u {where} GROUP BY u.user_id) g
+                LEFT JOIN users usr ON usr.id = g.user_id
+                LEFT JOIN ({top_models.format(key="u.user_id")}) t ON t.key IS g.user_id
+                ORDER BY g.total_tokens DESC, g.calls DESC""", args * (2 if since else 1)):
+                users.append({
+                    "user_id": r["user_id"],
+                    "username": r["username"],
+                    "calls": r["calls"],
+                    "prompt_tokens": r["prompt_tokens"],
+                    "completion_tokens": r["completion_tokens"],
+                    "total_tokens": r["total_tokens"],
+                    "avg_latency_ms": self._usage_round(r["avg_latency_ms"]),
+                    "avg_tokens_per_sec": self._usage_round(r["avg_tokens_per_sec"]),
+                    "top_model": r["top_model"],
+                    "last_active": r["last_active"],
+                })
+
+            conversations = []
+            for r in conn.execute(f"""
+                SELECT g.*, c.title, COALESCE(usr.username, owner.username) AS username, t.model AS top_model FROM (
+                    SELECT u.conversation_id, MAX(u.user_id) AS user_id, MAX(u.created_at) AS last_active, {sums}
+                    FROM inference_usage u {where} GROUP BY u.conversation_id) g
+                LEFT JOIN conversations c ON c.id = g.conversation_id
+                LEFT JOIN users usr ON usr.id = g.user_id
+                LEFT JOIN users owner ON owner.id = c.user_id
+                LEFT JOIN ({top_models.format(key="u.conversation_id")}) t ON t.key IS g.conversation_id
+                ORDER BY g.total_tokens DESC, g.calls DESC LIMIT ?""",
+                    args * (2 if since else 1) + (self.HEAVIEST_CONVERSATIONS,)):
+                conversations.append({
+                    "conversation_id": r["conversation_id"],
+                    "title": r["title"],
+                    "user_id": r["user_id"],
+                    "username": r["username"],
+                    "calls": r["calls"],
+                    "prompt_tokens": r["prompt_tokens"],
+                    "completion_tokens": r["completion_tokens"],
+                    "total_tokens": r["total_tokens"],
+                    "avg_latency_ms": self._usage_round(r["avg_latency_ms"]),
+                    "avg_tokens_per_sec": self._usage_round(r["avg_tokens_per_sec"]),
+                    "avg_gpu_util_pct": self._usage_round(r["avg_gpu_util_pct"]),
+                    "top_model": r["top_model"],
+                    "last_active": r["last_active"],
+                })
+
+        return {"range": range_key, "since": since, "summary": summary, "models": models,
+                "users": users, "conversations": conversations}

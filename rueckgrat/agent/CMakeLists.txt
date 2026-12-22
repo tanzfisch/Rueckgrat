@@ -47,6 +47,8 @@ set(AGENT_LIB_SOURCES
     src/lan_discovery.cpp
     src/pairing_manager.cpp
     src/stack_manager.cpp
+    src/log_collector.cpp
+    src/source_packer.cpp
     src/self_updater.cpp
     src/hub_client.cpp
     src/http_server.cpp

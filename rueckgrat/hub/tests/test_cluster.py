@@ -1429,6 +1429,7 @@ def test_dashboard_api_requires_auth_and_returns_overview(client, db, fake_agent
 
 def test_dashboard_api_reads_hub_state_and_db_stats(manager, db):
     app = FastAPI()
+    db.create_user("martin", "hash", is_admin=True)
 
     def fake_user(request: Request) -> str:
         if request.headers.get("authorization") != "Bearer admin-jwt":
@@ -3129,3 +3130,413 @@ def test_cluster_page_settings_save_on_change_without_save_buttons(client):
     assert "Save settings" not in ui
     assert "defer_deploy: true" in ui
     assert "Apply &amp; Deploy" in ui
+
+
+
+def _insert_log_node(db, node_id, hostname, *, online=True, mode="worker"):
+    seen = datetime.now(timezone.utc).isoformat(timespec="seconds") if online else "2020-01-01T00:00:00+00:00"
+    with db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO cluster_nodes (node_id, hostname, agent_url, cert_fingerprint, auth_token, mode, last_seen_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (node_id, hostname, "https://" + node_id + ":8443", "ab" * 32, "tok-" + node_id, mode, seen),
+        )
+        conn.commit()
+
+
+def _log_entry(ts, service, line, level=""):
+    return {"ts": ts, "service": service, "level": level, "line": line}
+
+
+def test_cluster_logs_merge_filter_and_unreachable_nodes(client, db, fake_agent):
+    _insert_log_node(db, "hub-1", "hub-box", mode="hub")
+    _insert_log_node(db, "worker-1", "gpu-box")
+    _insert_log_node(db, "old-1", "old-box")
+    _insert_log_node(db, "off-1", "off-box", online=False)
+
+    calls = []
+
+    def fetch_node_logs(agent_url, auth_token, cert_fingerprint, tail=200, since="", service="", include_agent=True):
+        calls.append((agent_url, auth_token, since, service, include_agent, tail))
+        if "old-1" in agent_url:
+            return 404, {}
+        if "hub-1" in agent_url:
+            return 200, {
+                "entries": [
+                    _log_entry("2026-12-22T19:00:02.000000Z", "hub", "INFO:     hub started", "info"),
+                    _log_entry("2026-12-22T19:00:06.000000Z", "caddy", '{"level":"warn"}', "warn"),
+                    _log_entry("2026-12-22T19:00:08.000000Z", "agent", "Heartbeat failed", "error"),
+                ],
+                "services": ["caddy", "hub", "agent"],
+            }
+        return 200, {
+            "entries": [
+                _log_entry("2026-12-22T19:00:04.000000Z", "llama", "E srv load failed", "error"),
+                _log_entry("2026-12-22T19:00:01.000000Z", "node", "camera frame", "debug"),
+            ],
+            "services": ["llama", "node", "agent"],
+        }
+
+    fake_agent.fetch_node_logs = fetch_node_logs
+    admin = {"Authorization": "Bearer admin-jwt"}
+
+    assert client.get("/api/cluster/logs").status_code == 401
+
+    res = client.get("/api/cluster/logs", headers=admin)
+    assert res.status_code == 200
+    data = res.json()
+    assert [e["line"] for e in data["entries"]] == [
+        "camera frame", "INFO:     hub started", "E srv load failed", '{"level":"warn"}', "Heartbeat failed",
+    ]
+    assert [e["node"] for e in data["entries"]] == ["gpu-box", "hub-box", "gpu-box", "hub-box", "hub-box"]
+    assert data["warnings"] == [{"node_id": "old-1", "node": "old-box", "message": "Agent needs update for logs"}]
+    assert {n["node_id"] for n in data["nodes"]} == {"hub-1", "worker-1", "old-1", "off-1"}
+    assert data["services"] == ["agent", "caddy", "hub", "llama", "node"]
+    # offline nodes are not queried unless selected; default since is 1h
+    assert all("off-1" not in c[0] for c in calls)
+    assert all(c[1] == "tok-" + c[0].split("//")[1].split(":")[0] and c[2] == "1h" for c in calls)
+    assert "tok-" not in res.text
+
+    def lines(query):
+        r = client.get("/api/cluster/logs?" + query, headers=admin)
+        assert r.status_code == 200, r.text
+        return [e["line"] for e in r.json()["entries"]]
+
+    assert lines("node_id=worker-1") == ["camera frame", "E srv load failed"]
+    assert lines("node_id=off-1") == ["camera frame", "E srv load failed"]  # an offline node is queried when selected explicitly
+    assert lines("service=hub") == ["INFO:     hub started"]
+    assert lines("level=error") == ["E srv load failed", "Heartbeat failed"]
+    assert lines("level=warn%2B") == ["E srv load failed", '{"level":"warn"}', "Heartbeat failed"]
+    assert lines("level=info%2B") == ["INFO:     hub started", "E srv load failed", '{"level":"warn"}', "Heartbeat failed"]
+    assert lines("level=debug") == [
+        "camera frame", "INFO:     hub started", "E srv load failed", '{"level":"warn"}', "Heartbeat failed",
+    ]
+    assert lines("q=FAILED") == ["E srv load failed", "Heartbeat failed"]
+    assert lines("include_agent=false&service=agent") == []
+    assert lines("since=15m") and calls[-1][2] == "15m"
+
+    assert client.get("/api/cluster/logs?since=yesterday", headers=admin).status_code == 400
+    assert client.get("/api/cluster/logs?service=hub%3Bid", headers=admin).status_code == 400
+    assert client.get("/api/cluster/logs?level=loud", headers=admin).status_code == 400
+
+
+def test_cluster_logs_offline_node_error_is_reported(client, db, fake_agent):
+    _insert_log_node(db, "hub-1", "hub-box", mode="hub")
+
+    def fetch_node_logs(*args, **kwargs):
+        raise AgentClientError("Failed to connect to agent")
+
+    fake_agent.fetch_node_logs = fetch_node_logs
+    res = client.get("/api/cluster/logs", headers={"Authorization": "Bearer admin-jwt"})
+    assert res.status_code == 200
+    assert res.json()["entries"] == []
+    assert res.json()["warnings"] == [{"node_id": "hub-1", "node": "hub-box", "message": "Could not reach the agent"}]
+
+
+def test_logs_ui_route_nav_and_js_syntax(client, tmp_path):
+    import re
+    import shutil
+    import subprocess
+
+    res = client.get("/logs")
+    assert res.status_code == 200
+    html = res.text
+    for needle in ('href="/logs"', 'id="logNode"', 'id="logService"', 'id="logLevel"', 'id="logSince"',
+                   'id="logSearch"', 'id="logIncludeAgent"', 'id="logLive"', "/api/cluster/logs?", "Warn+",
+                   'id="hubLogLevel"', "Hub &amp; Nodes Log Level", "/api/cluster/log-level", "Filter displayed lines"):
+        assert needle in html
+    assert 'href="/logs" class="active"' in html
+    assert 'href="/logs"' in client.get("/dashboard").text
+    gjs = shutil.which("gjs")
+    if gjs:
+        for i, script in enumerate(re.findall(r"<script>(.*?)<\/script>", html, re.S)):
+            path = tmp_path / f"logs_{i}.js"
+            path.write_text(script)
+            check = subprocess.run(
+                [gjs, "-c", "new Function(new TextDecoder().decode(imports.gi.GLib.file_get_contents('"
+                     + str(path) + "')[1]));"],
+                capture_output=True, text=True, timeout=20,
+            )
+            assert "SyntaxError" not in check.stderr, check.stderr
+
+
+# #326 live log level of the hub and its nodes on the Logs page (the former hub management's "log-level")
+
+@pytest.fixture
+def log_level_settings(tmp_path, monkeypatch):
+    from app.utils import hub_settings
+    path = tmp_path / "hub_settings.json"
+    monkeypatch.setattr(hub_settings, "SETTINGS_PATH", path)
+    return hub_settings.HubSettings(path)
+
+
+@pytest.fixture
+def log_level_client(db):
+    """a client whose token picks the user: admin-jwt = martin (admin), guest-jwt = guest (not admin)"""
+    db.create_user("martin", "hash", is_admin=True)
+    db.create_user("guest", "hash")
+    app = FastAPI()
+    users = {"Bearer admin-jwt": "martin", "Bearer guest-jwt": "guest"}
+
+    def fake_user(request: Request) -> str:
+        name = users.get(request.headers.get("authorization", ""))
+        if name is None:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        return name
+
+    app.state.db = db
+    manager = ClusterManager(db)
+    app.include_router(ClusterRouter(lambda: manager, fake_user).get_router())
+    return TestClient(app)
+
+
+def test_admin_reads_and_sets_the_log_level_of_hub_and_nodes(log_level_client, log_level_settings):
+    from app.utils.infrastructure import LOG_LEVEL
+    admin = {"Authorization": "Bearer admin-jwt"}
+
+    res = log_level_client.get("/api/cluster/log-level", headers=admin)
+    assert res.status_code == 200
+    assert res.json() == {"level": "debug", "stored": False, "default": "debug",
+                          "choices": ["debug", "info", "warning", "error", "critical"]}
+
+    res = log_level_client.put("/api/cluster/log-level", json={"level": "Warning"}, headers=admin)
+    assert res.status_code == 200, res.text
+    assert res.json()["level"] == "warning" and res.json()["stored"] is True
+    # the same hub setting the former hub management's "log-level warning" writes, in upper case
+    assert log_level_settings.stored(LOG_LEVEL) == "WARNING"
+    assert log_level_client.get("/api/cluster/log-level", headers=admin).json()["level"] == "warning"
+
+    # and a level set by hub management shows up here
+    log_level_settings.set(LOG_LEVEL, "ERROR")
+    assert log_level_client.get("/api/cluster/log-level", headers=admin).json()["level"] == "error"
+
+
+def test_invalid_log_level_is_rejected(log_level_client, log_level_settings):
+    from app.utils.infrastructure import LOG_LEVEL
+    admin = {"Authorization": "Bearer admin-jwt"}
+    for level in ("loud", "", "trace"):
+        res = log_level_client.put("/api/cluster/log-level", json={"level": level}, headers=admin)
+        assert res.status_code == 400, (level, res.text)
+    assert log_level_settings.stored(LOG_LEVEL) is None
+
+
+def test_log_level_endpoints_are_admin_only(log_level_client, log_level_settings):
+    from app.utils.infrastructure import LOG_LEVEL
+    guest = {"Authorization": "Bearer guest-jwt"}
+    res = log_level_client.get("/api/cluster/log-level", headers=guest)
+    assert res.status_code == 403 and res.json()["detail"] == "Admin access required"
+    res = log_level_client.put("/api/cluster/log-level", json={"level": "debug"}, headers=guest)
+    assert res.status_code == 403 and res.json()["detail"] == "Admin access required"
+    assert log_level_client.get("/api/cluster/log-level").status_code == 401
+    assert log_level_client.put("/api/cluster/log-level", json={"level": "debug"}).status_code == 401
+    assert log_level_settings.stored(LOG_LEVEL) is None
+
+
+# #326 Debug Tools: offline simulation, maintenance status/run and protocols (the former hub management's debug commands)
+
+@pytest.fixture
+def debug_settings(tmp_path, monkeypatch):
+    from app.utils import hub_settings
+    path = tmp_path / "hub_settings.json"
+    monkeypatch.setattr(hub_settings, "SETTINGS_PATH", path)
+    return hub_settings.HubSettings(path)
+
+
+@pytest.fixture
+def debug_client(db):
+    """a client whose token picks the user: admin-jwt = martin (admin), guest-jwt = guest (not admin)"""
+    db.create_user("martin", "hash", is_admin=True)
+    db.create_user("guest", "hash")
+    app = FastAPI()
+    users = {"Bearer admin-jwt": "martin", "Bearer guest-jwt": "guest"}
+
+    def fake_user(request: Request) -> str:
+        name = users.get(request.headers.get("authorization", ""))
+        if name is None:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        return name
+
+    app.state.db = db
+    manager = ClusterManager(db)
+    app.include_router(ClusterRouter(lambda: manager, fake_user).get_router())
+    return TestClient(app)
+
+
+DEBUG_ADMIN = {"Authorization": "Bearer admin-jwt"}
+
+
+class FakeMaintenanceSweeper:
+    """stands in for the hub's MaintenanceSweeper: records the sweeps instead of running the llm"""
+
+    def __init__(self, gate=None):
+        self.calls: list[tuple] = []
+        self.gate = gate
+
+    def sweep(self, user_id, limit, task_names=None, until=None):
+        self.calls.append((user_id, limit, task_names))
+        if self.gate is not None:
+            self.gate.wait(10)
+        return True
+
+
+def test_admin_toggles_simulated_offline(debug_client, debug_settings):
+    from app.utils.infrastructure import SIMULATE_OFFLINE
+    assert debug_client.get("/api/cluster/debug/offline-simulate", headers=DEBUG_ADMIN).json() == {"enabled": False}
+    assert debug_client.get("/api/dashboard", headers=DEBUG_ADMIN).json()["simulate_offline"] is False
+
+    res = debug_client.put("/api/cluster/debug/offline-simulate", json={"enabled": True}, headers=DEBUG_ADMIN)
+    assert res.status_code == 200 and res.json() == {"enabled": True}
+    # the same hub setting the former hub management's "offline simulate on" writes
+    assert debug_settings.stored(SIMULATE_OFFLINE) == "1"
+    assert debug_client.get("/api/dashboard", headers=DEBUG_ADMIN).json()["simulate_offline"] is True
+
+    res = debug_client.put("/api/cluster/debug/offline-simulate", json={"enabled": False}, headers=DEBUG_ADMIN)
+    assert res.status_code == 200 and res.json() == {"enabled": False}
+    assert debug_settings.stored(SIMULATE_OFFLINE) == ""
+    assert debug_client.get("/api/cluster/debug/offline-simulate", headers=DEBUG_ADMIN).json() == {"enabled": False}
+
+
+def test_maintenance_status_and_manual_run(debug_client, db):
+    from app.maintenance import sweeper as sweeper_settings
+    res = debug_client.get("/api/cluster/debug/maintenance", headers=DEBUG_ADMIN)
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert [j["name"] for j in data["jobs"]] == ["summaries", "files"]
+    assert "summarized" in data["jobs"][0]["status"] and "stale" in data["jobs"][1]["status"]
+    assert data["window"]["batch"] == sweeper_settings.BATCH
+    assert data["users"] == ["guest", "martin"]
+    assert data["run"]["running"] is False and data["run"]["started_at"] is None
+
+    fake = FakeMaintenanceSweeper()
+    debug_client.app.state.maintenance = fake
+    res = debug_client.post("/api/cluster/debug/maintenance/run",
+                            json={"job": "summaries", "all": False, "user": "guest"}, headers=DEBUG_ADMIN)
+    assert res.status_code == 202, res.text
+    for _ in range(100):
+        run = debug_client.get("/api/cluster/debug/maintenance", headers=DEBUG_ADMIN).json()["run"]
+        if not run["running"] and run["finished_at"]:
+            break
+        import time
+        time.sleep(0.05)
+    assert fake.calls == [(db.get_user_id("guest"), sweeper_settings.BATCH, ["summaries"])]
+    assert run["running"] is False and run["completed"] is True and run["error"] is None
+    assert run["request"] == {"job": "summaries", "all": False, "user": "guest"}
+    assert "summaries" in run["after"]
+
+    res = debug_client.post("/api/cluster/debug/maintenance/run", json={"all": True}, headers=DEBUG_ADMIN)
+    assert res.status_code == 202
+    for _ in range(100):
+        if not debug_client.get("/api/cluster/debug/maintenance", headers=DEBUG_ADMIN).json()["run"]["running"]:
+            break
+        time.sleep(0.05)
+    assert fake.calls[-1] == (None, None, None)
+
+
+def test_maintenance_run_rejects_bad_requests_and_a_second_run(debug_client):
+    import threading
+    import time
+    fake = FakeMaintenanceSweeper()
+    debug_client.app.state.maintenance = fake
+    assert debug_client.post("/api/cluster/debug/maintenance/run", json={"job": "nope"}, headers=DEBUG_ADMIN).status_code == 400
+    assert debug_client.post("/api/cluster/debug/maintenance/run", json={"user": "nobody"}, headers=DEBUG_ADMIN).status_code == 404
+    assert fake.calls == []
+
+    gate = threading.Event()
+    slow = FakeMaintenanceSweeper(gate)
+    debug_client.app.state.maintenance = slow
+    assert debug_client.post("/api/cluster/debug/maintenance/run", json={}, headers=DEBUG_ADMIN).status_code == 202
+    assert debug_client.get("/api/cluster/debug/maintenance", headers=DEBUG_ADMIN).json()["run"]["running"] is True
+    assert debug_client.post("/api/cluster/debug/maintenance/run", json={}, headers=DEBUG_ADMIN).status_code == 409
+    gate.set()
+    for _ in range(100):
+        if not debug_client.get("/api/cluster/debug/maintenance", headers=DEBUG_ADMIN).json()["run"]["running"]:
+            break
+        time.sleep(0.05)
+    assert len(slow.calls) == 1
+
+
+def test_protocols_list_show_and_tool_stats(debug_client, db):
+    user_id = db.get_user_id("martin")
+    first = db.create_protocol("job-1", "job", user_id, "first job")
+    db.add_protocol_line(first, 0, {"at": "2026-12-23 08:00:00", "agent": "controller", "agent_id": "c", "step": 1,
+                                    "task": None, "action": "plan", "ok": True, "data": {"out": {"plan": "o1"}}},
+                         {"o1": {"kind": "plan", "text": "a plan"}})
+    db.add_protocol_tool_call(first, {"call": 1, "at": "2026-12-23 08:00:01", "agent_id": "w1", "step": 1, "task": "t1",
+                                      "tool": "web_search", "args": "{}", "ok": False, "error": "timeout", "duration_ms": 1200})
+    db.finish_protocol(first, "done")
+    second = db.create_protocol("pass-1", "companion", user_id, "a pass")
+
+    res = debug_client.get("/api/cluster/debug/protocols", headers=DEBUG_ADMIN)
+    assert res.status_code == 200, res.text
+    rows = res.json()["protocols"]
+    assert [r["id"] for r in rows] == [second, first]
+    assert rows[1]["finished_at"] and rows[0]["finished_at"] is None
+    assert rows[1]["tool_calls"] == 1 and rows[1]["failed_calls"] == 1
+    assert len(debug_client.get("/api/cluster/debug/protocols?limit=1", headers=DEBUG_ADMIN).json()["protocols"]) == 1
+    assert debug_client.get("/api/cluster/debug/protocols?limit=0", headers=DEBUG_ADMIN).status_code == 400
+
+    res = debug_client.get(f"/api/cluster/debug/protocols/{first}", headers=DEBUG_ADMIN)
+    assert res.status_code == 200
+    protocol = res.json()
+    assert protocol["id"] == first and len(protocol["lines"]) == 1
+    assert protocol["tool_calls"][0]["tool"] == "web_search"
+    assert protocol["outputs"]["o1"]["text"] == "a plan"
+    assert debug_client.get("/api/cluster/debug/protocols/99999", headers=DEBUG_ADMIN).status_code == 404
+
+    # "tools" is not taken as a protocol id
+    res = debug_client.get("/api/cluster/debug/protocols/tools", headers=DEBUG_ADMIN)
+    assert res.status_code == 200, res.text
+    tools = res.json()["tools"]
+    assert tools[0]["tool"] == "web_search" and tools[0]["calls"] == 1 and tools[0]["failed"] == 1
+    assert tools[0]["last_error"] == "timeout"
+
+
+def test_debug_endpoints_are_admin_only(debug_client, debug_settings):
+    from app.utils.infrastructure import SIMULATE_OFFLINE
+    guest = {"Authorization": "Bearer guest-jwt"}
+    calls = [
+        ("get", "/api/cluster/debug/offline-simulate", None),
+        ("put", "/api/cluster/debug/offline-simulate", {"enabled": True}),
+        ("get", "/api/cluster/debug/maintenance", None),
+        ("post", "/api/cluster/debug/maintenance/run", {}),
+        ("get", "/api/cluster/debug/protocols", None),
+        ("get", "/api/cluster/debug/protocols/tools", None),
+        ("get", "/api/cluster/debug/protocols/1", None),
+    ]
+    for method, url, body in calls:
+        kwargs = {"json": body} if body is not None else {}
+        res = getattr(debug_client, method)(url, headers=guest, **kwargs)
+        assert res.status_code == 403 and res.json()["detail"] == "Admin access required", (url, res.text)
+        res = getattr(debug_client, method)(url, **kwargs)
+        assert res.status_code == 401, (url, res.text)
+    assert debug_settings.stored(SIMULATE_OFFLINE) is None
+
+
+def test_debug_ui_route_nav_and_js_syntax(client, tmp_path):
+    import re
+    import shutil
+    import subprocess
+
+    res = client.get("/debug")
+    assert res.status_code == 200
+    html = res.text
+    for needle in ('href="/debug"', 'id="offlineToggle"', "/api/cluster/debug/offline-simulate", 'id="maintJobs"',
+                   'id="maintRun"', "/api/cluster/debug/maintenance", 'id="protoTable"', 'id="protoToolsTable"',
+                   "/api/cluster/debug/protocols", "Recent Protocols", "Tool Stats"):
+        assert needle in html
+    assert 'href="/debug" class="active"' in html
+    for page in ("/dashboard", "/logs", "/cluster"):
+        assert 'href="/debug"' in client.get(page).text
+    assert 'id="dashSimulatedOffline"' in client.get("/dashboard").text
+    gjs = shutil.which("gjs")
+    if gjs:
+        for page in ("/debug", "/dashboard"):
+            for i, script in enumerate(re.findall(r"<script>(.*?)<\/script>", client.get(page).text, re.S)):
+                path = tmp_path / f"debug_{page.strip('/')}_{i}.js"
+                path.write_text(script)
+                check = subprocess.run(
+                    [gjs, "-c", "new Function(new TextDecoder().decode(imports.gi.GLib.file_get_contents('"
+                         + str(path) + "')[1]));"],
+                    capture_output=True, text=True, timeout=20,
+                )
+                assert "SyntaxError" not in check.stderr, check.stderr

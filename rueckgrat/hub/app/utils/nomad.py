@@ -1,6 +1,6 @@
 """
 Project NOMAD (https://www.projectnomad.us/), an offline knowledge server in the LAN. Optional: its url comes from the hub
-settings (hub management) or NOMAD_URL (.env, the installer). Read only GETs, nothing in NOMAD is changed:
+settings (Hub Management Cluster page) or NOMAD_URL (.env, the installer). Read only GETs, nothing in NOMAD is changed:
   <nomad>/api/system/services       the port of its Information Library (kiwix-serve, nomad_kiwix_server)
   <kiwix>/catalog/v2/entries        answers with a book -> the "library" capability (its books are not kept, see library.py)
   <nomad>/api/maps/regions          the downloaded map regions (.pmtiles)

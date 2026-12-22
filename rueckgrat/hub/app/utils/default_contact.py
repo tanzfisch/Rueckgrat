@@ -13,13 +13,13 @@ logger = get_logger()
 
 class DefaultContact:
     """the character every new user starts with (DEFAULT_CHARACTER from the characters folder, mounted read-only, see
-    compose.yml). signup in main.py and hub management (user create) both add it through this class"""
+    compose.yml). signup in main.py, the Hub Management Users page and the installer's default users all add it through this class"""
 
     CHARACTERS_DIR = Path("/hub/characters")
     DEFAULT_CHARACTER = "assistant.json"
 
     def __init__(self, db: ChatDB, infrastructure, task_queue: TaskQueue | None = None):
-        """task_queue: the hub's queue, the profile image is queued there. None (hub management, a separate process):
+        """task_queue: the hub's queue, the profile image is queued there. None (the installer's default users, a separate process):
         the profile image is made here and waited for"""
         self._db = db
         self._infrastructure = infrastructure

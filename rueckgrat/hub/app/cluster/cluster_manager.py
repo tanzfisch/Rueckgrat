@@ -86,9 +86,13 @@ class ClusterManager:
         "cluster_name",
         "default_source_url",
         "default_source_sha256",
+        "local_source_node_id",
+        "local_source_dir",
         "hub_url",
         "hub_cert_fingerprint",
     )
+    LOCAL_SOURCE_TTL_SECONDS = 900.0
+    ALLOW_INTERNET_HUB_MANAGER_KEY = "allow_internet_hub_manager"   # #326 default off: Hub Management is LAN-only
     AGENT_UPDATE_KEYS = {"version": "agent_update_version", "download_url": "agent_update_url", "sha256": "agent_update_sha256"}
 
     def __init__(
@@ -103,6 +107,10 @@ class ClusterManager:
         self._lock = threading.Lock()
         self._agent_release_cache: dict[tuple[str, str], dict] = {}
         self._discovered_peers: dict[str, tuple[float, dict]] = {}
+        # token -> (expires_at_monotonic, archive_path, sha256_hex)
+        self._local_source_archives: dict[str, tuple[float, Path, str]] = {}
+        self._active_local_source_token: str = ""
+        self._active_local_source_fallback_hub_url: str = ""
         self._init_tables()
         self._ensure_default_settings()
         self._bootstrap_local_hub_node()
@@ -158,6 +166,8 @@ class ClusterManager:
             "cluster_name": os.environ.get("RUECKGRAT_CLUSTER_NAME", "").strip() or "production",
             "default_source_url": StackRenderer.DEFAULT_SOURCE_URL,
             "default_source_sha256": "",
+            "local_source_node_id": "",
+            "local_source_dir": "",
             "hub_url": os.environ.get("RUECKGRAT_HUB_URL", "").strip(),
             "hub_cert_fingerprint": os.environ.get("RUECKGRAT_HUB_CERT_FINGERPRINT", "").strip(),
             "agent_update_version": "",
@@ -212,6 +222,20 @@ class ClusterManager:
                 )
                 conn.commit()
 
+    def get_cluster_setting(self, key: str) -> str:
+        """One stored cluster setting, "" when it was never stored."""
+        return self._raw_settings_map().get(key, "")
+
+    def store_cluster_setting(self, key: str, value: str) -> None:
+        """Stores one internal cluster setting (e.g. the deployed source fingerprint of the update check)."""
+        with self._db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            conn.commit()
+
     def _raw_settings_map(self) -> dict[str, str]:
         with self._db.get_connection() as conn:
             rows = conn.execute("SELECT key, value FROM cluster_settings").fetchall()
@@ -244,6 +268,21 @@ class ClusterManager:
         merged["caddy_cert_fingerprint"] = caddy_cert_fingerprint
         return merged
 
+    def get_allow_internet_hub_manager(self) -> bool:
+        """#326 whether Hub Management may be opened from the internet; False (LAN only) unless switched on."""
+        return self.get_cluster_setting(self.ALLOW_INTERNET_HUB_MANAGER_KEY).strip().lower() == "true"
+
+    @staticmethod
+    def _parse_bool_setting(value, name: str) -> bool:
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off", ""):
+            return False
+        raise ClusterError(f"{name} must be true or false", status_code=400)
+
     def get_settings(self) -> dict:
         data = self._raw_settings_map()
         raw_models = self._parse_json_dict(data.get("models_json"))
@@ -256,6 +295,9 @@ class ClusterManager:
             "cluster_name": data.get("cluster_name", "production"),
             "default_source_url": data.get("default_source_url", StackRenderer.DEFAULT_SOURCE_URL),
             "default_source_sha256": data.get("default_source_sha256", ""),
+            "local_source_node_id": data.get("local_source_node_id", ""),
+            "local_source_dir": data.get("local_source_dir", ""),
+            "allow_internet_hub_manager": self.get_allow_internet_hub_manager(),
             "hub_url": data.get("hub_url", ""),
             "hub_cert_fingerprint": data.get("hub_cert_fingerprint", ""),
             "agent_update": {
@@ -610,6 +652,7 @@ class ClusterManager:
             "cluster": {
                 "cluster_id": settings["cluster_id"],
                 **{key: settings[key] for key in self.CLUSTER_TEXT_KEYS},
+                "allow_internet_hub_manager": settings["allow_internet_hub_manager"],
                 "agent_update": dict(settings["agent_update"]),
                 "models": dict(settings["models"]),
                 "advanced": advanced,
@@ -794,6 +837,9 @@ class ClusterManager:
         for key in self.CLUSTER_TEXT_KEYS:
             if isinstance(cluster.get(key), str):
                 kwargs[key] = cluster[key]
+        if cluster.get("allow_internet_hub_manager") is not None:
+            kwargs["allow_internet_hub_manager"] = self._parse_bool_setting(
+                cluster["allow_internet_hub_manager"], "cluster.allow_internet_hub_manager")
         agent_update = cluster.get("agent_update")
         if isinstance(agent_update, dict):
             for field, arg in self.AGENT_UPDATE_KEYS.items():
@@ -915,6 +961,153 @@ class ClusterManager:
         self._clear_pending_deploy(handled | skip)
         return deployed
 
+    def bump_all_nodes_for_deploy(self, skip_node_ids: set[str] | None = None) -> list[dict]:
+        """Bumps every paired node not already bumped so all nodes pull a fresh local source tarball."""
+        skip = skip_node_ids or set()
+        nodes = self.list_nodes()
+        deployed: list[dict] = []
+        handled: set[str] = set()
+        for node in nodes:
+            nid = node["node_id"]
+            if nid in skip:
+                handled.add(nid)
+                continue
+            updated = self.bump_node_revision(nid)
+            if updated is not None:
+                deployed.append(updated)
+            handled.add(nid)
+        self._clear_pending_deploy(handled | skip)
+        return deployed
+
+    def _purge_expired_local_sources_locked(self, now: float | None = None) -> None:
+        current = time.monotonic() if now is None else now
+        expired = [tok for tok, (exp, _path, _sha) in self._local_source_archives.items() if exp <= current]
+        for tok in expired:
+            _exp, archive_path, _sha = self._local_source_archives.pop(tok)
+            try:
+                archive_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if self._active_local_source_token == tok:
+                self._active_local_source_token = ""
+
+    def _active_local_source_locked(self, now: float | None = None) -> tuple[str, str] | None:
+        self._purge_expired_local_sources_locked(now)
+        tok = self._active_local_source_token
+        if not tok:
+            return None
+        entry = self._local_source_archives.get(tok)
+        if entry is None:
+            self._active_local_source_token = ""
+            return None
+        _exp, archive_path, sha256 = entry
+        if not archive_path.is_file():
+            self._local_source_archives.pop(tok, None)
+            self._active_local_source_token = ""
+            return None
+        return tok, sha256
+
+    def prepare_local_source_deploy(self, fallback_hub_url: str = "") -> dict | None:
+        """If local_source_dir is configured, fetches a fresh .tar.gz from the selected node's agent
+        and registers it under a short-lived random token so all paired nodes can pull it."""
+        settings = self.get_settings()
+        local_dir = (settings.get("local_source_dir") or "").strip()
+        if not local_dir:
+            with self._lock:
+                self._active_local_source_token = ""
+                self._purge_expired_local_sources_locked()
+            return None
+
+        target_id = (settings.get("local_source_node_id") or "").strip()
+        with self._db.get_connection() as conn:
+            if target_id:
+                row = conn.execute(
+                    "SELECT node_id, hostname, agent_url, cert_fingerprint, auth_token, mode "
+                    "FROM cluster_nodes WHERE node_id = ?",
+                    (target_id,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT node_id, hostname, agent_url, cert_fingerprint, auth_token, mode "
+                    "FROM cluster_nodes WHERE mode = 'hub' ORDER BY created_at LIMIT 1"
+                ).fetchone()
+
+        if row is None:
+            if target_id:
+                raise ClusterError(f"Local source node '{target_id}' was not found in the cluster", status_code=400)
+            raise ClusterError("No Hub node is paired in the cluster to pack local source", status_code=400)
+
+        node_id = row["node_id"]
+        hostname = row["hostname"] or node_id
+        agent_url = (row["agent_url"] or "").strip()
+        cert_fp = (row["cert_fingerprint"] or "").strip()
+        auth_token = (row["auth_token"] or "").strip()
+        if not agent_url:
+            raise ClusterError(
+                f"Local source node '{hostname}' has no agent URL configured",
+                status_code=400,
+            )
+
+        try:
+            tarball = self._agent_client.fetch_source_tarball(
+                agent_url,
+                auth_token,
+                cert_fp,
+                local_dir,
+            )
+        except AgentClientError as exc:
+            raise ClusterError(
+                f"Could not pack local source from {hostname}:{local_dir} — {exc}",
+                status_code=502,
+            ) from exc
+
+        sha256 = hashlib.sha256(tarball).hexdigest()
+        tmp_file = tempfile.NamedTemporaryFile(
+            prefix="rg_local_source_",
+            suffix=".tar.gz",
+            delete=False,
+        )
+        tmp_path = Path(tmp_file.name)
+        try:
+            tmp_file.write(tarball)
+            tmp_file.close()
+        except OSError as exc:
+            tmp_file.close()
+            tmp_path.unlink(missing_ok=True)
+            raise ClusterError(f"Failed to store local source tarball: {exc}", status_code=500) from exc
+
+        token = secrets.token_urlsafe(32)
+        expires_at = time.monotonic() + self.LOCAL_SOURCE_TTL_SECONDS
+        with self._lock:
+            self._purge_expired_local_sources_locked()
+            self._local_source_archives[token] = (expires_at, tmp_path, sha256)
+            self._active_local_source_token = token
+            self._active_local_source_fallback_hub_url = (fallback_hub_url or "").strip().rstrip("/")
+
+        return {
+            "token": token,
+            "sha256": sha256,
+            "node_id": node_id,
+            "hostname": hostname,
+            "path": local_dir,
+            "size_bytes": len(tarball),
+        }
+
+    def get_local_source_archive(self, token: str) -> Path | None:
+        """Returns the local source tarball Path for an active unexpired token, or None."""
+        if not token:
+            return None
+        with self._lock:
+            self._purge_expired_local_sources_locked()
+            matched_path: Path | None = None
+            for active_token, (_exp, path, _sha) in self._local_source_archives.items():
+                if hmac.compare_digest(active_token, token):
+                    matched_path = path
+                    break
+            if matched_path is None or not matched_path.is_file():
+                return None
+            return matched_path
+
     def _node_ids_for_roles(
         self,
         role_filter: set[str] | None = None,
@@ -965,6 +1158,9 @@ class ClusterManager:
         cluster_name: str | None = None,
         default_source_url: str | None = None,
         default_source_sha256: str | None = None,
+        local_source_node_id: str | None = None,
+        local_source_dir: str | None = None,
+        allow_internet_hub_manager: bool | None = None,
         hub_url: str | None = None,
         hub_cert_fingerprint: str | None = None,
         agent_update_version: str | None = None,
@@ -989,6 +1185,8 @@ class ClusterManager:
             "cluster_name": cluster_name,
             "default_source_url": default_source_url,
             "default_source_sha256": default_source_sha256,
+            "local_source_node_id": local_source_node_id,
+            "local_source_dir": local_source_dir,
             "hub_url": hub_url,
             "hub_cert_fingerprint": hub_cert_fingerprint,
             "agent_update_version": agent_update_version,
@@ -1022,6 +1220,12 @@ class ClusterManager:
                     changed_services.add(role)
             if next_adv_base != before_adv_raw and advanced is None:
                 updates["advanced_json"] = json.dumps(next_adv_base)
+
+        if allow_internet_hub_manager is not None:
+            # #326 only read by the Hub on each request: stored at once, no node needs a deploy
+            updates[self.ALLOW_INTERNET_HUB_MANAGER_KEY] = (
+                "true" if self._parse_bool_setting(allow_internet_hub_manager, "allow_internet_hub_manager") else "false"
+            )
 
         if models is not None:
             next_models = self._normalize_models(models, before_models)
@@ -1083,7 +1287,7 @@ class ClusterManager:
         source_changed = any(
             key in updates and updates[key] is not None
             and str(updates[key]).strip() != (before_raw.get(key) or "").strip()
-            for key in ("cluster_name", "default_source_url", "default_source_sha256")
+            for key in ("cluster_name", "default_source_url", "default_source_sha256", "local_source_node_id", "local_source_dir")
         )
         if source_changed:
             affected_roles.update(StackRenderer.VALID_ROLES)
@@ -1108,6 +1312,48 @@ class ClusterManager:
         with self._db.get_connection() as conn:
             row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
         return self._serialize_node(row) if row is not None else None
+
+    def list_node_log_sources(self) -> list[dict]:
+        """Paired nodes with the connection details the Hub needs to read their agent logs.
+
+        Includes each node's agent bearer token, so the result is only used server-side.
+        """
+        with self._db.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT node_id, hostname, agent_url, cert_fingerprint, auth_token FROM cluster_nodes "
+                "ORDER BY CASE WHEN mode = 'hub' THEN 0 ELSE 1 END, hostname, node_id"
+            ).fetchall()
+        nodes = {n["node_id"]: n for n in self.list_nodes()}
+        sources = []
+        for row in rows:
+            node = nodes.get(row["node_id"]) or {}
+            sources.append({
+                "node_id": row["node_id"],
+                "hostname": row["hostname"] or row["node_id"],
+                "agent_url": row["agent_url"] or "",
+                "cert_fingerprint": row["cert_fingerprint"] or "",
+                "auth_token": row["auth_token"] or "",
+                "online": bool(node.get("online")),
+            })
+        return sources
+
+    def fetch_node_logs(
+        self,
+        source: dict,
+        tail: int = 200,
+        since: str = "",
+        service: str = "",
+        include_agent: bool = True,
+    ) -> tuple[int, dict]:
+        return self._agent_client.fetch_node_logs(
+            source.get("agent_url", ""),
+            source.get("auth_token", ""),
+            source.get("cert_fingerprint", ""),
+            tail=tail,
+            since=since,
+            service=service,
+            include_agent=include_agent,
+        )
 
     def authenticate_node(self, node_id: str, bearer_token: str) -> bool:
         if not node_id or not bearer_token:
@@ -1265,6 +1511,10 @@ class ClusterManager:
         if not tag or tag == "latest":
             return f"{ClusterManager.AGENT_RELEASES_URL}/latest/download/{name}"
         return f"{ClusterManager.AGENT_RELEASES_URL}/download/{tag}/{name}"
+
+    def get_latest_agent_release_tag(self) -> str:
+        """Latest rueckgrat-agent release tag on GitHub (e.g. "v0.51.0"), from the release redirect."""
+        return self._latest_release_tag("x86_64")
 
     def _fetch_release_text(self, url: str) -> str:
         """Downloads a small release asset (follows GitHub's redirect to the asset storage)."""
@@ -1689,6 +1939,19 @@ class ClusterManager:
         revision = row["desired_revision"] or "rev-0"
         source_url = row["source_url"] or settings["default_source_url"]
         source_sha256 = row["source_sha256"] if row["source_url"] else settings["default_source_sha256"]
+        if (settings.get("local_source_dir") or "").strip():
+            with self._lock:
+                active_local = self._active_local_source_locked()
+                fallback_hub = self._active_local_source_fallback_hub_url
+            if active_local is not None:
+                local_token, local_sha = active_local
+                hub_base = (self.resolve_hub_url(settings) or fallback_hub).rstrip("/")
+                source_url = (
+                    f"{hub_base}/api/cluster/local-source/{local_token}"
+                    if hub_base
+                    else f"/api/cluster/local-source/{local_token}"
+                )
+                source_sha256 = local_sha
         node_settings = self._parse_json_dict(row["settings_json"]) if "settings_json" in row.keys() else {}
         adv = self._get_internal_advanced(settings, include_secrets=include_secrets)
         nodes = self.list_nodes()
@@ -1963,6 +2226,59 @@ class ClusterManager:
             except ValueError:
                 pass
         return "rev-1"
+
+    @staticmethod
+    def _gpu_number(value) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value) if value >= 0 else None
+
+    def get_gpu_telemetry(self) -> list[dict]:
+        """latest live GPU metrics of every paired node, from its last heartbeat: per GPU utilization_pct and
+        vram_used_mb / vram_total_mb / vram_free_mb (headroom). A value is None when the node does not report it
+        (older agents, unsupported GPU). Offline nodes keep their last sample, marked not online."""
+        result = []
+        for node in self.list_nodes():
+            hardware = node.get("hardware") if isinstance(node.get("hardware"), dict) else {}
+            gpus = hardware.get("gpus") if isinstance(hardware.get("gpus"), list) else []
+            entries = []
+            for index, gpu in enumerate(gpus):
+                if not isinstance(gpu, dict):
+                    continue
+                total = self._gpu_number(gpu.get("vram_total_mb", gpu.get("vram_mb")))
+                free = self._gpu_number(gpu.get("vram_free_mb"))
+                used = self._gpu_number(gpu.get("vram_used_mb"))
+                if used is None and total is not None and free is not None:
+                    used = max(0.0, total - free)
+                if free is None and total is not None and used is not None:
+                    free = max(0.0, total - used)
+                util = self._gpu_number(gpu.get("utilization_pct"))
+                entries.append({
+                    "index": index,
+                    "name": str(gpu.get("name") or f"GPU {index}"),
+                    "utilization_pct": None if util is None else min(util, 100.0),
+                    "vram_used_mb": None if used is None else round(used),
+                    "vram_total_mb": None if total is None else round(total),
+                    "vram_free_mb": None if free is None else round(free),
+                })
+            result.append({
+                "node_id": node.get("node_id"),
+                "hostname": node.get("hostname") or "",
+                "online": bool(node.get("online")),
+                "sampled_at": node.get("last_seen_at"),
+                "gpus": entries,
+            })
+        return result
+
+    def get_gpu_utilization_pct(self) -> float | None:
+        """the highest live GPU utilization reported by an online node, None when no online node reports one
+        (usage analytics samples this during inference)"""
+        values = [
+            gpu["utilization_pct"]
+            for node in self.get_gpu_telemetry() if node["online"]
+            for gpu in node["gpus"] if gpu["utilization_pct"] is not None
+        ]
+        return max(values) if values else None
 
     def _detect_gpu_backend(self, hardware: dict) -> str:
         gpus = hardware.get("gpus") if isinstance(hardware, dict) else None

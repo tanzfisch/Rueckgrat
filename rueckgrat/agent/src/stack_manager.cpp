@@ -14,15 +14,21 @@
 #include <unistd.h>
 
 #include <arpa/inet.h>
+#include <array>
 #include <memory>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <httplib.h>
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/rand.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
+#include "node_identity.h"
 #include "self_updater.h"
 
 namespace rueckgrat::agent {
@@ -36,13 +42,16 @@ nlohmann::json StackManager::ContainerStatus::toJson() const {
     };
 }
 
-StackManager::StackManager(std::filesystem::path dataDir, const CommandRunner& runner)
+StackManager::StackManager(std::filesystem::path dataDir,
+                           const CommandRunner& runner,
+                           const AgentState* state)
     : m_dataDir(std::move(dataDir)),
       m_stackDir(m_dataDir / "stack"),
       m_prevStackDir(m_dataDir / "stack.prev"),
       m_stagingDir(m_dataDir / "stack.staging"),
       m_srcRootDir(m_dataDir / "src"),
-      m_runner(runner) {}
+      m_runner(runner),
+      m_state(state) {}
 
 StackManager::~StackManager() {
     {
@@ -620,6 +629,17 @@ StackManager::SourceResult StackManager::prepareSource(const StackFiles& files) 
     if (isHttpUrl(files.sourceUrl)) {
         return downloadAndExtractSource(files);
     }
+    if (files.sourceUrl.rfind("/api/cluster/local-source/", 0) == 0 && m_state != nullptr) {
+        std::string hubBase = m_state->getHubUrl();
+        while (!hubBase.empty() && hubBase.back() == '/') {
+            hubBase.pop_back();
+        }
+        if (isHttpUrl(hubBase)) {
+            StackFiles resolved = files;
+            resolved.sourceUrl = hubBase + files.sourceUrl;
+            return downloadAndExtractSource(resolved);
+        }
+    }
 
     SourceResult result;
     std::error_code ec;
@@ -642,13 +662,344 @@ StackManager::SourceResult StackManager::prepareSource(const StackFiles& files) 
     return result;
 }
 
+namespace {
+
+struct ParsedHttpUrl {
+    bool valid = false;
+    bool isHttps = false;
+    std::string host;
+    uint16_t port = 0;
+    std::string path;
+};
+
+ParsedHttpUrl parseHttpUrl(const std::string& url) {
+    ParsedHttpUrl out;
+    const auto schemePos = url.find("://");
+    if (schemePos == std::string::npos) {
+        return out;
+    }
+    const std::string scheme = url.substr(0, schemePos);
+    if (scheme == "https") {
+        out.isHttps = true;
+        out.port = 443;
+    } else if (scheme == "http") {
+        out.isHttps = false;
+        out.port = 80;
+    } else {
+        return out;
+    }
+    const size_t hostStart = schemePos + 3;
+    const size_t pathPos = url.find('/', hostStart);
+    const std::string authority = (pathPos == std::string::npos)
+        ? url.substr(hostStart)
+        : url.substr(hostStart, pathPos - hostStart);
+    out.path = (pathPos == std::string::npos) ? "/" : url.substr(pathPos);
+    if (authority.empty()) {
+        return out;
+    }
+    if (authority.front() == '[') {
+        const auto closeBracket = authority.find(']');
+        if (closeBracket == std::string::npos) {
+            return out;
+        }
+        out.host = authority.substr(1, closeBracket - 1);
+        if (closeBracket + 1 < authority.size() && authority[closeBracket + 1] == ':') {
+            try {
+                const int p = std::stoi(authority.substr(closeBracket + 2));
+                if (p <= 0 || p > 65535) return out;
+                out.port = static_cast<uint16_t>(p);
+            } catch (const std::exception&) {
+                return out;
+            }
+        }
+    } else {
+        const auto colonPos = authority.rfind(':');
+        if (colonPos != std::string::npos) {
+            out.host = authority.substr(0, colonPos);
+            try {
+                const int p = std::stoi(authority.substr(colonPos + 1));
+                if (p <= 0 || p > 65535) return out;
+                out.port = static_cast<uint16_t>(p);
+            } catch (const std::exception&) {
+                return out;
+            }
+        } else {
+            out.host = authority;
+        }
+    }
+    out.valid = !out.host.empty();
+    return out;
+}
+
+std::string toLowerAscii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+bool decodeChunkedBody(const std::string& raw, std::string& outDecoded) {
+    outDecoded.clear();
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        const auto lineEnd = raw.find("\r\n", pos);
+        if (lineEnd == std::string::npos) {
+            return false;
+        }
+        std::string sizeStr = raw.substr(pos, lineEnd - pos);
+        const auto semi = sizeStr.find(';');
+        if (semi != std::string::npos) {
+            sizeStr = sizeStr.substr(0, semi);
+        }
+        size_t chunkSize = 0;
+        try {
+            chunkSize = std::stoull(sizeStr, nullptr, 16);
+        } catch (const std::exception&) {
+            return false;
+        }
+        pos = lineEnd + 2;
+        if (chunkSize == 0) {
+            return true;
+        }
+        if (pos + chunkSize > raw.size()) {
+            return false;
+        }
+        outDecoded.append(raw, pos, chunkSize);
+        pos += chunkSize;
+        if (pos + 2 <= raw.size() && raw[pos] == '\r' && raw[pos + 1] == '\n') {
+            pos += 2;
+        }
+    }
+    return false;
+}
+
+struct PinnedDownloadResult {
+    bool ok = false;
+    bool canceled = false;
+    int status = 0;
+    std::string location;
+    std::string body;
+    std::string error;
+};
+
+PinnedDownloadResult downloadPinnedHttps(
+    const ParsedHttpUrl& url,
+    const std::string& expectedFingerprint,
+    const std::function<bool()>& isCanceled,
+    const std::function<void(uint64_t)>& onProgress) {
+    PinnedDownloadResult out;
+
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    addrinfo* addrs = nullptr;
+    const std::string portStr = std::to_string(url.port);
+    if (::getaddrinfo(url.host.c_str(), portStr.c_str(), &hints, &addrs) != 0 || addrs == nullptr) {
+        out.error = "Failed to resolve Hub host: " + url.host;
+        return out;
+    }
+
+    int sock = -1;
+    for (addrinfo* rp = addrs; rp != nullptr; rp = rp->ai_next) {
+        sock = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sock < 0) {
+            continue;
+        }
+        timeval tv{};
+        tv.tv_sec = 15;
+        ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (::connect(sock, rp->ai_addr, rp->ai_addrlen) == 0) {
+            break;
+        }
+        ::close(sock);
+        sock = -1;
+    }
+    ::freeaddrinfo(addrs);
+
+    if (sock < 0) {
+        out.error = "Failed to connect to Hub at " + url.host + ":" + portStr;
+        return out;
+    }
+
+    // Use a 2-second read timeout so cancellation is responsive during long downloads.
+    timeval rtv{};
+    rtv.tv_sec = 2;
+    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
+
+    using SslCtxPtr = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
+    using SslPtr = std::unique_ptr<SSL, decltype(&SSL_free)>;
+    using X509Ptr = std::unique_ptr<X509, decltype(&X509_free)>;
+
+    SslCtxPtr ctx(SSL_CTX_new(TLS_client_method()), &SSL_CTX_free);
+    if (!ctx) {
+        ::close(sock);
+        out.error = "Failed to create TLS context";
+        return out;
+    }
+    SslPtr ssl(SSL_new(ctx.get()), &SSL_free);
+    if (!ssl) {
+        ::close(sock);
+        out.error = "Failed to create SSL handle";
+        return out;
+    }
+    SSL_set_tlsext_host_name(ssl.get(), url.host.c_str());
+    SSL_set_fd(ssl.get(), sock);
+
+    if (SSL_connect(ssl.get()) != 1) {
+        ::close(sock);
+        out.error = "TLS handshake with Hub failed";
+        return out;
+    }
+
+    X509Ptr peerCert(SSL_get1_peer_certificate(ssl.get()), &X509_free);
+    if (!peerCert) {
+        SSL_shutdown(ssl.get());
+        ::close(sock);
+        out.error = "Hub presented no TLS certificate";
+        return out;
+    }
+    const std::string actualFp = NodeIdentity::computeCertFingerprint(peerCert.get());
+    if (actualFp != expectedFingerprint) {
+        SSL_shutdown(ssl.get());
+        ::close(sock);
+        out.error = "Hub TLS certificate fingerprint mismatch";
+        return out;
+    }
+
+    std::ostringstream req;
+    req << "GET " << url.path << " HTTP/1.1\r\n"
+        << "Host: " << url.host << ":" << url.port << "\r\n"
+        << "Accept: application/gzip, */*\r\n"
+        << "Connection: close\r\n\r\n";
+    const std::string rawReq = req.str();
+    size_t totalSent = 0;
+    while (totalSent < rawReq.size()) {
+        if (isCanceled()) {
+            SSL_shutdown(ssl.get());
+            ::close(sock);
+            out.canceled = true;
+            return out;
+        }
+        const int written = SSL_write(
+            ssl.get(),
+            rawReq.data() + totalSent,
+            static_cast<int>(rawReq.size() - totalSent));
+        if (written <= 0) {
+            SSL_shutdown(ssl.get());
+            ::close(sock);
+            out.error = "Failed to write source download request to Hub";
+            return out;
+        }
+        totalSent += static_cast<size_t>(written);
+    }
+
+    std::string rawResp;
+    std::array<char, 16384> buf{};
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
+    auto lastProgress = std::chrono::steady_clock::now();
+    for (;;) {
+        if (isCanceled()) {
+            SSL_shutdown(ssl.get());
+            ::close(sock);
+            out.canceled = true;
+            return out;
+        }
+        const int n = SSL_read(ssl.get(), buf.data(), static_cast<int>(buf.size()));
+        if (n > 0) {
+            rawResp.append(buf.data(), static_cast<size_t>(n));
+            const auto now = std::chrono::steady_clock::now();
+            if (now - lastProgress >= std::chrono::milliseconds(500)) {
+                lastProgress = now;
+                onProgress(rawResp.size());
+            }
+            continue;
+        }
+        const int sslErr = SSL_get_error(ssl.get(), n);
+        if (sslErr == SSL_ERROR_ZERO_RETURN || (n == 0 && sslErr == SSL_ERROR_SYSCALL && errno == 0)) {
+            break;
+        }
+        if (sslErr == SSL_ERROR_SYSCALL && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                SSL_shutdown(ssl.get());
+                ::close(sock);
+                out.error = "Timed out downloading source archive from Hub";
+                return out;
+            }
+            continue;
+        }
+        break;
+    }
+
+    SSL_shutdown(ssl.get());
+    ::close(sock);
+
+    const auto headerEnd = rawResp.find("\r\n\r\n");
+    if (headerEnd == std::string::npos) {
+        out.error = "Malformed HTTP response from Hub";
+        return out;
+    }
+
+    const std::string headerBlock = rawResp.substr(0, headerEnd);
+    const auto firstLineEnd = headerBlock.find("\r\n");
+    const std::string statusLine = headerBlock.substr(0, firstLineEnd);
+    std::istringstream statusStream(statusLine);
+    std::string httpVer;
+    statusStream >> httpVer >> out.status;
+
+    bool isChunked = false;
+    std::istringstream hdrStream(headerBlock);
+    std::string line;
+    std::getline(hdrStream, line); // skip status line
+    while (std::getline(hdrStream, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string key = toLowerAscii(line.substr(0, colon));
+        std::string val = line.substr(colon + 1);
+        const auto firstNotSpace = val.find_first_not_of(" \t");
+        val = (firstNotSpace == std::string::npos) ? "" : val.substr(firstNotSpace);
+        if (key == "location") {
+            out.location = val;
+        } else if (key == "transfer-encoding" && toLowerAscii(val).find("chunked") != std::string::npos) {
+            isChunked = true;
+        }
+    }
+
+    std::string rawBody = rawResp.substr(headerEnd + 4);
+    if (isChunked) {
+        if (!decodeChunkedBody(rawBody, out.body)) {
+            out.error = "Malformed chunked HTTP response from Hub";
+            return out;
+        }
+    } else {
+        out.body = std::move(rawBody);
+    }
+
+    out.ok = true;
+    return out;
+}
+
+} // namespace
+
 StackManager::SourceResult StackManager::downloadAndExtractSource(const StackFiles& files) const {
     SourceResult result;
 
     // Follow redirects manually because cpp-httplib's built-in redirect handler
     // decodes percent-encoded characters (turning %23 into '#' and triggering HTTP 400).
     std::string currentUrl = files.sourceUrl;
-    httplib::Result response;
+    const ParsedHttpUrl pinnedHubUrl = (m_state != nullptr)
+        ? parseHttpUrl(m_state->getHubUrl())
+        : ParsedHttpUrl{};
+    const std::string pinnedHubFp = (m_state != nullptr)
+        ? toLowerAscii(m_state->getHubCertFingerprint())
+        : std::string{};
+
+    int finalStatus = 0;
+    std::string downloadedBody;
     constexpr int kMaxRedirects = 10;
     for (int hop = 0; hop <= kMaxRedirects; ++hop) {
         const auto schemePos = currentUrl.find("://");
@@ -662,48 +1013,83 @@ StackManager::SourceResult StackManager::downloadAndExtractSource(const StackFil
             : currentUrl.substr(0, pathPos);
         const std::string path = (pathPos == std::string::npos) ? "/" : currentUrl.substr(pathPos);
 
-        httplib::Client client(base);
-        client.set_follow_location(false);
-        client.set_connection_timeout(15, 0);
-        client.set_read_timeout(300, 0);
+        const ParsedHttpUrl parsedCurrent = parseHttpUrl(currentUrl);
+        const bool usePinnedHubTls = parsedCurrent.valid
+            && parsedCurrent.isHttps
+            && pinnedHubUrl.valid
+            && pinnedHubUrl.isHttps
+            && pinnedHubFp.size() == 64
+            && toLowerAscii(parsedCurrent.host) == toLowerAscii(pinnedHubUrl.host)
+            && parsedCurrent.port == pinnedHubUrl.port;
 
-        std::string body;
-        uint64_t receivedBytes = 0;
-        auto lastReport = std::chrono::steady_clock::now();
-        if (isCancelRequested()) {
-            result.canceled = true;
-            return result;
-        }
-        response = client.Get(path, [&](const char* data, size_t length) {
+        int status = 0;
+        std::string location;
+        if (usePinnedHubTls) {
+            const auto pinned = downloadPinnedHttps(
+                parsedCurrent,
+                pinnedHubFp,
+                [this]() { return isCancelRequested(); },
+                [this](uint64_t receivedBytes) {
+                    std::ostringstream msg;
+                    msg << "Downloading source tarball... " << std::fixed << std::setprecision(1)
+                        << (static_cast<double>(receivedBytes) / (1024.0 * 1024.0)) << " MB";
+                    setDeployPhase("downloading", msg.str());
+                });
+            if (pinned.canceled || isCancelRequested()) {
+                result.canceled = true;
+                return result;
+            }
+            if (!pinned.ok) {
+                result.error = "Failed to download source archive " + files.sourceUrl + ": " + pinned.error;
+                return result;
+            }
+            status = pinned.status;
+            location = pinned.location;
+            downloadedBody = std::move(pinned.body);
+        } else {
+            httplib::Client client(base);
+            client.set_follow_location(false);
+            client.set_connection_timeout(15, 0);
+            client.set_read_timeout(300, 0);
+
+            std::string body;
+            uint64_t receivedBytes = 0;
+            auto lastReport = std::chrono::steady_clock::now();
             if (isCancelRequested()) {
-                return false;
+                result.canceled = true;
+                return result;
             }
-            body.append(data, length);
-            receivedBytes += length;
-            const auto now = std::chrono::steady_clock::now();
-            if (now - lastReport >= std::chrono::milliseconds(500)) {
-                lastReport = now;
-                std::ostringstream msg;
-                msg << "Downloading source tarball... " << std::fixed << std::setprecision(1)
-                    << (static_cast<double>(receivedBytes) / (1024.0 * 1024.0)) << " MB";
-                setDeployPhase("downloading", msg.str());
+            const auto response = client.Get(path, [&](const char* data, size_t length) {
+                if (isCancelRequested()) {
+                    return false;
+                }
+                body.append(data, length);
+                receivedBytes += length;
+                const auto now = std::chrono::steady_clock::now();
+                if (now - lastReport >= std::chrono::milliseconds(500)) {
+                    lastReport = now;
+                    std::ostringstream msg;
+                    msg << "Downloading source tarball... " << std::fixed << std::setprecision(1)
+                        << (static_cast<double>(receivedBytes) / (1024.0 * 1024.0)) << " MB";
+                    setDeployPhase("downloading", msg.str());
+                }
+                return true;
+            });
+            if (isCancelRequested()) {
+                result.canceled = true;
+                return result;
             }
-            return true;
-        });
-        if (response) {
-            response->body = std::move(body);
-        }
-        if (isCancelRequested()) {
-            result.canceled = true;
-            return result;
-        }
-        if (!response) {
-            result.error = "Failed to download source archive " + files.sourceUrl + ": "
-                + httplib::to_string(response.error());
-            return result;
+            if (!response) {
+                result.error = "Failed to download source archive " + files.sourceUrl + ": "
+                    + httplib::to_string(response.error());
+                return result;
+            }
+            status = response->status;
+            location = response->get_header_value("Location");
+            downloadedBody = std::move(body);
         }
 
-        const int status = response->status;
+        finalStatus = status;
         const bool isRedirect = (status == 301 || status == 302 || status == 303
                                  || status == 307 || status == 308);
         if (!isRedirect) {
@@ -713,7 +1099,6 @@ StackManager::SourceResult StackManager::downloadAndExtractSource(const StackFil
             result.error = "Failed to download source archive " + files.sourceUrl + ": too many redirects";
             return result;
         }
-        const std::string location = response->get_header_value("Location");
         if (location.empty()) {
             break;
         }
@@ -726,9 +1111,9 @@ StackManager::SourceResult StackManager::downloadAndExtractSource(const StackFil
         }
     }
 
-    if (response->status != 200) {
+    if (finalStatus != 200) {
         result.error = "Failed to download source archive " + files.sourceUrl + ": HTTP "
-            + std::to_string(response->status);
+            + std::to_string(finalStatus);
         return result;
     }
 
@@ -750,7 +1135,7 @@ StackManager::SourceResult StackManager::downloadAndExtractSource(const StackFil
             result.error = "Failed to write source archive " + archivePath.string();
             return result;
         }
-        out.write(response->body.data(), static_cast<std::streamsize>(response->body.size()));
+        out.write(downloadedBody.data(), static_cast<std::streamsize>(downloadedBody.size()));
         if (!out.good()) {
             result.error = "Failed to write source archive " + archivePath.string();
             return result;

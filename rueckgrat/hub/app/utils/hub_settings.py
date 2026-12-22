@@ -1,5 +1,5 @@
 """
-Hub settings changed at runtime, by hub management (docker exec ... python -m app.hub_management), without a restart.
+Hub settings changed at runtime, on the Hub Management pages, without a restart.
 One small json file in the hub's db volume, read again on every get: the hub's watchers pick a change up on their next round.
 A key that is not in the file falls back to its environment variable (.env, written by the installer), a key set to ""
 is switched off on purpose (also when .env has a value).

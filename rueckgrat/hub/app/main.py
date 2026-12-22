@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Annotated, Literal
 from contextlib import asynccontextmanager
 from app.utils import ChatDB, Infrastructure, ImageType, ImageStore, fence_code
+from app.utils.usage_analytics import UsageAnalytics
 from app.tools import ToolRegistry, SpawnAgentJobTool, TaskTool
 from app.tools.map_tool import MapTiles
 from app.tools.conversion_tool import RateRefresher
@@ -77,6 +78,9 @@ async def lifespan(app: FastAPI):
     
     app.state.db = ChatDB(DB_PATH)
     app.state.cluster = ClusterManager(app.state.db)
+    # #326 usage analytics: logs every finished LLM inference (LlmTelemetry listener) with the cluster's GPU utilization
+    app.state.usage_analytics = UsageAnalytics(app.state.db, app.state.cluster.get_gpu_utilization_pct)
+    app.state.usage_analytics.start()
     stale_jobs = app.state.db.fail_stale_jobs()     # their threads died with the last hub, before any new job can start
     if stale_jobs:
         logger.info(f"{stale_jobs} interrupted job(s) set to failed")
@@ -278,7 +282,7 @@ async def get_current_user_ws(websocket: WebSocket):
     return payload["sub"]
 
 async def close_when_access_changes(websocket: WebSocket, username: str, version: int):
-    """the user's access changed (hub management: their session version went up) or the user is gone: the open websocket is
+    """the user's access changed (Hub Management: their session version went up) or the user is gone: the open websocket is
     closed, so the app reconnects, is refused and goes back to the login. ends with the websocket"""
     while websocket.application_state != WebSocketState.DISCONNECTED:
         await asyncio.sleep(SESSION_WATCH_SECONDS)
@@ -291,7 +295,7 @@ async def close_when_access_changes(websocket: WebSocket, username: str, version
 
 def get_camera_user(username: str = Depends(get_current_user)):
     """#273 the logged in user, who may use the cameras (cameras_allowed or surveillance_allowed): 403 for the others. the
-    permission is read from the db on every request, a change by the hub management tool counts at once"""
+    permission is read from the db on every request, a change in Hub Management counts at once"""
     if not app.state.db.user_cameras_allowed(app.state.db.get_user_id(username)):
         raise HTTPException(status_code=403, detail="no access to the cameras")
     return username
@@ -330,6 +334,8 @@ def get_users(request: Request):
     # a browser opening the Hub Management Users sub-site (Accept: text/html) gets the page, which asks for the sign-in
     # itself and loads the users from /api/cluster/users. The apps' user list below stays as it is for every other client.
     if "text/html" in request.headers.get("accept", "").lower():
+        from app.cluster.hub_manager_access import HubManagerAccess
+        HubManagerAccess(app.state.cluster).enforce(request)   # #326 LAN-only unless allowed from the internet
         return HTMLResponse(content=users_page.render(cluster_name=app.state.cluster.get_settings().get("cluster_name", "")))
     # invite mode: the hub is public, never hand out who has an account.
     # Clients log in with a typed name instead (chat login_page)

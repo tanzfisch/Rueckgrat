@@ -1,9 +1,8 @@
-"""#273 who may use the cameras and the surveillance tool: the db (additive columns, setters, invites), the hub
-management tool, and the routes' 403s through FastAPI's TestClient (no lifespan: db and broker set by hand). cameras,
+"""#273 who may use the cameras and the surveillance tool: the db (additive columns, setters, invites)
+and the routes' 403s through FastAPI's TestClient (no lifespan: db and broker set by hand). cameras,
 events and known people are shared by all users who may use them"""
 import importlib.abc
 import importlib.machinery
-import re
 import sys
 import time
 from unittest import mock
@@ -43,7 +42,6 @@ try:
     import app.main as hub
 finally:
     sys.meta_path.remove(stub)
-import app.hub_management as management
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -107,53 +105,6 @@ def test_an_invite_hands_its_camera_permissions_to_the_new_user(tmp_path):
     assert db.set_invite_cameras(invites[0]["id"], True) and db.set_invite_surveillance(invites[1]["id"], True)
     assert not db.set_invite_cameras(999, True) and not db.set_invite_surveillance(999, True)
     assert [(i["cameras_allowed"], i["surveillance_allowed"]) for i in db.get_invites()] == [(1, 0), (1, 1), (0, 1)]
-
-
-# ---------------------------------------------------------------- hub management tool
-@pytest.fixture
-def cli(tmp_path, monkeypatch, capsys):
-    path = tmp_path / "chat.db"
-    ChatDB(str(path))
-    monkeypatch.setattr(management, "DB_PATH", str(path))
-
-    def run(*args):
-        monkeypatch.setattr(sys, "argv", ["hub_management", *args])
-        management.main()
-        return capsys.readouterr().out
-
-    run.db = lambda: ChatDB(str(path))
-    return run
-
-
-def test_the_management_tool_creates_modifies_and_lists_the_permissions(cli):
-    assert "cameras: -" in cli("user", "create", "ann", "--password", "pw")
-    assert "cameras: cameras" in cli("user", "create", "bob", "--password", "pw", "--cameras")
-    assert "cameras: surveillance" in cli("user", "create", "cy", "--password", "pw", "--surveillance")
-    listing = cli("user", "list")
-    assert "CAMERAS" in listing and re.search(r"bob\s+SFW\s+cameras\s", listing) and re.search(r"cy\s+SFW\s+surveillance\s", listing)
-    assert "ann: cameras on, surveillance off" in cli("user", "modify", "ann", "--cameras", "on", "--surveillance", "off")
-    assert "ann: NSFW on" in cli("user", "modify", "ann", "--nsfw", "on")
-    assert "not found" in cli("user", "modify", "zed", "--surveillance", "on")
-    db = cli.db()
-    assert [(u["username"], u["nsfw_allowed"], u["cameras_allowed"], u["surveillance_allowed"]) for u in db.get_users_admin()] == \
-        [("ann", 1, 1, 0), ("bob", 0, 1, 0), ("cy", 0, 0, 1)]
-    cli("invite", "create", "--surveillance", "on")
-    cli("invite", "create", "--cameras", "on")
-    cli("invite", "create")
-    assert [(i["cameras_allowed"], i["surveillance_allowed"]) for i in db.get_invites()] == [(0, 1), (1, 0), (0, 0)]
-    assert "invite 3: cameras on, surveillance on" in cli("invite", "modify", "3", "--cameras", "on", "--surveillance", "on")
-    assert "not found" in cli("invite", "modify", "99", "--cameras", "on")
-    assert [(i["cameras_allowed"], i["surveillance_allowed"]) for i in db.get_invites()] == [(0, 1), (1, 0), (1, 1)]
-    assert re.findall(r"(surveillance|cameras|-)\s+open", cli("invite", "list")) == ["surveillance", "cameras", "surveillance"]
-
-
-def test_modify_needs_a_switch_and_asks_for_one_without_on_or_off(cli, monkeypatch):
-    cli("user", "create", "ann")
-    with pytest.raises(SystemExit):
-        cli("user", "modify", "ann")
-    monkeypatch.setattr("builtins.input", lambda prompt: "on")
-    assert "ann: surveillance on" in cli("user", "modify", "ann", "--surveillance")
-    assert cli.db().get_users_admin()[0]["surveillance_allowed"] == 1
 
 
 # ---------------------------------------------------------------- shared cameras, events and known people
@@ -240,7 +191,7 @@ def test_the_viewing_routes_need_cameras_or_surveillance(client):
     assert statuses(client, GUARD, calls) == [200, 200, 200]
     client.user["name"] = NOBODY
     assert client.get("/cameras").json()["detail"] == "no access to the cameras"
-    client.db.set_user_cameras(NOBODY, True)      # a change by the management tool counts at once
+    client.db.set_user_cameras(NOBODY, True)      # a change of the permission counts at once
     assert client.get("/cameras").status_code == 200
 
 
@@ -336,19 +287,6 @@ def test_an_invite_hands_its_management_permission_to_the_new_user(tmp_path):
     invite = db.get_invites()[0]
     assert invite["surveillance_manage_allowed"] == 1
     assert db.set_invite_surveillance_manage(invite["id"], False) and db.get_invites()[0]["surveillance_manage_allowed"] == 0
-
-
-def test_the_management_tool_grants_and_lists_the_management_tier(cli):
-    assert "cameras: manage" in cli("user", "create", "max", "--password", "pw", "--manage")
-    cli("user", "create", "view", "--password", "pw", "--surveillance")
-    listing = cli("user", "list")
-    assert re.search(r"max\s+SFW\s+manage\s", listing) and re.search(r"view\s+SFW\s+surveillance\s", listing)
-    assert "view: surveillance manage on" in cli("user", "modify", "view", "--manage", "on")
-    cli("invite", "create", "--manage", "on")
-    assert cli.db().get_invites()[0]["surveillance_manage_allowed"] == 1
-    assert "invite 1: surveillance manage off" in cli("invite", "modify", "1", "--manage", "off")
-    assert [(u["username"], u["surveillance_allowed"], u["surveillance_manage_allowed"]) for u in cli.db().get_users_admin()] == \
-        [("max", 0, 1), ("view", 1, 1)]
 
 
 def test_only_managers_change_the_surveillance_viewers_look_at_it(client):

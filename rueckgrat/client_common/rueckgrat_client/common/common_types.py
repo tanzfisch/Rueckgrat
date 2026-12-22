@@ -17,6 +17,7 @@ class ChatResponse(BaseModel):
     finish_reason: str = ""     # llama.cpp's: "stop", "length" (max_tokens reached, cut off); "" when unknown
     prompt_tokens: int = 0      # the llm's token counts of the call, 0 when unknown
     completion_tokens: int = 0
+    model: str = ""             # the model llama.cpp answered with, "" when unknown
 
 class ChatRequestLlama(BaseModel):
     messages: list[dict]

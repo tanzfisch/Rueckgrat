@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "agent_state.h"
 #include "command_runner.h"
 
 namespace rueckgrat::agent {
@@ -77,7 +78,9 @@ public:
         nlohmann::json toJson() const;
     };
 
-    StackManager(std::filesystem::path dataDir, const CommandRunner& runner);
+    StackManager(std::filesystem::path dataDir,
+                 const CommandRunner& runner,
+                 const AgentState* state = nullptr);
     ~StackManager();
     StackManager(const StackManager&) = delete;
     StackManager& operator=(const StackManager&) = delete;
@@ -164,6 +167,7 @@ private:
     std::filesystem::path m_stagingDir;
     std::filesystem::path m_srcRootDir;
     const CommandRunner& m_runner;
+    const AgentState* m_state = nullptr;
 
     // Serializes apply() calls from any thread (deploy worker and HTTP bootstrap).
     std::mutex m_applyMutex;

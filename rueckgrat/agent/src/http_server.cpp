@@ -1,7 +1,9 @@
 #include "http_server.h"
 
 #include <algorithm>
+#include <openssl/crypto.h>
 #include <ctime>
+#include <fstream>
 #include <sstream>
 #include <thread>
 
@@ -15,6 +17,7 @@ HttpServer::HttpServer(AgentState& state,
                        const LanDiscovery& discovery,
                        PairingManager& pairingManager,
                        StackManager& stackManager,
+                       const CommandRunner& commandRunner,
                        uint16_t port,
                        std::string bindAddress)
     : m_state(state),
@@ -23,6 +26,8 @@ HttpServer::HttpServer(AgentState& state,
       m_discovery(discovery),
       m_pairingManager(pairingManager),
       m_stackManager(stackManager),
+      m_logCollector(stackManager.getStackDir(), commandRunner),
+      m_sourcePacker(commandRunner),
       m_requestedPort(port),
       m_bindAddress(std::move(bindAddress)) {}
 
@@ -309,6 +314,117 @@ void HttpServer::registerRoutes() {
 
         res.set_content(nlohmann::json{{"ok", true}}.dump(), "application/json");
     });
+    m_server->Get("/api/logs", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!isAuthorizedHubRequest(req)) {
+            res.status = 401;
+            res.set_header("WWW-Authenticate", "Bearer");
+            res.set_content(nlohmann::json{{"error", "Unauthorized"}}.dump(), "application/json");
+            return;
+        }
+
+        LogCollector::Query query;
+        std::string error;
+        if (!LogCollector::parseQuery(req.get_param_value("tail"),
+                                      req.get_param_value("since"),
+                                      req.get_param_value("service"),
+                                      req.get_param_value("include_agent"),
+                                      query,
+                                      error)) {
+            res.status = 400;
+            res.set_content(nlohmann::json{{"error", error}}.dump(), "application/json");
+            return;
+        }
+
+        const auto logs = m_logCollector.collect(query);
+        nlohmann::json entries = nlohmann::json::array();
+        for (const auto& entry : logs.entries) {
+            entries.push_back({
+                {"ts", entry.ts},
+                {"service", entry.service},
+                {"level", entry.level},
+                {"line", entry.line}
+            });
+        }
+        const nlohmann::json body = {
+            {"node_id", m_identity.getNodeId()},
+            {"entries", std::move(entries)},
+            {"services", logs.services},
+            {"warnings", logs.warnings}
+        };
+        res.set_content(body.dump(), "application/json");
+    });
+
+    m_server->Get("/api/source-tarball", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!isAuthorizedHubRequest(req)) {
+            res.status = 401;
+            res.set_header("WWW-Authenticate", "Bearer");
+            res.set_content(nlohmann::json{{"error", "Unauthorized"}}.dump(), "application/json");
+            return;
+        }
+
+        const std::string path = req.get_param_value("path");
+        const auto packed = m_sourcePacker.pack(path);
+        if (!packed.ok) {
+            res.status = packed.httpStatus;
+            res.set_content(nlohmann::json{{"error", packed.error}}.dump(), "application/json");
+            return;
+        }
+
+        std::error_code ec;
+        const auto fileSize = std::filesystem::file_size(packed.archivePath, ec);
+        if (ec) {
+            std::filesystem::remove(packed.archivePath, ec);
+            res.status = 500;
+            res.set_content(nlohmann::json{{"error", "Failed to stat packed source archive"}}.dump(), "application/json");
+            return;
+        }
+
+        struct TempArchiveReader {
+            std::filesystem::path path;
+            std::ifstream stream;
+            explicit TempArchiveReader(std::filesystem::path p)
+                : path(std::move(p)), stream(path, std::ios::binary) {}
+            ~TempArchiveReader() {
+                if (stream.is_open()) {
+                    stream.close();
+                }
+                std::error_code removeEc;
+                std::filesystem::remove(path, removeEc);
+            }
+        };
+
+        auto reader = std::make_shared<TempArchiveReader>(packed.archivePath);
+        if (!reader->stream.is_open()) {
+            res.status = 500;
+            res.set_content(nlohmann::json{{"error", "Failed to open packed source archive"}}.dump(), "application/json");
+            return;
+        }
+
+        res.status = 200;
+        res.set_header("Content-Disposition", "attachment; filename=\"rueckgrat-local.tar.gz\"");
+        res.set_content_provider(
+            static_cast<size_t>(fileSize),
+            "application/gzip",
+            [reader](size_t offset, size_t length, httplib::DataSink& sink) {
+                reader->stream.clear();
+                reader->stream.seekg(static_cast<std::streamoff>(offset));
+                std::vector<char> buf(std::min<size_t>(length, 65536));
+                size_t remaining = length;
+                while (remaining > 0) {
+                    const size_t toRead = std::min(remaining, buf.size());
+                    reader->stream.read(buf.data(), static_cast<std::streamsize>(toRead));
+                    const auto got = static_cast<size_t>(reader->stream.gcount());
+                    if (got == 0) {
+                        return false;
+                    }
+                    if (!sink.write(buf.data(), got)) {
+                        return false;
+                    }
+                    remaining -= got;
+                }
+                return true;
+            });
+    });
 }
 
 std::string HttpServer::extractRequestHost(const std::string& hostHeader) {
@@ -578,6 +694,27 @@ bool HttpServer::waitForHubReady(const std::string& hubUrl, std::chrono::seconds
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     return false;
+}
+
+
+bool HttpServer::isAuthorizedHubRequest(const httplib::Request& req) const {
+    if (m_state.getMode() == AgentState::Mode::Unpaired) {
+        return false;
+    }
+    const std::string token = m_state.getAuthToken();
+    if (token.empty()) {
+        return false;
+    }
+    const std::string header = req.get_header_value("Authorization");
+    const std::string prefix = "Bearer ";
+    if (header.size() <= prefix.size() || header.compare(0, prefix.size(), prefix) != 0) {
+        return false;
+    }
+    const std::string presented = header.substr(prefix.size());
+    if (presented.size() != token.size()) {
+        return false;
+    }
+    return CRYPTO_memcmp(presented.data(), token.data(), token.size()) == 0;
 }
 
 } // namespace rueckgrat::agent

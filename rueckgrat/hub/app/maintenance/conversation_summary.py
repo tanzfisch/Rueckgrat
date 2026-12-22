@@ -35,7 +35,7 @@ class ConversationSummaryMaintenanceTask(MaintenanceTask):
         return self.db.summary_status()
 
 def maintenance_tasks(db, infrastructure) -> list[MaintenanceTask]:
-    """the hub's maintenance tasks in run order, for the nightly sweeper and hub management. a new task goes here"""
+    """the hub's maintenance tasks in run order, for the nightly sweeper and Hub Management. a new task goes here"""
     return [
         ConversationSummaryMaintenanceTask(db, infrastructure),
         ConversationVolumeMaintenanceTask(db),

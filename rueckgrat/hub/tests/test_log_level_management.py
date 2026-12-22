@@ -1,13 +1,10 @@
-"""#281 the log level of the hub and its nodes is set by hub management (docker exec), stored as a hub setting the running
+"""#281 the log level of the hub and its nodes is set on the Hub Manager Logs page, stored as a hub setting the running
 hub reads every few seconds, not by a chat user"""
 import logging
 from types import SimpleNamespace
 
-import sys
-
 import pytest
 
-import app.hub_management as management
 from app.utils import infrastructure
 from app.utils.hub_settings import HubSettings
 from app.utils.infrastructure import Infrastructure, LOG_LEVEL
@@ -16,24 +13,6 @@ from app.utils.infrastructure import Infrastructure, LOG_LEVEL
 @pytest.fixture
 def settings(tmp_path):
     return HubSettings(tmp_path / "hub_settings.json")
-
-
-def test_hub_management_stores_the_log_level(settings, capsys):
-    management.log_level_command(SimpleNamespace(level=None), settings)
-    assert "not set" in capsys.readouterr().out
-    management.log_level_command(SimpleNamespace(level="debug"), settings)
-    assert settings.stored(LOG_LEVEL) == "DEBUG"
-    management.log_level_command(SimpleNamespace(level=None), settings)
-    assert "DEBUG" in capsys.readouterr().out
-
-
-def test_the_command_line_takes_a_level_name_only(monkeypatch):
-    monkeypatch.setattr(management, "log_level_command", lambda args: print(f"level {args.level}"))
-    monkeypatch.setattr(sys, "argv", ["hub_management", "log-level", "info"])
-    management.main()
-    monkeypatch.setattr(sys, "argv", ["hub_management", "log-level", "loud"])
-    with pytest.raises(SystemExit):
-        management.main()
 
 
 @pytest.fixture

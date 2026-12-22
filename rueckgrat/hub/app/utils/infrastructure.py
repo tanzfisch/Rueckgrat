@@ -17,6 +17,7 @@ from ..tasks.image_task import ImageRequest
 from .tts_cache import TtsCache
 from .hub_settings import HubSettings
 from .nomad import Nomad
+from .llm_telemetry import get_llm_telemetry
 
 from app.common import get_logger, set_log_level, ChatRequestLlama, DownloadQueue, WebSocketClient
 logger = get_logger()
@@ -45,7 +46,7 @@ INTERNET = "internet"               # the capability of the tools that fetch fro
 LIBRARY = "library"                 # the offline library (Project NOMAD's kiwix), the fallback of the web lookups
 OFFLINE_MAP = "offline_map"         # NOMAD's map files, the map bubble's tiles without the internet
 SIMULATE_OFFLINE = "simulate_offline"   # hub setting: "1" -> the internet counts as not there (testing the offline paths)
-LOG_LEVEL = "log_level"                 # #281 hub setting: the log level of the hub and its nodes, set by hub management
+LOG_LEVEL = "log_level"                 # #281 hub setting: the log level of the hub and its nodes, set on the Hub Management Logs page
 CAPABILITY_TICK_SECONDS = 2         # how often the watcher looks at the node connections, a (re)connect asks the node right away
 CAPABILITY_REFRESH_SECONDS = 30     # a connected node is asked for its loaded modules this often
 CAPABILITY_TIMEOUT = 5              # seconds for a node's /capabilities
@@ -153,7 +154,7 @@ class Infrastructure:
         self.download_queue = DownloadQueue()
 
     async def connect_nodes(self, connect: bool = True):
-        """connect=False: only looks up the nodes, for the http calls (chat without streaming, embed), e.g. hub management"""
+        """connect=False: only looks up the nodes, for the http calls (chat without streaming, embed), e.g. the installer's default users"""
         for host in self.hosts:
             if "node" in host:
                 node = host["node"]
@@ -220,7 +221,7 @@ class Infrastructure:
         return self._simulated_offline
 
     def refresh_settings(self) -> None:
-        """reads the runtime hub settings again (hub management changes them without a restart)"""
+        """reads the runtime hub settings again (Hub Management changes them without a restart)"""
         if self._settings is not None:
             simulated = self._settings.get(SIMULATE_OFFLINE) == "1"
             if simulated != self._simulated_offline:
@@ -230,7 +231,7 @@ class Infrastructure:
             if level and level != self._log_level:
                 try:
                     set_log_level(level)
-                    logger.info(f"log level {level} (hub management)")
+                    logger.info(f"log level {level} (Hub Management)")
                     self._log_level = level
                     self._log_level_nodes = set()
                 except ValueError:
@@ -238,7 +239,7 @@ class Infrastructure:
                     self._settings.reset(LOG_LEVEL)
 
     def send_log_level(self, node) -> None:
-        """#281 a connected node gets the log level hub management set, once per level (the node's PUT /log-level/{level},
+        """#281 a connected node gets the log level set in Hub Management, once per level (the node's PUT /log-level/{level},
         on the local network like its other routes). a node that fails gets it again on the next tick"""
         level = self._log_level
         if not level or (node.addr, node.port) in self._log_level_nodes:
@@ -253,7 +254,7 @@ class Infrastructure:
 
     def available(self, name: str) -> bool:
         """capability name (CAPABILITY_SERVICES, INTERNET, LIBRARY or OFFLINE_MAP) can be used now: its service is configured,
-        its node connected and the module loaded there (the node's last /capabilities). hub management (connect_nodes(connect=False))
+        its node connected and the module loaded there (the node's last /capabilities). a separate process (connect_nodes(connect=False))
         has no websockets and does not watch: configured is enough there"""
         if name == INTERNET:
             return self.internet is not False and not self._simulated_offline
@@ -637,6 +638,8 @@ class Infrastructure:
     def _fail_pending_streams(self):
         """connection to the node dropped: in-flight streams will never finish, fail them now"""
         pending = list(self.callback_handlers.items())
+        for stream_id in self.callback_handlers:
+            self._end_stream_telemetry(stream_id)
         self.callback_handlers.clear()
         for stream_id, (conversation_id, callback) in pending:
             logger.error(f"connection lost during stream for conversation {conversation_id}")
@@ -652,6 +655,8 @@ class Infrastructure:
 
             handler = self.callback_handlers.get(stream_id)  # gone once cancelled
             if handler:
+                if "response" in data:
+                    self._end_stream_telemetry(stream_id, data)
                 handler[1](message)
                 if "response" in data:
                     self.callback_handlers.pop(stream_id, None)
@@ -680,6 +685,7 @@ class Infrastructure:
         """stops a stream: its late deltas are dropped here and the node stops generating"""
         if not stream_id or self.callback_handlers.pop(stream_id, None) is None:
             return
+        self._end_stream_telemetry(stream_id)
         for node in self._llm_nodes():     # the node knows which of its llama-servers runs the stream
             if node.is_connected():
                 node.send_message(json.dumps({"cancel": stream_id}))
@@ -691,6 +697,26 @@ class Infrastructure:
         logger.error(reason)
         if info is not None:
             info["error"] = reason
+
+    # live LLM telemetry: stream_id -> (llm slot, model, monotonic start, conversation_id)
+    _stream_telemetry: Dict[str, tuple] = {}
+
+    def _begin_stream_telemetry(self, stream_id: str, llm: str, conversation_id: int) -> None:
+        get_llm_telemetry().enter(llm)
+        self._stream_telemetry[stream_id] = (llm, llm, time.monotonic(), conversation_id)
+
+    def _end_stream_telemetry(self, stream_id: str, data: Optional[dict] = None) -> None:
+        """the stream ended: leaves the queue depth once, and records its tokens/sec when the node sent token counts"""
+        entry = self._stream_telemetry.pop(stream_id, None)
+        if entry is None:
+            return
+        llm, _, started, conversation_id = entry
+        telemetry = get_llm_telemetry()
+        telemetry.exit(llm)
+        if data and not data.get("error"):
+            telemetry.record_inference(data.get("model") or llm, data.get("prompt_tokens") or 0,
+                                       data.get("completion_tokens") or 0, time.monotonic() - started,
+                                       conversation_id=conversation_id, llm=llm, stream=True)
 
     def chat(self, messages: list, temperature: float, seed: int, conversation_id: int = -1, stream: bool = False, callback = None, max_new_tokens: int = 1024, context_size: int=8192, timeout: Optional[float] = None, json_schema: Optional[dict] = None, info: Optional[dict] = None, llm: str = "llm") -> str:
         """the llm's reply (text), None when the node did not answer: info then has "error", else the node's
@@ -727,23 +753,34 @@ class Infrastructure:
                     return None
 
                 self.callback_handlers[chat_request.stream_id] = (conversation_id, callback)
+                self._begin_stream_telemetry(chat_request.stream_id, llm, conversation_id)
                 payload = {"chat": chat_request.model_dump()}
-                node.send_message(json.dumps(payload))
+                try:
+                    node.send_message(json.dumps(payload))
+                except Exception:
+                    self.callback_handlers.pop(chat_request.stream_id, None)
+                    self._end_stream_telemetry(chat_request.stream_id)
+                    raise
                 return chat_request.stream_id
             else:
                 url = f"http://{node.addr}:{node.port}/chat"
-                response = requests.post(
-                    url,
-                    json=chat_request.model_dump(),
-                    timeout=240 if timeout is None else timeout + 15,     # the node times out first and says so
-                )
-            
+                started = time.monotonic()
+                with get_llm_telemetry().track(llm):
+                    response = requests.post(
+                        url,
+                        json=chat_request.model_dump(),
+                        timeout=240 if timeout is None else timeout + 15,     # the node times out first and says so
+                    )
+
                 if response.status_code == 200:
                     data = response.json()
                     if data.get("role") == "error":     # the node's llama call failed, content is the error, not a reply
                         return self._chat_failed(f"chat failed on the node: {data.get('content')}", info)
                     if info is not None:    # an older node sends none of them
                         info.update({key: data[key] for key in ("finish_reason", "prompt_tokens", "completion_tokens") if data.get(key)})
+                    get_llm_telemetry().record_inference(
+                        data.get("model") or llm, data.get("prompt_tokens") or 0, data.get("completion_tokens") or 0,
+                        time.monotonic() - started, conversation_id=conversation_id, llm=llm, stream=False)
                     return data.get("content", "")
                 return self._chat_failed(f"chat failed, the node answered {response.status_code}", info)
 

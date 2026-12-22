@@ -11,7 +11,7 @@
 
 samba checks a login against the NT hash of the password (MD4), the hub keeps only its argon2 hash: the hub takes the NT
 hash when the user gives the password (remember: signup, login, a password change; USERS_FILE). it is used while the hub
-password stays the one it came with (a reset by the hub management drops it) and the password isn't empty. a user who
+password stays the one it came with (a reset in Hub Management drops it) and the password isn't empty. a user who
 hasn't logged in since the share was turned on logs in once (the app) first.
 
 the shares are the contacts' volumes in docker's volumes folder (HUB_SMB_VOLUMES on the host, VOLUMES there), samba

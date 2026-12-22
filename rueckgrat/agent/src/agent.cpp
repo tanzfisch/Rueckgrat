@@ -11,7 +11,7 @@ Agent::Agent(Config config)
       m_state(m_config.dataDir / "state.json"),
       m_hardwareProbe(m_commandRunner, m_config.dataDir),
       m_pairingManager(m_state),
-      m_stackManager(m_config.dataDir, m_commandRunner),
+      m_stackManager(m_config.dataDir, m_commandRunner, &m_state),
       m_selfUpdater(m_config.binaryPath, m_commandRunner),
       m_hubClient(m_state, m_identity),
       m_discovery(m_state, m_identity, m_hardwareProbe, m_config.port),
@@ -21,6 +21,7 @@ Agent::Agent(Config config)
                    m_discovery,
                    m_pairingManager,
                    m_stackManager,
+                   m_commandRunner,
                    m_config.port) {}
 
 Agent::~Agent() {
