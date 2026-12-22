@@ -167,7 +167,7 @@ jobs:
         if: env.UPLOAD == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" dist/rueckgrat-agent-linux-${{ matrix.arch }} dist/rueckgrat-agent-linux-${{ matrix.arch }}.sha256 --clobber
+        run: gh release upload "$TAG" dist/rueckgrat-agent-linux-${{ matrix.arch }} dist/rueckgrat-agent-linux-${{ matrix.arch }}.sha256 --repo "$GITHUB_REPOSITORY" --clobber
 
       # a try-out run: the files to download from the run's page
       - name: Keep the agent as an artifact
