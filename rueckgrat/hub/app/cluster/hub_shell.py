@@ -106,17 +106,6 @@ class HubShell:
     margin-bottom: .9rem;
   }
   .node-card:last-child { margin-bottom: 0; }
-  #nodesList {
-    display: grid;
-    gap: .9rem;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-  }
-  #nodesList > .node-card { margin-bottom: 0; }
-  #nodesList > p { grid-column: 1 / -1; }
-  @media (max-width: 900px) {
-    #nodesList { grid-template-columns: 1fr; }
-  }
   .node-head {
     display: flex;
     justify-content: space-between;
