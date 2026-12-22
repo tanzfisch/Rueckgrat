@@ -83,6 +83,9 @@ class UpdateSettingsRequest(BaseModel):
     agent_update_sha256: str | None = None
     models: dict[str, str] | None = None
     advanced: dict | None = None
+    # auto-save: store the settings without deploying; Apply & Deploy pushes them later
+    defer_deploy: bool = False
+    service_settings: dict | None = None
 
 
 class SetupAdminRequest(BaseModel):
@@ -482,11 +485,17 @@ class ClusterRouter:
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+            nomad_bumped: set[str] = set()
             if payload.nomad is not None:
+                before_revs = {n["node_id"]: n["desired_revision"] for n in nodes}
                 try:
                     manager.update_settings(advanced=ClusterRouter._nomad_advanced(payload.nomad))
                 except ClusterError as exc:
                     raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
+                nomad_bumped = {
+                    n["node_id"] for n in manager.list_nodes()
+                    if n["desired_revision"] != before_revs.get(n["node_id"])
+                }
 
             services_changed = False
             if payload.service_settings is not None:
@@ -554,6 +563,12 @@ class ClusterRouter:
                     ])
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
+
+            for node in manager.deploy_undeployed_nodes(set(updated_by_id) | nomad_bumped):
+                updated_by_id[node["node_id"]] = node
+            for node in manager.list_nodes():
+                if node["node_id"] in nomad_bumped:
+                    updated_by_id[node["node_id"]] = node
 
             updated_nodes = [updated_by_id[n["node_id"]] for n in nodes if n["node_id"] in updated_by_id]
             return {"updated_nodes": updated_nodes, "nodes": manager.list_nodes(), "settings": manager.get_settings()}
@@ -647,7 +662,10 @@ class ClusterRouter:
         def update_cluster_settings(payload: UpdateSettingsRequest, _username: str = user_dep):
             manager = self._get_manager()
             try:
-                return manager.update_settings(**payload.model_dump())
+                kwargs = payload.model_dump()
+                if kwargs.get("service_settings") is None:
+                    kwargs.pop("service_settings", None)
+                return manager.update_settings(**kwargs)
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 

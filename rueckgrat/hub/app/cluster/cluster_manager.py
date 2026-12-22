@@ -142,6 +142,8 @@ class ClusterManager:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}'")
             if "canceled_revision" not in columns:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN canceled_revision INTEGER NOT NULL DEFAULT 0")
+            if "pending_deploy" not in columns:
+                conn.execute("ALTER TABLE cluster_nodes ADD COLUMN pending_deploy INTEGER NOT NULL DEFAULT 0")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS cluster_settings (
                     key TEXT PRIMARY KEY,
@@ -823,6 +825,8 @@ class ClusterManager:
         if enabled_roles is None:
             enabled_roles = [r for r in legacy_enabled if r in StackRenderer.VALID_ROLES]
         self.set_enabled_roles(sorted(set(enabled_roles) | legacy_enabled))
+        # imported settings are not deployed yet: remember it so Apply & Deploy pushes them even though the DB matches
+        self._mark_pending_deploy()
 
         return {
             "ok": True,
@@ -841,7 +845,7 @@ class ClusterManager:
                 return None
             next_rev = self._next_revision(row["desired_revision"])
             conn.execute(
-                "UPDATE cluster_nodes SET desired_revision = ? WHERE node_id = ?",
+                "UPDATE cluster_nodes SET desired_revision = ?, pending_deploy = 0 WHERE node_id = ?",
                 (next_rev, node_id),
             )
             conn.commit()
@@ -853,15 +857,73 @@ class ClusterManager:
         adv.setdefault("cloudflare_enabled", StackRenderer.CLUSTER_ADVANCED_DEFAULTS["cloudflare_enabled"])
         return self._renderer.resolve_cloudflare_node_id(adv, nodes)
 
-    def _bump_nodes_for_roles(
+    def _mark_pending_deploy(self, node_ids: set[str] | None = None) -> None:
+        """Remembers settings saved without a deploy (import, auto-saved settings) until Apply & Deploy pushes them."""
+        with self._db.get_connection() as conn:
+            if node_ids is None:
+                conn.execute("UPDATE cluster_nodes SET pending_deploy = 1")
+            else:
+                for node_id in node_ids:
+                    conn.execute("UPDATE cluster_nodes SET pending_deploy = 1 WHERE node_id = ?", (node_id,))
+            conn.commit()
+
+    def _clear_pending_deploy(self, node_ids: set[str]) -> None:
+        with self._db.get_connection() as conn:
+            for node_id in node_ids:
+                conn.execute("UPDATE cluster_nodes SET pending_deploy = 0 WHERE node_id = ?", (node_id,))
+            conn.commit()
+
+    def _pending_deploy_node_ids(self) -> set[str]:
+        with self._db.get_connection() as conn:
+            rows = conn.execute("SELECT node_id FROM cluster_nodes WHERE pending_deploy != 0").fetchall()
+        return {row["node_id"] for row in rows}
+
+    def _never_deployed_by_setup(self, node: dict, cf_node: str) -> bool:
+        """A node Cluster Setup never deployed and that has no deploy queued: freshly paired (revisions "") or the
+        bootstrap hub stack ("bootstrap-1"), while it has something to run besides the bootstrap hub."""
+        desired = node.get("desired_revision") or ""
+        applied = node.get("applied_revision") or ""
+        if desired != applied or applied not in ("", "bootstrap-1"):
+            return False
+        roles = set(node.get("roles") or [])
+        if node.get("mode") == "hub":
+            roles.add("hub")
+        if cf_node and node["node_id"] == cf_node:
+            roles.add("cloudflared")
+        return bool(roles - {"hub"}) or ("cloudflared" in roles)
+
+    def deploy_undeployed_nodes(self, skip_node_ids: set[str] | None = None) -> list[dict]:
+        """Apply & Deploy: bumps nodes whose saved settings are not deployed yet although the form matches the DB,
+        i.e. imported or auto-saved settings (pending_deploy) and nodes never deployed by Cluster Setup."""
+        skip = skip_node_ids or set()
+        pending = self._pending_deploy_node_ids()
+        nodes = self.list_nodes()
+        cf_node = self._cloudflare_node_id(self._parse_json_dict(self._raw_settings_map().get("advanced_json")), nodes)
+        deployed: list[dict] = []
+        handled: set[str] = set()
+        for node in nodes:
+            nid = node["node_id"]
+            if nid in skip:
+                # already bumped by this Apply
+                handled.add(nid)
+                continue
+            if nid in pending or self._never_deployed_by_setup(node, cf_node):
+                updated = self.bump_node_revision(nid)
+                if updated is not None:
+                    deployed.append(updated)
+                handled.add(nid)
+        self._clear_pending_deploy(handled | skip)
+        return deployed
+
+    def _node_ids_for_roles(
         self,
         role_filter: set[str] | None = None,
         extra_node_ids: set[str] | None = None,
-    ) -> list[dict]:
-        bumped: list[dict] = []
+    ) -> set[str]:
         extra = extra_node_ids or set()
         nodes = self.list_nodes()
         cf_node = self._cloudflare_node_id(self._parse_json_dict(self._raw_settings_map().get("advanced_json")), nodes)
+        selected: set[str] = set()
         for node in nodes:
             roles = set(node.get("roles") or [])
             if node.get("mode") == "hub":
@@ -871,15 +933,28 @@ class ClusterManager:
             if node["node_id"] == cf_node and cf_node:
                 roles.add("cloudflared")
             if node["node_id"] in extra:
-                updated = self.bump_node_revision(node["node_id"])
-                if updated is not None:
-                    bumped.append(updated)
+                selected.add(node["node_id"])
                 continue
             if not roles:
                 continue
             if role_filter is not None and not (roles & role_filter):
                 continue
-            updated = self.bump_node_revision(node["node_id"])
+            selected.add(node["node_id"])
+        return selected
+
+    def _bump_nodes_for_roles(
+        self,
+        role_filter: set[str] | None = None,
+        extra_node_ids: set[str] | None = None,
+    ) -> list[dict]:
+        bumped: list[dict] = []
+        nodes = self.list_nodes()
+        order = [n["node_id"] for n in nodes]
+        selected = self._node_ids_for_roles(role_filter, extra_node_ids)
+        for node_id in order:
+            if node_id not in selected:
+                continue
+            updated = self.bump_node_revision(node_id)
             if updated is not None:
                 bumped.append(updated)
         return bumped
@@ -900,6 +975,7 @@ class ClusterManager:
         service_settings: dict | None = None,
         replace_service_settings: bool = False,
         bump_affected: bool = True,
+        defer_deploy: bool = False,
     ) -> dict:
         before_raw = self._raw_settings_map()
         before_models = self._renderer._resolve_models(self._parse_json_dict(before_raw.get("models_json")))
@@ -1003,7 +1079,20 @@ class ClusterManager:
             # settings rendered into the cloudflared node's compose/.env (tunnel token, caddy host, ...)
             extra_node_ids = {cf_node_after}
 
-        if bump_affected and (affected_roles or extra_node_ids):
+        # cluster-wide values rendered into every node's stack
+        source_changed = any(
+            key in updates and updates[key] is not None
+            and str(updates[key]).strip() != (before_raw.get(key) or "").strip()
+            for key in ("cluster_name", "default_source_url", "default_source_sha256")
+        )
+        if source_changed:
+            affected_roles.update(StackRenderer.VALID_ROLES)
+
+        if defer_deploy:
+            # auto-saved settings: store now, deploy when the user clicks Apply & Deploy
+            if affected_roles or extra_node_ids:
+                self._mark_pending_deploy(self._node_ids_for_roles(affected_roles, extra_node_ids))
+        elif bump_affected and (affected_roles or extra_node_ids):
             self._bump_nodes_for_roles(affected_roles, extra_node_ids)
 
         return self.get_settings()
@@ -1475,7 +1564,8 @@ class ClusterManager:
                     source_url = ?,
                     source_sha256 = ?,
                     settings_json = ?,
-                    desired_revision = ?
+                    desired_revision = ?,
+                    pending_deploy = ?
                 WHERE node_id = ?
                 """,
                 (
@@ -1485,6 +1575,7 @@ class ClusterManager:
                     final_sha,
                     json.dumps(final_settings),
                     next_rev,
+                    (int(row["pending_deploy"] or 0) if (not bump_revision and "pending_deploy" in row.keys()) else 0),
                     node_id,
                 ),
             )

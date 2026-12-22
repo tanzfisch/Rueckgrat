@@ -3012,3 +3012,120 @@ def test_cluster_page_without_manual_agent_and_hub_url_fields():
         assert gone not in html
     assert "Update all agents" in html
     assert 'id="setClusterName"' in html
+
+
+def _simulate_agents_applied(db):
+    with db.get_connection() as conn:
+        conn.execute("UPDATE cluster_nodes SET applied_revision = desired_revision")
+        conn.commit()
+
+
+def _set_revisions(db, node_id, desired, applied):
+    with db.get_connection() as conn:
+        conn.execute(
+            "UPDATE cluster_nodes SET desired_revision = ?, applied_revision = ? WHERE node_id = ?",
+            (desired, applied, node_id),
+        )
+        conn.commit()
+
+
+def _reinstalled_cluster_with_import(client, db):
+    """Deploy a setup, export it, then mimic a reinstall: fresh revisions and imported settings."""
+    _insert_planner_nodes(db)
+    headers = {"Authorization": "Bearer admin-jwt"}
+    assignments = {"llama": "hub-amd", "tts": "worker-nv"}
+    res = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    assert res.status_code == 200, res.text
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    with db.get_connection() as conn:
+        conn.execute("UPDATE cluster_nodes SET roles_json = '[\"hub\"]' WHERE node_id = 'hub-amd'")
+        conn.execute("UPDATE cluster_nodes SET roles_json = '[]' WHERE node_id = 'worker-nv'")
+        conn.commit()
+    _set_revisions(db, "hub-amd", "bootstrap-1", "bootstrap-1")
+    _set_revisions(db, "worker-nv", "", "")
+    imported = client.post("/api/cluster/settings/import", headers=headers, json=doc)
+    assert imported.status_code == 200, imported.text
+    nodes = {n["node_id"]: n for n in manager_nodes(client, headers)}
+    assert nodes["hub-amd"]["roles"] == ["hub", "llama"]
+    assert nodes["worker-nv"]["roles"] == ["tts"]
+    # import itself does not deploy
+    assert nodes["hub-amd"]["desired_revision"] == "bootstrap-1"
+    assert nodes["worker-nv"]["desired_revision"] == ""
+    return headers, assignments
+
+
+def manager_nodes(client, headers):
+    return client.get("/api/cluster/nodes", headers=headers).json()["nodes"]
+
+
+def test_apply_after_reinstall_and_import_deploys_unchanged_form(client, db):
+    headers, assignments = _reinstalled_cluster_with_import(client, db)
+
+    applied = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    assert applied.status_code == 200, applied.text
+    assert {n["node_id"] for n in applied.json()["updated_nodes"]} == {"hub-amd", "worker-nv"}
+    nodes = {n["node_id"]: n for n in applied.json()["nodes"]}
+    assert nodes["hub-amd"]["desired_revision"] == "rev-1"
+    assert nodes["worker-nv"]["desired_revision"] == "rev-1"
+
+    # queued but not yet applied: a second click does not queue again
+    again = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    assert again.json()["updated_nodes"] == []
+
+    # once the agents report the deployed revision, Apply & Deploy says nothing is needed
+    _simulate_agents_applied(db)
+    synced = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    assert synced.json()["updated_nodes"] == []
+    nodes = {n["node_id"]: n for n in synced.json()["nodes"]}
+    assert nodes["hub-amd"]["desired_revision"] == "rev-1"
+    assert nodes["worker-nv"]["desired_revision"] == "rev-1"
+
+
+def test_apply_deploys_reinstalled_nodes_that_were_never_deployed(client, db):
+    _insert_planner_nodes(db)
+    headers = {"Authorization": "Bearer admin-jwt"}
+    assignments = {"llama": "hub-amd", "tts": "worker-nv"}
+    # roles already stored (e.g. imported by an older Hub without the pending flag), never deployed
+    with db.get_connection() as conn:
+        conn.execute("UPDATE cluster_nodes SET roles_json = '[\"hub\", \"llama\"]' WHERE node_id = 'hub-amd'")
+        conn.execute("UPDATE cluster_nodes SET roles_json = '[\"tts\"]' WHERE node_id = 'worker-nv'")
+        conn.commit()
+    _set_revisions(db, "hub-amd", "bootstrap-1", "bootstrap-1")
+    _set_revisions(db, "worker-nv", "", "")
+
+    applied = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    assert {n["node_id"] for n in applied.json()["updated_nodes"]} == {"hub-amd", "worker-nv"}
+    again = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    assert again.json()["updated_nodes"] == []
+
+
+def test_apply_after_autosaved_cluster_setting_deploys_affected_nodes(client, db):
+    _insert_planner_nodes(db)
+    headers = {"Authorization": "Bearer admin-jwt"}
+    assignments = {"llama": "hub-amd", "tts": "worker-nv"}
+    client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    _simulate_agents_applied(db)
+    before = {n["node_id"]: n["desired_revision"] for n in manager_nodes(client, headers)}
+
+    # auto-save stores the setting without deploying
+    saved = client.put("/api/cluster/settings", headers=headers, json={
+        "advanced": {"camera_detection": "false"}, "defer_deploy": True,
+    })
+    assert saved.status_code == 200, saved.text
+    assert {n["node_id"]: n["desired_revision"] for n in manager_nodes(client, headers)} == before
+
+    applied = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    updated = {n["node_id"] for n in applied.json()["updated_nodes"]}
+    assert "worker-nv" in updated
+
+    _simulate_agents_applied(db)
+    same = client.post("/api/cluster/plan/apply", headers=headers, json={"role_assignments": assignments})
+    assert same.json()["updated_nodes"] == []
+
+
+def test_cluster_page_settings_save_on_change_without_save_buttons(client):
+    ui = client.get("/cluster").text
+    assert "saveClusterNameBtn" not in ui
+    assert "Save settings" not in ui
+    assert "defer_deploy: true" in ui
+    assert "Apply &amp; Deploy" in ui

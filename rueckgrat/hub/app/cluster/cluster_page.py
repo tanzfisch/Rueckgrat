@@ -172,8 +172,7 @@ class ClusterPage:
         </details>
 
         <div class="row" style="margin-top:.9rem">
-          <button type="submit">Save settings</button>
-          <span id="settingsMsg" class="msg" style="margin:0"></span>
+          <span id="settingsMsg" class="msg autosave-msg" style="margin:0"></span>
         </div>
       </form>
     </section>
@@ -196,8 +195,7 @@ class ClusterPage:
         <label class="field">Cluster name
           <input id="setClusterName" placeholder="production">
         </label>
-        <button id="saveClusterNameBtn" type="button" class="secondary" onclick="saveClusterName()">Save</button>
-        <span id="clusterNameMsg" class="msg" style="margin:0"></span>
+        <span id="clusterNameMsg" class="msg autosave-msg" style="margin:0"></span>
       </div>
       <h2>Cluster Setup</h2>
       <p class="muted setup-intro">Choose what R&uuml;ckgrat should do and tick the individual services underneath. Use Auto-suggest to place each service on a node that has room for it, or pick the node yourself on the right.</p>
@@ -254,7 +252,7 @@ class ClusterPage:
 
     <section id="backupSection">
       <h2>Backup &amp; Restore</h2>
-      <p class="muted">Export the cluster settings, selected models, NOMAD and per-node settings as a JSON file, or import such a file. Importing saves the settings on the Hub without deploying; review them and click Apply &amp; Deploy (or Save on a node) to push them to the nodes.</p>
+      <p class="muted">Export the cluster settings, selected models, NOMAD and per-node settings as a JSON file, or import such a file. Importing saves the settings on the Hub without deploying; review them and click Apply &amp; Deploy to push them to the nodes.</p>
       <div class="row" style="gap:.6rem;align-items:center">
         <button id="exportSettingsBtn" type="button" class="secondary">Export settings</button>
         <label class="row" style="gap:.4rem;margin:0"><input id="exportIncludeSecrets" type="checkbox" style="width:auto"> Include secrets (HF token, Cloudflare tunnel token)</label>
@@ -298,25 +296,64 @@ function showTab(name) {
 
 let settingsDirty = false;
 let clusterNameDirty = false;
+// subtle inline auto-save feedback: "Saving…" -> "Saved", which fades out; errors stay until the next save
+const autosaveFadeTimers = new Map();
+function showAutosaveMsg(msgId, text, kind) {
+  const msg = document.getElementById(msgId);
+  if (!msg) return;
+  clearTimeout(autosaveFadeTimers.get(msgId));
+  msg.classList.remove("faded");
+  msg.className = "msg autosave-msg" + (kind ? " " + kind : "");
+  msg.textContent = text || "";
+  if (kind === "ok") {
+    autosaveFadeTimers.set(msgId, setTimeout(() => { msg.classList.add("faded"); }, 2000));
+  }
+}
+
+// one save per kind at a time; the latest requested save runs once more afterwards so the last edit wins
+const autosaveJobs = new Map();
+function queueAutosave(key, fn) {
+  const running = autosaveJobs.get(key);
+  const job = (running ? running.catch(() => false) : Promise.resolve()).then(fn);
+  const tracked = job.finally(() => { if (autosaveJobs.get(key) === tracked) autosaveJobs.delete(key); });
+  autosaveJobs.set(key, tracked);
+  return tracked;
+}
+async function flushAutosaves() {
+  await Promise.all(Array.from(autosaveJobs.values()).map(j => j.catch(() => false)));
+}
+
+async function putDeferredSettings(body) {
+  return apiFetch("/api/cluster/settings", {
+    method: "PUT",
+    body: JSON.stringify(Object.assign({ defer_deploy: true }, body)),
+  });
+}
+
 document.getElementById("setClusterName").addEventListener("input", () => { clusterNameDirty = true; });
+document.getElementById("setClusterName").addEventListener("change", () => { saveClusterName(); });
 document.getElementById("setClusterName").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); saveClusterName(); } });
 
-async function saveClusterName() {
-  const msg = document.getElementById("clusterNameMsg");
-  msg.className = "msg";
-  msg.textContent = "Saving...";
+function saveClusterName() {
+  return queueAutosave("clusterName", doSaveClusterName);
+}
+
+async function doSaveClusterName() {
+  const name = document.getElementById("setClusterName").value.trim();
+  if (!clusterNameDirty) return true;
+  showAutosaveMsg("clusterNameMsg", "Saving\u2026", "");
   try {
-    await apiFetch("/api/cluster/settings", {
-      method: "PUT",
-      body: JSON.stringify({ cluster_name: document.getElementById("setClusterName").value.trim() }),
-    });
+    const saved = await putDeferredSettings({ cluster_name: name });
     clusterNameDirty = false;
-    msg.className = "msg ok";
-    msg.textContent = "Saved.";
+    const cname = (saved && saved.cluster_name) || name;
+    document.getElementById("headerCluster").textContent = cname ? ("\u00b7 " + cname) : "";
+    document.title = cname ? ("R\u00fcckgrat \u00b7 Cluster (" + cname + ")") : "R\u00fcckgrat \u00b7 Cluster";
+    showAutosaveMsg("clusterNameMsg", "Saved", "ok");
     await loadState();
+    return true;
   } catch (err) {
-    msg.className = "msg err";
-    msg.textContent = err.message;
+    showAutosaveMsg("clusterNameMsg", err.message, "err");
+    return false;
   }
 }
 
@@ -833,6 +870,7 @@ function resetServiceAdvanced(service) {
   });
   serviceAdvShownDefaults[service] = d;
   serviceAdvDirty = true;
+  saveSetupModelsAndServices("services");
 }
 
 function updateServiceTuningDefaults(service) {
@@ -1525,15 +1563,24 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
     return;
   }
   msg.textContent = "Applying...";
+  const active = document.activeElement;
+  if (active && active !== document.body && typeof active.blur === "function") active.blur();
+  await flushAutosaves();
   if (!(await flushNodeOverrides())) {
     msg.className = "msg err";
     msg.textContent = "A node override could not be saved. Fix it on the node card first.";
     return;
   }
   try {
-    if (cloudflareDirty) {
-      await apiFetch("/api/cluster/settings", { method: "PUT", body: JSON.stringify({ advanced: readCloudflareSetup() }) });
-      cloudflareDirty = false;
+    if (cloudflareDirty && !(await saveCloudflareSetup())) {
+      msg.className = "msg err";
+      msg.textContent = "Cloudflare Tunnel settings could not be saved. Fix them first.";
+      return;
+    }
+    if (nomadDirty && !(await saveNomadSetup())) {
+      msg.className = "msg err";
+      msg.textContent = "NOMAD settings could not be saved. Fix them first.";
+      return;
     }
     const res = await apiFetch("/api/cluster/plan/apply", {
       method: "POST",
@@ -1598,13 +1645,100 @@ function readCloudflareSetup() {
   const el = document.getElementById(id);
   if (!el) return;
   ["input", "change"].forEach(evt => el.addEventListener(evt, () => { cloudflareDirty = true; updateCloudflareFields(); }));
+  el.addEventListener("change", () => {
+    // a blank token keeps the stored one; only a typed token is saved
+    if (id === "advCfToken" && !(el.value || "").trim()) return;
+    saveCloudflareSetup();
+  });
+  el.addEventListener("keydown", e => { if (e.key === "Enter" && el.tagName === "INPUT") { e.preventDefault(); el.blur(); } });
 });
+
+function saveCloudflareSetup() {
+  return queueAutosave("cloudflare", doSaveCloudflareSetup);
+}
+
+async function doSaveCloudflareSetup() {
+  if (!cloudflareDirty) return true;
+  const tokenInput = document.getElementById("advCfToken");
+  const typedToken = ((tokenInput && tokenInput.value) || "").trim();
+  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  try {
+    await putDeferredSettings({ advanced: readCloudflareSetup() });
+    cloudflareDirty = false;
+    if (tokenInput && typedToken) tokenInput.value = "";
+    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    await loadState();
+    return true;
+  } catch (err) {
+    showAutosaveMsg("setupMsg", err.message, "err");
+    return false;
+  }
+}
 
 ["nomadEnabled", "nomadUrl", "nomadMeiliPort"].forEach(id => {
   const el = document.getElementById(id);
   if (!el) return;
   ["input", "change"].forEach(evt => el.addEventListener(evt, () => { nomadDirty = true; updateNomadFields(); }));
+  el.addEventListener("change", () => { saveNomadSetup(); });
+  el.addEventListener("keydown", e => { if (e.key === "Enter" && el.tagName === "INPUT") { e.preventDefault(); el.blur(); } });
 });
+
+function nomadSetupAdvanced() {
+  const nomad = readNomadSetup();
+  return {
+    nomad_enabled: nomad.enabled ? "true" : "false",
+    nomad_url: nomad.url || "",
+    nomad_meilisearch_port: nomad.meilisearch_port || "",
+  };
+}
+
+function saveNomadSetup() {
+  return queueAutosave("nomad", doSaveNomadSetup);
+}
+
+async function doSaveNomadSetup() {
+  if (!nomadDirty) return true;
+  const advanced = nomadSetupAdvanced();
+  if (advanced.nomad_enabled === "true" && !advanced.nomad_url) {
+    // not saveable yet; Apply & Deploy asks for the address
+    return true;
+  }
+  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  try {
+    await putDeferredSettings({ advanced: advanced });
+    nomadDirty = false;
+    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    await loadState();
+    return true;
+  } catch (err) {
+    showAutosaveMsg("setupMsg", err.message, "err");
+    return false;
+  }
+}
+
+function saveSetupModelsAndServices(what) {
+  return queueAutosave("setupValues", () => doSaveSetupModelsAndServices(what));
+}
+
+async function doSaveSetupModelsAndServices(what) {
+  const body = {};
+  if (what !== "services") body.models = readSelectedModels();
+  if (what !== "models") body.service_settings = readServiceAdvanced();
+  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  try {
+    const saved = await putDeferredSettings(body);
+    if (what !== "models") {
+      serviceAdvDirty = false;
+      serviceSettings = (saved && saved.service_settings) || serviceSettings;
+    }
+    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    await loadState();
+    return true;
+  } catch (err) {
+    showAutosaveMsg("setupMsg", err.message, "err");
+    return false;
+  }
+}
 
 ["input", "change"].forEach(evt => {
   document.getElementById("setupSection").addEventListener(evt, e => {
@@ -1613,6 +1747,12 @@ function readCloudflareSetup() {
     if (evt === "change" && t.getAttribute && (t.getAttribute("data-model-slot") === "llama" || t.getAttribute("data-model-slot") === "instruct_llama")) {
       updateServiceTuningDefaults(t.getAttribute("data-model-slot"));
     }
+    if (evt === "change" && t.getAttribute && t.getAttribute("data-model-slot")) saveSetupModelsAndServices("models");
+    if (evt === "change" && t.hasAttribute && t.hasAttribute("data-ss")) saveSetupModelsAndServices("services");
+  });
+  document.getElementById("setupSection").addEventListener("keydown", e => {
+    const t = e.target;
+    if (e.key === "Enter" && t && t.tagName === "INPUT" && t.hasAttribute("data-ss")) { e.preventDefault(); t.blur(); }
   });
 });
 
@@ -1688,7 +1828,7 @@ document.getElementById("importSettingsFile").addEventListener("change", async (
     if ((res.secrets_preserved || []).length) {
       lines.push("Kept stored secrets: " + res.secrets_preserved.join(", ") + ".");
     }
-    lines.push("Nothing was deployed yet. Review the settings and click Apply & Deploy, or Save on a node, to push them.");
+    lines.push("Nothing was deployed yet. Review the settings and click Apply & Deploy to push them.");
     msg.className = (res.unmatched_nodes || []).length ? "msg" : "msg ok";
     msg.innerHTML = lines.map(escapeHtml).join("<br>");
   } catch (err) {
@@ -1698,13 +1838,25 @@ document.getElementById("importSettingsFile").addEventListener("change", async (
 });
 
 document.getElementById("settingsForm").addEventListener("input", () => { settingsDirty = true; });
-document.getElementById("settingsForm").addEventListener("change", () => { settingsDirty = true; });
-
-document.getElementById("settingsForm").addEventListener("submit", async e => {
+document.getElementById("settingsForm").addEventListener("change", e => {
+  // password fields save only when a new value was typed (blank keeps the stored secret)
+  if (e.target && e.target.type === "password" && !(e.target.value || "").trim()) return;
+  saveAdvancedSettings();
+});
+document.getElementById("settingsForm").addEventListener("keydown", e => {
+  if (e.key !== "Enter" || !e.target || e.target.tagName !== "INPUT") return;
   e.preventDefault();
-  const msg = document.getElementById("settingsMsg");
-  msg.className = "msg";
-  msg.textContent = "Saving...";
+  e.target.blur();
+});
+document.getElementById("settingsForm").addEventListener("submit", e => { e.preventDefault(); saveAdvancedSettings(); });
+
+function saveAdvancedSettings() {
+  return queueAutosave("settings", doSaveAdvancedSettings);
+}
+
+async function doSaveAdvancedSettings() {
+  if (!settingsDirty) return true;
+  showAutosaveMsg("settingsMsg", "Saving\u2026", "");
   const val = id => (document.getElementById(id)?.value || "").trim();
   const advanced = {
     signup_mode: val("advSignupMode"),
@@ -1736,34 +1888,26 @@ document.getElementById("settingsForm").addEventListener("submit", async e => {
     caddy_http_port: val("advCaddyHttpPort"),
     caddy_host: val("advCaddyHost"),
     caddy_extra_hosts: val("advCaddyExtraHosts"),
-    cloudflare_enabled: document.getElementById("advCfEnabled").checked ? "true" : "false",
-    cloudflare_hostname: val("advCfHostname"),
-    cloudflare_node_id: val("advCfNodeId"),
   };
+  const hfInput = document.getElementById("advHfToken");
   const hfVal = val("advHfToken");
   if (hfVal) advanced.hf_token = hfVal;
-  const cfVal = val("advCfToken");
-  if (cfVal) advanced.cloudflare_tunnel_token = cfVal;
   try {
-    await apiFetch("/api/cluster/settings", {
-      method: "PUT",
-      body: JSON.stringify({
-        cluster_name: document.getElementById("setClusterName").value.trim(),
-        default_source_url: document.getElementById("setSourceUrl").value.trim(),
-        default_source_sha256: document.getElementById("setSourceSha").value.trim(),
-        advanced: advanced,
-      }),
+    await putDeferredSettings({
+      default_source_url: val("setSourceUrl"),
+      default_source_sha256: val("setSourceSha"),
+      advanced: advanced,
     });
     settingsDirty = false;
-    cloudflareDirty = false;
-    msg.className = "msg ok";
-    msg.textContent = "Saved.";
+    if (hfInput && hfVal) hfInput.value = "";
+    showAutosaveMsg("settingsMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
     await loadState();
+    return true;
   } catch (err) {
-    msg.className = "msg err";
-    msg.textContent = err.message;
+    showAutosaveMsg("settingsMsg", err.message, "err");
+    return false;
   }
-});
+}
 
 document.getElementById("probeForm").addEventListener("submit", async e => {
   e.preventDefault();
@@ -1807,6 +1951,8 @@ setInterval(updateDeployElapsed, 1000);
   .nomad-fields > .cf-addr-field > select { width: 100%; box-sizing: border-box; }
   .nomad-fields > .cf-token-field { flex: 1 1 300px; min-width: 0; }
   .grid > .field, .adv-grid > .field { justify-content: flex-end; }
+  .autosave-msg { transition: opacity .6s ease; }
+  .autosave-msg.faded { opacity: 0; }
 """
 
     def render(self, cluster_name: str = "") -> str:
