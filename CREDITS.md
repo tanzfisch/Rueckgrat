@@ -2,7 +2,7 @@
 
 Rückgrat {version}
 
-Rückgrat is an AI chat framework. Developed as a hobby project specifically to 
+Rückgrat is a self-hosted AI platform. Developed as a hobby project specifically to 
 see how far it can go using heavy support of AI for the coding.
 
 It is built on the work of many open source projects and the people behind them.

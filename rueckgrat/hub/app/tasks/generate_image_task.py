@@ -1,3 +1,4 @@
+import os
 import random
 from .task_queue import Task
 from .image_task import ImageTask, ImageRequest
@@ -51,7 +52,7 @@ class GenerateImageTask(Task):
             height=self.height,
             steps=self.steps,
             cfg=11.0,
-            model=MODEL,
+            model=os.getenv("IMAGE_MODEL_SFW", "").strip() or MODEL,
             output="",
         )
         request.output = f"{Utils.hash_image_request(request)}.png"

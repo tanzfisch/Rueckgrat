@@ -1,0 +1,330 @@
+#include "hardware_probe.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+#include <sys/statvfs.h>
+#include <thread>
+
+namespace rueckgrat::agent {
+
+nlohmann::json HardwareProbe::GpuInfo::toJson() const {
+    return nlohmann::json{
+        {"name", name},
+        {"vram_total_mb", vramTotalMb},
+        {"vram_free_mb", vramFreeMb}
+    };
+}
+
+HardwareProbe::GpuInfo HardwareProbe::GpuInfo::fromJson(const nlohmann::json& data) {
+    GpuInfo info;
+    if (data.is_object()) {
+        info.name = data.value("name", std::string{});
+        info.vramTotalMb = data.value("vram_total_mb", uint64_t{0});
+        info.vramFreeMb = data.value("vram_free_mb", uint64_t{0});
+    }
+    return info;
+}
+
+nlohmann::json HardwareProbe::Snapshot::toJson() const {
+    nlohmann::json gpuArray = nlohmann::json::array();
+    for (const auto& gpu : gpus) {
+        gpuArray.push_back(gpu.toJson());
+    }
+
+    return nlohmann::json{
+        {"cpu_cores", cpuCores},
+        {"ram_total_mb", ramTotalMb},
+        {"ram_free_mb", ramFreeMb},
+        {"disk_total_gb", diskTotalGb},
+        {"disk_free_gb", diskFreeGb},
+        {"gpus", std::move(gpuArray)},
+        {"cuda_version", cudaVersion}
+    };
+}
+
+HardwareProbe::Snapshot HardwareProbe::Snapshot::fromJson(const nlohmann::json& data) {
+    Snapshot snap;
+    if (!data.is_object()) {
+        return snap;
+    }
+
+    snap.cpuCores = data.value("cpu_cores", uint32_t{0});
+    snap.ramTotalMb = data.value("ram_total_mb", uint64_t{0});
+    snap.ramFreeMb = data.value("ram_free_mb", uint64_t{0});
+    snap.diskTotalGb = data.value("disk_total_gb", uint64_t{0});
+    snap.diskFreeGb = data.value("disk_free_gb", uint64_t{0});
+
+    if (data.contains("gpus") && data["gpus"].is_array()) {
+        for (const auto& item : data["gpus"]) {
+            snap.gpus.push_back(GpuInfo::fromJson(item));
+        }
+    }
+    snap.cudaVersion = data.value("cuda_version", std::string{});
+    return snap;
+}
+
+HardwareProbe::HardwareProbe(const CommandRunner& runner,
+                             std::filesystem::path diskPath,
+                             std::filesystem::path drmPath)
+    : m_runner(runner),
+      m_diskPath(std::move(diskPath)),
+      m_drmPath(std::move(drmPath)) {}
+
+HardwareProbe::Snapshot HardwareProbe::probe() const {
+    Snapshot snapshot;
+    snapshot.cpuCores = std::thread::hardware_concurrency();
+    probeMemory(snapshot);
+    probeDisk(snapshot);
+    probeGpus(snapshot);
+    if (!snapshot.gpus.empty()) {
+        snapshot.cudaVersion = probeCudaVersion();
+    }
+    return snapshot;
+}
+
+void HardwareProbe::probeMemory(Snapshot& snapshot) const {
+    std::ifstream meminfo("/proc/meminfo");
+    if (!meminfo.is_open()) {
+        return;
+    }
+
+    uint64_t totalKb = 0;
+    uint64_t availableKb = 0;
+    uint64_t freeKb = 0;
+
+    std::string line;
+    while (std::getline(meminfo, line)) {
+        std::istringstream iss(line);
+        std::string key;
+        uint64_t value = 0;
+        if (!(iss >> key >> value)) {
+            continue;
+        }
+        if (key == "MemTotal:") {
+            totalKb = value;
+        } else if (key == "MemAvailable:") {
+            availableKb = value;
+        } else if (key == "MemFree:") {
+            freeKb = value;
+        }
+    }
+
+    snapshot.ramTotalMb = totalKb / 1024;
+    snapshot.ramFreeMb = (availableKb > 0 ? availableKb : freeKb) / 1024;
+}
+
+void HardwareProbe::probeDisk(Snapshot& snapshot) const {
+    struct statvfs stat{};
+    if (::statvfs(m_diskPath.c_str(), &stat) != 0) {
+        return;
+    }
+
+    const uint64_t blockSize = stat.f_frsize > 0 ? stat.f_frsize : stat.f_bsize;
+    constexpr uint64_t kBytesPerGb = 1024ULL * 1024ULL * 1024ULL;
+    snapshot.diskTotalGb = (static_cast<uint64_t>(stat.f_blocks) * blockSize) / kBytesPerGb;
+    snapshot.diskFreeGb = (static_cast<uint64_t>(stat.f_bavail) * blockSize) / kBytesPerGb;
+}
+
+void HardwareProbe::probeGpus(Snapshot& snapshot) const {
+    probeNvidiaGpus(snapshot);
+    probeAmdGpus(snapshot);
+}
+
+std::string HardwareProbe::parseCudaVersion(const std::string& nvidiaSmiOutput) {
+    static const std::string kMarker = "CUDA Version:";
+    const auto marker = nvidiaSmiOutput.find(kMarker);
+    if (marker == std::string::npos) {
+        return {};
+    }
+
+    std::string rest = nvidiaSmiOutput.substr(marker + kMarker.size());
+    const auto start = rest.find_first_not_of(" \t");
+    if (start == std::string::npos) {
+        return {};
+    }
+    rest = rest.substr(start);
+
+    const auto end = rest.find_first_not_of("0123456789.");
+    std::string version = end == std::string::npos ? rest : rest.substr(0, end);
+    while (!version.empty() && version.back() == '.') {
+        version.pop_back();
+    }
+    return version;
+}
+
+std::string HardwareProbe::probeCudaVersion() const {
+    const auto result = m_runner.run({"nvidia-smi"});
+    if (result.exitCode != 0) {
+        return {};
+    }
+    return parseCudaVersion(result.output);
+}
+
+void HardwareProbe::probeNvidiaGpus(Snapshot& snapshot) const {
+    const auto result = m_runner.run({
+        "nvidia-smi",
+        "--query-gpu=name,memory.total,memory.free",
+        "--format=csv,noheader,nounits"
+    });
+    if (result.exitCode != 0 || result.output.empty()) {
+        return;
+    }
+
+    std::istringstream lines(result.output);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        std::istringstream fields(line);
+        std::string name;
+        std::string totalStr;
+        std::string freeStr;
+        if (!std::getline(fields, name, ',') ||
+            !std::getline(fields, totalStr, ',') ||
+            !std::getline(fields, freeStr)) {
+            continue;
+        }
+
+        auto trim = [](std::string& s) {
+            const auto start = s.find_first_not_of(" \t\r\n");
+            const auto end = s.find_last_not_of(" \t\r\n");
+            if (start == std::string::npos) {
+                s.clear();
+            } else {
+                s = s.substr(start, end - start + 1);
+            }
+        };
+        trim(name);
+        trim(totalStr);
+        trim(freeStr);
+
+        if (name.empty()) {
+            continue;
+        }
+
+        try {
+            GpuInfo gpu;
+            gpu.name = std::move(name);
+            gpu.vramTotalMb = std::stoull(totalStr);
+            gpu.vramFreeMb = std::stoull(freeStr);
+            snapshot.gpus.push_back(std::move(gpu));
+        } catch (const std::exception&) {
+            continue;
+        }
+    }
+}
+
+
+void HardwareProbe::probeAmdGpus(Snapshot& snapshot) const {
+    std::error_code ec;
+    const std::filesystem::path& drmDir = m_drmPath;
+    if (!std::filesystem::is_directory(drmDir, ec)) {
+        return;
+    }
+
+    auto readTrimmed = [](const std::filesystem::path& filePath) -> std::string {
+        std::ifstream in(filePath);
+        if (!in.is_open()) {
+            return {};
+        }
+        std::string value;
+        std::getline(in, value);
+        const auto start = value.find_first_not_of(" \t\r\n");
+        const auto end = value.find_last_not_of(" \t\r\n");
+        if (start == std::string::npos) {
+            return {};
+        }
+        return value.substr(start, end - start + 1);
+    };
+
+    auto readUint64 = [&readTrimmed](const std::filesystem::path& filePath) -> uint64_t {
+        const std::string s = readTrimmed(filePath);
+        if (s.empty()) {
+            return 0;
+        }
+        try {
+            return std::stoull(s);
+        } catch (...) {
+            return 0;
+        }
+    };
+
+    std::vector<std::filesystem::path> cards;
+    for (const auto& entry : std::filesystem::directory_iterator(drmDir, ec)) {
+        const std::string fname = entry.path().filename().string();
+        if (fname.rfind("card", 0) != 0 || fname.size() <= 4) {
+            continue;
+        }
+        const bool allDigits = std::all_of(fname.begin() + 4, fname.end(), [](unsigned char ch) {
+            return std::isdigit(ch) != 0;
+        });
+        if (allDigits) {
+            cards.push_back(entry.path());
+        }
+    }
+    std::sort(cards.begin(), cards.end());
+
+    for (const auto& cardPath : cards) {
+        const auto deviceDir = cardPath / "device";
+        std::string vendor = readTrimmed(deviceDir / "vendor");
+        std::transform(vendor.begin(), vendor.end(), vendor.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        if (vendor != "0x1002") {
+            continue;
+        }
+
+        std::string pciSlot;
+        std::string pciId;
+        {
+            std::ifstream uevent(deviceDir / "uevent");
+            std::string line;
+            while (std::getline(uevent, line)) {
+                if (line.rfind("PCI_SLOT_NAME=", 0) == 0) {
+                    pciSlot = line.substr(14);
+                } else if (line.rfind("PCI_ID=", 0) == 0) {
+                    pciId = line.substr(7);
+                }
+            }
+        }
+
+        std::string name;
+        if (!pciSlot.empty()) {
+            const auto lspciRes = m_runner.run({"lspci", "-s", pciSlot});
+            if (lspciRes.exitCode == 0 && !lspciRes.output.empty()) {
+                std::istringstream iss(lspciRes.output);
+                std::string firstLine;
+                if (std::getline(iss, firstLine)) {
+                    const auto colon = firstLine.find(": ");
+                    if (colon != std::string::npos) {
+                        name = firstLine.substr(colon + 2);
+                    } else {
+                        name = firstLine;
+                    }
+                    const auto end = name.find_last_not_of(" \t\r\n");
+                    if (end != std::string::npos) {
+                        name.erase(end + 1);
+                    }
+                }
+            }
+        }
+        if (name.empty()) {
+            name = pciId.empty() ? "AMD GPU" : ("AMD GPU (" + pciId + ")");
+        }
+
+        const uint64_t totalBytes = readUint64(deviceDir / "mem_info_vram_total");
+        const uint64_t usedBytes = readUint64(deviceDir / "mem_info_vram_used");
+        constexpr uint64_t kBytesPerMb = 1024ULL * 1024ULL;
+
+        GpuInfo gpu;
+        gpu.name = std::move(name);
+        gpu.vramTotalMb = totalBytes / kBytesPerMb;
+        gpu.vramFreeMb = (totalBytes > usedBytes) ? ((totalBytes - usedBytes) / kBytesPerMb) : 0;
+        snapshot.gpus.push_back(std::move(gpu));
+    }
+}
+
+} // namespace rueckgrat::agent

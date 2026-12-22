@@ -1,0 +1,598 @@
+#include <sys/stat.h>
+#include "hub_client.h"
+#include "stack_manager.h"
+#include "self_updater.h"
+#include "test_helpers.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <fstream>
+#include <sys/stat.h>
+#include <thread>
+
+#include <httplib.h>
+
+using namespace rueckgrat::agent;
+using namespace rueckgrat::agent::test;
+
+namespace {
+
+std::string readFile(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void writeFile(const std::filesystem::path& path, const std::string& content) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out << content;
+}
+
+bool containsArg(const std::vector<std::string>& args, const std::string& value) {
+    return std::find(args.begin(), args.end(), value) != args.end();
+}
+
+// Creates <dir>/<name> laid out like a Rueckgrat checkout.
+void makeFakeCheckout(const std::filesystem::path& root) {
+    writeFile(root / "rueckgrat/hub/Dockerfile", "FROM scratch\n");
+    writeFile(root / "characters/assistant.json", "{}\n");
+    writeFile(root / "changelog.md", "Changelog\n");
+}
+
+} // namespace
+
+int main() {
+    TempDir tmp("rg_stack");
+
+    bool failNextUp = false;
+    std::string upFailureOutput;
+    const CommandRunner realRunner;
+    MockCommandRunner runner([&](const std::vector<std::string>& args, const std::filesystem::path& wd) {
+        if (!args.empty() && args[0] == "tar") {
+            return realRunner.run(args, wd);
+        }
+        if (args.size() >= 5 && args[4] == "ps") {
+            return CommandRunner::Result{
+                0,
+                "{\"Name\":\"rueckgrat_hub\",\"Service\":\"hub\",\"State\":\"running\",\"Health\":\"healthy\"}\n"
+            };
+        }
+        if (failNextUp && args.size() >= 5 && args[4] == "up") {
+            failNextUp = false;
+            return CommandRunner::Result{1, upFailureOutput.empty() ? "simulated compose up failure\n" : upFailureOutput};
+        }
+        return CommandRunner::Result{0, "ok\n"};
+    });
+
+    StackManager manager(tmp.path(), runner);
+
+    // Reject path traversal
+    StackManager::StackFiles unsafe;
+    unsafe.revision = "bad";
+    unsafe.composeYml = "services: {}\n";
+    unsafe.extraFiles["../escape.txt"] = "nope";
+    EXPECT_TRUE(!manager.apply(unsafe).ok);
+
+    // Apply rev 1
+    StackManager::StackFiles rev1;
+    rev1.revision = "rev-1";
+    rev1.composeYml = "services:\n  hub:\n    image: test:1\n";
+    rev1.envFile = "SECRET=abc\n";
+    rev1.extraFiles["config/app.json"] = "{\"v\":1}\n";
+    const auto res1 = manager.apply(rev1);
+    EXPECT_TRUE(res1.ok);
+    EXPECT_TRUE(std::filesystem::exists(manager.getStackDir() / "compose.yml"));
+    EXPECT_TRUE(std::filesystem::exists(manager.getStackDir() / "config/app.json"));
+
+    struct stat envStat{};
+    EXPECT_EQ(::stat((manager.getStackDir() / ".env").c_str(), &envStat), 0);
+    EXPECT_EQ((envStat.st_mode & 0777), 0600u);
+
+    // docker compose pull is gone; up builds locally.
+    bool sawBuild = false;
+    for (const auto& call : runner.getInvocations()) {
+        EXPECT_TRUE(!containsArg(call, "pull"));
+        if (containsArg(call, "up")) {
+            EXPECT_TRUE(containsArg(call, "--build"));
+            EXPECT_TRUE(containsArg(call, "--remove-orphans"));
+            sawBuild = true;
+        }
+    }
+    EXPECT_TRUE(sawBuild);
+
+    // Container status parsing
+    const auto statuses = manager.getContainerStatuses();
+    EXPECT_EQ(statuses.size(), 1u);
+    if (!statuses.empty()) {
+        EXPECT_EQ(statuses[0].name, "rueckgrat_hub");
+        EXPECT_EQ(statuses[0].state, "running");
+        EXPECT_EQ(statuses[0].health, "healthy");
+    }
+
+    // Apply rev 2 with simulated compose up failure -> automatic rollback to rev 1,
+    // and the compose output ends up in the error.
+    failNextUp = true;
+    upFailureOutput = std::string(3000, 'x') + "\nERROR: failed to solve: dockerfile parse error\n";
+    StackManager::StackFiles rev2;
+    rev2.revision = "rev-2";
+    rev2.composeYml = "services:\n  hub:\n    image: broken:2\n";
+    const auto res2 = manager.apply(rev2);
+    EXPECT_TRUE(!res2.ok);
+    EXPECT_TRUE(res2.rolledBack);
+    EXPECT_TRUE(res2.error.find("docker compose up -d --build failed") != std::string::npos);
+    EXPECT_TRUE(res2.error.find("dockerfile parse error") != std::string::npos);
+    EXPECT_TRUE(res2.error.size() < 2200);
+    upFailureOutput.clear();
+
+    EXPECT_TRUE(readFile(manager.getStackDir() / "compose.yml").find("test:1") != std::string::npos);
+
+    // Default Hub stack builds locally from source
+    const auto hubDefault = StackManager::buildDefaultHubStack("production");
+    EXPECT_EQ(hubDefault.sourceUrl, std::string(StackManager::kDefaultSourceUrl));
+    EXPECT_TRUE(hubDefault.composeYml.find("image: caddy:latest") != std::string::npos);
+    EXPECT_TRUE(hubDefault.composeYml.find("context: ${RUECKGRAT_SRC_DIR}/rueckgrat/hub") != std::string::npos);
+    EXPECT_TRUE(hubDefault.composeYml.find("${RUECKGRAT_SRC_DIR}/characters:/hub/characters:ro") != std::string::npos);
+    EXPECT_TRUE(hubDefault.extraFiles.count("config/infrastructure.json") == 1);
+    EXPECT_TRUE(hubDefault.extraFiles.count("caddy/Caddyfile") == 1);
+    EXPECT_TRUE(hubDefault.extraFiles.count("caddy/certs/rueckgrat-caddy.cert") == 1);
+    EXPECT_TRUE(hubDefault.extraFiles.count("caddy/certs/rueckgrat-caddy.key") == 1);
+    EXPECT_TRUE(hubDefault.extraFiles.at("caddy/certs/rueckgrat-caddy.cert").find("BEGIN CERTIFICATE") != std::string::npos);
+    EXPECT_EQ(StackManager::buildDefaultHubStack("staging", "/srv/Rueckgrat").sourceUrl, "/srv/Rueckgrat");
+
+    // Local source directory -> RUECKGRAT_SRC_DIR in .env
+    TempDir localSrc("rg_src");
+    makeFakeCheckout(localSrc.path());
+    TempDir tmpLocal("rg_stack_local");
+    StackManager localManager(tmpLocal.path(), runner);
+    const auto localRes = localManager.apply(StackManager::buildDefaultHubStack("production", localSrc.path().string()));
+    EXPECT_TRUE(localRes.ok);
+    const std::string localEnv = readFile(localManager.getStackDir() / ".env");
+    const std::string canonicalSrc = std::filesystem::weakly_canonical(localSrc.path()).string();
+    EXPECT_TRUE(localEnv.find("RUECKGRAT_SRC_DIR=\"" + canonicalSrc + "\"") != std::string::npos);
+    EXPECT_TRUE(std::filesystem::exists(localManager.getStackDir() / "config/infrastructure.json"));
+    EXPECT_TRUE(std::filesystem::exists(localManager.getStackDir() / "caddy/Caddyfile"));
+    const auto keyPath = localManager.getStackDir() / "caddy/certs/rueckgrat-caddy.key";
+    EXPECT_TRUE(std::filesystem::exists(keyPath));
+    EXPECT_TRUE((std::filesystem::status(keyPath).permissions() & std::filesystem::perms::mask) == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+
+    // Invalid local source path is rejected before docker is called
+    const size_t callsBefore = runner.getInvocations().size();
+    auto badLocal = StackManager::buildDefaultHubStack("production", (tmpLocal.path() / "does-not-exist").string());
+    const auto badLocalRes = localManager.apply(badLocal);
+    EXPECT_TRUE(!badLocalRes.ok);
+    EXPECT_TRUE(badLocalRes.error.find("not a directory") != std::string::npos);
+    EXPECT_EQ(runner.getInvocations().size(), callsBefore);
+
+    // Tarball source served over HTTP
+    TempDir tarRoot("rg_tar");
+    makeFakeCheckout(tarRoot.path() / "Rueckgrat-develop");
+    const auto archive = tarRoot.path() / "develop.tar.gz";
+    const auto tarCreate = realRunner.run(
+        {"tar", "-czf", archive.string(), "-C", tarRoot.path().string(), "Rueckgrat-develop"});
+    EXPECT_EQ(tarCreate.exitCode, 0);
+    const std::string archiveBytes = readFile(archive);
+
+    httplib::Server fileServer;
+    fileServer.Get("/develop.tar.gz", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(archiveBytes, "application/gzip");
+    });
+    const int filePort = fileServer.bind_to_any_port("127.0.0.1");
+    EXPECT_TRUE(filePort > 0);
+    std::thread fileThread([&]() { fileServer.listen_after_bind(); });
+    const std::string archiveUrl = "http://127.0.0.1:" + std::to_string(filePort) + "/develop.tar.gz";
+
+    TempDir tmpTar("rg_stack_tar");
+    StackManager tarManager(tmpTar.path(), runner);
+    auto tarStack = StackManager::buildDefaultHubStack("production", archiveUrl);
+    tarStack.sourceSha256 = SelfUpdater::computeFileSha256(archive);
+    const auto tarRes = tarManager.apply(tarStack);
+    EXPECT_TRUE(tarRes.ok);
+    const auto extracted = tmpTar.path() / "src" / "bootstrap-1";
+    EXPECT_TRUE(std::filesystem::exists(extracted / "rueckgrat/hub/Dockerfile"));
+    EXPECT_TRUE(std::filesystem::exists(extracted / "characters/assistant.json"));
+    EXPECT_TRUE(readFile(tarManager.getStackDir() / ".env").find(
+        "RUECKGRAT_SRC_DIR=\"" + extracted.string() + "\"") != std::string::npos);
+
+    // Wrong SHA-256 is rejected and leaves the running stack untouched
+    auto badSha = StackManager::buildDefaultHubStack("production", archiveUrl);
+    badSha.revision = "bootstrap-2";
+    badSha.sourceSha256 = std::string(64, '0');
+    const auto badShaRes = tarManager.apply(badSha);
+    EXPECT_TRUE(!badShaRes.ok);
+    EXPECT_TRUE(badShaRes.error.find("SHA-256 mismatch") != std::string::npos);
+    EXPECT_TRUE(!std::filesystem::exists(tmpTar.path() / "src" / "bootstrap-2"));
+
+    fileServer.stop();
+    fileThread.join();
+
+    for (const auto& call : runner.getInvocations()) {
+        EXPECT_TRUE(!containsArg(call, "pull"));
+    }
+
+    // Direct apply reports deploy progress (done, with the compose output in the log tail)
+    {
+        const auto progress = tarManager.getDeployProgress();
+        EXPECT_EQ(progress.state, std::string("failed"));
+        EXPECT_EQ(progress.targetRevision, std::string("bootstrap-2"));
+        EXPECT_TRUE(progress.error.find("SHA-256 mismatch") != std::string::npos);
+        EXPECT_TRUE(progress.startedAt > 0);
+        const auto json = progress.toJson();
+        EXPECT_EQ(json["state"], "failed");
+        EXPECT_TRUE(json["log_tail"].is_array());
+    }
+    EXPECT_TRUE(!tarManager.isDeployActive());
+
+    // Background deploy: requestApply returns while the build runs, heartbeats can read live progress,
+    // the same revision is not queued twice, and a newer revision arriving mid-build is applied next.
+    {
+        TempDir tmpBg("rg_stack_bg");
+        std::atomic<int> activeUps{0};
+        std::atomic<int> maxActiveUps{0};
+        std::atomic<int> upCount{0};
+        std::atomic<bool> failUps{false};
+        MockCommandRunner bgRunner([&](const std::vector<std::string>& args, const std::filesystem::path&) {
+            if (containsArg(args, "up")) {
+                const int active = ++activeUps;
+                maxActiveUps = std::max(maxActiveUps.load(), active);
+                ++upCount;
+                std::this_thread::sleep_for(std::chrono::milliseconds(600));
+                --activeUps;
+                if (failUps.load()) {
+                    return CommandRunner::Result{1, "ERROR: simulated background build failure\n"};
+                }
+                return CommandRunner::Result{0, "\033[32m#1 building\033[0m\n Container bg Started\n"};
+            }
+            return CommandRunner::Result{0, "{}"};
+        });
+        StackManager bgManager(tmpBg.path(), bgRunner);
+        std::mutex appliedMutex;
+        std::vector<std::string> applied;
+        bgManager.setAppliedRevisionCallback([&](const std::string& revision) {
+            std::lock_guard<std::mutex> lock(appliedMutex);
+            applied.push_back(revision);
+        });
+
+        auto waitForApplied = [&](size_t count) {
+            for (int i = 0; i < 200; ++i) {
+                {
+                    std::lock_guard<std::mutex> lock(appliedMutex);
+                    if (applied.size() >= count) {
+                        return true;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            return false;
+        };
+
+        StackManager::StackFiles bg1;
+        bg1.revision = "rev-bg-1";
+        bg1.composeYml = "services: {}\n";
+        const auto requestStart = std::chrono::steady_clock::now();
+        bgManager.requestApply(bg1);
+        const auto requestMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - requestStart).count();
+        EXPECT_TRUE(requestMs < 300);
+        EXPECT_TRUE(bgManager.isDeployActive());
+
+        // Same revision again while queued/running is ignored
+        bgManager.requestApply(bg1);
+
+        // Live progress while building
+        bool sawBuilding = false;
+        for (int i = 0; i < 100 && !sawBuilding; ++i) {
+            sawBuilding = bgManager.getDeployProgress().state == "building";
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        EXPECT_TRUE(sawBuilding);
+
+        // Newer revision arrives mid-build
+        StackManager::StackFiles bg2 = bg1;
+        bg2.revision = "rev-bg-2";
+        bgManager.requestApply(bg2);
+
+        EXPECT_TRUE(waitForApplied(2));
+        {
+            std::lock_guard<std::mutex> lock(appliedMutex);
+            EXPECT_EQ(applied.size(), 2u);
+            if (applied.size() == 2) {
+                EXPECT_EQ(applied[0], std::string("rev-bg-1"));
+                EXPECT_EQ(applied[1], std::string("rev-bg-2"));
+            }
+        }
+        EXPECT_EQ(upCount.load(), 2);
+        EXPECT_EQ(maxActiveUps.load(), 1);
+
+        const auto done = bgManager.getDeployProgress();
+        EXPECT_EQ(done.state, std::string("done"));
+        EXPECT_EQ(done.targetRevision, std::string("rev-bg-2"));
+        EXPECT_TRUE(!bgManager.isDeployActive());
+        bool sawStarted = false;
+        for (const auto& line : done.logTail) {
+            EXPECT_TRUE(line.find("\033") == std::string::npos);
+            sawStarted = sawStarted || line.find("Container bg Started") != std::string::npos;
+        }
+        EXPECT_TRUE(sawStarted);
+
+        // A failed background deploy ends in state failed with the error
+        failUps = true;
+        StackManager::StackFiles bg3 = bg1;
+        bg3.revision = "rev-bg-3";
+        bgManager.requestApply(bg3);
+        bool sawFailed = false;
+        for (int i = 0; i < 200 && !sawFailed; ++i) {
+            sawFailed = bgManager.getDeployProgress().state == "failed";
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        EXPECT_TRUE(sawFailed);
+        const auto failed = bgManager.getDeployProgress();
+        EXPECT_EQ(failed.targetRevision, std::string("rev-bg-3"));
+        EXPECT_TRUE(failed.error.find("simulated background build failure") != std::string::npos);
+        EXPECT_TRUE(failed.logTail.size() <= 25);
+        std::lock_guard<std::mutex> lock(appliedMutex);
+        EXPECT_EQ(applied.size(), 2u);
+    }
+
+
+    // Model downloads: custom modelsDir, skipping existing files, atomic .part rename,
+    // HF auth via 0600 temp curl config (removed after apply, never in argv),
+    // downloading_models progress state, and path traversal rejection.
+    {
+        TempDir dir("rg_stack_models");
+        const auto modelsDir = dir.path() / "custom_models";
+        const auto existingTarget = modelsDir / "llm" / "already.gguf";
+        std::filesystem::create_directories(existingTarget.parent_path());
+        {
+            std::ofstream out(existingTarget, std::ios::binary);
+            out << "existing-model-bytes";
+        }
+
+        bool sawDownloadingModelsState = false;
+        bool sawHfConfigWith0600 = false;
+        bool sawNonHfWithoutConfig = false;
+        bool tokenLeakedInArgv = false;
+        std::filesystem::path observedConfigPath;
+        int curlCallCount = 0;
+
+        StackManager* mgrPtr = nullptr;
+        MockCommandRunner runner([&](const std::vector<std::string>& args, const std::filesystem::path&) {
+            if (!args.empty() && args[0] == "curl") {
+                ++curlCallCount;
+                if (mgrPtr != nullptr && mgrPtr->getDeployProgress().state == "downloading_models") {
+                    sawDownloadingModelsState = true;
+                }
+                std::string outPath;
+                std::string cfgPath;
+                for (size_t i = 0; i < args.size(); ++i) {
+                    if (args[i].find("hf_secret_test_token_123") != std::string::npos) {
+                        tokenLeakedInArgv = true;
+                    }
+                    if (args[i] == "-o" && i + 1 < args.size()) {
+                        outPath = args[i + 1];
+                    }
+                    if (args[i] == "-K" && i + 1 < args.size()) {
+                        cfgPath = args[i + 1];
+                    }
+                }
+                EXPECT_TRUE(!outPath.empty());
+                EXPECT_TRUE(outPath.size() > 5 && outPath.compare(outPath.size() - 5, 5, ".part") == 0);
+
+                if (!cfgPath.empty()) {
+                    observedConfigPath = cfgPath;
+                    struct stat st {};
+                    if (::stat(cfgPath.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600) {
+                        std::ifstream in(cfgPath);
+                        std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                        if (content.find("Authorization: Bearer hf_secret_test_token_123") != std::string::npos) {
+                            sawHfConfigWith0600 = true;
+                        }
+                    }
+                } else {
+                    sawNonHfWithoutConfig = true;
+                }
+
+                std::ofstream partOut(outPath, std::ios::binary);
+                partOut << "downloaded-model-payload";
+                return CommandRunner::Result{0, ""};
+            }
+            return CommandRunner::Result{0, "ok"};
+        });
+
+        StackManager manager(dir.path(), runner);
+        mgrPtr = &manager;
+
+        StackManager::StackFiles files;
+        files.revision = "rev-models-1";
+        files.composeYml = "services:\n  node:\n    image: busybox\n";
+        files.modelsDir = modelsDir.string();
+        files.hfToken = "hf_secret_test_token_123";
+        files.modelDownloads = {
+            {"existing-model", "https://huggingface.co/org/repo/resolve/main/already.gguf", "llm/already.gguf", true},
+            {"gated-model", "https://huggingface.co/org/repo/resolve/main/gated.gguf", "llm/gated.gguf", true},
+            {"public-model", "https://example.com/models/weights.bin", "other/sub/weights.bin", false},
+        };
+
+        const auto applyRes = manager.apply(files);
+        EXPECT_TRUE(applyRes.ok);
+        EXPECT_EQ(curlCallCount, 2);
+        EXPECT_TRUE(sawDownloadingModelsState);
+        EXPECT_TRUE(sawHfConfigWith0600);
+        EXPECT_TRUE(sawNonHfWithoutConfig);
+        EXPECT_TRUE(!tokenLeakedInArgv);
+        EXPECT_TRUE(!observedConfigPath.empty());
+        EXPECT_TRUE(!std::filesystem::exists(observedConfigPath));
+
+        // Final files exist and .part files are renamed away
+        const auto gatedFinal = modelsDir / "llm" / "gated.gguf";
+        const auto publicFinal = modelsDir / "other" / "sub" / "weights.bin";
+        EXPECT_TRUE(std::filesystem::exists(gatedFinal));
+        EXPECT_TRUE(!std::filesystem::exists(gatedFinal.string() + ".part"));
+        EXPECT_TRUE(std::filesystem::exists(publicFinal));
+        EXPECT_TRUE(!std::filesystem::exists(publicFinal.string() + ".part"));
+
+        // Reject path traversal in relPath and relative modelsDir before invoking curl
+        const int callsBeforeReject = curlCallCount;
+        StackManager::StackFiles badRel = files;
+        badRel.revision = "rev-models-bad-rel";
+        badRel.modelDownloads = {
+            {"evil", "https://example.com/x.gguf", "../escape.gguf", false},
+        };
+        const auto badRelRes = manager.apply(badRel);
+        EXPECT_TRUE(!badRelRes.ok);
+        EXPECT_EQ(curlCallCount, callsBeforeReject);
+
+        StackManager::StackFiles badDir = files;
+        badDir.revision = "rev-models-bad-dir";
+        badDir.modelsDir = "relative/models";
+        badDir.modelDownloads = {
+            {"ok-model", "https://example.com/x.gguf", "llm/x.gguf", false},
+        };
+        const auto badDirRes = manager.apply(badDir);
+        EXPECT_TRUE(!badDirRes.ok);
+        EXPECT_EQ(curlCallCount, callsBeforeReject);
+
+        // Heartbeat response parses models_dir, hf_token, and model_downloads
+        const std::string hbJson = R"({
+            "desired_stack": {
+                "revision": "rev-9",
+                "compose_yml": "services: {}\n",
+                "env_file": "HOST_MODELS_DIR=/mnt/models\n",
+                "models_dir": "/mnt/models",
+                "hf_token": "hf_abc",
+                "model_downloads": [
+                    {"model_id": "m1", "url": "https://huggingface.co/a/b.gguf", "rel_path": "llm/b.gguf", "use_hf_auth": true}
+                ]
+            }
+        })";
+        const auto parsed = HubClient::parseHeartbeatResponse(hbJson, 200);
+        EXPECT_TRUE(parsed.ok);
+        EXPECT_TRUE(parsed.desiredStack.has_value());
+        if (parsed.desiredStack.has_value()) {
+            EXPECT_EQ(parsed.desiredStack->modelsDir, std::string("/mnt/models"));
+            EXPECT_EQ(parsed.desiredStack->hfToken, std::string("hf_abc"));
+            EXPECT_EQ(parsed.desiredStack->modelDownloads.size(), 1u);
+            if (parsed.desiredStack->modelDownloads.size() == 1u) {
+                EXPECT_EQ(parsed.desiredStack->modelDownloads[0].modelId, std::string("m1"));
+                EXPECT_EQ(parsed.desiredStack->modelDownloads[0].relPath, std::string("llm/b.gguf"));
+                EXPECT_TRUE(parsed.desiredStack->modelDownloads[0].useHfAuth);
+            }
+        }
+    }
+
+    // --- Cancel deploy tests ---
+    {
+        // 1. Real CommandRunner::CancelHandle kills a running process group quickly
+        const CommandRunner realCmdRunner;
+        CommandRunner::CancelHandle handle;
+        const auto t0 = std::chrono::steady_clock::now();
+        std::thread killer([&]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            handle.cancel();
+        });
+        const auto res = realCmdRunner.runStreaming(
+            {"sh", "-c", "echo started; sleep 30"}, {}, {}, &handle);
+        killer.join();
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t0).count();
+        EXPECT_TRUE(res.canceled);
+        EXPECT_TRUE(elapsedMs < 3000);
+        EXPECT_TRUE(res.output.find("started") != std::string::npos);
+
+        // 2. StackManager::cancel() stops an in-flight deploy, preserves log_tail,
+        //    refuses re-applying the same revision, and allows a newer revision.
+        class CancelTestRunner : public CommandRunner {
+        public:
+            std::atomic<bool> blockNext{true};
+            std::atomic<int> composeCalls{0};
+            CommandRunner real;
+
+            Result runStreaming(const std::vector<std::string>& args,
+                                const std::filesystem::path& workingDir,
+                                const OutputCallback& onOutput,
+                                CancelHandle* cancelHandle = nullptr) const override {
+                if (!args.empty() && args[0] == "docker") {
+                    const_cast<CancelTestRunner*>(this)->composeCalls.fetch_add(1);
+                    if (const_cast<CancelTestRunner*>(this)->blockNext.exchange(false)) {
+                        return real.runStreaming(
+                            {"sh", "-c", "echo building-layer-1; sleep 30"},
+                            workingDir,
+                            onOutput,
+                            cancelHandle);
+                    }
+                    if (onOutput) {
+                        onOutput("Container ok Started\n");
+                    }
+                    return {0, "Container ok Started\n", false};
+                }
+                return {0, {}, false};
+            }
+        };
+
+        TempDir cancelTmp("rg_stack_cancel");
+        CancelTestRunner cancelRunner;
+        StackManager cancelMgr(cancelTmp.path(), cancelRunner);
+        std::string appliedRev;
+        cancelMgr.setAppliedRevisionCallback([&](const std::string& rev) { appliedRev = rev; });
+
+        StackManager::StackFiles rev5;
+        rev5.revision = "rev-5";
+        rev5.composeYml = "services:\n  app:\n    image: test:5\n";
+        cancelMgr.requestApply(rev5);
+
+        // Wait until the blocking command has started
+        for (int i = 0; i < 60 && cancelRunner.composeCalls.load() == 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        EXPECT_EQ(cancelRunner.composeCalls.load(), 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        EXPECT_TRUE(cancelMgr.cancel(5));
+
+        for (int i = 0; i < 60 && cancelMgr.isDeployActive(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        EXPECT_TRUE(!cancelMgr.isDeployActive());
+        const auto progCanceled = cancelMgr.getDeployProgress();
+        EXPECT_EQ(progCanceled.state, std::string("canceled"));
+        EXPECT_EQ(progCanceled.message, std::string("Canceled by user"));
+        EXPECT_TRUE(progCanceled.error.empty());
+        EXPECT_EQ(cancelMgr.getCanceledRevision(), 5);
+        EXPECT_TRUE(appliedRev.empty());
+
+        bool sawLog = false;
+        for (const auto& line : progCanceled.logTail) {
+            if (line.find("building-layer-1") != std::string::npos) {
+                sawLog = true;
+            }
+        }
+        EXPECT_TRUE(sawLog);
+
+        // Re-requesting rev-5 must be ignored
+        cancelMgr.requestApply(rev5);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        EXPECT_EQ(cancelRunner.composeCalls.load(), 1);
+        EXPECT_EQ(cancelMgr.getDeployProgress().state, std::string("canceled"));
+
+        // Requesting rev-6 must run normally
+        StackManager::StackFiles rev6;
+        rev6.revision = "rev-6";
+        rev6.composeYml = "services:\n  app:\n    image: test:6\n";
+        cancelMgr.requestApply(rev6);
+        for (int i = 0; i < 60 && cancelMgr.getDeployProgress().state != "done"; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        EXPECT_EQ(cancelMgr.getDeployProgress().state, std::string("done"));
+        EXPECT_EQ(appliedRev, std::string("rev-6"));
+
+        // 3. HubClient::parseHeartbeatResponse parses cancel_revision
+        const auto parsedCancel = HubClient::parseHeartbeatResponse(
+            R"({"ok": true, "cancel_revision": 7})", 200);
+        EXPECT_TRUE(parsedCancel.ok);
+        EXPECT_EQ(parsedCancel.cancelRevision, 7);
+        EXPECT_TRUE(!parsedCancel.desiredStack.has_value());
+    }
+
+    return g_failures == 0 ? 0 : 1;
+}

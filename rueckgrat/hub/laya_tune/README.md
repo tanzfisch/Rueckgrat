@@ -19,7 +19,7 @@ positives and weak offers come first, then correctly offered labelled rows. Unla
 only counted, not listed. The usual summary line (the current pair and a recommended one) is still printed for that
 tool. `--tool` is for the default mode, not `--stack`.
 
-Needs the `rueckgrat-hub` image and the laya node (default `192.168.2.158:7346`, change with `LAYA_DECIDE=host:port`). Stack mode also uses `LLM_CHAT`, `IMAGE_NODE`, and `TTS_NODE` (default: the laya node, so `text_to_speech` is scored and can be offered).
+Needs the `rueckgrat-hub` image and the laya node (default `192.168.1.10:7346`, change with `LAYA_DECIDE=host:port`). Stack mode also uses `LLM_CHAT`, `IMAGE_NODE`, and `TTS_NODE` (default: the laya node, so `text_to_speech` is scored and can be offered).
 It uses the code in `hub/app`, so edited questions count without a rebuild.
 
 ## detection groups

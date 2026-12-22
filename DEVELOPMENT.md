@@ -4,15 +4,10 @@ The author develops primarily on a private copy of this repo. Feel free to open 
 
 ## First steps
 
-1. install once manually and store your setting from `rueckgrat/config/infrastructure.json`.
+1. install rueckgrat-agent and start a Hub as described in [Getting started](README.md#linux). To build from your own checkout, enter its path (e.g. `/home/<user>/dev/Rueckgrat`) as the **Source** under **Advanced** on the agent's bootstrap page, or later as **Default Source URL or checkout path** on the Cluster page (**Advanced** tab).
 2. change code
-3. optional: `./install.sh -s` to rsync this tree to remote hosts from that config
-4. run `./dev.sh` on each machine to restart that host's containers and follow logs
-   optionally `./dev.sh -f` for wiping all volumes/db
-   run `cd rueckgrat/chat && ./run.sh` to start the native chat
-5. run `./stop.sh` to stop all docker services
-
-Hint use --in-place option for the installer if you don't want your workspace be then one compiled in to the containers locally
+3. deploy again from the hub's Cluster page (**Apply & Deploy**) so the nodes rebuild their images from that source
+4. run `cd rueckgrat/chat && ./run.sh` to start the native chat
 
 ## Communication
 
@@ -26,7 +21,7 @@ Since it is cumbersome to reinvent prompts for testing all the time. Please find
 
 By default the AI can only open public websites. It cannot open pages in your home network or on the hub machine itself.
 
-If you want the AI to read your own local websites or services, list them in `rueckgrat/.env` on the hub machine and rebuild the hub. Separate entries with commas. You can list a single address, a whole network, or a machine name:
+If you want the AI to read your own local websites or services, list them in **Local web fetch allowlist (HUB_FETCH_ALLOW)** on the hub's Cluster page (**Advanced** tab, **Hub & Access**). Separate entries with commas. You can list a single address, a whole network, or a machine name:
 
 ```bash
 HUB_FETCH_ALLOW=192.168.2.0/24,nas.local,127.0.0.1
@@ -34,13 +29,13 @@ HUB_FETCH_ALLOW=192.168.2.0/24,nas.local,127.0.0.1
 
 Write `private` to allow your whole home network. This does not include the hub machine itself (`127.0.0.1`), which you have to list on its own.
 
-You can also set this in the installer config as `"fetch_allow"` in the hub section, so it is kept when you reinstall.
+The setting is kept in the cluster settings and written to the hub environment on the next deploy.
 
 Project NOMAD (see [Project NOMAD](#project-nomad)) does not need to be listed: the hub allows its address and its library on its own.
 
 ## Project NOMAD
 
-If you run [Project NOMAD](https://www.projectnomad.us/) in your network, you can register it with the hub during installation. The hub then falls back on it for *websearch* and *show_map* when the internet is down.
+If you run [Project NOMAD](https://www.projectnomad.us/) in your network, you can connect it to the hub on the hub's Cluster page (**Cluster Setup**, **NOMAD (Offline Knowledge)**). The hub then falls back on it for *websearch* and *show_map* when the internet is down.
 
 You can also set or clear the address later, without a reinstall, with the hub management tool (see [Hub management](README.md#hub-management)):
 
@@ -145,7 +140,7 @@ The hits name the book (`book_id`) and the article (`path`), which is the page `
 
 #### Rückgrat's offline search with Meilisearch
 
-Rückgrat finds Meilisearch on its own: the hub's `Library` looks for it on the NOMAD host (the host of the library's kiwix-serve) on port `8600`, in the index `kiwix`. No extra Rückgrat configuration is needed once Meilisearch runs there on port `8600`. If Meilisearch runs on another port, set it next to the NOMAD url: `install.sh` asks for the "Meilisearch port on the NOMAD host" after the NOMAD url, and the Rückgrat desktop application has a "Meilisearch port" field on the hub page. It is saved as `hub.meilisearch_port` in the hub host's configuration (only when it is not `8600`) and written to `.env` as `NOMAD_MEILISEARCH_PORT`. An existing configuration without it uses `8600`.
+Rückgrat finds Meilisearch on its own: the hub's `Library` looks for it on the NOMAD host (the host of the library's kiwix-serve) on port `8600`, in the index `kiwix`. No extra Rückgrat configuration is needed once Meilisearch runs there on port `8600`. If Meilisearch runs on another port, set it in **Meilisearch port** next to the NOMAD host on the hub's Cluster page (**Cluster Setup**, **NOMAD (Offline Knowledge)**). It is saved as `hub.meilisearch_port` in the hub host's configuration (only when it is not `8600`) and written to `.env` as `NOMAD_MEILISEARCH_PORT`. An existing configuration without it uses `8600`.
 
 When Meilisearch answers, its hits come first, as links to the articles in the Information Library (`http://<nomad-host>:8090/content/<book_id>/<path>`), so the pages are still read from kiwix-serve. When Meilisearch has fewer hits than asked for, the kiwix-serve search adds its hits, without duplicates, which also covers books that are not in the Meilisearch index, such as Wikipedia. When Meilisearch is not installed, not reachable, or has no index `kiwix`, the offline search uses kiwix-serve only, and Meilisearch is tried again after 120 seconds, so a missing Meilisearch does not slow down every search.
 
@@ -223,7 +218,7 @@ Install doozle on your machine refering to the remote machines. For Example:
 ```
 docker run -d --name dozzle \
   -p 8088:8080 \
-  -e DOZZLE_REMOTE_AGENT=192.168.2.158:7007,192.168.2.239:7007 \
+  -e DOZZLE_REMOTE_AGENT=192.168.1.10:7007,192.168.1.11:7007 \
   amir20/dozzle:latest
 ```
 
@@ -237,11 +232,11 @@ Use the hub machine's name or address in your network for `rueckgrat.hub`.
 
 The AI can write a contact's files while you have them open, over WebDAV or SMB. Nothing holds it back, so know when it's working on them.
 
-Virtual environments, caches and installed packages are not shared, they only work where they were made. They don't show up on the drive and can't be created there; copying a folder leaves them out. The AI keeps them in its sandbox. Configure the list with `HUB_FILE_SHARE_EXCLUDE` in `rueckgrat/.env`, comma separated, for example `HUB_FILE_SHARE_EXCLUDE=.venv,venv,__pycache__,build`. Names match whole file or folder names at any depth. The installer offers `HUB_FILE_SHARE_EXCLUDE_DEFAULT` (`.venv,venv,__pycache__,node_modules,.mypy_cache,.pytest_cache,.ruff_cache,.tox,.nox,.gradle,.cache`) and writes the answer; without the variable (or empty) the hub uses the same list.
+Virtual environments, caches and installed packages are not shared, they only work where they were made. They don't show up on the drive and can't be created there; copying a folder leaves them out. The AI keeps them in its sandbox. Configure the list with `HUB_FILE_SHARE_EXCLUDE` in `rueckgrat/.env`, comma separated, for example `HUB_FILE_SHARE_EXCLUDE=.venv,venv,__pycache__,build`. Names match whole file or folder names at any depth. The default list is `.venv,venv,__pycache__,node_modules,.mypy_cache,.pytest_cache,.ruff_cache,.tox,.nox,.gradle,.cache`; without the variable (or empty) the hub uses the same list.
 
 ### Using WebDAV
 
-The hub can share the AI's sandbox files over WebDAV, one folder per contact, named `<name> (<id>)`. Turn it on with `HUB_FILE_SHARE=webdav` in `rueckgrat/.env` and log in with your hub user name and password. Always go through Caddy (`https://rueckgrat.hub/dav/`), never the plain hub port, or the password travels unencrypted.
+The hub can share the AI's sandbox files over WebDAV, one folder per contact, named `<name> (<id>)`. Turn it on with **File share kind** (`webdav` or `smb`) on the hub's Cluster page (**Advanced** tab, **File Sharing**) and log in with your hub user name and password. Always go through Caddy (`https://rueckgrat.hub/dav/`), never the plain hub port, or the password travels unencrypted.
 
 WebDAV is served by the hub through its https address, so it also works from outside your network (Cloudflare tunnel):
 
@@ -308,7 +303,7 @@ How it fits together:
 
 - The hub writes the users and shares into the volume `hub_smb` (`/hub/smb` in the hub, `/state` in the smb service): `passwd` (one unix user `rg<user id>` per hub user, uid 20000 + id), `smbpasswd` (their NT hashes), `users.map` (the hub user name each logs in with) and `shares.conf` (the shares, included by `smb.conf`). It refreshes them every 15 s and right after a login. The smb service reloads its config when `shares.conf` changes. No restarts.
 - SMB logins check an NT hash (MD4 of the password), and the hub keeps only the argon2 hash. So the hub takes the NT hash when the password is typed: signup, login, password change. It's dropped when the hub password changes another way, for example through hub management, until the user logs in again. Empty passwords get no SMB login.
-- The shares are the contacts' docker volumes, read straight from docker's volumes folder. The installer writes it as `HUB_SMB_VOLUMES` (`docker info`'s root plus `/volumes`, default `/var/lib/docker/volumes`). Samba works in them as the sandbox user (uid 1000), so what you create belongs to the AI's sandbox user too. A share exists once the contact's volume does, which is after the AI first used its files.
+- The shares are the contacts' docker volumes, read straight from docker's volumes folder. The folder is passed to the smb service as `HUB_SMB_VOLUMES` (`docker info`'s root plus `/volumes`, default `/var/lib/docker/volumes`). Samba works in them as the sandbox user (uid 1000), so what you create belongs to the AI's sandbox user too. A share exists once the contact's volume does, which is after the AI first used its files.
 - Excluded names are `veto files`: hidden, can't be opened or created, and a folder holding only those can still be deleted.
 - SMB3 only, signing required, encryption when the client supports it. No guests. Clients from private addresses only (`hosts allow`), published on IPv4 at `HUB_SMB_PORT` (default 445; the container listens on 445 either way). Set it in `rueckgrat/.env` when something on the host already uses 445.
 

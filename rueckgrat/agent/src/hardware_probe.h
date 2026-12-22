@@ -1,0 +1,59 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "command_runner.h"
+
+namespace rueckgrat::agent {
+
+class HardwareProbe {
+public:
+    struct GpuInfo {
+        std::string name;
+        uint64_t vramTotalMb = 0;
+        uint64_t vramFreeMb = 0;
+
+        nlohmann::json toJson() const;
+        static GpuInfo fromJson(const nlohmann::json& data);
+    };
+
+    struct Snapshot {
+        uint32_t cpuCores = 0;
+        uint64_t ramTotalMb = 0;
+        uint64_t ramFreeMb = 0;
+        uint64_t diskTotalGb = 0;
+        uint64_t diskFreeGb = 0;
+        std::vector<GpuInfo> gpus;
+        std::string cudaVersion;
+
+        nlohmann::json toJson() const;
+        static Snapshot fromJson(const nlohmann::json& data);
+    };
+
+    explicit HardwareProbe(const CommandRunner& runner,
+                           std::filesystem::path diskPath = "/",
+                           std::filesystem::path drmPath = "/sys/class/drm");
+
+    Snapshot probe() const;
+
+    static std::string parseCudaVersion(const std::string& nvidiaSmiOutput);
+
+private:
+    void probeMemory(Snapshot& snapshot) const;
+    void probeDisk(Snapshot& snapshot) const;
+    void probeGpus(Snapshot& snapshot) const;
+    void probeNvidiaGpus(Snapshot& snapshot) const;
+    void probeAmdGpus(Snapshot& snapshot) const;
+    std::string probeCudaVersion() const;
+
+    const CommandRunner& m_runner;
+    std::filesystem::path m_diskPath;
+    std::filesystem::path m_drmPath;
+};
+
+} // namespace rueckgrat::agent

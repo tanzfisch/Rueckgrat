@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from fastapi.responses import StreamingResponse, Response, FileResponse
+from fastapi.responses import StreamingResponse, Response, FileResponse, HTMLResponse
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, WebSocketException, HTTPException, Depends, Request
 from fastapi.security import HTTPBearer
 from fastapi.concurrency import run_in_threadpool
@@ -48,6 +48,8 @@ from app.utils.clock import user_timezone_name, valid_timezone
 from app.utils.user_location import UserLocation
 from app.utils.document_render import Diagram, DiagramFailed
 from app.utils.camera_broker import CameraBroker
+from app.cluster import ClusterManager, ClusterRouter
+from app.cluster.users_page import UsersPage
 from app.maintenance import MaintenanceSweeper, maintenance_tasks
 from collections import Counter
 from argon2 import PasswordHasher
@@ -74,6 +76,7 @@ async def lifespan(app: FastAPI):
     logger.info("loading db")
     
     app.state.db = ChatDB(DB_PATH)
+    app.state.cluster = ClusterManager(app.state.db)
     stale_jobs = app.state.db.fail_stale_jobs()     # their threads died with the last hub, before any new job can start
     if stale_jobs:
         logger.info(f"{stale_jobs} interrupted job(s) set to failed")
@@ -313,8 +316,21 @@ async def get_camera_user_ws(username: str = Depends(get_current_user_ws)):
         raise WebSocketException(code=1008, reason="no access to the cameras")
     return username
 
+users_page = UsersPage()
+
+app.include_router(ClusterRouter(
+    lambda: app.state.cluster, get_current_user, hub_version=HUB_VERSION,
+    hash_password=hash_password,                                   # the Users sub-site hashes like signup
+    on_user_created=lambda user_id: add_default_contact(user_id),   # #279 defined below, called per request
+    on_password_set=lambda username, password: password_given(username, password),   # the file share (SMB) takes it
+).get_router())
+
 @app.get("/users")
-def get_users():
+def get_users(request: Request):
+    # a browser opening the Hub Management Users sub-site (Accept: text/html) gets the page, which asks for the sign-in
+    # itself and loads the users from /api/cluster/users. The apps' user list below stays as it is for every other client.
+    if "text/html" in request.headers.get("accept", "").lower():
+        return HTMLResponse(content=users_page.render(cluster_name=app.state.cluster.get_settings().get("cluster_name", "")))
     # invite mode: the hub is public, never hand out who has an account.
     # Clients log in with a typed name instead (chat login_page)
     if SIGNUP_MODE == "invite":

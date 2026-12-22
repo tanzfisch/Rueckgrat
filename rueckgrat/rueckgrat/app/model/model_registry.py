@@ -32,16 +32,19 @@ class ModelRegistry:
     def is_loaded(self) -> bool:
         return bool(self._entries)
 
+    # chat LLMs ("llm") and the small instruct LLMs ("instruct_llm"), both served by llama-server
+    LLM_TYPES = ("llm", "instruct_llm")
+
     def list_llm_models(self) -> list[str]:
         return [
             key
             for key, value in self._entries.items()
-            if isinstance(value, dict) and value.get("type") == "llm"
+            if isinstance(value, dict) and value.get("type") in self.LLM_TYPES
         ]
 
     def has_llm_model(self, model_name: str) -> bool:
         entry = self._entries.get(model_name)
-        return isinstance(entry, dict) and entry.get("type") == "llm"
+        return isinstance(entry, dict) and entry.get("type") in self.LLM_TYPES
 
     def get_llama_defaults(self, model_name: str) -> dict[str, Any]:
         entry = self._entries.get(model_name)

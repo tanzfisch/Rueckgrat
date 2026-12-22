@@ -122,6 +122,63 @@ jobs:
           name: linux-packages-${{ matrix.app }}-${{ matrix.arch }}
           path: dist/rueckgrat-${{ matrix.app }}-*-${{ matrix.arch }}.*
 
+  # the agent is a plain C++ binary linked against libssl and libstdc++; built in debian:bookworm (glibc 2.36) like the
+  # surveillance, so it runs on Debian 12/13 and Ubuntu 22.04/24.04 and newer
+  rueckgrat-agent:
+    name: Rückgrat agent (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: debian:bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      # Same checkout as the Linux jobs
+      - name: Check out the release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      # the bookworm container has neither git (CMake fetches nlohmann_json and cpp-httplib with it) nor gh, and runs
+      # as root without sudo
+      - name: Prepare the Debian container
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git gh ca-certificates \
+            build-essential cmake ninja-build pkg-config libssl-dev
+
+      - name: Build and test the agent
+        run: |
+          cmake -S rueckgrat/agent -B rueckgrat/agent/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build rueckgrat/agent/build
+          ctest --test-dir rueckgrat/agent/build --output-on-failure
+          mkdir -p dist
+          strip -o dist/rueckgrat-agent-linux-${{ matrix.arch }} rueckgrat/agent/build/rueckgrat-agent
+          (cd dist && sha256sum rueckgrat-agent-linux-${{ matrix.arch }} > rueckgrat-agent-linux-${{ matrix.arch }}.sha256)
+
+      - name: Attach the agent to the release
+        if: env.UPLOAD == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" dist/rueckgrat-agent-linux-${{ matrix.arch }} dist/rueckgrat-agent-linux-${{ matrix.arch }}.sha256 --clobber
+
+      # a try-out run: the files to download from the run's page
+      - name: Keep the agent as an artifact
+        if: always()    # also when the upload failed, so a finished build is never lost
+        uses: actions/upload-artifact@v4
+        with:
+          name: rueckgrat-agent-linux-${{ matrix.arch }}
+          path: |
+            dist/rueckgrat-agent-linux-${{ matrix.arch }}
+            dist/rueckgrat-agent-linux-${{ matrix.arch }}.sha256
+
   apk:
     name: Android APK
     runs-on: ubuntu-24.04
