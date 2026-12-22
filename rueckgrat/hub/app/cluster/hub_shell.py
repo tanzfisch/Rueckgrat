@@ -92,6 +92,9 @@ class HubShell:
   }
   .dot-ok { background: var(--ok); }
   .dot-off { background: var(--muted); }
+  .dot-offline { background: var(--err); }
+  .txt-ok { color: var(--ok); }
+  .txt-err { color: var(--err); }
   .node-card {
     background: var(--panel-alt);
     border: 1px solid var(--border);

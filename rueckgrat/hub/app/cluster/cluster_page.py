@@ -1056,7 +1056,6 @@ function renderDeployStrip(n, openLogs, logScroll) {
   return (
     '<div class="' + cls + '">' +
       '<div class="deploy-head">' +
-        '<span class="deploy-phase">' + escapeHtml(status) + '</span>' +
         (target ? '<span class="muted">' + escapeHtml(target) + '</span>' : '') +
         (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
         (message ? '<span class="muted">&middot; ' + escapeHtml(message) + '</span>' : '') +
@@ -1117,7 +1116,7 @@ function renderNodes(nodes, validBackends) {
     const effectiveGpu = (draft && draft.gpu !== undefined) ? draft.gpu : n.gpu_backend;
     const effectiveSrc = (draft && draft.src !== undefined) ? draft.src : (n.source_url || "");
     const ns = (draft && draft.settings) ? draft.settings : (n.settings || {});
-    const dotClass = n.online ? "dot-ok" : "dot-off";
+    const dotClass = n.online ? "dot-ok" : "dot-offline";
     const statusText = n.online ? "Online" : "Offline";
     const deployStatus = n.deploy_status || (n.synced ? "Synced" : "Pending");
     const syncText = deployStatus === "Pending" ? ("Pending " + (n.desired_revision || "")) : deployStatus;
@@ -1134,7 +1133,7 @@ function renderNodes(nodes, validBackends) {
             ' <span class="muted">(' + escapeHtml(n.mode) + (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") + ')</span>' +
           '</div>' +
           '<div class="node-head-actions" style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">' +
-            '<span class="muted">' + statusText + ' &middot; ' + escapeHtml(syncText) + ' &middot; rev ' + escapeHtml(n.applied_revision || "-") + '</span>' +
+            '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span><span class="muted"> &middot; ' + escapeHtml(syncText) + ' &middot; rev ' + escapeHtml(n.applied_revision || "-") + '</span>' +
             '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" onclick="removeNode(\'' + nid + '\')">Remove node</button>' +
           '</div>' +
         '</div>' +

@@ -371,14 +371,14 @@ function renderDashNodes(nodes) {
       '<div class="node-card dash-node" data-node="' + escapeHtml(n.node_id) + '">' +
         '<div class="node-head">' +
           '<div>' +
-            '<span class="status-dot ' + (n.online ? "dot-ok" : "dot-off") + '"></span>' +
+            '<span class="status-dot ' + (n.online ? "dot-ok" : "dot-offline") + '"></span>' +
             '<strong>' + escapeHtml(n.hostname || n.node_id) + '</strong>' +
             (n.ip ? ' <span class="muted">&middot; ' + escapeHtml(n.ip) + '</span>' : '') +
           '</div>' +
           '<div>' + deployBadge(n) + '</div>' +
         '</div>' +
         '<div class="meta-line">' +
-          escapeHtml(n.online ? "Online" : "Offline") + ' &middot; ' + escapeHtml(n.mode || "") +
+          '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? "Online" : "Offline") + '</span> &middot; ' + escapeHtml(n.mode || "") +
           (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") +
           ' &middot; rev ' + escapeHtml(n.applied_revision || "-") +
         '</div>' +
@@ -401,7 +401,7 @@ function renderDashServices(services, models) {
       ? s.models.map(m => '<span class="muted">' + escapeHtml(MODEL_SLOT_LABELS[m.slot] || m.slot) + ':</span> ' + escapeHtml(m.id || "-")).join("<br>")
       : '<span class="muted">&mdash;</span>';
     const host = s.node_id
-      ? '<span class="status-dot ' + (s.node_online ? "dot-ok" : "dot-off") + '"></span>' + escapeHtml(s.hostname || s.node_id)
+      ? '<span class="status-dot ' + (s.node_online ? "dot-ok" : "dot-offline") + '"></span>' + escapeHtml(s.hostname || s.node_id)
       : '<span class="muted">not assigned</span>';
     return (
       '<tr>' +
