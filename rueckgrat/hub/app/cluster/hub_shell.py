@@ -257,7 +257,7 @@ class HubShell:
       "check desc desc desc"
       "check models models models";
     grid-template-columns: 16px minmax(150px, 200px) minmax(0, 1fr) minmax(245px, 300px);
-    align-items: center;
+    align-items: start;
     column-gap: .65rem;
     row-gap: .15rem;
     padding: .38rem .4rem .38rem 1.5rem;
@@ -331,7 +331,13 @@ class HubShell:
     letter-spacing: .04em;
     margin-bottom: .45rem;
   }
-  .tree-child::before {
+  /* the trunk and elbow lines live on .tree-item (the role row plus its Advanced panel), so the trunk
+     stays continuous when Advanced is open; --tree-elbow is the centre of the top-aligned checkbox */
+  .tree-item {
+    position: relative;
+    --tree-elbow: calc(.38rem + .2rem + 8px);
+  }
+  .tree-item::before {
     content: "";
     position: absolute;
     left: 0;
@@ -339,19 +345,20 @@ class HubShell:
     bottom: 0;
     border-left: 1px solid var(--border);
   }
-  .tree-child:last-child::before {
-    bottom: 50%;
+  .tree-item:last-child::before {
+    bottom: auto;
+    height: var(--tree-elbow);
   }
-  .tree-child::after {
+  .tree-item::after {
     content: "";
     position: absolute;
     left: 0;
-    top: 50%;
+    top: var(--tree-elbow);
     width: 1rem;
     border-top: 1px solid var(--border);
   }
   .tree-child:hover { background: #161a22; }
-  .tree-child > input[type="checkbox"] { grid-area: check; }
+  .tree-child > input[type="checkbox"] { grid-area: check; margin-top: .2rem; }
   .tree-child > .service-name { grid-area: name; }
   .tree-child > .resource-hint { grid-area: hint; }
   .tree-child > select.node-select { grid-area: node; width: 100%; min-width: 245px; }

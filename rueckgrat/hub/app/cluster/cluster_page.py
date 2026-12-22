@@ -856,6 +856,7 @@ function renderSetup(features, nodes, activeRoles) {
         '<option value="' + escapeHtml(n.node_id) + '"' + (n.node_id === target ? " selected" : "") + '>' + escapeHtml(nodeOptionLabel(n)) + '</option>'
       ).join("");
       return (
+        '<div class="tree-item">' +
         '<div class="tree-child" data-role="' + rid + '" data-feature="' + fid + '">' +
           '<input type="checkbox" id="svc_' + rid + '" data-role="' + rid + '" ' + (checked ? "checked" : "") + '>' +
           '<label class="service-name" for="svc_' + rid + '"><span class="role-dot" style="background:' + roleColor(sv.id) + '"></span>' + escapeHtml(sv.label) + '</label>' +
@@ -864,7 +865,8 @@ function renderSetup(features, nodes, activeRoles) {
           '<select class="node-select" id="svcnode_' + rid + '" data-role="' + rid + '" ' + (checked ? "" : "disabled") + '>' + opts + '</select>' +
           renderServiceModels(sv.id, checked, draftModels) +
         '</div>' +
-        renderServiceAdvancedPanel(sv.id)
+        renderServiceAdvancedPanel(sv.id) +
+        '</div>'
       );
     }).join("");
     const anyActive = services.some(sv => (draft && draft[sv.id]) ? draft[sv.id].checked : Object.prototype.hasOwnProperty.call(activeRoleAssignments, sv.id));
