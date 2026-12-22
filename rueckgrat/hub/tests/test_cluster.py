@@ -2613,3 +2613,121 @@ def test_cluster_manager_passes_node_cuda_version_to_stack(client, manager, fake
     stack = heartbeat({"gpus": [{"name": "NVIDIA GeForce RTX 3080"}]})
     assert "TORCH_CUDA_INDEX=cu128\n" in stack["env_file"]
     assert manager.render_node_compose("worker-gpu-1")["env_file"].count("TORCH_CUDA_INDEX=cu128\n") == 1
+
+
+def _revisions(manager):
+    return {n["node_id"]: n["desired_revision"] for n in manager.list_nodes()}
+
+
+def test_cloudflare_default_node_runs_cloudflared_on_hub(client, db, manager):
+    _insert_planner_nodes(db)
+    headers = {"Authorization": "Bearer admin-jwt"}
+    upd = client.put(
+        "/api/cluster/settings",
+        headers=headers,
+        json={"advanced": {"cloudflare_enabled": "true", "cloudflare_tunnel_token": "cf-tok",
+                           "cloudflare_hub_addr": "10.0.0.9"}},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["advanced"]["cloudflare_node_id"] == ""
+    assert "cloudflare_hub_addr" not in upd.json()["advanced"]
+
+    hub = manager.render_node_compose("hub-amd")
+    assert "  cloudflared:\n" in hub["compose_yml"]
+    assert "    depends_on:\n      - caddy\n" in hub["compose_yml"].split("  cloudflared:\n")[1]
+    assert "CLOUDFLARE_HUB_ADDR=host-gateway" in hub["env_file"]
+    worker = manager.render_node_compose("worker-nv")
+    assert "cloudflared" not in worker["compose_yml"]
+
+    # the hub node's own id means the hub node as well
+    assert client.put("/api/cluster/settings", headers=headers,
+                      json={"advanced": {"cloudflare_node_id": "hub-amd"}}).status_code == 200
+    assert "  cloudflared:\n" in manager.render_node_compose("hub-amd")["compose_yml"]
+    assert "cloudflared" not in manager.render_node_compose("worker-nv")["compose_yml"]
+
+    html = client.get("/cluster").text
+    assert 'id="advCfNodeId"' in html and "Run on node" in html
+    assert "advCfHubAddr" not in html
+
+
+def test_cloudflare_on_worker_without_roles(client, db, manager):
+    _insert_planner_nodes(db)
+    headers = {"Authorization": "Bearer admin-jwt"}
+    assert client.put(
+        "/api/cluster/settings",
+        headers=headers,
+        json={"advanced": {"cloudflare_enabled": "true", "cloudflare_tunnel_token": "cf-tok"}},
+    ).status_code == 200
+    before = _revisions(manager)
+
+    moved = client.put("/api/cluster/settings", headers=headers,
+                       json={"advanced": {"cloudflare_node_id": "worker-nv"}})
+    assert moved.status_code == 200
+    assert moved.json()["advanced"]["cloudflare_node_id"] == "worker-nv"
+    after = _revisions(manager)
+    # both the hub (drops cloudflared) and the role-less worker (starts it) get a new revision
+    assert after["hub-amd"] != before["hub-amd"]
+    assert after["worker-nv"] != before["worker-nv"]
+
+    hub = manager.render_node_compose("hub-amd")
+    assert "cloudflared" not in hub["compose_yml"]
+    assert "  caddy:\n" in hub["compose_yml"]
+    worker = manager.render_node_compose("worker-nv")
+    assert "services:\n  cloudflared:\n" in worker["compose_yml"]
+    assert "depends_on" not in worker["compose_yml"]
+    assert "CLOUDFLARE_HUB_ADDR=devbox" in worker["env_file"]
+    assert "CLOUDFLARE_TUNNEL_TOKEN=***" in worker["env_file"]
+
+    # a changed tunnel token redeploys the role-less cloudflared node
+    before = _revisions(manager)
+    assert client.put("/api/cluster/settings", headers=headers,
+                      json={"advanced": {"cloudflare_tunnel_token": "cf-tok-2"}}).status_code == 200
+    assert _revisions(manager)["worker-nv"] != before["worker-nv"]
+
+    # a node that is no longer paired falls back to the hub node
+    assert client.put("/api/cluster/settings", headers=headers,
+                      json={"advanced": {"cloudflare_node_id": "missing-node"}}).status_code == 200
+    assert "  cloudflared:\n" in manager.render_node_compose("hub-amd")["compose_yml"]
+    assert "cloudflared" not in manager.render_node_compose("worker-nv")["compose_yml"]
+
+
+def test_cloudflare_node_removed_falls_back_to_hub(client, db, manager):
+    _insert_planner_nodes(db)
+    headers = {"Authorization": "Bearer admin-jwt"}
+    assert client.put(
+        "/api/cluster/settings",
+        headers=headers,
+        json={"advanced": {"cloudflare_enabled": "true", "cloudflare_node_id": "worker-nv"}},
+    ).status_code == 200
+    before = _revisions(manager)
+    assert client.delete("/api/cluster/nodes/worker-nv", headers=headers).status_code == 200
+    assert _revisions(manager)["hub-amd"] != before["hub-amd"]
+    assert "  cloudflared:\n" in manager.render_node_compose("hub-amd")["compose_yml"]
+
+
+def test_settings_backup_restore_preserves_cloudflare_node(client, db, manager):
+    _settings_transfer_setup(client, db)
+    headers = {"Authorization": "Bearer admin-jwt"}
+    assert client.put("/api/cluster/settings", headers=headers,
+                      json={"advanced": {"cloudflare_node_id": "worker-nv"}}).status_code == 200
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert doc["cluster"]["advanced"]["cloudflare_node_id"] == "worker-nv"
+
+    assert client.put("/api/cluster/settings", headers=headers,
+                      json={"advanced": {"cloudflare_node_id": ""}}).status_code == 200
+    assert manager.get_settings()["advanced"]["cloudflare_node_id"] == ""
+    restored = client.post("/api/cluster/settings/import", headers=headers, json=doc)
+    assert restored.status_code == 200
+    assert manager.get_settings()["advanced"]["cloudflare_node_id"] == "worker-nv"
+    assert "  cloudflared:\n" in manager.render_node_compose("worker-nv")["compose_yml"]
+    assert "cloudflared" not in manager.render_node_compose("hub-amd")["compose_yml"]
+
+    # an old backup with the manual hub address restores and ignores that address
+    old = json.loads(json.dumps(doc))
+    old["cluster"]["advanced"].pop("cloudflare_node_id")
+    old["cluster"]["advanced"]["cloudflare_hub_addr"] = "192.168.2.177"
+    assert client.post("/api/cluster/settings/import", headers=headers, json=old).status_code == 200
+    # the old manual address is never written; the derived address is used instead
+    envs = manager.render_node_compose("hub-amd")["env_file"] + manager.render_node_compose("worker-nv")["env_file"]
+    assert "192.168.2.177" not in envs
+    assert "CLOUDFLARE_HUB_ADDR=" in envs

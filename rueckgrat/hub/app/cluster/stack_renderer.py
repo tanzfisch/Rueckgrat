@@ -118,7 +118,8 @@ class StackRenderer:
         "caddy_extra_hosts": "",
         "cloudflare_enabled": "false",
         "cloudflare_hostname": "",
-        "cloudflare_hub_addr": "host-gateway",
+        # node that runs cloudflared; "" (or the hub node's id) means the hub node
+        "cloudflare_node_id": "",
     }
 
     AGENT_RESERVED_PORT = 8443
@@ -591,7 +592,18 @@ class StackRenderer:
         volumes: list[str] = []
 
         has_caddy = has_hub and str(resolved_adv.get("caddy_enabled", "true")).lower() == "true"
-        has_cloudflare = has_hub and str(resolved_adv.get("cloudflare_enabled", "false")).lower() == "true"
+        cf_enabled = str(resolved_adv.get("cloudflare_enabled", "false")).lower() == "true"
+        cf_on_hub = self.cloudflare_runs_on_hub(resolved_adv, cluster_nodes)
+        cf_target = self.resolve_cloudflare_node_id(resolved_adv, cluster_nodes)
+        has_cloudflare = cf_enabled and (
+            (has_hub and cf_on_hub)
+            or (not has_hub and not cf_on_hub and bool(current_node_id) and current_node_id == cf_target)
+        )
+        # an old manual cloudflare_hub_addr is ignored: the address follows from where cloudflared runs
+        if cf_enabled and not cf_on_hub:
+            resolved_adv["cloudflare_hub_addr"] = self.hub_lan_address(cluster_nodes, hub_url) or "host-gateway"
+        else:
+            resolved_adv["cloudflare_hub_addr"] = "host-gateway"
 
         if has_hub:
             if has_caddy:
@@ -600,7 +612,7 @@ class StackRenderer:
             services.append(self._render_hub_service())
             volumes.extend(["hub_db", "hub_images", "hub_voices", "hub_files", "hub_smb"])
             if has_cloudflare:
-                services.append(self._render_cloudflared_service(has_caddy=has_caddy))
+                services.append(self._render_cloudflared_service(on_hub=True, has_caddy=has_caddy))
 
         if has_node:
             services.append(self._render_node_service(
@@ -615,6 +627,9 @@ class StackRenderer:
 
         if has_instruct:
             services.append(self._render_llama_service(backend=backend, instruct=True))
+
+        if has_cloudflare and not has_hub:
+            services.append(self._render_cloudflared_service(on_hub=False, has_caddy=False))
 
         compose_parts = ["services:\n"]
         if services:
@@ -686,21 +701,70 @@ class StackRenderer:
             "    restart: unless-stopped\n"
         )
 
-    def _render_cloudflared_service(self, *, has_caddy: bool) -> str:
-        dep = "caddy" if has_caddy else "hub"
-        return (
-            "  cloudflared:\n"
-            "    container_name: rueckgrat_cloudflared\n"
-            "    image: cloudflare/cloudflared:latest\n"
-            "    command: tunnel --no-autoupdate run\n"
-            "    environment:\n"
-            "      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}\n"
-            "    extra_hosts:\n"
-            "      - \"${HUB_HOST:-rueckgrat.hub}:${CLOUDFLARE_HUB_ADDR:-host-gateway}\"\n"
-            "    depends_on:\n"
-            f"      - {dep}\n"
-            "    restart: unless-stopped\n"
-        )
+    @staticmethod
+    def _is_hub_node(node: dict) -> bool:
+        return node.get("mode") == "hub" or "hub" in (node.get("roles") or [])
+
+    def resolve_cloudflare_node_id(self, cluster_advanced: dict | None, cluster_nodes: list[dict] | None) -> str:
+        """The node that runs cloudflared while the Cloudflare tunnel is enabled, "" when it is disabled.
+        cloudflare_node_id "", the hub node's own id, or the id of a node that is no longer paired all mean
+        the hub node, so the tunnel keeps running somewhere instead of disappearing."""
+        adv = cluster_advanced if isinstance(cluster_advanced, dict) else {}
+        if str(adv.get("cloudflare_enabled", "false")).strip().lower() != "true":
+            return ""
+        nodes = [n for n in (cluster_nodes or []) if isinstance(n, dict)]
+        hub = next((n for n in nodes if self._is_hub_node(n)), None)
+        hub_id = str(hub.get("node_id") or "") if hub else ""
+        wanted = str(adv.get("cloudflare_node_id") or "").strip()
+        if not wanted or wanted == hub_id:
+            return hub_id
+        if any(str(n.get("node_id") or "") == wanted for n in nodes):
+            return wanted
+        return hub_id
+
+    def cloudflare_runs_on_hub(self, cluster_advanced: dict | None, cluster_nodes: list[dict] | None) -> bool:
+        """True when cloudflared runs on the hub node (the default)."""
+        nodes = [n for n in (cluster_nodes or []) if isinstance(n, dict)]
+        target = self.resolve_cloudflare_node_id(cluster_advanced, nodes)
+        hub = next((n for n in nodes if self._is_hub_node(n)), None)
+        return hub is None or target == str(hub.get("node_id") or "")
+
+    def hub_lan_address(self, cluster_nodes: list[dict] | None, hub_url: str = "") -> str:
+        """The hub machine's LAN address as other nodes reach it: the hub node's agent address, else the
+        hub_url host. Loopback addresses are skipped; "" when nothing usable is known."""
+        loopback = ("127.0.0.1", "localhost", "::1")
+        nodes = [n for n in (cluster_nodes or []) if isinstance(n, dict)]
+        hub = next((n for n in nodes if self._is_hub_node(n)), None)
+        candidates = []
+        if hub is not None:
+            candidates.append(str(hub.get("ip") or "").strip())
+        candidates.append(self._extract_hostname(hub_url))
+        for candidate in candidates:
+            if candidate and candidate not in loopback:
+                return candidate
+        if hub is not None:
+            hostname = str(hub.get("hostname") or "").strip()
+            if hostname:
+                return hostname
+        return ""
+
+    def _render_cloudflared_service(self, *, on_hub: bool, has_caddy: bool) -> str:
+        lines = [
+            "  cloudflared:\n",
+            "    container_name: rueckgrat_cloudflared\n",
+            "    image: cloudflare/cloudflared:latest\n",
+            "    command: tunnel --no-autoupdate run\n",
+            "    environment:\n",
+            "      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}\n",
+            "    extra_hosts:\n",
+            '      - "${HUB_HOST:-rueckgrat.hub}:${CLOUDFLARE_HUB_ADDR:-host-gateway}"\n',
+        ]
+        if on_hub:
+            # on another node caddy and the hub run elsewhere, so there is nothing local to wait for
+            dep = "caddy" if has_caddy else "hub"
+            lines.extend(["    depends_on:\n", f"      - {dep}\n"])
+        lines.append("    restart: unless-stopped\n")
+        return "".join(lines)
 
     def _render_caddyfile(self, hosts: list[str]) -> str:
         site_list = ", ".join(hosts) if hosts else "rueckgrat.hub, localhost"

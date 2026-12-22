@@ -684,6 +684,12 @@ class ClusterManager:
                 advanced["nomad_url"] = self._renderer.nomad_url_for_host(host)
         advanced.pop("nomad_source", None)
         advanced.pop("nomad_node_id", None)
+        # the Cloudflare node is stored by node id: follow the id mapping when nodes were matched by hostname
+        cf_node = str(advanced.get("cloudflare_node_id") or "").strip()
+        if cf_node and cf_node in id_map:
+            advanced["cloudflare_node_id"] = id_map[cf_node]
+        # older exports carried a manual cloudflare_hub_addr; the address is derived from the node now
+        advanced.pop("cloudflare_hub_addr", None)
 
         secrets_preserved: list[str] = []
         secrets_updated: list[str] = []
@@ -756,12 +762,34 @@ class ClusterManager:
             conn.commit()
         return self.get_node(node_id)
 
-    def _bump_nodes_for_roles(self, role_filter: set[str] | None = None) -> list[dict]:
+    def _cloudflare_node_id(self, adv_raw: dict, nodes: list[dict]) -> str:
+        """Node that runs cloudflared for the stored advanced settings ("" when the tunnel is off)."""
+        adv = dict(adv_raw)
+        adv.setdefault("cloudflare_enabled", StackRenderer.CLUSTER_ADVANCED_DEFAULTS["cloudflare_enabled"])
+        return self._renderer.resolve_cloudflare_node_id(adv, nodes)
+
+    def _bump_nodes_for_roles(
+        self,
+        role_filter: set[str] | None = None,
+        extra_node_ids: set[str] | None = None,
+    ) -> list[dict]:
         bumped: list[dict] = []
-        for node in self.list_nodes():
+        extra = extra_node_ids or set()
+        nodes = self.list_nodes()
+        cf_node = self._cloudflare_node_id(self._parse_json_dict(self._raw_settings_map().get("advanced_json")), nodes)
+        for node in nodes:
             roles = set(node.get("roles") or [])
             if node.get("mode") == "hub":
                 roles.add("hub")
+            # a node without roles still runs something when cloudflared is placed on it,
+            # and nodes named explicitly (e.g. the one cloudflared just moved away from) must redeploy too
+            if node["node_id"] == cf_node and cf_node:
+                roles.add("cloudflared")
+            if node["node_id"] in extra:
+                updated = self.bump_node_revision(node["node_id"])
+                if updated is not None:
+                    bumped.append(updated)
+                continue
             if not roles:
                 continue
             if role_filter is not None and not (roles & role_filter):
@@ -793,6 +821,8 @@ class ClusterManager:
         before_adv_raw = self._parse_json_dict(before_raw.get("advanced_json"))
         before_hf = (before_raw.get("hf_token") or "").strip()
         before_cf = (before_raw.get("cloudflare_tunnel_token") or "").strip()
+        nodes_before = self.list_nodes()
+        cf_node_before = self._cloudflare_node_id(before_adv_raw, nodes_before)
 
         updates: dict[str, str | None] = {
             "cluster_name": cluster_name,
@@ -877,8 +907,19 @@ class ClusterManager:
                     )
             conn.commit()
 
-        if bump_affected and affected_roles:
-            self._bump_nodes_for_roles(affected_roles)
+        extra_node_ids: set[str] = set()
+        cf_node_after = self._cloudflare_node_id(
+            self._parse_json_dict(self._raw_settings_map().get("advanced_json")), nodes_before
+        )
+        if cf_node_after != cf_node_before:
+            # cloudflared moved: the node it left must redeploy to drop it, the node it moved to to start it
+            extra_node_ids = {nid for nid in (cf_node_before, cf_node_after) if nid}
+        elif cf_node_after and ("advanced_json" in updates or "cloudflare_tunnel_token" in updates):
+            # settings rendered into the cloudflared node's compose/.env (tunnel token, caddy host, ...)
+            extra_node_ids = {cf_node_after}
+
+        if bump_affected and (affected_roles or extra_node_ids):
+            self._bump_nodes_for_roles(affected_roles, extra_node_ids)
 
         return self.get_settings()
 
@@ -1214,10 +1255,18 @@ class ClusterManager:
         return self.get_node(node_id)
 
     def remove_node(self, node_id: str) -> bool:
+        nodes = self.list_nodes()
+        cf_node = self._cloudflare_node_id(self._parse_json_dict(self._raw_settings_map().get("advanced_json")), nodes)
         with self._db.get_connection() as conn:
             cursor = conn.execute("DELETE FROM cluster_nodes WHERE node_id = ?", (node_id,))
             conn.commit()
-            return cursor.rowcount == 1
+            removed = cursor.rowcount == 1
+        if removed and cf_node == node_id:
+            # cloudflared falls back to the hub node, which has to redeploy to start it
+            for node in nodes:
+                if node["node_id"] != node_id and (node.get("mode") == "hub" or "hub" in (node.get("roles") or [])):
+                    self.bump_node_revision(node["node_id"])
+        return removed
 
     def render_node_compose(self, node_id: str) -> dict:
         with self._db.get_connection() as conn:

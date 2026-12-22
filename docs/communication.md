@@ -80,7 +80,7 @@ The optional instruct LLM is a second `llama-server` container (`instruct-server
 
 ## cloudflared (optional)
 
-If you turn on **Cloudflare Tunnel** on the hub's Cluster page (**Cluster Setup**), a `cloudflare/cloudflared` container is started on the hub machine. It runs `tunnel --no-autoupdate run` with the tunnel token from the cluster settings. Inside the container, `rueckgrat.hub` is mapped (via `extra_hosts`) to the **Hub address** set there (`host-gateway` by default).
+If you turn on **Cloudflare Tunnel** on the hub's Cluster page (**Cluster Setup**), a `cloudflare/cloudflared` container is started on the hub machine by default, or on any paired node chosen under **Run on node** in the same card. It runs `tunnel --no-autoupdate run` with the tunnel token from the cluster settings. Inside the container, `rueckgrat.hub` is mapped (via `extra_hosts`) to `host-gateway` when cloudflared runs on the hub machine, or to the hub machine's LAN address when it runs on another node.
 
 The public hostname and the tunnel ingress are not in this repository. The URL to enter in Cloudflare Zero Trust as the tunnel's public hostname service:
 
@@ -319,7 +319,7 @@ Typical client settings: host `rueckgrat.hub` (or `localhost` on the hub machine
 
 ## With a Cloudflare tunnel
 
-Turn on **Cloudflare Tunnel** on the hub's Cluster page (**Cluster Setup**) and enter the optional public hostname, the hub address and the tunnel token. **Apply & Deploy** then starts cloudflared on the hub machine next to the hub and Caddy.
+Turn on **Cloudflare Tunnel** on the hub's Cluster page (**Cluster Setup**) and enter the optional public hostname and the tunnel token, and optionally choose the node that runs cloudflared under **Run on node** (the hub machine by default). **Apply & Deploy** then starts cloudflared on that node: on the hub machine next to the hub and Caddy, or on the chosen node, which reaches the hub over the LAN.
 
 ```mermaid
 flowchart LR
@@ -347,5 +347,5 @@ Invite signup mode is the one the hub comments recommend when the hub can be rea
 A few operational facts have no setup step in the code:
 
 - Nothing in Rückgrat writes `rueckgrat.hub` into `/etc/hosts` or any other DNS. On the hub machine, Caddy also answers `localhost`. Other LAN clients and Android need some way to resolve the name you type in the chat settings, or they need the Cloudflare public hostname.
-- The public hostname of the tunnel is only configured in Cloudflare Zero Trust. The cluster settings store the tunnel token and the hub address; the public hostname there is only a note for the dashboard.
+- The public hostname of the tunnel is only configured in Cloudflare Zero Trust. The cluster settings store the tunnel token and the node that runs cloudflared; the public hostname there is only a note for the dashboard.
 - Whether a client can connect by raw IP on port 443 depends on the certificate's SAN and Caddy's site list, which include the hub machine's address as the hub knows it. Extra addresses can be added on the Cluster page (**Advanced** tab, **HTTPS / Caddy**).

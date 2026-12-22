@@ -235,8 +235,8 @@ class ClusterPage:
           <label class="field cf-host-field">Public hostname
             <input id="advCfHostname" placeholder="Optional, e.g. hub.example.com">
           </label>
-          <label class="field cf-addr-field">Hub address
-            <input id="advCfHubAddr" placeholder="host-gateway">
+          <label class="field cf-addr-field">Run on node
+            <select id="advCfNodeId"><option value="">Hub</option></select>
           </label>
           <label class="field cf-token-field">Tunnel token
             <input id="advCfToken" type="password" autocomplete="new-password" placeholder="Optional Cloudflare tunnel token">
@@ -386,7 +386,8 @@ function renderSettings(s) {
   document.getElementById("advCfEnabled").checked = (adv.cloudflare_enabled || "false") === "true";
   updateCloudflareFields();
   setVal("advCfHostname", adv.cloudflare_hostname || "");
-  setVal("advCfHubAddr", adv.cloudflare_hub_addr || "host-gateway");
+  savedCloudflareNodeId = adv.cloudflare_node_id || "";
+  renderCloudflareNodeOptions(currentNodes);
   const cfInput = document.getElementById("advCfToken");
   if (cfInput) {
     cfInput.value = "";
@@ -1221,6 +1222,7 @@ async function loadState() {
     renderSettings(data.settings || {});
     renderPeers(data.discovered_peers || []);
     currentNodes = data.nodes || [];
+    renderCloudflareNodeOptions(currentNodes);
     roleEstimates = data.role_estimates || {};
     modelChoices = data.model_choices || {};
     selectedModels = data.models || (data.settings && data.settings.models) || {};
@@ -1523,6 +1525,31 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
 
 
 let cloudflareDirty = false;
+let savedCloudflareNodeId = "";
+function isHubNode(n) {
+  return n.mode === "hub" || (n.roles || []).includes("hub");
+}
+function renderCloudflareNodeOptions(nodes) {
+  const sel = document.getElementById("advCfNodeId");
+  if (!sel) return;
+  const list = nodes || [];
+  const hub = list.find(isHubNode);
+  // keep an unsaved choice while the user edits; otherwise show the saved node
+  const previous = cloudflareDirty ? sel.value : savedCloudflareNodeId;
+  const hubLabel = hub ? ((hub.hostname || hub.ip || "Hub") + " (Hub)") : "Hub";
+  const options = ['<option value="">' + escapeHtml(hubLabel) + '</option>'];
+  for (const n of list) {
+    if (isHubNode(n)) continue;
+    const name = n.hostname || n.node_id;
+    const label = n.ip && n.ip !== name ? (name + " (" + n.ip + ")") : name;
+    options.push('<option value="' + escapeHtml(n.node_id) + '">' + escapeHtml(label) + '</option>');
+  }
+  sel.innerHTML = options.join("");
+  // "" and the hub node's own id both mean the hub; a node that is gone falls back to the hub
+  const wanted = previous && !(hub && previous === hub.node_id) ? previous : "";
+  sel.value = wanted;
+  if (sel.value !== wanted) sel.value = "";
+}
 function updateCloudflareFields() {
   document.getElementById("cfFields").classList.toggle("hidden", !document.getElementById("advCfEnabled").checked);
 }
@@ -1531,13 +1558,13 @@ function readCloudflareSetup() {
   const advanced = {
     cloudflare_enabled: document.getElementById("advCfEnabled").checked ? "true" : "false",
     cloudflare_hostname: val("advCfHostname"),
-    cloudflare_hub_addr: val("advCfHubAddr"),
+    cloudflare_node_id: val("advCfNodeId"),
   };
   // blank token keeps the stored one
   if (val("advCfToken")) advanced.cloudflare_tunnel_token = val("advCfToken");
   return advanced;
 }
-["advCfEnabled", "advCfHostname", "advCfHubAddr", "advCfToken"].forEach(id => {
+["advCfEnabled", "advCfHostname", "advCfNodeId", "advCfToken"].forEach(id => {
   const el = document.getElementById(id);
   if (!el) return;
   ["input", "change"].forEach(evt => el.addEventListener(evt, () => { cloudflareDirty = true; updateCloudflareFields(); }));
@@ -1681,7 +1708,7 @@ document.getElementById("settingsForm").addEventListener("submit", async e => {
     caddy_extra_hosts: val("advCaddyExtraHosts"),
     cloudflare_enabled: document.getElementById("advCfEnabled").checked ? "true" : "false",
     cloudflare_hostname: val("advCfHostname"),
-    cloudflare_hub_addr: val("advCfHubAddr"),
+    cloudflare_node_id: val("advCfNodeId"),
   };
   const hfVal = val("advHfToken");
   if (hfVal) advanced.hf_token = hfVal;
@@ -1750,7 +1777,8 @@ setInterval(updateDeployElapsed, 1000);
   .nomad-fields > .nomad-port-field { flex: 0 0 150px; }
   .nomad-fields > .field[style] { flex: 1 1 100%; }
   .nomad-fields > .cf-host-field { flex: 1 1 260px; min-width: 0; }
-  .nomad-fields > .cf-addr-field { flex: 0 1 200px; min-width: 150px; }
+  .nomad-fields > .cf-addr-field { flex: 0 1 220px; min-width: 150px; }
+  .nomad-fields > .cf-addr-field > select { width: 100%; box-sizing: border-box; }
   .nomad-fields > .cf-token-field { flex: 1 1 300px; min-width: 0; }
   .grid > .field, .adv-grid > .field { justify-content: flex-end; }
 """
