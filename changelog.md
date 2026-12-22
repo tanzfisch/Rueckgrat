@@ -5,6 +5,10 @@ Changelog
 ------
 
 - #324 rethinking the installation process
+  - new C++20 `rueckgrat-agent` daemon with one-line installer (`rueckgrat/agent/install.sh`) and uninstaller (`rueckgrat/agent/uninstall.sh`): downloads prebuilt `x86_64` and `aarch64` binaries from GitHub Releases with SHA-256 verification (falling back to building from source), runs as a systemd service, probes host hardware (CPU, RAM, disk, NVIDIA/AMD GPU and VRAM, CUDA version, architecture), discovers and pairs with the Hub over LAN, and reconciles local Docker Compose stacks
+  - Hub web UI (Dashboard, Cluster, Users) for managing the cluster: pair and remove nodes, view live online/offline and deploy status in a 2-column Dashboard grid and a vertical Cluster node list, assign services (Chat & Assistant, Voice, Image Generation, Security, NOMAD, Cloudflare Tunnel) with Auto-suggest based on hardware and VRAM, and push changes with Apply & Deploy
+  - automatic defaults and settings persistence: settings save automatically on change without Save buttons, the Hub URL and `TORCH_CUDA_INDEX` are derived automatically, the Cloudflare Tunnel node can be picked from paired nodes, and Backup & Restore export/import preserves enabled services and node assignments (preferring online nodes) and queues them for the next Apply & Deploy
+  - agent self-updates from GitHub Releases: Update all agents and per-node Update agent buttons automatically resolve the matching release binary and SHA-256 and skip nodes already running that binary
 
 0.50.0
 ------
