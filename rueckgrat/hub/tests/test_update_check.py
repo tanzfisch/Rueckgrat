@@ -288,3 +288,78 @@ def test_dashboard_js_syntax(tmp_path):
             )
             assert check.returncode == 0, check.stderr
             assert "SyntaxError" not in check.stderr, check.stderr
+
+
+def _set_pending_agent_update(db, pending):
+    import json
+    with db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO cluster_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (ClusterManager.AGENT_UPDATE_PENDING_KEY, json.dumps(pending)),
+        )
+        conn.commit()
+
+
+def test_dashboard_nodes_expose_queued_agent_update(client, db, manager, remote):
+    _make_users(db)
+    dash = client.get("/api/dashboard", headers=ADMIN).json()
+    assert {n["node_id"]: n["agent_update_pending"] for n in dash["nodes"]} == {"hub-1": "", "w-1": ""}
+    _set_pending_agent_update(db, {
+        "w-1": {"version": "0.51.1", "download_url": "https://example.invalid/agent", "sha256": "ab" * 32},
+        "hub-1": {"version": "0.51.0", "download_url": "https://example.invalid/agent", "sha256": "ab" * 32},
+    })
+    dash = client.get("/api/dashboard", headers=ADMIN).json()
+    # w-1 has an update queued; hub-1 already runs the queued version, so nothing is pending there
+    assert {n["node_id"]: n["agent_update_pending"] for n in dash["nodes"]} == {"hub-1": "", "w-1": "0.51.1"}
+    # reading the dashboard does not consume the queued update
+    assert set(manager._pending_agent_updates()) == {"w-1", "hub-1"}
+
+
+def test_dashboard_always_shows_agent_status(tmp_path):
+    html = DashboardPage().render(cluster_name="production")
+    assert 'id="dashAgentStatus"' in html
+    scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
+    source = "\n".join(scripts)
+    start = source.index("function dashAgentVersion(")
+    end = source.index("function renderDashUpdates(")
+    funcs = source[start:end]
+    gjs = shutil.which("gjs")
+    if not gjs:
+        pytest.skip("gjs not installed")
+    harness = r'''
+const elements = { dashAgentStatus: { innerHTML: "" } };
+const document = { getElementById: id => elements[id] || null };
+function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+''' + funcs + r'''
+function show(nodes, ag) { renderDashAgentStatus({ nodes: nodes }, ag); return elements.dashAgentStatus.innerHTML; }
+const two = [{ node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.1" }, { node_id: "w-1", hostname: "worker-box", agent_version: "0.51.1" }];
+const old = [{ node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.1" }, { node_id: "w-1", hostname: "worker-box", agent_version: "0.50.2" }];
+const queued = [{ node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.1" }, { node_id: "w-1", hostname: "worker-box", agent_version: "0.50.2", agent_update_pending: "0.51.1" }];
+const mixed = [{ node_id: "hub-1", hostname: "hub-box", agent_version: "0.52.0" }, { node_id: "w-1", hostname: "worker-box", agent_version: "0.51.1" }];
+const out = {
+  up_to_date: show(two, { status: "up_to_date", latest_agent_version: "0.51.1", outdated_nodes: [] }),
+  mixed: show(mixed, { status: "up_to_date", latest_agent_version: "0.51.1", outdated_nodes: [] }),
+  outdated: show(old, { status: "update_available", latest_agent_version: "0.51.1", outdated_nodes: [{ node_id: "w-1", hostname: "worker-box", agent_version: "0.50.2" }] }),
+  queued: show(queued, { status: "update_available", latest_agent_version: "0.51.1", outdated_nodes: [{ node_id: "w-1", hostname: "worker-box", agent_version: "0.50.2" }] }),
+  checking: show(old, { status: "checking", latest_agent_version: "", outdated_nodes: [] }),
+  error: show(two, { status: "error", latest_agent_version: "", outdated_nodes: [] }),
+  offline: show(two, { status: "offline", latest_agent_version: "", outdated_nodes: [] }),
+  none: show([], { status: "up_to_date", latest_agent_version: "0.51.1", outdated_nodes: [] }),
+  unchecked_none: show([], {}),
+};
+print(JSON.stringify(out));
+'''
+    path = tmp_path / "agent_status.js"
+    path.write_text(harness)
+    run = subprocess.run([gjs, str(path)], capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr
+    import json
+    out = json.loads(run.stdout)
+    assert "dot-ok" in out["up_to_date"] and "All 2 agents are up to date (latest release v0.51.1)" in out["up_to_date"]
+    assert "2 agents up to date (latest release v0.51.1): hub-box v0.52.0, worker-box v0.51.1" in out["mixed"]
+    assert "dot-warn" in out["outdated"] and "1 node runs a rueckgrat-agent older than the latest GitHub release v0.51.1: worker-box (0.50.2)" in out["outdated"]
+    assert "update queued for worker-box (to v0.51.1)" in out["queued"]
+    assert "hub-box v0.51.1, worker-box v0.50.2" in out["checking"] and "latest release not checked yet" in out["checking"]
+    assert "2 agents running v0.51.1" in out["error"] and "latest release check failed" in out["error"]
+    assert "update checks paused while offline" in out["offline"]
+    assert "No paired agents yet" in out["none"] and "No paired agents yet" in out["unchecked_none"]
