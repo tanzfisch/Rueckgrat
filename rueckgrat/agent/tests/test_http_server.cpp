@@ -334,6 +334,13 @@ int main() {
         EXPECT_EQ(rootPaired->get_header_value("Location"), "https://127.0.0.1:8000/");
     }
 
+    // 5b. #331 POST /api/bootstrap/cancel when paired without auth -> 403 and stays paired
+    {
+        const auto unauthCancel = client.Post("/api/bootstrap/cancel", "", "application/json");
+        EXPECT_TRUE(unauthCancel != nullptr && unauthCancel->status == 403);
+        EXPECT_TRUE(state.getMode() == AgentState::Mode::Worker);
+    }
+
     // 6. GET /api/peers once paired -> 403
     const auto peersRes = client.Get("/api/peers");
     EXPECT_TRUE(peersRes && peersRes->status == 403);
@@ -360,6 +367,14 @@ int main() {
         EXPECT_TRUE(badSince && badSince->status == 400);
         const auto badService = client.Get("/api/logs?service=hub%3Bid", goodAuth);
         EXPECT_TRUE(badService && badService->status == 400);
+    }
+
+    // #331 Authenticated POST /api/bootstrap/cancel with valid Hub Bearer token succeeds when paired
+    {
+        httplib::Headers authHeaders = {{"Authorization", "Bearer " + state.getAuthToken()}};
+        const auto authCancel = client.Post("/api/bootstrap/cancel", authHeaders, "", "application/json");
+        EXPECT_TRUE(authCancel != nullptr && authCancel->status == 200);
+        EXPECT_TRUE(state.getMode() == AgentState::Mode::Unpaired);
     }
 
     server.stop();
@@ -527,6 +542,12 @@ int main() {
         }
         EXPECT_TRUE(!cancelPairing.getPairingCode().empty());
         (void)codeBefore;
+
+        // #331 Unauthenticated cancel when bootstrap is no longer running -> 403
+        {
+            const auto idleCancel = cClient.Post("/api/bootstrap/cancel", "", "application/json");
+            EXPECT_TRUE(idleCancel != nullptr && idleCancel->status == 403);
+        }
 
         // Retrying bootstrap after cancel works immediately
         const auto retryRes = cClient.Post("/api/bootstrap/hub", bootBody.dump(), "application/json");

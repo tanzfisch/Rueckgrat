@@ -5,8 +5,8 @@ from .hub_shell import HubShell
 
 class AnalyticsPage:
     """Renders the Hub Management Analytics sub-site (/analytics): the usage analytics of the hub's LLM inferences.
-    A time range (24h, 7d, 30d, All), a summary strip, and tables of the models that dominate, the usage per user
-    and the heaviest conversations."""
+    A time range (24h, 7d, 30d, All), a summary strip, the GPU, CPU and RAM utilization per host, and tables of
+    the models that dominate, the usage per user and the heaviest conversations."""
 
     _STYLES = r"""
   .an-head { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .4rem; }
@@ -33,6 +33,10 @@ class AnalyticsPage:
   .an-share .bar { flex: 1; height: 8px; border-radius: 999px; background: #202531; overflow: hidden; }
   .an-share .bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
   .an-share .pct { min-width: 3.4rem; text-align: right; font-variant-numeric: tabular-nums; }
+  .an-util { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
+  .an-util .bar { width: 70px; height: 6px; border-radius: 999px; background: #202531; overflow: hidden; }
+  .an-util .bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+  .an-util .pct { min-width: 2.8rem; text-align: right; font-variant-numeric: tabular-nums; }
   .an-model { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .8rem; }
   .an-muted { color: var(--muted); }
 """
@@ -49,6 +53,14 @@ class AnalyticsPage:
       </div>
       <p class="an-hint">Every LLM inference of the hub: which models dominate, which users use the most, and the heaviest conversations.</p>
       <div class="an-kpis" id="anKpis"></div>
+    </section>
+
+    <section class="an-section" id="analyticsHosts">
+      <h3>Per-Host Utilization</h3>
+      <table class="an-table" id="anHosts">
+        <thead><tr><th>Host</th><th class="num">Avg GPU %</th><th class="num">Avg CPU %</th><th class="num">Avg RAM %</th><th class="num">Samples</th></tr></thead>
+        <tbody><tr><td colspan="5" class="an-empty">Loading...</td></tr></tbody>
+      </table>
     </section>
 
     <section class="an-section" id="analyticsModels">
@@ -126,7 +138,6 @@ function renderAnKpis(s) {
     ["Inference Calls", anNum(s.calls), ""],
     ["Avg Latency", anLatency(s.avg_latency_ms), "per call"],
     ["Avg Tokens/s", anFixed(s.avg_tokens_per_sec, 1), "completion tokens"],
-    ["Avg GPU Util", anFixed(s.avg_gpu_util_pct, 0, "%"), "sampled at inference end"],
   ];
   document.getElementById("anKpis").innerHTML = cards.map(c =>
     '<div class="an-kpi"><div class="label">' + c[0] + '</div><div class="value">' + c[1] + "</div>" +
@@ -136,6 +147,30 @@ function renderAnKpis(s) {
 function anFill(tableId, rows, cols, empty) {
   const body = document.querySelector("#" + tableId + " tbody");
   body.innerHTML = rows.length ? rows.join("") : '<tr><td colspan="' + cols + '" class="an-empty">' + escapeHtml(empty) + "</td></tr>";
+}
+
+function anUtil(v) {
+  if (v === null || v === undefined) return '<span class="an-muted">\u2013</span>';
+  const pct = Math.max(0, Math.min(100, Number(v)));
+  return '<span class="an-util"><span class="bar"><span style="width:' + pct.toFixed(0) + '%"></span></span>' +
+    '<span class="pct">' + pct.toFixed(0) + "%</span></span>";
+}
+
+function anRam(h) {
+  let cell = anUtil(h.avg_ram_util_pct);
+  if (h.avg_ram_used_mb !== null && h.avg_ram_used_mb !== undefined && h.ram_total_mb) {
+    cell = '<span title="' + (h.avg_ram_used_mb / 1024).toFixed(1) + " of " + (h.ram_total_mb / 1024).toFixed(1) +
+      ' GB">' + cell + "</span>";
+  }
+  return cell;
+}
+
+function renderAnHosts(hosts) {
+  anFill("anHosts", (hosts || []).map(h =>
+    "<tr><td>" + escapeHtml(h.hostname || h.node_id || "") + '</td><td class="num">' + anUtil(h.avg_gpu_util_pct) +
+    '</td><td class="num">' + anUtil(h.avg_cpu_util_pct) + '</td><td class="num">' + anRam(h) +
+    '</td><td class="num">' + anNum(h.samples) + "</td></tr>"), 5,
+    "No per-host samples in this time range yet. They are taken at the end of each inference.");
 }
 
 function renderAnModels(models) {
@@ -174,6 +209,7 @@ async function loadAnalytics() {
     showApp();
     if (request !== anRequest) return;     // a newer range was chosen meanwhile
     renderAnKpis(data.summary);
+    renderAnHosts(data.hosts);
     renderAnModels(data.models);
     renderAnUsers(data.users);
     renderAnConversations(data.conversations);

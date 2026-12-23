@@ -4,7 +4,7 @@ from .hub_shell import HubShell
 
 
 class DashboardPage:
-    """Renders the read-only Hub Management Dashboard sub-site (live overview of hub, nodes, services and activity)."""
+    """Renders the Hub Management Dashboard sub-site (live overview of updates, hub, nodes, services and activity)."""
 
     _STYLES = r"""
   .stat-grid { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 1.25rem; }
@@ -60,17 +60,33 @@ class DashboardPage:
   .llm-live-head { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
   .section-head h2 { margin-bottom: .9rem; }
-  .update-notice {
-    display: flex; flex-direction: column; gap: .45rem;
-    border: 1px solid #6b4f12; background: rgba(245, 158, 11, .08);
-    border-radius: 10px; padding: .7rem 1rem; margin-bottom: 1rem; font-size: .9rem;
+  .updates-card { transition: border-color .15s ease, background-color .15s ease; }
+  .updates-card.has-updates { border-color: #92681a; background: rgba(245, 158, 11, .07); }
+  .updates-card.has-error { border-color: #7f292e; background: rgba(239, 68, 68, .05); }
+  .updates-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem;
   }
-  .update-notice a { color: var(--accent); text-decoration: none; }
-  .update-notice a:hover { text-decoration: underline; }
-  .agent-status { font-size: .88rem; margin: -.4rem 0 .8rem; }
-  .agent-status .status-dot { margin-right: .45rem; }
-  .update-line { display: flex; align-items: center; justify-content: flex-end; gap: .6rem; margin: -.6rem 0 1rem; font-size: .8rem; }
-  .update-line button { font-size: .78rem; padding: .2rem .6rem; }
+  .updates-head h2 { margin: 0; display: flex; align-items: center; gap: .2rem; }
+  .updates-meta { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; font-size: .82rem; }
+  .updates-meta button { font-size: .8rem; padding: .3rem .7rem; }
+  .updates-rows { display: flex; flex-direction: column; }
+  .update-row {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 1rem; flex-wrap: wrap; padding: .65rem 0;
+    border-top: 1px solid var(--border);
+  }
+  .update-row-info { flex: 1 1 260px; min-width: 0; }
+  .update-row-label {
+    color: var(--muted); font-size: .76rem; text-transform: uppercase;
+    letter-spacing: .04em; margin-bottom: .2rem;
+  }
+  .update-row-label code { text-transform: none; letter-spacing: 0; font-size: .82rem; }
+  .update-row-status { font-size: .9rem; }
+  .update-row-status .status-dot { margin-right: .45rem; }
+  .update-row-actions { flex: 0 0 auto; display: flex; align-items: center; gap: .5rem; }
+  .update-row-actions button { padding: .42rem .9rem; font-size: .86rem; white-space: nowrap; }
+  .update-row-actions button:disabled { opacity: .6; cursor: default; }
   @media (max-width: 900px) {
     .dash-node-grid { grid-template-columns: 1fr; }
   }
@@ -78,11 +94,36 @@ class DashboardPage:
 
     _CONTENT = r"""    <div id="dashError" class="msg err hidden"></div>
 
-    <div id="dashUpdates" class="update-notice hidden"></div>
-    <div class="update-line">
-      <span id="dashUpdatesChecked" class="muted"></span>
-      <button type="button" id="dashCheckUpdates" class="secondary" onclick="checkDashUpdates()">Check for updates</button>
-    </div>
+    <section id="dashUpdates" class="updates-card">
+      <div class="updates-head">
+        <h2 id="dashUpdatesTitle"><span id="dashUpdatesDot" class="status-dot dot-off"></span><span id="dashUpdatesTitleText">Updates</span></h2>
+        <div class="updates-meta">
+          <span id="dashUpdatesChecked" class="muted"></span>
+          <button type="button" id="dashCheckUpdates" class="secondary" onclick="checkDashUpdates()">Check for updates</button>
+        </div>
+      </div>
+      <div class="updates-rows">
+        <div class="update-row">
+          <div class="update-row-info">
+            <div class="update-row-label">Stack (Hub &amp; Nodes)</div>
+            <div id="dashSourceStatus" class="update-row-status"><span class="muted">Loading update status...</span></div>
+          </div>
+          <div class="update-row-actions">
+            <button type="button" id="dashDeployBtn" class="hidden" onclick="deployDashUpdates()">Apply &amp; Deploy</button>
+          </div>
+        </div>
+        <div class="update-row">
+          <div class="update-row-info">
+            <div class="update-row-label">Node Agents (<code>rueckgrat-agent</code>)</div>
+            <div id="dashAgentStatus" class="update-row-status"><span class="muted">Loading agent status...</span></div>
+          </div>
+          <div class="update-row-actions">
+            <button type="button" id="dashUpdateAgentsBtn" class="hidden" onclick="updateDashAgents()">Update all agents</button>
+          </div>
+        </div>
+      </div>
+      <div id="dashUpdateActionMsg" class="msg hidden"></div>
+    </section>
 
     <div id="dashSummary" class="stat-grid">
       <div class="stat-card"><div class="stat-label">Hub Status</div><div class="stat-value muted">Loading...</div></div>
@@ -100,7 +141,6 @@ class DashboardPage:
         <h2>Paired Nodes</h2>
         <a class="manage-link" href="/cluster">Manage in Cluster</a>
       </div>
-      <div id="dashAgentStatus" class="agent-status"><span class="muted">Loading agent status...</span></div>
       <div id="dashNodeGrid" class="dash-node-grid"><p class="muted">Loading nodes...</p></div>
     </section>
 
@@ -304,24 +344,41 @@ function statCard(label, valueHtml, subHtml) {
 
 let dashUpdatesOverride = null;
 let dashUpdatesChecking = false;
+let dashDeployRunning = false;
+let dashAgentUpdating = false;
 
 function dashAgentVersion(v) {
   v = String(v || "").trim();
   return v ? ("v" + v.replace(/^v/, "")) : "an unknown version";
 }
 
-function renderDashAgentStatus(data, ag) {
-  // #330 always shows the agents' status above the Paired Nodes, whether or not an update is available
-  const el = document.getElementById("dashAgentStatus");
+function setDashUpdateMsg(text, kind) {
+  const el = document.getElementById("dashUpdateActionMsg");
   if (!el) return;
-  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
-  if (!nodes.length) {
-    el.innerHTML = '<span class="status-dot dot-off"></span><span class="muted">No paired agents yet</span>';
+  if (!text) {
+    el.textContent = "";
+    el.className = "msg hidden";
     return;
+  }
+  el.textContent = text;
+  el.className = "msg" + (kind ? (" " + kind) : "");
+}
+
+function renderDashAgentStatus(data, ag) {
+  const el = document.getElementById("dashAgentStatus");
+  const btn = document.getElementById("dashUpdateAgentsBtn");
+  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+  const u = (data && data.updates) || {};
+  const offline = !!(u.offline || (ag && ag.status === "offline"));
+  if (!nodes.length) {
+    if (el) el.innerHTML = '<span class="status-dot dot-off"></span><span class="muted">No paired agents yet</span>';
+    if (btn) btn.classList.add("hidden");
+    return { hasUpdate: false, hasError: false };
   }
   const name = n => escapeHtml(n.hostname || n.node_id);
   const outdatedIds = new Set((Array.isArray(ag.outdated_nodes) ? ag.outdated_nodes : []).map(n => n.node_id));
   const outdated = nodes.filter(n => outdatedIds.has(n.node_id));
+  const unqueuedOutdated = outdated.filter(n => !n.agent_update_pending);
   const latest = ag.latest_agent_version ? " (latest release " + escapeHtml(dashAgentVersion(ag.latest_agent_version)) + ")" : "";
   const versions = nodes.map(n => dashAgentVersion(n.agent_version));
   const same = versions.every(v => v === versions[0]);
@@ -331,13 +388,14 @@ function renderDashAgentStatus(data, ag) {
     : nodes.map(n => name(n) + " " + escapeHtml(dashAgentVersion(n.agent_version))).join(", ");
   let dot = "dot-off";
   let text = "";
-  if (ag.status === "update_available" && outdated.length) {
+  const hasUpdate = ag.status === "update_available" && outdated.length > 0;
+  const hasError = ag.status === "error";
+  if (hasUpdate) {
     dot = "dot-warn";
     text = outdated.length + " node" + (outdated.length === 1 ? "" : "s") +
       " run" + (outdated.length === 1 ? "s" : "") + " a rueckgrat-agent older than the latest GitHub release " +
       escapeHtml(dashAgentVersion(ag.latest_agent_version)) + ": " +
-      outdated.map(n => name(n) + " (" + escapeHtml(n.agent_version || "?") + ")").join(", ") +
-      ' &middot; <a class="manage-link" href="/cluster">Update agents in Cluster</a>';
+      outdated.map(n => name(n) + " (" + escapeHtml(n.agent_version || "?") + ")").join(", ");
   } else if (ag.status === "up_to_date") {
     dot = "dot-ok";
     const unknown = nodes.filter(n => !String(n.agent_version || "").trim()).length;
@@ -347,8 +405,10 @@ function renderDashAgentStatus(data, ag) {
     if (unknown) text += " &middot; " + unknown + " with an unknown version";
   } else {
     let why = "latest release not checked yet";
-    if (ag.status === "error") why = "latest release check failed";
-    else if (ag.status === "offline") why = "update checks paused while offline";
+    if (ag.status === "error") {
+      dot = "dot-err";
+      why = "latest release check failed";
+    } else if (ag.status === "offline") why = "update checks paused while offline";
     else if (ag.status === "unknown") why = "latest release unknown";
     text = listed + ' <span class="muted">(' + why + ')</span>';
   }
@@ -357,11 +417,104 @@ function renderDashAgentStatus(data, ag) {
     text += " &middot; update queued for " +
       queued.map(n => name(n) + " (to " + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ")").join(", ");
   }
-  el.innerHTML = '<span class="status-dot ' + dot + '"></span>' + text;
+  const failed = nodes.filter(n => String(n.last_error || "").startsWith("Self-update failed:"));
+  let agHasError = hasError;
+  if (failed.length) {
+    dot = "dot-err";
+    agHasError = true;
+    text += ' <span style="color:var(--err)">&middot; ' +
+      failed.map(n => name(n) + ": " + escapeHtml(n.last_error)).join("; ") + "</span>";
+  }
+  if (el) el.innerHTML = '<span class="status-dot ' + dot + '"></span>' + text;
+  if (btn) {
+    if (dashAgentUpdating) {
+      btn.classList.remove("hidden");
+      btn.classList.remove("secondary");
+      btn.disabled = true;
+      btn.textContent = "Queuing\u2026";
+    } else if (hasUpdate && unqueuedOutdated.length && !offline) {
+      btn.classList.remove("hidden");
+      btn.classList.remove("secondary");
+      btn.disabled = false;
+      btn.textContent = "Update all agents";
+    } else if (hasUpdate && !unqueuedOutdated.length) {
+      btn.classList.remove("hidden");
+      btn.classList.add("secondary");
+      btn.disabled = true;
+      btn.textContent = "Update queued";
+    } else {
+      btn.classList.add("hidden");
+    }
+  }
+  return { hasUpdate: hasUpdate, hasError: agHasError };
+}
+
+function renderDashSourceStatus(data, src) {
+  const el = document.getElementById("dashSourceStatus");
+  const btn = document.getElementById("dashDeployBtn");
+  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+  const deploy = (data.cluster && data.cluster.deploy) || {};
+  const deploying = (Number(deploy.deploying) || 0) > 0;
+  const pending = (Number(deploy.pending) || 0) > 0;
+  const status = (src && src.status) || "unknown";
+  let html = "";
+  if (status === "update_available") {
+    html = '<span class="status-dot dot-warn"></span>The source archive on GitHub changed since the last deploy. ' +
+      'Apply &amp; Deploy to rebuild hub and nodes from it.';
+  } else if (status === "error") {
+    const detail = src.error ? (" (" + escapeHtml(src.error) + ")") : "";
+    const urlPart = src.source_url ? (' <code>' + escapeHtml(src.source_url) + '</code>') : "";
+    html = '<span class="status-dot dot-err"></span>Could not check source archive' + urlPart + detail +
+      '. <a href="/cluster">Check the Source URL in Cluster</a>.';
+  } else if (status === "up_to_date") {
+    let sub = "";
+    if (src.deployed_at) {
+      const d = new Date(src.deployed_at);
+      if (!isNaN(d)) sub = ' <span class="muted">&middot; last deployed ' + escapeHtml(d.toLocaleString()) + '</span>';
+    }
+    html = '<span class="status-dot dot-ok"></span>Up to date with the configured source archive.' + sub;
+  } else if (status === "local_source") {
+    html = '<span class="status-dot dot-off"></span>Local directory source active <span class="muted">(GitHub archive check skipped)</span>';
+  } else if (status === "offline") {
+    html = '<span class="status-dot dot-off"></span><span class="muted">Update checks paused while offline</span>';
+  } else if (status === "checking") {
+    html = '<span class="status-dot dot-off"></span><span class="muted">Checking source archive\u2026</span>';
+  } else {
+    html = '<span class="status-dot dot-off"></span><span class="muted">Source archive not compared yet (deploy once to record a baseline)</span>';
+  }
+  if (el) el.innerHTML = html;
+  if (btn) {
+    if (!nodes.length || status === "error") {
+      btn.classList.add("hidden");
+    } else if (dashDeployRunning || deploying) {
+      btn.classList.remove("hidden");
+      btn.classList.add("secondary");
+      btn.disabled = true;
+      btn.textContent = "Deploying\u2026";
+    } else if (pending) {
+      btn.classList.remove("hidden");
+      btn.classList.add("secondary");
+      btn.disabled = true;
+      btn.textContent = "Deploy queued";
+    } else if (status === "update_available") {
+      btn.classList.remove("hidden");
+      btn.classList.remove("secondary");
+      btn.disabled = false;
+      btn.textContent = "Apply & Deploy";
+    } else {
+      btn.classList.remove("hidden");
+      btn.classList.add("secondary");
+      btn.disabled = false;
+      btn.textContent = "Redeploy";
+    }
+  }
+  return { hasUpdate: status === "update_available", hasError: status === "error" };
 }
 
 function renderDashUpdates(data) {
   const box = document.getElementById("dashUpdates");
+  const dot = document.getElementById("dashUpdatesDot");
+  const titleText = document.getElementById("dashUpdatesTitleText");
   const checked = document.getElementById("dashUpdatesChecked");
   const btn = document.getElementById("dashCheckUpdates");
   if (!box) return;
@@ -369,27 +522,30 @@ function renderDashUpdates(data) {
   if (dashUpdatesOverride && (!u.checked_at || dashUpdatesOverride.checked_at >= u.checked_at)) u = dashUpdatesOverride;
   const src = u.source || {};
   const ag = u.agents || {};
-  const lines = [];
-  if (src.status === "update_available") {
-    lines.push('<div><span class="status-dot dot-warn"></span>The source archive on GitHub changed since the last deploy. ' +
-      '<a href="/cluster">Apply &amp; Deploy in Cluster</a> to rebuild hub and nodes from it.</div>');
-  } else if (src.status === "error") {
-    const detail = src.error ? (" (" + escapeHtml(src.error) + ")") : "";
-    const urlPart = src.source_url ? (' <code>' + escapeHtml(src.source_url) + '</code>') : "";
-    lines.push('<div><span class="status-dot dot-err"></span>Could not check source archive' + urlPart + detail +
-      '. <a href="/cluster">Check the Source URL in Cluster</a>.</div>');
+  const srcState = renderDashSourceStatus(data, src);
+  const agState = renderDashAgentStatus({ nodes: data.nodes, updates: u }, ag);
+  const hasUpdate = srcState.hasUpdate || agState.hasUpdate;
+  const hasError = srcState.hasError || agState.hasError;
+  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+  const allGood = !hasUpdate && !hasError && !u.offline && !dashUpdatesChecking && !u.checking &&
+    (src.status === "up_to_date" || src.status === "local_source") &&
+    (ag.status === "up_to_date" || !nodes.length);
+  box.classList.toggle("has-updates", hasUpdate && !hasError);
+  box.classList.toggle("has-error", hasError);
+  if (dot) {
+    dot.className = "status-dot " + (hasError ? "dot-err" : (hasUpdate ? "dot-warn" : (allGood ? "dot-ok" : "dot-off")));
   }
-  renderDashAgentStatus(data, ag);
-  box.innerHTML = lines.join("");
-  box.classList.toggle("hidden", !lines.length);
+  if (titleText) {
+    titleText.textContent = hasUpdate ? "Updates available" : "Updates";
+  }
   let info = "";
-  if (u.offline) info = "Update checks paused (offline)";
+  if (u.offline) info = "Paused (offline)";
   else if (dashUpdatesChecking || u.checking) info = "Checking for updates\u2026";
   else if (u.checked_at) {
     const d = new Date(u.checked_at);
-    if (!isNaN(d)) info = "Updates checked " + d.toLocaleString();
+    if (!isNaN(d)) info = "Checked " + d.toLocaleString();
   }
-  checked.textContent = info;
+  if (checked) checked.textContent = info;
   if (btn) btn.disabled = dashUpdatesChecking || !!u.offline;
 }
 
@@ -401,12 +557,61 @@ async function checkDashUpdates() {
     dashUpdatesOverride = await apiFetch("/api/cluster/updates/check", { method: "POST" });
   } catch (err) {
     if (err.message !== "Unauthorized") {
-      const errBox = document.getElementById("dashError");
-      errBox.classList.remove("hidden");
-      errBox.textContent = "Could not check for updates: " + err.message;
+      setDashUpdateMsg("Could not check for updates: " + err.message, "err");
     }
   } finally {
     dashUpdatesChecking = false;
+    if (dashData) renderDashUpdates(dashData);
+  }
+}
+
+async function deployDashUpdates() {
+  if (dashDeployRunning) return;
+  dashDeployRunning = true;
+  setDashUpdateMsg("Queuing deploy across paired nodes\u2026", "");
+  if (dashData) renderDashUpdates(dashData);
+  try {
+    const res = await apiFetch("/api/cluster/updates/deploy", { method: "POST" });
+    const count = (res.updated_nodes || []).length;
+    setDashUpdateMsg(
+      count ? ("Queued deploy for " + count + " node(s) — applies on next heartbeat.") : "No paired nodes to deploy.",
+      count ? "ok" : ""
+    );
+    dashUpdatesOverride = null;
+    await loadDashboard();
+  } catch (err) {
+    if (err.message !== "Unauthorized") {
+      setDashUpdateMsg("Deploy failed: " + err.message, "err");
+    }
+  } finally {
+    dashDeployRunning = false;
+    if (dashData) renderDashUpdates(dashData);
+  }
+}
+
+async function updateDashAgents() {
+  if (dashAgentUpdating) return;
+  if (typeof confirm === "function" && !confirm("Update rueckgrat-agent on every paired node to the latest GitHub release?")) return;
+  dashAgentUpdating = true;
+  setDashUpdateMsg("Queuing agent update\u2026", "");
+  if (dashData) renderDashUpdates(dashData);
+  try {
+    const res = await apiFetch("/api/cluster/agents/update", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    const nodes = res.nodes || [];
+    const text = nodes.length
+      ? ("Agent update to v" + nodes[0].version + " queued for " + nodes.map(n => n.hostname || n.node_id).join(", ") + " — applies on next heartbeat.")
+      : "No paired nodes to update.";
+    setDashUpdateMsg(text, nodes.length ? "ok" : "");
+    await loadDashboard();
+  } catch (err) {
+    if (err.message !== "Unauthorized") {
+      setDashUpdateMsg("Agent update failed: " + err.message, "err");
+    }
+  } finally {
+    dashAgentUpdating = false;
     if (dashData) renderDashUpdates(dashData);
   }
 }

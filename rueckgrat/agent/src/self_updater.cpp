@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <memory>
 #include <sstream>
 #include <sys/stat.h>
+#include <thread>
 
 #include <httplib.h>
 #include <openssl/evp.h>
@@ -140,27 +142,91 @@ SelfUpdater::Result SelfUpdater::downloadAndApply(const UpdateDirective& directi
         return {true, false, {}};
     }
 
-    const auto schemePos = directive.downloadUrl.find("://");
-    if (schemePos == std::string::npos) {
+    if (directive.downloadUrl.find("://") == std::string::npos) {
         return {false, false, "Invalid download URL"};
     }
 
-    const auto pathPos = directive.downloadUrl.find('/', schemePos + 3);
-    const std::string base = (pathPos == std::string::npos)
-        ? directive.downloadUrl
-        : directive.downloadUrl.substr(0, pathPos);
-    const std::string path = (pathPos == std::string::npos)
-        ? "/"
-        : directive.downloadUrl.substr(pathPos);
+    constexpr int kMaxAttempts = 3;
+    constexpr int kMaxRedirects = 10;
+    std::string downloadedBody;
+    std::string lastError;
 
-    httplib::Client client(base);
-    client.set_follow_location(true);
-    client.set_connection_timeout(15, 0);
-    client.set_read_timeout(60, 0);
+    for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
+        std::string currentUrl = directive.downloadUrl;
+        bool retryable = false;
+        lastError.clear();
+        downloadedBody.clear();
 
-    const auto response = client.Get(path);
-    if (!response || response->status != 200) {
-        return {false, false, "Failed to download agent update"};
+        for (int hop = 0; hop <= kMaxRedirects; ++hop) {
+            const auto schemePos = currentUrl.find("://");
+            if (schemePos == std::string::npos) {
+                lastError = "Invalid download URL";
+                retryable = false;
+                break;
+            }
+            const auto pathPos = currentUrl.find('/', schemePos + 3);
+            const std::string base = (pathPos == std::string::npos)
+                ? currentUrl
+                : currentUrl.substr(0, pathPos);
+            const std::string path = (pathPos == std::string::npos)
+                ? "/"
+                : currentUrl.substr(pathPos);
+
+            httplib::Client client(base);
+            client.set_follow_location(false);
+            client.set_connection_timeout(15, 0);
+            client.set_read_timeout(60, 0);
+
+            const auto response = client.Get(path);
+            if (!response) {
+                lastError = "Failed to download agent update (" + httplib::to_string(response.error()) + ")";
+                retryable = true;
+                break;
+            }
+
+            const int status = response->status;
+            const bool isRedirect = (status == 301 || status == 302 || status == 303
+                                     || status == 307 || status == 308);
+            if (isRedirect) {
+                if (hop == kMaxRedirects) {
+                    lastError = "Failed to download agent update (too many redirects)";
+                    retryable = false;
+                    break;
+                }
+                const std::string location = response->get_header_value("Location");
+                if (location.empty()) {
+                    lastError = "Failed to download agent update (redirect without Location header)";
+                    retryable = false;
+                    break;
+                }
+                if (location.rfind("http://", 0) == 0 || location.rfind("https://", 0) == 0) {
+                    currentUrl = location;
+                } else if (location[0] == '/') {
+                    currentUrl = base + location;
+                } else {
+                    currentUrl = base + "/" + location;
+                }
+                continue;
+            }
+
+            if (status != 200) {
+                lastError = "Failed to download agent update (HTTP " + std::to_string(status) + ")";
+                retryable = (status >= 500 || status == 429);
+                break;
+            }
+
+            downloadedBody = response->body;
+            lastError.clear();
+            break;
+        }
+
+        if (lastError.empty()) {
+            break;
+        }
+        if (!retryable || attempt == kMaxAttempts) {
+            return {false, false, lastError};
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
     }
 
     auto downloadPath = m_targetBinaryPath;
@@ -171,7 +237,7 @@ SelfUpdater::Result SelfUpdater::downloadAndApply(const UpdateDirective& directi
         if (!out.is_open()) {
             return {false, false, "Failed to create temporary download file"};
         }
-        out.write(response->body.data(), static_cast<std::streamsize>(response->body.size()));
+        out.write(downloadedBody.data(), static_cast<std::streamsize>(downloadedBody.size()));
         if (!out.good()) {
             return {false, false, "Failed to write downloaded binary"};
         }

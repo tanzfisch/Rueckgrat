@@ -130,6 +130,13 @@ int main() {
 
     // Default Hub stack builds locally from source
     const auto hubDefault = StackManager::buildDefaultHubStack("production");
+    const auto hubDefault2 = StackManager::buildDefaultHubStack("production");
+    EXPECT_TRUE(hubDefault.envFile.find("HUB_SECRET_KEY=") != std::string::npos);
+    EXPECT_TRUE(hubDefault.envFile.find("NODE_AUTH_TOKEN=") != std::string::npos);
+    EXPECT_TRUE(hubDefault.envFile.find("change_this_later") == std::string::npos);
+    EXPECT_TRUE(hubDefault.composeYml.find("HUB_SECRET_KEY: ${HUB_SECRET_KEY:-}") != std::string::npos);
+    EXPECT_TRUE(hubDefault.composeYml.find("NODE_AUTH_TOKEN: ${NODE_AUTH_TOKEN:-}") != std::string::npos);
+    EXPECT_TRUE(hubDefault.envFile != hubDefault2.envFile);
     EXPECT_EQ(hubDefault.sourceUrl, std::string(StackManager::kDefaultSourceUrl));
     EXPECT_TRUE(hubDefault.composeYml.find("image: caddy:latest") != std::string::npos);
     EXPECT_TRUE(hubDefault.composeYml.find("context: ${RUECKGRAT_SRC_DIR}/rueckgrat/hub") != std::string::npos);

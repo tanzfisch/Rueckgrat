@@ -1326,6 +1326,20 @@ bool generateSelfSignedCaddyCert(const std::vector<std::string>& hosts,
 }
 }  // namespace
 
+static std::string randomHexSecret(size_t numBytes = 32) {
+    std::vector<unsigned char> buf(numBytes);
+    if (RAND_bytes(buf.data(), static_cast<int>(buf.size())) != 1) {
+        std::ifstream urandom("/dev/urandom", std::ios::binary);
+        urandom.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    }
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0');
+    for (unsigned char b : buf) {
+        oss << std::setw(2) << static_cast<unsigned int>(b);
+    }
+    return oss.str();
+}
+
 StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& clusterName,
                                                             const std::string& sourceUrl,
                                                             const std::string& clusterId,
@@ -1344,6 +1358,8 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
         "RUECKGRAT_HUB_HOSTNAME=" + hubHostname + "\n"
         "RUECKGRAT_HUB_URL=" + hubUrl + "\n"
         "HUB_PORT=14223\n"
+        "HUB_SECRET_KEY=" + randomHexSecret(32) + "\n"
+        "NODE_AUTH_TOKEN=" + randomHexSecret(32) + "\n"
         "CADDY_HTTP_PORT=80\n"
         "CADDY_HTTPS_PORT=443\n"
         "SIGNUP_MODE=invite\n";
@@ -1394,6 +1410,8 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
         "    environment:\n"
         "      SIGNUP_MODE: ${SIGNUP_MODE:-invite}\n"
         "      HUB_PORT: ${HUB_PORT:-14223}\n"
+        "      HUB_SECRET_KEY: ${HUB_SECRET_KEY:-}\n"
+        "      NODE_AUTH_TOKEN: ${NODE_AUTH_TOKEN:-}\n"
         "      RUECKGRAT_CLUSTER_NAME: ${RUECKGRAT_CLUSTER_NAME}\n"
         "      RUECKGRAT_CLUSTER_ID: ${RUECKGRAT_CLUSTER_ID:-}\n"
         "      RUECKGRAT_HUB_NODE_ID: ${RUECKGRAT_HUB_NODE_ID:-}\n"

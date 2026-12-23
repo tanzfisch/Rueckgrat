@@ -82,11 +82,20 @@ class WebSocketClientNode(WebSocketClient):
         # without it, then its configured services count as loaded
         self.services: Optional[dict[str, bool]] = None
 
+    @staticmethod
+    def _auth_headers() -> dict[str, str]:
+        token = os.environ.get("NODE_AUTH_TOKEN", "").strip()
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
     def fetch_services(self) -> None:
         """asks the node which of its modules can serve now. the node does not know the hub, the hub asks.
         not reachable or an error: the last answer stays, the websocket tells whether the node is there"""
         try:
-            response = requests.get(f"http://{self.addr}:{self.port}/capabilities", timeout=CAPABILITY_TIMEOUT)
+            response = requests.get(
+                f"http://{self.addr}:{self.port}/capabilities",
+                headers=self._auth_headers(),
+                timeout=CAPABILITY_TIMEOUT,
+            )
             if response.status_code == 404:
                 self.services = None    # an older node
             elif response.status_code == 200:
@@ -111,6 +120,23 @@ class Infrastructure:
     _simulated_offline = False          # the hub setting SIMULATE_OFFLINE, read by refresh_settings
     _log_level = ""                     # #281 the hub setting LOG_LEVEL last applied to the hub, "" none yet
     _log_level_nodes: set = set()       # the (addr, port) of the nodes that have _log_level, a node that comes (back) gets it when it connects
+
+    @staticmethod
+    def _node_auth_token() -> str:
+        return os.environ.get("NODE_AUTH_TOKEN", "").strip()
+
+    @classmethod
+    def _node_headers(cls, extra: Optional[dict[str, str]] = None) -> dict[str, str]:
+        headers = dict(extra) if extra else {}
+        token = cls._node_auth_token()
+        if token and "Authorization" not in headers:
+            headers["Authorization"] = f"Bearer {token}"
+        return headers
+
+    @classmethod
+    def _node_header_kw(cls, extra: Optional[dict[str, str]] = None) -> dict:
+        headers = cls._node_headers(extra)
+        return {"headers": headers} if headers else {}
 
     @staticmethod
     def slot_context() -> Optional[int]:
@@ -162,7 +188,7 @@ class Infrastructure:
                 self.nodes.append(websocket_node)
                 # non-blocking: connects whenever the node comes up, reconnects if it restarts
                 if connect:
-                    websocket_node.start()
+                    websocket_node.start(token=self._node_auth_token() or None)
                 logger.debug(f"connecting with node {host['addr']}:{node['port']} in background")
 
                 if "services" in node:
@@ -245,7 +271,7 @@ class Infrastructure:
         if not level or (node.addr, node.port) in self._log_level_nodes:
             return
         try:
-            if requests.put(f"http://{node.addr}:{node.port}/log-level/{level}", timeout=5).status_code == 200:
+            if requests.put(f"http://{node.addr}:{node.port}/log-level/{level}", **self._node_header_kw(), timeout=5).status_code == 200:
                 self._log_level_nodes.add((node.addr, node.port))
             else:
                 logger.error(f"failed to set the log level of the node {node.addr}:{node.port}")
@@ -363,7 +389,7 @@ class Infrastructure:
         if os.path.exists(filepath):
             return
         
-        r = requests.get(url, stream=True)
+        r = requests.get(url, **self._node_header_kw(), stream=True)
         r.raise_for_status()
 
         total_size = int(r.headers.get("content-length", 0))
@@ -413,6 +439,7 @@ class Infrastructure:
             response = requests.post(
                 url_image_request,
                 json=self._image_payload(image_request),
+                **self._node_header_kw(),
                 timeout=480,
             )
         
@@ -440,6 +467,9 @@ class Infrastructure:
             return None
         node = self.node_by_type["camera_relay"]
         try:
+            kwargs = dict(kwargs); h = self._node_headers(kwargs.get("headers"));
+            if h:
+                kwargs["headers"] = h
             return requests.request(method, f"http://{node.addr}:{node.port}{route}", timeout=timeout, **kwargs)
         except Exception as e:
             logger.error(f"camera relay {method} {route} failed: {type(e).__name__}")
@@ -468,7 +498,7 @@ class Infrastructure:
         deadline = time.monotonic() + (TTS_BACKGROUND_TIMEOUT if background else TTS_TIMEOUT)
         try:
             while True:
-                response = requests.post(url, json=payload, timeout=max(1.0, deadline - time.monotonic()))
+                response = requests.post(url, json=payload, **self._node_header_kw(), timeout=max(1.0, deadline - time.monotonic()))
                 wait = self._tts_busy(response)
                 if wait is None or not background or time.monotonic() + wait >= deadline:
                     break
@@ -509,7 +539,7 @@ class Infrastructure:
                 url,
                 params={"kind": kind, "language": language, **({"vad": "true"} if vad else {})},
                 data=pcm16,
-                headers={"Content-Type": "application/octet-stream"},
+                headers=self._node_headers({"Content-Type": "application/octet-stream"}),
                 timeout=120,
             )
             if response.status_code != 200:
@@ -529,7 +559,7 @@ class Infrastructure:
         node = self.node_by_type["text_to_embedding"]
         url = f"http://{node.addr}:{node.port}/embed"
         try:
-            response = requests.post(url, json={"texts": texts, "query": query}, timeout=30)
+            response = requests.post(url, json={"texts": texts, "query": query}, **self._node_header_kw(), timeout=30)
             if response.status_code != 200:
                 logger.error(f"failed embed request: {response.status_code} {response.reason}")
                 return None
@@ -582,7 +612,7 @@ class Infrastructure:
         node = self.node_by_type["text_to_decision"]
         url = f"http://{node.addr}:{node.port}/decide"
         try:
-            response = requests.post(url, json={"state": state, "questions": questions, "whole": whole}, timeout=30)
+            response = requests.post(url, json={"state": state, "questions": questions, "whole": whole}, **self._node_header_kw(), timeout=30)
             if response.status_code != 200:
                 logger.error(f"failed decide request: {response.status_code} {response.reason}")
                 return None
@@ -598,7 +628,7 @@ class Infrastructure:
             return False  # no tts node right now, nothing to clean up
         node = self.node_by_type["text_to_speech"]
         try:
-            response = requests.delete(f"http://{node.addr}:{node.port}/voices/{voice}", timeout=10)
+            response = requests.delete(f"http://{node.addr}:{node.port}/voices/{voice}", **self._node_header_kw(), timeout=10)
             if response.status_code != 200:
                 logger.warning(f"failed dropping voice {voice} on tts node: {response.status_code} {response.reason}")
                 return False
@@ -614,12 +644,12 @@ class Infrastructure:
         if not path.exists():
             return False  # not a hub stored voice, the node decides what to do with it
         try:
-            if requests.head(f"{base}/voices/{voice}", timeout=10).status_code == 200:
+            if requests.head(f"{base}/voices/{voice}", **self._node_header_kw(), timeout=10).status_code == 200:
                 return True  # already cached on the node
             response = requests.put(
                 f"{base}/voices/{voice}",
                 data=path.read_bytes(),
-                headers={"Content-Type": "audio/wav"},
+                headers=self._node_headers({"Content-Type": "audio/wav"}),
                 timeout=60,
             )
             if response.status_code != 200:
@@ -769,6 +799,7 @@ class Infrastructure:
                     response = requests.post(
                         url,
                         json=chat_request.model_dump(),
+                        **self._node_header_kw(),
                         timeout=240 if timeout is None else timeout + 15,     # the node times out first and says so
                     )
 
@@ -811,6 +842,7 @@ class Infrastructure:
         try:
             response = requests.get(
                 url,
+                **self._node_header_kw(),
                 timeout=30,
             )
 
@@ -842,7 +874,7 @@ class Infrastructure:
         logger.debug(f"get registered models from {url}")
 
         try:
-            response = requests.get(url, timeout=30)
+            response = requests.get(url, **self._node_header_kw(), timeout=30)
             if response.status_code == 200:
                 return response.json().get("models", [])
             logger.error(f"failed to get registered models {response.status_code} {response.reason}")
@@ -857,7 +889,7 @@ class Infrastructure:
         logger.debug(f"get model for {model_name} from {url}")
 
         try:
-            response = requests.get(url, timeout=30)
+            response = requests.get(url, **self._node_header_kw(), timeout=30)
             if response.status_code == 200:
                 return response.json()
             logger.error(f"failed to get model info {response.status_code} {response.reason}")

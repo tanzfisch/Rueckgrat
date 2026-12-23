@@ -260,7 +260,16 @@ void HttpServer::registerRoutes() {
         res.set_content(body.dump(), "application/json");
     });
 
-    m_server->Post("/api/bootstrap/cancel", [this](const httplib::Request&, httplib::Response& res) {
+    m_server->Post("/api/bootstrap/cancel", [this](const httplib::Request& req, httplib::Response& res) {
+        const bool bootstrapActive = isBootstrapRunning();
+        if (!bootstrapActive && !isAuthorizedHubRequest(req)) {
+            const bool paired = (m_state.getMode() != AgentState::Mode::Unpaired);
+            res.status = 403;
+            res.set_content(nlohmann::json{
+                {"error", paired ? "Node is already paired; bootstrap is not running" : "Bootstrap is not running"}
+            }.dump(), "application/json");
+            return;
+        }
         m_bootstrapCancelRequested.store(true);
         const bool canceled = m_stackManager.cancel(0);
 

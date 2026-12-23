@@ -12,16 +12,19 @@ logger = get_logger()
 
 class UsageAnalytics:
     """#326 usage analytics of the hub: logs every finished LLM inference (from LlmTelemetry's listeners) into
-    ChatDB's inference_usage table, with the GPU utilization sampled from the cluster, and builds the aggregated
+    ChatDB's inference_usage table, with the GPU utilization sampled from the cluster and each host's GPU, CPU and
+    RAM utilization in inference_usage_hosts, and builds the aggregated
     analytics (summary, per model, per user, heaviest conversations) for the Hub Manager Analytics page.
 
     Recording never raises: a database or sampling error is logged and the LLM call goes on."""
 
     DEFAULT_RANGE = "7d"
 
-    def __init__(self, db: ChatDB, gpu_sampler: Optional[Callable[[], Optional[float]]] = None) -> None:
+    def __init__(self, db: ChatDB, gpu_sampler: Optional[Callable[[], Optional[float]]] = None,
+                 host_sampler: Optional[Callable[[], Optional[list]]] = None) -> None:
         self._db = db
         self._gpu_sampler = gpu_sampler
+        self._host_sampler = host_sampler
         self._listening = False
         self._lock = threading.Lock()
         self._recorded = 0
@@ -51,6 +54,17 @@ class UsageAnalytics:
             logger.debug(f"usage analytics: GPU utilization not sampled: {e}")
             return None
 
+    def _sample_hosts(self) -> list:
+        """the per-host GPU, CPU and RAM samples of the cluster, [] when there is no sampler or it fails"""
+        if self._host_sampler is None:
+            return []
+        try:
+            hosts = self._host_sampler()
+        except Exception as e:
+            logger.debug(f"usage analytics: per-host resources not sampled: {e}")
+            return []
+        return hosts if isinstance(hosts, list) else []
+
     def record_inference(self, record: dict) -> None:
         """LlmTelemetry listener: one finished inference (streamed or not)"""
         try:
@@ -70,6 +84,10 @@ class UsageAnalytics:
                 llm=record.get("llm") or "",
                 stream=bool(record.get("stream")),
             )
+            if row_id is not None:
+                hosts = self._sample_hosts()
+                if hosts:
+                    self._db.record_inference_usage_hosts(row_id, hosts)
         except Exception as e:
             logger.error(f"usage analytics: inference not recorded: {e}")
             row_id = None

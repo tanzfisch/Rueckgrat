@@ -18,6 +18,7 @@ from .cluster_planner import ClusterPlanner
 from .cluster_page import ClusterPage
 from .dashboard_page import DashboardPage
 from .hub_manager_access import HubManagerAccess
+from .hub_shell import HubShell
 from .debug_page import DebugPage
 from .logs_page import LogsPage
 from .stack_renderer import StackRenderer
@@ -957,7 +958,7 @@ class ClusterRouter:
         @router.get("/dashboard", response_class=HTMLResponse)
         def dashboard_ui():
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._dashboard_page.render(cluster_name=cluster_name))
+            return HTMLResponse(content=self._dashboard_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/api/dashboard")
         def dashboard_data(request: Request, _username: str = user_dep):
@@ -1010,6 +1011,29 @@ class ClusterRouter:
             """#326 runs the GitHub update checks now (source archive and agent releases) and returns the result"""
             return self._updates().refresh()
 
+        @router.post("/api/cluster/updates/deploy")
+        def deploy_cluster_updates(request: Request, _username: str = user_dep):
+            """Bumps all paired nodes to rebuild and deploy from the configured source without changing roles or settings."""
+            manager = self._get_manager()
+            try:
+                local_source = manager.prepare_local_source_deploy(
+                    fallback_hub_url=str(request.base_url).rstrip("/"),
+                )
+            except ClusterError as exc:
+                raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
+            updated_nodes = manager.bump_all_nodes_for_deploy()
+            if local_source is None and updated_nodes:
+                self._updates().record_deployed_source()
+            result = {"updated_nodes": updated_nodes, "nodes": manager.list_nodes()}
+            if local_source is not None:
+                result["local_source"] = {
+                    "node_id": local_source["node_id"],
+                    "hostname": local_source["hostname"],
+                    "path": local_source["path"],
+                    "size_bytes": local_source["size_bytes"],
+                }
+            return result
+
 
         @router.get("/api/cluster/logs")
         def cluster_logs(
@@ -1057,22 +1081,22 @@ class ClusterRouter:
         @router.get("/logs", response_class=HTMLResponse)
         def logs_ui():
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._logs_page.render(cluster_name=cluster_name))
+            return HTMLResponse(content=self._logs_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/debug", response_class=HTMLResponse)
         def debug_ui():
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._debug_page.render(cluster_name=cluster_name))
+            return HTMLResponse(content=self._debug_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/analytics", response_class=HTMLResponse)
         def analytics_ui():
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._analytics_page.render(cluster_name=cluster_name))
+            return HTMLResponse(content=self._analytics_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/cluster", response_class=HTMLResponse)
         def cluster_ui():
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._page.render(cluster_name=cluster_name))
+            return HTMLResponse(content=self._page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
 
     def _register_debug_routes(self) -> None:
         """#326 the Debug Tools sub-site (/debug): the former hub management's "offline simulate", "maintenance status/run" and
