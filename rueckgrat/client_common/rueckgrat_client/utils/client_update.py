@@ -21,7 +21,7 @@ logger = get_logger()
 class ClientUpdate:
     """#285 the app updates itself without an app store, from the GitHub release of its hub's version (Hub.hub_version):
     the release carries an update entry per app and platform (UpdateManifest). its build with a higher code than this
-    one (build.json in the assets, install.sh writes it) is downloaded into the cache, checked against the entry's sha256
+    one (build.json in the assets, the build scripts write it) is downloaded into the cache, checked against the entry's sha256
     and size and handed to the platform's installer, right away (the phone's own settings decide the rest). GitHub is
     asked at the start, every few hours and when the hub's version changes, right away when the hub blocks this app.
     the installer: kind() is the file it takes ("apk", "exe", "deb", "AppImage", ...), "" when this install can't update

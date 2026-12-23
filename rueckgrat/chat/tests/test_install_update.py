@@ -1,12 +1,19 @@
-"""#285 install.sh's side of the client self-update: the build number and build.json, the apk's signing key, the
-update entry of each build that the release carries. install.sh is sourced (main does not run), the builds are faked"""
+"""#285 scripts/build_packages.sh's side of the client self-update: the build number and build.json, the apk's signing key,
+the update entry of each build that the release carries. the script is sourced (main does not run), the builds are faked"""
 import hashlib
 import json
 import os
 import subprocess
 from pathlib import Path
 
-from test_install_sh import _bash
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _bash(script: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    """runs script after sourcing scripts/build_packages.sh, like main would after its option parsing"""
+    prelude = 'source ./scripts/build_packages.sh\n'
+    return subprocess.run(["bash", "-c", prelude + script], cwd=ROOT, capture_output=True, text=True,
+                          env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL)
 
 
 def _git_project(tmp_path: Path, commits: int = 3) -> Path:
@@ -123,8 +130,8 @@ def test_one_build_adds_its_kinds_another_build_starts_the_entry_anew(tmp_path):
     assert build["code"] == 2 and set(build["files"]) == {"deb"} and build["files"]["deb"]["file"] == "b.deb"
 
 
-def test_install_sh_signs_and_publishes_nothing_any_more():
-    script = (Path(__file__).resolve().parents[3] / "install.sh").read_text(encoding="utf-8")
+def test_build_packages_signs_and_publishes_nothing():
+    script = (Path(__file__).resolve().parents[3] / "scripts" / "build_packages.sh").read_text(encoding="utf-8")
     for gone in ("update_signing_key", "publish_update", "dist/update", "openssl dgst"):
         assert gone not in script, gone
 
@@ -141,7 +148,7 @@ def test_the_release_apk_is_signed_with_the_keystore_secret_or_not_built():
     assert "exit 1" in restore["run"]                       # no key: the job fails
     build = steps[names.index("Build the APK")]
     assert names.index("Restore the signing key") < names.index("Build the APK")
-    assert build["run"] == "./install.sh --apk --yes"
+    assert build["run"] == "./scripts/build_packages.sh --apk --yes"
     assert "secrets.ANDROID_KEYSTORE_PASSWORD" in build["env"]["FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD"]
     assert "secrets.ANDROID_KEY_ALIAS" in build["env"]["FLET_ANDROID_SIGNING_KEY_ALIAS"]
 

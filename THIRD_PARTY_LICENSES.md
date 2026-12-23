@@ -167,9 +167,9 @@ this project (AGPL) and not third-party.
 | caddy (base image) | latest (v2.11.7 running) | Apache-2.0 | https://github.com/caddyserver/caddy | caddy |
 | cloudflare/cloudflared | latest | Apache-2.0 | https://github.com/cloudflare/cloudflared | tunnel |
 | ghcr.io/ggml-org/llama.cpp:server-* | not pinned (0.8.0-dev running) | MIT | https://github.com/ggml-org/llama.cpp | LLM server |
-| Docker (via get.docker.com) | - | Apache-2.0 | https://github.com/moby/moby | install.sh |
-| NVIDIA Container Toolkit | - | Apache-2.0 | https://github.com/NVIDIA/nvidia-container-toolkit | install.sh (NVIDIA only) |
-| git, curl, rsync, jq, alsa-utils, portaudio, python3 venv | distro packages | mixed (GPL-2.0, MIT/curl, GPL-3.0, MIT, LGPL, MIT, PSF-2.0) | your Linux distribution | install.sh, on the host only |
+| Docker (via get.docker.com) | - | Apache-2.0 | https://github.com/moby/moby | rueckgrat/agent/install.sh |
+| NVIDIA Container Toolkit | - | Apache-2.0 | https://github.com/NVIDIA/nvidia-container-toolkit | rueckgrat/agent/install.sh checks for it (NVIDIA only) |
+| git, curl, rsync, jq, alsa-utils, portaudio, python3 venv | distro packages | mixed (GPL-2.0, MIT/curl, GPL-3.0, MIT, LGPL, MIT, PSF-2.0) | your Linux distribution | the host, scripts/build_packages.sh |
 
 ## Map data (`show_map` tool)
 

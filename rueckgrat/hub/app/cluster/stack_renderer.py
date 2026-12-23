@@ -270,7 +270,7 @@ class StackRenderer:
         return downloads
 
     def resolve_model_file(self, model_name: str, container_models_dir: str = CONTAINER_MODELS_DIR) -> str:
-        """Resolves a registry LLM model name to its container .gguf path (matching install.sh resolve_model_file)."""
+        """Resolves a registry LLM model name to its container .gguf path."""
         key = (model_name or "").strip()
         if not key:
             return ""
@@ -306,7 +306,7 @@ class StackRenderer:
         return dict(llama_block) if isinstance(llama_block, dict) else {}
 
     def resolve_llama_tuning(self, model_name: str, overrides: dict | None, *, instruct: bool) -> dict:
-        """Precedence: per-node override > registry llama block > install.sh default."""
+        """Precedence: per-node override > registry llama block > default."""
         base = dict(self.INSTRUCT_DEFAULTS if instruct else self.LLAMA_DEFAULTS)
         reg_llama = self.get_model_llama_defaults(model_name)
         node_ov = overrides if isinstance(overrides, dict) else {}
@@ -374,7 +374,7 @@ class StackRenderer:
 
     @classmethod
     def normalize_nomad_url(cls, raw: str | None) -> str:
-        """NOMAD's address as http(s)://host[:port] without a path, like install.sh's nomad_base_url.
+        """NOMAD's address as http(s)://host[:port] without a path.
         A bare host or IP gets the Command Center port 8080. "" stays ""."""
         text = "".join(str(raw or "").split())
         if not text:
@@ -631,6 +631,10 @@ class StackRenderer:
                 volumes.extend(["caddy_data", "caddy_config"])
             services.append(self._render_hub_service())
             volumes.extend(["hub_db", "hub_images", "hub_voices", "hub_files", "hub_smb"])
+            # the image of the contacts' sandbox containers: built on every hub deploy, never started (scale 0)
+            services.append(self._render_sandbox_image_service())
+            if str(resolved_adv.get("file_share", "none")).lower() == "smb":
+                services.append(self._render_smb_service())
             if has_cloudflare:
                 services.append(self._render_cloudflared_service(on_hub=True, has_caddy=has_caddy))
 
@@ -769,6 +773,39 @@ class StackRenderer:
             if hostname:
                 return hostname
         return ""
+
+    def _render_sandbox_image_service(self) -> str:
+        """#227 the image of the contacts' sandbox containers and of the hub's reader and backup containers
+        (SandboxVolume.SANDBOX_IMAGE). scale 0: docker compose up --build builds it with the stack but starts no
+        container, the hub starts the sandbox containers itself"""
+        return (
+            "  # the contacts' sandbox image, built only (scale 0), the hub starts its containers itself\n"
+            "  sandbox:\n"
+            "    image: rueckgrat-sandbox:latest\n"
+            "    build:\n"
+            "      context: ${RUECKGRAT_SRC_DIR}/rueckgrat/sandbox\n"
+            "      dockerfile: Dockerfile\n"
+            "    scale: 0\n"
+        )
+
+    def _render_smb_service(self) -> str:
+        """#225 the contacts' files as SMB shares (HUB_FILE_SHARE=smb): samba next to the hub, its users and shares
+        from the hub in the volume hub_smb, the contacts' volumes in docker's volumes folder"""
+        return (
+            "  smb:\n"
+            "    container_name: rueckgrat_smb\n"
+            "    build:\n"
+            "      context: ${RUECKGRAT_SRC_DIR}/rueckgrat/smb\n"
+            "      dockerfile: Dockerfile\n"
+            "    ports:\n"
+            '      - "0.0.0.0:${HUB_SMB_PORT:-445}:445"\n'
+            "    volumes:\n"
+            "      - hub_smb:/state\n"
+            "      - ${HUB_SMB_VOLUMES:-/var/lib/docker/volumes}:/volumes\n"
+            "    depends_on:\n"
+            "      - hub\n"
+            "    restart: unless-stopped\n"
+        )
 
     def _render_cloudflared_service(self, *, on_hub: bool, has_caddy: bool) -> str:
         lines = [
@@ -1144,7 +1181,7 @@ class StackRenderer:
         return "\n".join(flags) + "\n"
 
     def _build_node_services(self, roles: list[str], models: dict, node_settings: dict | None, node_runtime: dict, cluster_advanced: dict | None = None) -> list[dict]:
-        """Maps cluster roles to infrastructure.json node.services entries (matching install.sh / infrastructure.py)."""
+        """Maps cluster roles to infrastructure.json node.services entries (matching infrastructure.py)."""
         role_set = set(roles)
         ov = node_settings if isinstance(node_settings, dict) else {}
         services: list[dict] = []

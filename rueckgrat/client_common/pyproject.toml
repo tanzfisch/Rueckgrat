@@ -1,5 +1,5 @@
 # #274 the code the chat and the surveillance app share, a package of its own instead of symlinks into chat:
-# common (also mounted as app.common into the hub and the node, compose.yml), the hub client (utils) and the camera
+# common (also mounted as app.common into the hub and the node), the hub client (utils) and the camera
 # widgets (ui). flet build installs it through [tool.flet.dev_packages] in ../chat and ../surveillance/pyproject.toml,
 # the venvs for run.sh / run.ps1 through -e ../client_common in the requirements. its dependencies are the apps' (pinned
 # there per platform)

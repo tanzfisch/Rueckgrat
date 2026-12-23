@@ -7,7 +7,7 @@ logger = get_logger()
 
 
 class UpdateManifest:
-    """#285 a build's update entry as the release carries it next to the build (install.sh update_entry,
+    """#285 a build's update entry as the release carries it next to the build (scripts/build_packages.sh update_entry,
     windows_installer.ps1): {app: {platform: {version, code, files: {kind: {file, sha256, size}}}}}. the downloads are
     checked against its sha256 and size"""
     _FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")

@@ -12,8 +12,7 @@ logger = get_logger()
 
 
 class DefaultContact:
-    """the character every new user starts with (DEFAULT_CHARACTER from the characters folder, mounted read-only, see
-    compose.yml). signup in main.py, the Hub Management Users page and the installer's default users all add it through this class"""
+    """the character every new user starts with (DEFAULT_CHARACTER from the characters folder, mounted read-only into the hub). signup in main.py, the Hub Management Users page and the installer's default users all add it through this class"""
 
     CHARACTERS_DIR = Path("/hub/characters")
     DEFAULT_CHARACTER = "assistant.json"

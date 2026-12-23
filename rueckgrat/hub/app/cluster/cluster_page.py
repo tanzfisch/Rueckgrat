@@ -529,7 +529,7 @@ function renderPeerCard(peer, prefix) {
       '</div>' +
       '<div class="row">' +
         '<input id="code_' + idAttr + '" style="width:120px" placeholder="6-digit code" maxlength="12">' +
-        '<button type="button" onclick="pairHost(\'' + escapeHtml(url) + '\',\'code_' + idAttr + '\')">Approve &amp; Pair</button>' +
+        '<button type="button" data-pair-url="' + escapeHtml(url) + '" data-code-input="code_' + idAttr + '">Approve &amp; Pair</button>' +
       '</div>' +
     '</div>'
   );
@@ -1137,6 +1137,20 @@ function updateDeployElapsed() {
   });
 }
 
+function revisionText(rev) {
+  const text = String(rev || "").trim();
+  if (!text) return "-";
+  return /^rev[-_ ]/i.test(text) ? text : ("rev " + text);
+}
+
+function runtimeBadge(n) {
+  const state = n.runtime_state || "";
+  if (!state) return "";
+  const labels = { stopped: "Stopped", initialising: "Initialising", ready: "Ready" };
+  const classes = { stopped: "pill err", initialising: "pill warn", ready: "pill ok" };
+  return ' <span class="' + (classes[state] || "pill") + '">' + escapeHtml(labels[state] || state) + '</span>';
+}
+
 function renderDeployStrip(n, openLogs, logScroll) {
   const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
   if (status === "Synced") return "";
@@ -1165,7 +1179,7 @@ function renderDeployStrip(n, openLogs, logScroll) {
         (target ? '<span class="muted">' + escapeHtml(target) + '</span>' : '') +
         (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
         (message ? '<span class="muted">' + ((target || started) ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
-        (canCancel ? '<button type="button" class="secondary deploy-cancel-btn" onclick="cancelNodeDeploy(\'' + nid + '\', this)">Cancel</button>' : '') +
+        (canCancel ? '<button type="button" class="secondary deploy-cancel-btn" data-cancel-node="' + nid + '">Cancel</button>' : '') +
       '</div>' +
       '<div class="deploy-bar"><span></span></div>' +
       (showLog
@@ -1239,9 +1253,9 @@ function renderNodes(nodes, validBackends) {
             ' <span class="muted">(' + escapeHtml(n.mode) + (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") + ')</span>' +
           '</div>' +
           '<div class="node-head-actions" style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">' +
-            '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span><span class="muted"> &middot; ' + escapeHtml(syncText) + ' &middot; rev ' + escapeHtml(n.applied_revision || "-") + '</span>' +
-            '<button type="button" class="secondary" style="padding:.2rem .55rem;font-size:.8rem" onclick="updateAgents(\'' + nid + '\')">Update agent</button>' +
-            '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" onclick="removeNode(\'' + nid + '\')">Remove node</button>' +
+            '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span><span class="muted"> &middot; ' + escapeHtml(syncText) + ' &middot; ' + escapeHtml(revisionText(n.applied_revision)) + '</span>' + runtimeBadge(n) +
+            '<button type="button" class="secondary" style="padding:.2rem .55rem;font-size:.8rem" data-update-node="' + nid + '">Update agent</button>' +
+            '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" data-remove-node="' + nid + '">Remove node</button>' +
           '</div>' +
         '</div>' +
         '<div class="meta-line">' +
@@ -1271,7 +1285,7 @@ function renderNodes(nodes, validBackends) {
             '</div>' +
           '</div>' +
           '<div class="row node-compose-row" style="margin-top:.75rem">' +
-            '<button type="button" class="secondary" onclick="toggleCompose(\'' + nid + '\')">Preview Compose</button>' +
+            '<button type="button" class="secondary" data-compose-node="' + nid + '">Preview Compose</button>' +
           '</div>' +
           '<pre id="compose_' + nid + '" class="compose hidden"></pre>' +
         '</details>' +
@@ -2076,6 +2090,18 @@ setInterval(updateDeployElapsed, 1000);
   .adv-check-row { display: flex; flex-direction: row; align-items: center; gap: .45rem; font-size: .9rem; color: var(--text); cursor: pointer; }
   .adv-check-row > input[type=checkbox] { width: auto; margin: 0; }
   .adv-check-help { font-size: .82rem; padding-left: 1.45rem; }
+
+// #331 buttons of the rendered node and peer cards: their ids and urls go into data attributes (HTML-escaped),
+// not into inline onclick JavaScript strings, where an escaped quote would be decoded back before it runs
+document.addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  if (btn.hasAttribute("data-pair-url")) pairHost(btn.getAttribute("data-pair-url"), btn.getAttribute("data-code-input"));
+  else if (btn.hasAttribute("data-cancel-node")) cancelNodeDeploy(btn.getAttribute("data-cancel-node"), btn);
+  else if (btn.hasAttribute("data-update-node")) updateAgents(btn.getAttribute("data-update-node"));
+  else if (btn.hasAttribute("data-remove-node")) removeNode(btn.getAttribute("data-remove-node"));
+  else if (btn.hasAttribute("data-compose-node")) toggleCompose(btn.getAttribute("data-compose-node"));
+});
 """
 
     def render(self, cluster_name: str = "") -> str:

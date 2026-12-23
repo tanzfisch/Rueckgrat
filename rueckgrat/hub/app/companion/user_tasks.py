@@ -8,7 +8,7 @@ from app.utils.clock import to_db, from_db, user_timezone, at_local, parse_hhmm,
 from app.common import get_logger
 logger = get_logger()
 
-# per user, set by the installer (HUB_TASKS_MAX, HUB_TASKS_MIN_INTERVAL in .env, see compose.yml)
+# per user, set by the installer (HUB_TASKS_MAX, HUB_TASKS_MIN_INTERVAL in .env)
 MAX_TASKS = int(os.environ.get("HUB_TASKS_MAX") or 20)                       # open tasks over all contacts
 MIN_INTERVAL_MINUTES = int(os.environ.get("HUB_TASKS_MIN_INTERVAL") or 15)   # the shortest "every N minutes"
 MAX_DAYS_AHEAD = 366
