@@ -36,7 +36,7 @@ services:
       - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models
       - /var/run/docker.sock:/var/run/docker.sock
       - ../logs:/hub/logs
-    group_add: ["989"]
+    group_add: ["${HOST_DOCKER_GID:-989}"]
     environment:
       SIGNUP_MODE: ${SIGNUP_MODE:-invite}
       HUB_PORT: ${HUB_PORT}
@@ -128,6 +128,7 @@ services:
         INSTALL_INSTRUCT_LLAMA: ${INSTALL_INSTRUCT_LLAMA:-false}
         TORCH_BACKEND: ${TORCH_BACKEND:-cpu}
         TORCH_CUDA_INDEX: ${TORCH_CUDA_INDEX:-cu128}
+        TORCH_ROCM_INDEX: ${TORCH_ROCM_INDEX:-rocm6.3}
     ports:
       - "${NODE_PORT}:${NODE_PORT}"
     volumes:
@@ -172,6 +173,8 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - "exec /app/llama-server ${LLAMA_SERVER_EXTRA_ARGS:-}"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:${LLAMA_SERVER_PORT:-8080}/health"]
 
   # the optional instruct LLM (text_to_instruct): a second, small llama-server. only the installer starts it
   instruct-server:
@@ -197,6 +200,8 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - "exec /app/llama-server ${INSTRUCT_SERVER_EXTRA_ARGS:-}"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:${INSTRUCT_SERVER_PORT:-8081}/health"]
 
 volumes:
   caddy_data:

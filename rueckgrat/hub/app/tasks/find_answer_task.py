@@ -77,6 +77,8 @@ class FindAnswerTask(Task):
             messages=messages, 
             temperature=0.1, 
             seed=random.randint(0, 100000),
+            conversation_id=self.get_conversation_id() or -1,
+            user_id=self.get_user_id(),
             max_new_tokens=REPLY_TOKENS
         )
         if not response_content:

@@ -101,6 +101,12 @@ public:
     DeployProgress getDeployProgress() const;
     // True while a deploy is queued or running.
     bool isDeployActive() const;
+
+    static std::string withHostAmdGidsEnv(const std::string& envFile,
+                                          const std::optional<uint32_t>& videoGid,
+                                          const std::optional<uint32_t>& renderGid);
+    static std::string withHostDockerGidEnv(const std::string& envFile,
+                                            const std::optional<uint32_t>& dockerGid);
     std::vector<ContainerStatus> getContainerStatuses() const;
 
     const std::filesystem::path& getStackDir() const;
@@ -140,6 +146,8 @@ private:
     static bool isHttpUrl(const std::string& value);
     static std::string safeDirName(const std::string& value);
     static std::string withSrcDirEnv(const std::string& envFile, const std::filesystem::path& srcDir);
+    static std::string withHostAmdGidsEnv(const std::string& envFile);
+    static std::string withHostDockerGidEnv(const std::string& envFile);
     static std::string tail(const std::string& text, size_t maxChars = 2000);
     static bool isSafeRelativePath(const std::filesystem::path& relPath);
     static bool isSafeModelsDir(const std::filesystem::path& modelsDir);

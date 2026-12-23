@@ -363,3 +363,60 @@ print(JSON.stringify(out));
     assert "2 agents running v0.51.1" in out["error"] and "latest release check failed" in out["error"]
     assert "update checks paused while offline" in out["offline"]
     assert "No paired agents yet" in out["none"] and "No paired agents yet" in out["unchecked_none"]
+
+
+def test_source_http_404_reports_error_detail(manager, monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    def fake_urlopen(req, timeout=5.0):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", hdrs=None, fp=None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    checker = UpdateChecker(manager)
+    src = checker._check_source()
+    assert src["status"] == "error"
+    assert "HTTP 404" in src["error"]
+    assert src["source_url"] == SOURCE
+
+
+def test_dashboard_surfaces_source_update_error(tmp_path):
+    html = DashboardPage().render(cluster_name="production")
+    scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
+    source = "\n".join(scripts)
+    start = source.index("function dashAgentVersion(")
+    end = source.index("async function checkDashUpdates(")
+    funcs = source[start:end]
+    gjs = shutil.which("gjs")
+    if not gjs:
+        pytest.skip("gjs not installed")
+    harness = r"""
+let dashUpdatesOverride = null;
+let dashUpdatesChecking = false;
+const makeEl = () => ({ innerHTML: "", textContent: "", disabled: false, hidden: false, classList: { toggle(c, v) { if (c === "hidden") this.hidden = !!v; } } });
+const elements = { dashAgentStatus: makeEl(), dashUpdates: makeEl(), dashUpdatesChecked: makeEl(), dashCheckUpdates: makeEl() };
+const document = { getElementById: id => elements[id] || null };
+function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+""" + funcs + r"""
+renderDashUpdates({
+  nodes: [],
+  updates: {
+    offline: false,
+    checking: false,
+    checked_at: "2026-12-23T01:00:00+00:00",
+    source: { status: "error", source_url: "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/deleted.tar.gz", error: "HTTP 404 Not Found" },
+    agents: { status: "up_to_date", latest_agent_version: "0.51.1", outdated_nodes: [] }
+  }
+});
+print(JSON.stringify({ html: elements.dashUpdates.innerHTML, hidden: elements.dashUpdates.hidden }));
+"""
+    path = tmp_path / "source_err.js"
+    path.write_text(harness)
+    run = subprocess.run([gjs, str(path)], capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr
+    import json
+    out = json.loads(run.stdout)
+    assert out["hidden"] is False
+    assert "HTTP 404 Not Found" in out["html"]
+    assert "deleted.tar.gz" in out["html"]
+    assert "dot-err" in out["html"]

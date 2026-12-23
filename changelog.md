@@ -1,6 +1,18 @@
 Changelog
 =========
 
+0.51.3
+------
+
+- #333 faster-whisper CUDA STT packaging: install nvidia-cublas-cu12 and nvidia-cudnn-cu12 in rueckgrat/node/Dockerfile for CUDA nodes with INSTALL_STT=true even when no PyTorch roles are enabled, and register pip's nvidia/*/lib directories with ldconfig so ctranslate2 finds libcublas.so.12
+- #332 image generation on AMD ROCm under the new installer: rueckgrat-agent now injects numeric host HOST_AMD_VIDEO and HOST_AMD_RENDER GIDs into .env (via /dev/kfd and host group lookup) and probes amd_gfx from KFD topology, and StackRenderer and compose.yml now pass TORCH_ROCM_INDEX (rocm6.4 for RDNA4 gfx120* GPUs, rocm6.3 otherwise) so ROCm containers have GPU access and the matching PyTorch wheel
+- Hub Docker socket access: rueckgrat-agent now injects numeric HOST_DOCKER_GID into .env (from /var/run/docker.sock or the docker group) and StackRenderer, buildDefaultHubStack, and compose.yml include group_add for HOST_DOCKER_GID on the hub service so hubuser can access Docker for Chat Files, SMB shares, and sandbox reaping
+- Dashboard LAN HTTPS URL: added default_sni to the generated and static Caddyfiles so IP-literal HTTPS requests (such as https://<LAN-IP>) without TLS SNI serve the Hub certificate instead of failing the TLS handshake
+- Usage Analytics attribution: pass conversation_id and user_id from chat, tool, agent-job, translation, transcript, and image-prompt LLM callers through Infrastructure.chat into LlmTelemetry so Per-User Usage and Heaviest Conversations attribute properly while keeping system maintenance calls under System
+- Dashboard source update errors: UpdateChecker now records HTTP status / network error details on failed source archive HEAD checks and DashboardPage surfaces them with a link to Cluster settings instead of failing silently
+- Surveillance smoke detection: loosened existing SmokeBackground change thresholds (PIXEL_THRESHOLD 12 -> 20, CHANGED_RATIO 0.05 -> 0.06, MEAN_DELTA 6.0 -> 8.5, FULL_FRAME_CHANGE 0.6 -> 0.75) to reduce bright wall/window false alarms
+- llama-server / instruct-server healthcheck: override the upstream llama.cpp image's hardcoded port 8080 HEALTHCHECK in StackRenderer and compose.yml using the configured LLAMA_SERVER_PORT / INSTRUCT_SERVER_PORT so instruct-server on port 8081 reports healthy
+
 0.51.2
 ------
 

@@ -373,6 +373,11 @@ function renderDashUpdates(data) {
   if (src.status === "update_available") {
     lines.push('<div><span class="status-dot dot-warn"></span>The source archive on GitHub changed since the last deploy. ' +
       '<a href="/cluster">Apply &amp; Deploy in Cluster</a> to rebuild hub and nodes from it.</div>');
+  } else if (src.status === "error") {
+    const detail = src.error ? (" (" + escapeHtml(src.error) + ")") : "";
+    const urlPart = src.source_url ? (' <code>' + escapeHtml(src.source_url) + '</code>') : "";
+    lines.push('<div><span class="status-dot dot-err"></span>Could not check source archive' + urlPart + detail +
+      '. <a href="/cluster">Check the Source URL in Cluster</a>.</div>');
   }
   renderDashAgentStatus(data, ag);
   box.innerHTML = lines.join("");

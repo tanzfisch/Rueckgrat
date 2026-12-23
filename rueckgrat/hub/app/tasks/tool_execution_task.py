@@ -191,6 +191,8 @@ class ToolExecutionTask(Task):
             messages=messages,
             temperature=0.0,
             seed=1337,
+            conversation_id=conversation_id if conversation_id is not None else (self.get_conversation_id() or -1),
+            user_id=self.get_user_id(),
             max_new_tokens=self.infrastructure.long_reply_tokens(),
             info=info
         )
