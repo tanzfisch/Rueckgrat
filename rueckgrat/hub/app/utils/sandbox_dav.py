@@ -52,6 +52,28 @@ class SandboxDav(FileShare):
         self._listings: dict[tuple[str, str], tuple[float, list[dict]]] = {}
         self._lock = threading.Lock()
         self._wsgi = None
+        self._rate_limiter = None
+
+    def set_rate_limiter(self, rate_limiter) -> None:
+        self._rate_limiter = rate_limiter
+
+    def check_rate_limit(self, environ: dict, user_name: str) -> int:
+        if self._rate_limiter is None:
+            return 0
+        from app.cluster.hub_manager_access import HubManagerAccess
+        return self._rate_limiter.check(HubManagerAccess.client_ip_from_environ(environ), user_name)
+
+    def record_auth_failure(self, environ: dict, user_name: str) -> None:
+        if self._rate_limiter is None:
+            return
+        from app.cluster.hub_manager_access import HubManagerAccess
+        self._rate_limiter.record_failure(HubManagerAccess.client_ip_from_environ(environ), user_name)
+
+    def record_auth_success(self, environ: dict, user_name: str) -> None:
+        if self._rate_limiter is None:
+            return
+        from app.cluster.hub_manager_access import HubManagerAccess
+        self._rate_limiter.record_success(HubManagerAccess.client_ip_from_environ(environ), user_name)
 
     def wsgi(self):
         """the wsgidav app of the share, made once"""
@@ -248,9 +270,14 @@ class _Users(BaseDomainController):
         return True
 
     def basic_auth_user(self, realm, user_name, password, environ):
+        retry_after = self._dav.check_rate_limit(environ, user_name)
+        if retry_after > 0:
+            raise DAVError(429, "Too many login attempts", add_headers=[("Retry-After", str(retry_after))])
         user_id = self._dav.user(user_name, password)
         if user_id is None:
+            self._dav.record_auth_failure(environ, user_name)
             return False
+        self._dav.record_auth_success(environ, user_name)
         environ[USER_ID] = user_id
         return True
 

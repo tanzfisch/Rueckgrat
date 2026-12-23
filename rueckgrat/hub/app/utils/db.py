@@ -800,7 +800,10 @@ class ChatDB:
 
     def update_password(self, user_id: int, passwd: str) -> bool:
         with self.get_connection() as conn:
-            cursor = conn.execute("UPDATE users SET password = ? WHERE id = ?", (passwd, user_id))
+            cursor = conn.execute(
+                "UPDATE users SET password = ?, session_version = session_version + 1 WHERE id = ?",
+                (passwd, user_id),
+            )
             conn.commit()
             return cursor.rowcount == 1
 
@@ -4630,6 +4633,23 @@ class ChatDB:
             )""")
         for column in ("created_at", "conversation_id", "user_id", "model"):
             cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_inference_usage_{column} ON inference_usage({column})")
+        # per-host GPU, CPU and RAM utilization sampled at each inference end (one row per host and inference).
+        # A separate table, so existing inference_usage rows and tables stay untouched; NULL = the host did not
+        # report that value (no GPU, older agent without CPU utilization)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS inference_usage_hosts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                usage_id INTEGER NOT NULL,
+                node_id TEXT NOT NULL,
+                hostname TEXT NOT NULL DEFAULT '',
+                gpu_util_pct REAL,
+                cpu_util_pct REAL,
+                ram_util_pct REAL,
+                ram_used_mb REAL,
+                ram_total_mb REAL
+            )""")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_inference_usage_hosts_usage ON inference_usage_hosts(usage_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_inference_usage_hosts_node ON inference_usage_hosts(node_id)")
 
     @classmethod
     def _usage_time(cls, value) -> str:
@@ -4689,6 +4709,34 @@ class ChatDB:
             logger.error(f"failed recording inference usage: {e}")
             return None
 
+    def record_inference_usage_hosts(self, usage_id: int, hosts: list[dict]) -> int:
+        """logs the per-host resource samples (node_id, hostname, gpu_util_pct, cpu_util_pct, ram_util_pct,
+        ram_used_mb, ram_total_mb) taken at the end of inference usage_id. Returns how many rows were stored."""
+        usage_id = self._usage_int(usage_id)
+        if usage_id is None or not hosts:
+            return 0
+        rows = []
+        for host in hosts:
+            if not isinstance(host, dict) or not host.get("node_id"):
+                continue
+            rows.append((usage_id, str(host["node_id"]), str(host.get("hostname") or ""),
+                         self._usage_float(host.get("gpu_util_pct")), self._usage_float(host.get("cpu_util_pct")),
+                         self._usage_float(host.get("ram_util_pct")), self._usage_float(host.get("ram_used_mb")),
+                         self._usage_float(host.get("ram_total_mb"))))
+        if not rows:
+            return 0
+        try:
+            with self.get_connection() as conn:
+                conn.executemany("""
+                    INSERT INTO inference_usage_hosts (usage_id, node_id, hostname, gpu_util_pct, cpu_util_pct,
+                                                       ram_util_pct, ram_used_mb, ram_total_mb)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", rows)
+                conn.commit()
+            return len(rows)
+        except Exception as e:
+            logger.error(f"failed recording per-host inference usage: {e}")
+            return 0
+
     @classmethod
     def usage_range_start(cls, range_key: str) -> str | None:
         """the first created_at of a usage range (24h, 7d, 30d), None for all; ValueError for another range"""
@@ -4700,6 +4748,42 @@ class ChatDB:
     @staticmethod
     def _usage_round(value) -> float | None:
         return None if value is None else round(float(value), 1)
+
+    def _usage_hosts(self, conn, where: str, args: tuple) -> list[dict]:
+        """per-host averages of the GPU, CPU and RAM utilization sampled at inference end within the range, with
+        the number of samples of each (NULL samples are left out of the average; a host without any GPU sample
+        has avg_gpu_util_pct None). The hostname is the one of the host's latest sample."""
+        hosts = []
+        join_where = ("WHERE " + where[len("WHERE "):]) if where else ""
+        for r in conn.execute(f"""
+            SELECT h.node_id, h.hostname, COUNT(*) AS samples,
+                   AVG(h.gpu_util_pct) AS avg_gpu_util_pct, COUNT(h.gpu_util_pct) AS gpu_samples,
+                   AVG(h.cpu_util_pct) AS avg_cpu_util_pct, COUNT(h.cpu_util_pct) AS cpu_samples,
+                   AVG(h.ram_util_pct) AS avg_ram_util_pct, COUNT(h.ram_util_pct) AS ram_samples,
+                   AVG(h.ram_used_mb) AS avg_ram_used_mb, MAX(h.ram_total_mb) AS ram_total_mb
+            FROM inference_usage_hosts h JOIN inference_usage u ON u.id = h.usage_id
+            {join_where}
+            GROUP BY h.node_id
+            ORDER BY samples DESC, h.node_id""", args):
+            latest = conn.execute(f"""
+                SELECT h.hostname FROM inference_usage_hosts h JOIN inference_usage u ON u.id = h.usage_id
+                {join_where + ' AND' if join_where else 'WHERE'} h.node_id = ?
+                ORDER BY u.created_at DESC, h.id DESC LIMIT 1""", args + (r["node_id"],)).fetchone()
+            hosts.append({
+                "node_id": r["node_id"],
+                "hostname": (latest["hostname"] if latest else "") or r["hostname"] or r["node_id"],
+                "samples": r["samples"],
+                "avg_gpu_util_pct": self._usage_round(r["avg_gpu_util_pct"]),
+                "gpu_samples": r["gpu_samples"],
+                "avg_cpu_util_pct": self._usage_round(r["avg_cpu_util_pct"]),
+                "cpu_samples": r["cpu_samples"],
+                "avg_ram_util_pct": self._usage_round(r["avg_ram_util_pct"]),
+                "ram_samples": r["ram_samples"],
+                "avg_ram_used_mb": self._usage_round(r["avg_ram_used_mb"]),
+                "ram_total_mb": self._usage_round(r["ram_total_mb"]),
+            })
+        hosts.sort(key=lambda h: (h["hostname"].lower(), h["node_id"]))
+        return hosts
 
     def get_usage_analytics(self, range_key: str = "7d") -> dict:
         """#326 usage analytics of a range: overall summary, per-model breakdown (models that dominate, by total
@@ -4796,5 +4880,7 @@ class ChatDB:
                     "last_active": r["last_active"],
                 })
 
+            hosts = self._usage_hosts(conn, where, args)
+
         return {"range": range_key, "since": since, "summary": summary, "models": models,
-                "users": users, "conversations": conversations}
+                "users": users, "conversations": conversations, "hosts": hosts}

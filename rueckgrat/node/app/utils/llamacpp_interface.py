@@ -1,3 +1,4 @@
+import os
 import requests
 import re
 import json
@@ -9,9 +10,10 @@ LLAMA_TIMEOUT = 240     # seconds, when the request has no timeout (chat). jobs 
 READY_TIMEOUT = 2       # seconds for llama-server's /health in ready()
 
 class LLamaCppInterface:
-    def __init__(self, host: str, port: int):
+    def __init__(self, host: str, port: int, api_key: str | None = None):
         self.url = f"http://{host}:{port}/v1/chat/completions"
         self.health_url = f"http://{host}:{port}/health"     # 200 once the model is loaded, 503 while it loads
+        self._api_key = (api_key if api_key is not None else os.environ.get("LLAMA_API_KEY", "")).strip()
         self._cancelled = set()  # stream ids the hub cancelled, checked per streamed line
 
         logger.info(f"startup llama interface")
@@ -71,11 +73,15 @@ class LLamaCppInterface:
         so llama-server stops generating"""
         self._cancelled.add(stream_id)
 
+    def _request_headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        return headers
+
     def chat(self, request: ChatRequestLlama, callback=None) -> ChatResponse:
         payload = self._build_payload(request)
-        headers = {
-            "Content-Type": "application/json"
-        }
+        headers = self._request_headers()
         try:
             if request.stream:
                 logger.info("using stream")

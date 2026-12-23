@@ -160,6 +160,28 @@ class ClusterManager:
             """)
             conn.commit()
 
+    @staticmethod
+    def _initial_secret(env_var: str, *, forbidden: str = "") -> str:
+        val = os.environ.get(env_var, "").strip()
+        if val and val != forbidden:
+            return val
+        return secrets.token_hex(32)
+
+    def _ensure_cluster_secret(self, key: str, env_var: str, *, forbidden: str = "") -> str:
+        raw_map = self._raw_settings_map()
+        existing = (raw_map.get(key) or "").strip()
+        if existing and existing != forbidden:
+            return existing
+        value = self._initial_secret(env_var, forbidden=forbidden)
+        with self._db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            conn.commit()
+        return value
+
     def _ensure_default_settings(self) -> None:
         defaults = {
             "cluster_id": os.environ.get("RUECKGRAT_CLUSTER_ID", "").strip() or secrets.token_hex(8),
@@ -177,6 +199,9 @@ class ClusterManager:
             "advanced_json": "{}",
             "hf_token": "",
             "cloudflare_tunnel_token": "",
+            "hub_secret_key": self._initial_secret("HUB_SECRET_KEY", forbidden="change_this_later"),
+            "node_auth_token": self._initial_secret("NODE_AUTH_TOKEN"),
+            "llama_api_key": self._initial_secret("LLAMA_API_KEY"),
             "caddy_cert_pem": "",
             "caddy_key_pem": "",
             "caddy_cert_sans": "",
@@ -460,11 +485,19 @@ class ClusterManager:
             raw_map = self._raw_settings_map()
             adv["hf_token"] = (raw_map.get("hf_token") or "").strip()
             adv["cloudflare_tunnel_token"] = (raw_map.get("cloudflare_tunnel_token") or "").strip()
+            adv["hub_secret_key"] = self._ensure_cluster_secret(
+                "hub_secret_key", "HUB_SECRET_KEY", forbidden="change_this_later"
+            )
+            adv["node_auth_token"] = self._ensure_cluster_secret("node_auth_token", "NODE_AUTH_TOKEN")
+            adv["llama_api_key"] = self._ensure_cluster_secret("llama_api_key", "LLAMA_API_KEY")
         else:
             adv["hf_token"] = "***" if settings.get("advanced", {}).get("hf_token_set") else ""
             adv["cloudflare_tunnel_token"] = (
                 "***" if settings.get("advanced", {}).get("cloudflare_tunnel_token_set") else ""
             )
+            adv["hub_secret_key"] = "***"
+            adv["node_auth_token"] = "***"
+            adv["llama_api_key"] = "***"
         return adv
 
     def _normalize_models(self, models: dict, existing: dict) -> dict:
@@ -2313,6 +2346,41 @@ class ClusterManager:
             for gpu in node["gpus"] if gpu["utilization_pct"] is not None
         ]
         return max(values) if values else None
+
+    def get_host_resource_usage(self) -> list[dict]:
+        """latest GPU, CPU and RAM utilization of every online paired node, from its last heartbeat (usage analytics
+        samples this at inference end). gpu_util_pct is the node's highest GPU utilization, None without a GPU or
+        when it is not reported; cpu_util_pct is None for agents that do not report it yet; ram_util_pct is the
+        share of RAM in use (total minus available)."""
+        telemetry = {node["node_id"]: node for node in self.get_gpu_telemetry()}
+        result = []
+        for node in self.list_nodes():
+            if not node.get("online"):
+                continue
+            hardware = node.get("hardware") if isinstance(node.get("hardware"), dict) else {}
+            gpu_values = [
+                gpu["utilization_pct"]
+                for gpu in telemetry.get(node.get("node_id"), {}).get("gpus", [])
+                if gpu["utilization_pct"] is not None
+            ]
+            cpu = self._gpu_number(hardware.get("cpu_util_pct"))
+            ram_total = self._gpu_number(hardware.get("ram_total_mb"))
+            ram_free = self._gpu_number(hardware.get("ram_free_mb"))
+            ram_used = None
+            ram_pct = None
+            if ram_total is not None and ram_total > 0 and ram_free is not None:
+                ram_used = max(0.0, ram_total - ram_free)
+                ram_pct = min(100.0, 100.0 * ram_used / ram_total)
+            result.append({
+                "node_id": node.get("node_id"),
+                "hostname": node.get("hostname") or node.get("node_id") or "",
+                "gpu_util_pct": max(gpu_values) if gpu_values else None,
+                "cpu_util_pct": None if cpu is None else min(cpu, 100.0),
+                "ram_util_pct": None if ram_pct is None else round(ram_pct, 1),
+                "ram_used_mb": None if ram_used is None else round(ram_used),
+                "ram_total_mb": None if ram_total is None or ram_total <= 0 else round(ram_total),
+            })
+        return result
 
     def _detect_gpu_backend(self, hardware: dict) -> str:
         gpus = hardware.get("gpus") if isinstance(hardware, dict) else None

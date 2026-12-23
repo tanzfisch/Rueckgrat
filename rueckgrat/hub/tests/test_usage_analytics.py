@@ -278,7 +278,7 @@ def test_analytics_page_in_nav_and_valid_js(client, tmp_path):
     assert "<title>" in html and "Usage Analytics" in html
     nav = re.search(r'<nav id="siteNav".*?</nav>', html, re.S).group(0)
     labels = re.findall(r">([A-Za-z]+)</a>", nav)
-    assert labels == ["Dashboard", "Cluster", "Logs", "Users", "Analytics", "Debug"]
+    assert labels == ["Dashboard", "Cluster", "Users", "Analytics", "Logs", "Debug"]
     assert 'href="/analytics" class="active"' in nav
     for marker in ('id="anRanges"', 'data-range="24h"', 'data-range="all"', "Model Dominance", "Per-User Usage",
                    "Heaviest Conversations", "No inferences recorded in this time range yet."):
@@ -360,3 +360,123 @@ def test_chat_task_and_stream_telemetry_attribute_user_and_conversation(tmp_path
         with telemetry._lock:
             if analytics.record_inference in telemetry._listeners:
                 telemetry._listeners.remove(analytics.record_inference)
+
+
+# ---- per-host GPU, CPU and RAM utilization ----
+
+def _host_rows(db):
+    with db.get_connection() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM inference_usage_hosts ORDER BY id")]
+
+
+def _add_node(db, node_id, hostname, hardware, seen="datetime('now')"):
+    import json
+    with db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO cluster_nodes (node_id, hostname, mode, auth_token, hardware_json, last_seen_at) "
+            f"VALUES (?, ?, 'worker', ?, ?, {seen})",
+            (node_id, hostname, "tok-" + node_id, json.dumps(hardware)),
+        )
+        conn.commit()
+
+
+def test_hosts_table_created_and_added_to_existing_db(db, tmp_path):
+    with db.get_connection() as conn:
+        columns = [r["name"] for r in conn.execute("PRAGMA table_info(inference_usage_hosts)")]
+        indexes = {r["name"] for r in conn.execute("PRAGMA index_list(inference_usage_hosts)")}
+    assert columns == ["id", "usage_id", "node_id", "hostname", "gpu_util_pct", "cpu_util_pct", "ram_util_pct",
+                       "ram_used_mb", "ram_total_mb"]
+    assert {"idx_inference_usage_hosts_usage", "idx_inference_usage_hosts_node"} <= indexes
+    # a db from before per-host samples: inferences without host rows, table missing
+    old = db.record_inference_usage(model="m", prompt_tokens=1, completion_tokens=1, gpu_util_pct=50)
+    with db.get_connection() as conn:
+        conn.execute("DROP TABLE inference_usage_hosts")
+        conn.commit()
+    reopened = ChatDB(str(tmp_path / "analytics.db"))
+    assert reopened.get_usage_analytics("all")["hosts"] == []
+    assert reopened.record_inference_usage_hosts(old, [{"node_id": "n1", "cpu_util_pct": 10}]) == 1
+    ChatDB(str(tmp_path / "analytics.db"))      # reopening again keeps the table and its rows
+    assert len(_host_rows(reopened)) == 1
+
+
+def test_host_resource_usage_from_heartbeats(db):
+    manager = ClusterManager(db, renderer=StackRenderer())
+    _add_node(db, "gpu-1", "workstation", {
+        "gpus": [{"name": "a", "utilization_pct": 30}, {"name": "b", "utilization_pct": 70}],
+        "cpu_util_pct": 12.5, "ram_total_mb": 32000, "ram_free_mb": 8000})
+    _add_node(db, "gw-1", "rueckgrat.gateway", {"gpus": [], "ram_total_mb": 4000, "ram_free_mb": 3000})
+    _add_node(db, "off-1", "offline", {"cpu_util_pct": 99}, seen="datetime('now', '-1 day')")
+    hosts = {h["node_id"]: h for h in manager.get_host_resource_usage()}
+    assert set(hosts) == {"gpu-1", "gw-1"}             # offline nodes are not sampled
+    gpu = hosts["gpu-1"]
+    assert gpu["hostname"] == "workstation" and gpu["gpu_util_pct"] == 70.0 and gpu["cpu_util_pct"] == 12.5
+    assert gpu["ram_util_pct"] == 75.0 and gpu["ram_used_mb"] == 24000 and gpu["ram_total_mb"] == 32000
+    gateway = hosts["gw-1"]
+    assert gateway["gpu_util_pct"] is None and gateway["cpu_util_pct"] is None    # no GPU, agent without CPU usage
+    assert gateway["ram_util_pct"] == 25.0
+
+
+def test_listener_records_per_host_samples_and_isolates_host_sampler_errors(db):
+    samples = [
+        {"node_id": "gpu-1", "hostname": "workstation", "gpu_util_pct": 61, "cpu_util_pct": 20, "ram_util_pct": 50,
+         "ram_used_mb": 16000, "ram_total_mb": 32000},
+        {"node_id": "gw-1", "hostname": "rueckgrat.gateway", "gpu_util_pct": None, "cpu_util_pct": None,
+         "ram_util_pct": 25, "ram_used_mb": 1000, "ram_total_mb": 4000},
+    ]
+    analytics = UsageAnalytics(db, gpu_sampler=lambda: 61.0, host_sampler=lambda: samples)
+    analytics.record_inference({"model": "m", "prompt_tokens": 1, "completion_tokens": 2})
+    rows = _host_rows(db)
+    assert [r["usage_id"] for r in rows] == [_rows(db)[0]["id"]] * 2
+    assert rows[0]["hostname"] == "workstation" and rows[0]["gpu_util_pct"] == 61.0 and rows[0]["cpu_util_pct"] == 20.0
+    assert rows[1]["gpu_util_pct"] is None and rows[1]["cpu_util_pct"] is None and rows[1]["ram_util_pct"] == 25.0
+
+    def broken_hosts():
+        raise RuntimeError("no cluster")
+    analytics = UsageAnalytics(db, host_sampler=broken_hosts)
+    analytics.record_inference({"model": "m", "prompt_tokens": 1, "completion_tokens": 2})
+    assert len(_rows(db)) == 2 and len(_host_rows(db)) == 2 and analytics.get_counts()["recorded"] == 1
+
+
+def test_per_host_averages_nulls_ranges_and_latest_hostname(db):
+    add = db.record_inference_usage
+    recent = add(model="m", prompt_tokens=1, completion_tokens=1, created_at=_ago(1))
+    older = add(model="m", prompt_tokens=1, completion_tokens=1, created_at=_ago(3 * 24))
+    old = add(model="m", prompt_tokens=1, completion_tokens=1, created_at=_ago(40 * 24))
+    db.record_inference_usage_hosts(recent, [
+        {"node_id": "gpu-1", "hostname": "renamed", "gpu_util_pct": 80, "cpu_util_pct": 30, "ram_util_pct": 60,
+         "ram_used_mb": 19200, "ram_total_mb": 32000},
+        {"node_id": "gw-1", "hostname": "rueckgrat.gateway", "ram_util_pct": 20, "ram_used_mb": 800, "ram_total_mb": 4000},
+    ])
+    db.record_inference_usage_hosts(older, [
+        {"node_id": "gpu-1", "hostname": "workstation", "gpu_util_pct": 40, "cpu_util_pct": 10, "ram_util_pct": 40,
+         "ram_used_mb": 12800, "ram_total_mb": 32000},
+    ])
+    db.record_inference_usage_hosts(old, [{"node_id": "gpu-1", "hostname": "workstation", "gpu_util_pct": 5}])
+    assert db.record_inference_usage_hosts(old, [{"hostname": "no node id"}, "junk"]) == 0
+
+    hosts = db.get_usage_analytics("7d")["hosts"]
+    assert [h["hostname"] for h in hosts] == ["renamed", "rueckgrat.gateway"]
+    gpu = hosts[0]
+    assert gpu["samples"] == 2 and gpu["gpu_samples"] == 2
+    assert gpu["avg_gpu_util_pct"] == 60.0 and gpu["avg_cpu_util_pct"] == 20.0 and gpu["avg_ram_util_pct"] == 50.0
+    assert gpu["avg_ram_used_mb"] == 16000.0 and gpu["ram_total_mb"] == 32000.0
+    gateway = hosts[1]
+    assert gateway["samples"] == 1 and gateway["gpu_samples"] == 0 and gateway["cpu_samples"] == 0
+    assert gateway["avg_gpu_util_pct"] is None and gateway["avg_cpu_util_pct"] is None   # no GPU: not 0
+    assert gateway["avg_ram_util_pct"] == 20.0
+
+    assert [h["samples"] for h in db.get_usage_analytics("24h")["hosts"]] == [1, 1]
+    all_hosts = {h["node_id"]: h for h in db.get_usage_analytics("all")["hosts"]}
+    assert all_hosts["gpu-1"]["samples"] == 3 and all_hosts["gpu-1"]["avg_gpu_util_pct"] == pytest.approx(41.7, abs=0.1)
+
+
+def test_analytics_api_and_page_show_per_host_utilization(client, db):
+    usage_id = db.record_inference_usage(model="m", prompt_tokens=1, completion_tokens=1)
+    db.record_inference_usage_hosts(usage_id, [{"node_id": "gw-1", "hostname": "rueckgrat.gateway", "ram_util_pct": 25}])
+    data = client.get("/api/cluster/analytics?range=all", headers=ADMIN).json()
+    assert data["hosts"][0]["node_id"] == "gw-1" and data["hosts"][0]["avg_gpu_util_pct"] is None
+    assert "avg_gpu_util_pct" in data["summary"]          # kept for compatibility
+    html = client.get("/analytics").text
+    for marker in ('id="analyticsHosts"', "Per-Host Utilization", "Avg CPU %", "Avg RAM %", "renderAnHosts(data.hosts)"):
+        assert marker in html
+    assert "Avg GPU Util" not in html and "sampled at inference end" not in html

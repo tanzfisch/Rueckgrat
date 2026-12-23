@@ -43,6 +43,7 @@ private:
     Config m_config;
     std::atomic<bool> m_stopRequested{false};
     std::atomic<bool> m_started{false};
+    std::string m_lastError;
 
     CommandRunner m_commandRunner;
     NodeIdentity m_identity;

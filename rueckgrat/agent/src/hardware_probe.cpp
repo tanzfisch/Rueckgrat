@@ -1,6 +1,8 @@
 #include "hardware_probe.h"
 
 #include <algorithm>
+#include <cmath>
+#include <mutex>
 #include <cctype>
 #include <fstream>
 #include <iomanip>
@@ -107,6 +109,7 @@ nlohmann::json HardwareProbe::Snapshot::toJson() const {
         {"cpu_cores", cpuCores},
         {"ram_total_mb", ramTotalMb},
         {"ram_free_mb", ramFreeMb},
+        {"cpu_util_pct", cpuUtilizationPct.has_value() ? nlohmann::json(*cpuUtilizationPct) : nlohmann::json(nullptr)},
         {"disk_total_gb", diskTotalGb},
         {"disk_free_gb", diskFreeGb},
         {"gpus", std::move(gpuArray)},
@@ -125,6 +128,9 @@ HardwareProbe::Snapshot HardwareProbe::Snapshot::fromJson(const nlohmann::json& 
     snap.cpuCores = data.value("cpu_cores", uint32_t{0});
     snap.ramTotalMb = data.value("ram_total_mb", uint64_t{0});
     snap.ramFreeMb = data.value("ram_free_mb", uint64_t{0});
+    if (data.contains("cpu_util_pct") && data["cpu_util_pct"].is_number()) {
+        snap.cpuUtilizationPct = data["cpu_util_pct"].get<double>();
+    }
     snap.diskTotalGb = data.value("disk_total_gb", uint64_t{0});
     snap.diskFreeGb = data.value("disk_free_gb", uint64_t{0});
 
@@ -142,16 +148,19 @@ HardwareProbe::Snapshot HardwareProbe::Snapshot::fromJson(const nlohmann::json& 
 HardwareProbe::HardwareProbe(const CommandRunner& runner,
                              std::filesystem::path diskPath,
                              std::filesystem::path drmPath,
-                             std::filesystem::path kfdTopologyPath)
+                             std::filesystem::path kfdTopologyPath,
+                             std::filesystem::path procStatPath)
     : m_runner(runner),
       m_diskPath(std::move(diskPath)),
       m_drmPath(std::move(drmPath)),
-      m_kfdTopologyPath(std::move(kfdTopologyPath)) {}
+      m_kfdTopologyPath(std::move(kfdTopologyPath)),
+      m_procStatPath(std::move(procStatPath)) {}
 
 HardwareProbe::Snapshot HardwareProbe::probe() const {
     Snapshot snapshot;
     snapshot.cpuCores = std::thread::hardware_concurrency();
     probeMemory(snapshot);
+    probeCpu(snapshot);
     probeDisk(snapshot);
     probeGpus(snapshot);
     if (!snapshot.gpus.empty()) {
@@ -191,6 +200,51 @@ void HardwareProbe::probeMemory(Snapshot& snapshot) const {
 
     snapshot.ramTotalMb = totalKb / 1024;
     snapshot.ramFreeMb = (availableKb > 0 ? availableKb : freeKb) / 1024;
+}
+
+void HardwareProbe::probeCpu(Snapshot& snapshot) const {
+    // The aggregate "cpu" line of /proc/stat: user nice system idle iowait irq softirq steal ...
+    std::ifstream stat(m_procStatPath);
+    if (!stat.is_open()) {
+        return;
+    }
+    std::string line;
+    while (std::getline(stat, line)) {
+        std::istringstream iss(line);
+        std::string label;
+        if (!(iss >> label) || label != "cpu") {
+            continue;
+        }
+        uint64_t total = 0;
+        uint64_t idle = 0;
+        uint64_t value = 0;
+        int field = 0;
+        while (field < 8 && iss >> value) {
+            total += value;
+            if (field == 3 || field == 4) {   // idle, iowait
+                idle += value;
+            }
+            ++field;
+        }
+        if (field < 4) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(m_cpuMutex);
+        if (m_prevCpuTotal.has_value() && total > *m_prevCpuTotal) {
+            const uint64_t totalDelta = total - *m_prevCpuTotal;
+            const uint64_t idleDelta = idle >= *m_prevCpuIdle ? idle - *m_prevCpuIdle : 0;
+            const double busy = 1.0 - static_cast<double>(std::min(idleDelta, totalDelta)) / static_cast<double>(totalDelta);
+            m_lastCpuUtilizationPct = std::round(std::clamp(busy, 0.0, 1.0) * 1000.0) / 10.0;
+            m_prevCpuIdle = idle;
+            m_prevCpuTotal = total;
+        } else if (!m_prevCpuTotal.has_value()) {
+            m_prevCpuIdle = idle;
+            m_prevCpuTotal = total;
+        }
+        // counters that did not advance (two probes at once) keep the last utilization
+        snapshot.cpuUtilizationPct = m_lastCpuUtilizationPct;
+        return;
+    }
 }
 
 void HardwareProbe::probeDisk(Snapshot& snapshot) const {

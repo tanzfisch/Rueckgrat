@@ -115,7 +115,7 @@ void Agent::performHeartbeatTick() {
     const auto hardware = m_hardwareProbe.probe();
     const auto containers = m_stackManager.getContainerStatuses();
     const auto response = m_hubClient.sendHeartbeat(
-        hardware, containers, m_discovery.getPeers(), m_stackManager.getDeployProgress());
+        hardware, containers, m_discovery.getPeers(), m_stackManager.getDeployProgress(), m_lastError);
     if (!response.ok) {
         std::cerr << "[rueckgrat-agent] Heartbeat failed: " << response.error << "\n";
         return;
@@ -125,10 +125,14 @@ void Agent::performHeartbeatTick() {
         const auto updRes = m_selfUpdater.downloadAndApply(
             *response.updateDirective, RUECKGRAT_AGENT_VERSION, true);
         if (!updRes.ok) {
-            std::cerr << "[rueckgrat-agent] Self-update failed: " << updRes.error << "\n";
-        } else if (updRes.updated) {
-            requestStop();
-            return;
+            m_lastError = "Self-update failed: " + updRes.error;
+            std::cerr << "[rueckgrat-agent] " << m_lastError << "\n";
+        } else {
+            m_lastError.clear();
+            if (updRes.updated) {
+                requestStop();
+                return;
+            }
         }
     }
 

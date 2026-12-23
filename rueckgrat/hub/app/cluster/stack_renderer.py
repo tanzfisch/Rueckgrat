@@ -445,6 +445,9 @@ class StackRenderer:
             out["service_settings"] = ov["service_settings"]
         out["hf_token"] = str(ov.get("hf_token") or "").strip()
         out["cloudflare_tunnel_token"] = str(ov.get("cloudflare_tunnel_token") or "").strip()
+        out["hub_secret_key"] = str(ov.get("hub_secret_key") or "").strip()
+        out["node_auth_token"] = str(ov.get("node_auth_token") or "").strip()
+        out["llama_api_key"] = str(ov.get("llama_api_key") or "").strip()
         # older paired-node NOMAD settings: keep the address ClusterManager filled in for resolve_nomad
         for key in ("nomad_source", "nomad_node_url"):
             if ov.get(key):
@@ -834,6 +837,8 @@ class StackRenderer:
             "    environment:\n"
             "      SIGNUP_MODE: ${SIGNUP_MODE:-invite}\n"
             "      HUB_PORT: ${HUB_PORT:-14223}\n"
+            "      HUB_SECRET_KEY: ${HUB_SECRET_KEY:-}\n"
+            "      NODE_AUTH_TOKEN: ${NODE_AUTH_TOKEN:-}\n"
             "      RUECKGRAT_CLUSTER_NAME: ${RUECKGRAT_CLUSTER_NAME}\n"
             "      HUB_DOCS: ${HUB_DOCS:-false}\n"
             "      HUB_FILE_SHARE: ${HUB_FILE_SHARE:-none}\n"
@@ -907,6 +912,10 @@ class StackRenderer:
             "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/client_common/rueckgrat_client/common:/node/app/common",
             "    environment:",
             "      NODE_PORT: ${NODE_PORT:-8001}",
+            "      NODE_AUTH_TOKEN: ${NODE_AUTH_TOKEN:-}",
+            "      LLAMA_API_KEY: ${LLAMA_API_KEY:-}",
+            "      LLAMA_SERVER_HOST: " + ("127.0.0.1" if host_network else "llama-server"),
+            "      INSTRUCT_SERVER_HOST: " + ("127.0.0.1" if host_network else "instruct-server"),
             "      LLAMA_SERVER_PORT: ${LLAMA_SERVER_PORT:-8080}",
             "      INSTRUCT_SERVER_PORT: ${INSTRUCT_SERVER_PORT:-8081}",
             "      HF_TOKEN: ${HF_TOKEN:-}",
@@ -972,11 +981,12 @@ class StackRenderer:
             "    volumes:",
             "      - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/models",
             "    ports:",
-            f"      - \"${{{prefix}_PORT:-{default_port}}}:${{{prefix}_PORT:-{default_port}}}\"",
+            f"      - \"127.0.0.1:${{{prefix}_PORT:-{default_port}}}:${{{prefix}_PORT:-{default_port}}}\"",
             "    restart: unless-stopped",
             "    environment:",
             f"      LLAMA_ARG_MODEL: ${{{prefix}_MODEL:-}}",
             "      LLAMA_ARG_HOST: 0.0.0.0",
+            "      LLAMA_ARG_API_KEY: ${LLAMA_API_KEY:-}",
             f"      LLAMA_ARG_PORT: ${{{prefix}_PORT:-{default_port}}}",
             f"      LLAMA_ARG_CTX_SIZE: ${{{prefix}_MAX_CONTEXT:-{default_ctx}}}",
             f"      LLAMA_ARG_N_GPU_LAYERS: ${{{prefix}_GPU_LAYERS:--1}}",
@@ -1098,7 +1108,15 @@ class StackRenderer:
             self._env_line("CLOUDFLARE_HUB_ADDR", cluster_advanced["cloudflare_hub_addr"]),
             self._env_line("CLOUDFLARE_TUNNEL_TOKEN", cluster_advanced["cloudflare_tunnel_token"]),
         ]
+        if "hub" in role_set or any(r in self.NODE_ROLES for r in role_set):
+            if cluster_advanced.get("node_auth_token"):
+                flags.append(self._env_line("NODE_AUTH_TOKEN", cluster_advanced["node_auth_token"]))
+        if any(r in self.NODE_ROLES for r in role_set) or "llama" in role_set or "instruct_llama" in role_set:
+            if cluster_advanced.get("llama_api_key"):
+                flags.append(self._env_line("LLAMA_API_KEY", cluster_advanced["llama_api_key"]))
         if "hub" in role_set:
+            if cluster_advanced.get("hub_secret_key"):
+                flags.append(self._env_line("HUB_SECRET_KEY", cluster_advanced["hub_secret_key"]))
             flags.extend([
                 self._env_line("HUB_DOCS", cluster_advanced["hub_docs"]),
                 self._env_line("HUB_FILE_SHARE", cluster_advanced["file_share"]),
