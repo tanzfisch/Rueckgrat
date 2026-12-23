@@ -110,6 +110,7 @@ declare -A pkg_check=(
 install_dependencies() {
     local deps=("$@")
     local missing_deps=()
+    local pkg check  # not the caller's pkg: bash locals are visible to the functions they call
     for pkg in "${deps[@]}"; do
         check="${pkg_check[$pkg]:-command -v $pkg &> /dev/null}"
         if ! eval "$check"; then
@@ -414,6 +415,12 @@ build_linux_packages() {
         arch_deps+=', "mpv", "gst-plugins-base"'
     fi
 
+    # never ship a package named after something else (a .deb named pkg-config replaces the system's pkg-config)
+    if [[ "$pkg" != "rueckgrat-$app" ]]; then
+        echo "❌ Error: the package name is '$pkg', expected 'rueckgrat-$app'"
+        return 1
+    fi
+
     # one nfpm config for deb, rpm and archlinux
     {
         cat <<EOF
@@ -460,6 +467,12 @@ EOF
         [[ $ext == archlinux ]] && file="$dest.pkg.tar.zst"
         rm -f "$file"
         if "$nfpm" pkg --config "$stage/nfpm.yaml" --packager "$ext" --target "$file" > /dev/null; then
+            if [[ $ext == deb ]] && command -v dpkg-deb &> /dev/null && [[ "$(dpkg-deb -f "$file" Package)" != "$pkg" ]]; then
+                echo "❌ Error: $file is the package '$(dpkg-deb -f "$file" Package)', expected '$pkg', removed"
+                rm -f "$file"
+                ok=false
+                continue
+            fi
             echo "✅ $ext: $file"
             update_entry "$app" "linux-$cpu" "$ext" "$file" || ok=false
         else
