@@ -217,5 +217,31 @@ int main() {
         EXPECT_EQ(amdRt.amdGfx, "gfx1200");
     }
 
+    // CPU utilization: from the change of the /proc/stat counters between two probes
+    {
+        TempDir cpuTmp("rg_hw_cpu");
+        const auto statPath = cpuTmp.path() / "stat";
+        MockCommandRunner cpuRunner([](const std::vector<std::string>&, const std::filesystem::path&) {
+            return CommandRunner::Result{1, {}};
+        });
+        { std::ofstream(statPath) << "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0 0 0\n"; }
+        HardwareProbe cpuProbe(cpuRunner, "/", "/nonexistent-drm-dir", "/nonexistent-kfd", statPath);
+        const auto first = cpuProbe.probe();
+        EXPECT_TRUE(!first.cpuUtilizationPct.has_value());          // no previous counters yet
+        EXPECT_TRUE(first.toJson()["cpu_util_pct"].is_null());
+        { std::ofstream(statPath) << "cpu  200 0 200 1000 0 0 0 0 0 0\ncpu0 100 0 100 500 0 0 0 0 0 0\n"; }
+        const auto second = cpuProbe.probe();                        // +400 total, +200 idle -> 50%
+        EXPECT_TRUE(second.cpuUtilizationPct.has_value() && *second.cpuUtilizationPct == 50.0);
+        EXPECT_EQ(second.toJson()["cpu_util_pct"].get<double>(), 50.0);
+        const auto same = cpuProbe.probe();                          // counters did not advance: last value kept
+        EXPECT_TRUE(same.cpuUtilizationPct.has_value() && *same.cpuUtilizationPct == 50.0);
+        const auto back = HardwareProbe::Snapshot::fromJson(second.toJson());
+        EXPECT_TRUE(back.cpuUtilizationPct.has_value() && *back.cpuUtilizationPct == 50.0);
+        EXPECT_TRUE(!HardwareProbe::Snapshot::fromJson(nlohmann::json::object()).cpuUtilizationPct.has_value());
+
+        HardwareProbe missingStat(cpuRunner, "/", "/nonexistent-drm-dir", "/nonexistent-kfd", cpuTmp.path() / "missing");
+        EXPECT_TRUE(!missingStat.probe().cpuUtilizationPct.has_value());
+    }
+
     return g_failures == 0 ? 0 : 1;
 }

@@ -30,7 +30,8 @@ public:
         const HardwareProbe::Snapshot& hardware,
         const std::vector<StackManager::ContainerStatus>& containers,
         const std::vector<LanDiscovery::Peer>& discoveredPeers = {},
-        const StackManager::DeployProgress& deploy = {}) const;
+        const StackManager::DeployProgress& deploy = {},
+        const std::string& lastError = {}) const;
 
     static HeartbeatResponse parseHeartbeatResponse(const std::string& body, int httpStatus);
 

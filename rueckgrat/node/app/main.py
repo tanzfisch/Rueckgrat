@@ -8,7 +8,7 @@ import requests
 from tqdm import tqdm
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from starlette.requests import ClientDisconnect
-from fastapi.responses import StreamingResponse, Response
+from fastapi.responses import JSONResponse, StreamingResponse, Response
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
 from app.utils import ModelRegistry, LLamaCppInterface, CleanupWorker
 from app.utils.capabilities import Modules
+from app.utils.node_auth import NodeAuth
 
 from app.common import (
     get_logger, set_log_level, ChatRequestLlama, ChatResponse, ImageRequest, ImageResponse, 
@@ -28,10 +29,10 @@ from app.common import (
 logger = get_logger()
 
 def _llama():
-    return LLamaCppInterface("host.docker.internal", os.getenv("LLAMA_SERVER_PORT"))
+    return LLamaCppInterface(os.getenv("LLAMA_SERVER_HOST") or "host.docker.internal", os.getenv("LLAMA_SERVER_PORT"))
 
 def _instruct():
-    return LLamaCppInterface("host.docker.internal", os.getenv("INSTRUCT_SERVER_PORT"))
+    return LLamaCppInterface(os.getenv("INSTRUCT_SERVER_HOST") or "host.docker.internal", os.getenv("INSTRUCT_SERVER_PORT"))
 
 def _image_gen():
     from app.utils.image_gen import ImageGen
@@ -104,7 +105,18 @@ async def lifespan(app: FastAPI):
     
     logger.info("node shut down")
 
-app = FastAPI(lifespan=lifespan)   
+app = FastAPI(lifespan=lifespan)
+node_auth = NodeAuth()
+
+@app.middleware("http")
+async def _enforce_node_auth(request: Request, call_next):
+    if not node_auth.allows_http_path(request.url.path) and not node_auth.is_authorized(request.headers.get("authorization")):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return await call_next(request)
 
 @app.get("/health")
 def health():
@@ -591,6 +603,9 @@ def install_model(request: InstallModelRequest):
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    if not node_auth.is_authorized(websocket.headers.get("authorization")):
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
     await websocket.accept()
 
     closed = asyncio.Event()

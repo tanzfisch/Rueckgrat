@@ -26,7 +26,8 @@ HubClient::HeartbeatResponse HubClient::sendHeartbeat(
     const HardwareProbe::Snapshot& hardware,
     const std::vector<StackManager::ContainerStatus>& containers,
     const std::vector<LanDiscovery::Peer>& discoveredPeers,
-    const StackManager::DeployProgress& deploy) const {
+    const StackManager::DeployProgress& deploy,
+    const std::string& lastError) const {
     const std::string hubUrl = m_state.getHubUrl();
     const std::string token = m_state.getAuthToken();
     const std::string expectedFp = toLowerHex(m_state.getHubCertFingerprint());
@@ -54,7 +55,8 @@ HubClient::HeartbeatResponse HubClient::sendHeartbeat(
         {"hardware", hardware.toJson()},
         {"containers", std::move(containerArray)},
         {"discovered_peers", std::move(peerArray)},
-        {"deploy", deploy.toJson()}
+        {"deploy", deploy.toJson()},
+        {"last_error", lastError}
     };
 
     const std::string endpoint = parsed.basePath + "/api/cluster/heartbeat";

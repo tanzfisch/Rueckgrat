@@ -50,7 +50,10 @@ from app.utils.user_location import UserLocation
 from app.utils.document_render import Diagram, DiagramFailed
 from app.utils.camera_broker import CameraBroker
 from app.cluster import ClusterManager, ClusterRouter
+from app.cluster.hub_manager_access import HubManagerAccess
+from app.cluster.hub_shell import HubShell
 from app.cluster.users_page import UsersPage
+from app.utils.login_rate_limiter import LoginRateLimiter
 from app.maintenance import MaintenanceSweeper, maintenance_tasks
 from collections import Counter
 from argon2 import PasswordHasher
@@ -79,7 +82,8 @@ async def lifespan(app: FastAPI):
     app.state.db = ChatDB(DB_PATH)
     app.state.cluster = ClusterManager(app.state.db)
     # #326 usage analytics: logs every finished LLM inference (LlmTelemetry listener) with the cluster's GPU utilization
-    app.state.usage_analytics = UsageAnalytics(app.state.db, app.state.cluster.get_gpu_utilization_pct)
+    app.state.usage_analytics = UsageAnalytics(app.state.db, app.state.cluster.get_gpu_utilization_pct,
+                                               app.state.cluster.get_host_resource_usage)
     app.state.usage_analytics.start()
     stale_jobs = app.state.db.fail_stale_jobs()     # their threads died with the last hub, before any new job can start
     if stale_jobs:
@@ -126,6 +130,8 @@ async def lifespan(app: FastAPI):
 
     # #193 #225 the contacts' files as a network drive (HUB_FILE_SHARE)
     if file_share is not None:
+        if isinstance(file_share, SandboxDav):
+            file_share.set_rate_limiter(login_rate_limiter)
         file_share.configure(app.state.db, verified_user_id)
         file_share.start()
         logger.info(f"the contacts' files are shared over {FileShare.kind()}")
@@ -181,12 +187,52 @@ if file_share is not None:
     file_share.mount(app)
 
 ########### user handling
-# signs every access and refresh token. set HUB_SECRET_KEY in rueckgrat/.env (e.g. openssl rand -hex 32).
-# the old built-in key stays the fallback so existing setups keep working, but anyone who knows it (it is
-# in the public repo) can mint tokens for any user. changing the key logs every device out once
-SECRET_KEY = os.environ.get("HUB_SECRET_KEY") or "change_this_later"
-if SECRET_KEY == "change_this_later":
-    logger.warning("HUB_SECRET_KEY is not set, tokens are signed with the public default key. set it in rueckgrat/.env")
+# #331 HTTP security headers middleware for Hub Management (and safe baseline headers elsewhere)
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    if HubManagerAccess.is_hub_manager_path(request.url.path, request.headers.get("accept", "")):
+        for header, value in HubShell.SECURITY_HEADERS.items():
+            response.headers.setdefault(header, value)
+    else:
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
+def _load_or_create_secret_key(db_path: str = DB_PATH) -> str:
+    """#331 Returns the JWT signing key from HUB_SECRET_KEY, or loads/creates a 32-byte random secret
+    persisted alongside the Hub DB (.secret_key with 0600 permissions). Never uses a hardcoded default."""
+    env_key = os.environ.get("HUB_SECRET_KEY", "").strip()
+    if env_key and env_key != "change_this_later":
+        return env_key
+
+    key_file = Path(db_path).parent / ".secret_key"
+    try:
+        if key_file.is_file():
+            stored = key_file.read_text(encoding="utf-8").strip()
+            if stored and stored != "change_this_later":
+                return stored
+    except OSError:
+        pass
+
+    generated = secrets.token_hex(32)
+    try:
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (generated + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.chmod(key_file, 0o600)
+        logger.info("generated and persisted a new HUB_SECRET_KEY in %s", key_file)
+    except OSError as exc:
+        logger.warning("could not persist generated HUB_SECRET_KEY to %s (%s); using ephemeral random key", key_file, exc)
+    return generated
+
+
+SECRET_KEY = _load_or_create_secret_key(DB_PATH)
+login_rate_limiter = LoginRateLimiter()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 SESSION_WATCH_SECONDS = 2       # how often an open websocket checks that its user's access has not changed
@@ -196,6 +242,8 @@ SESSION_WATCH_SECONDS = 2       # how often an open websocket checks that its us
 REFRESH_TOKEN_EXPIRE_DAYS = 30
 
 ph = PasswordHasher()
+# #331 Precomputed dummy hash verified when a submitted username does not exist to prevent timing enumeration
+_DUMMY_PASSWORD_HASH = ph.hash("rueckgrat-dummy-timing-password")
 
 def token_payload(token: str) -> dict:
     """the claims of a valid access token. 401 when it is bad, expired, or from before the user's access changed
@@ -235,7 +283,10 @@ def verify_password(password: str, hashed: str) -> bool:
 def verified_user_id(username: str, password: str) -> int | None:
     """the id of the user when the password is theirs, else None (WebDAV's login)"""
     user = app.state.db.get_user(username or "")
-    return user["id"] if user and verify_password(password or "", user["password"]) else None
+    if not user:
+        verify_password(password or "", _DUMMY_PASSWORD_HASH)
+        return None
+    return user["id"] if verify_password(password or "", user["password"]) else None
 
 def password_given(username: str, password: str):
     """the user signed up, logged in or set a new password with this one: the file share takes it (SMB's login)"""
@@ -336,7 +387,10 @@ def get_users(request: Request):
     if "text/html" in request.headers.get("accept", "").lower():
         from app.cluster.hub_manager_access import HubManagerAccess
         HubManagerAccess(app.state.cluster).enforce(request)   # #326 LAN-only unless allowed from the internet
-        return HTMLResponse(content=users_page.render(cluster_name=app.state.cluster.get_settings().get("cluster_name", "")))
+        return HTMLResponse(
+            content=users_page.render(cluster_name=app.state.cluster.get_settings().get("cluster_name", "")),
+            headers=HubShell.SECURITY_HEADERS,
+        )
     # invite mode: the hub is public, never hand out who has an account.
     # Clients log in with a typed name instead (chat login_page)
     if SIGNUP_MODE == "invite":
@@ -435,15 +489,28 @@ def remember_device_timezone(user_id: int, timezone: str):
         app.state.db.set_device_timezone(user_id, timezone)
 
 @app.post("/login")
-def login(data: LoginRequest):
+def login(data: LoginRequest, request: Request):
+    client_ip = HubManagerAccess.client_ip(request)
+    retry_after = login_rate_limiter.check(client_ip, data.user_name)
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     user = app.state.db.get_user(data.user_name)
 
     if not user:
+        verify_password(data.user_passwd or "", _DUMMY_PASSWORD_HASH)
+        login_rate_limiter.record_failure(client_ip, data.user_name)
         raise HTTPException(status_code=401)
 
     if not verify_password(data.user_passwd or "", user["password"]):
+        login_rate_limiter.record_failure(client_ip, data.user_name)
         raise HTTPException(status_code=401)
 
+    login_rate_limiter.record_success(client_ip, data.user_name)
     remember_device_timezone(user["id"], data.timezone)
     password_given(user["username"], data.user_passwd or "")
     return session_response(user)
@@ -506,8 +573,8 @@ class ChangePasswordRequest(BaseModel):
 @app.post("/users/me/password")
 def change_password(request: ChangePasswordRequest, username: str = Depends(get_current_user)):
     # signup has no password rules, so the new password is only hashed the same way.
-    # every stay-logged-in session of the user is revoked (other devices log in again), this device gets a new one.
-    # access tokens are not revoked, they run out after ACCESS_TOKEN_EXPIRE_MINUTES
+    # every stay-logged-in session and active access token of the user is revoked (update_password bumps
+    # session_version); this device gets a fresh token pair with the new session_version
     user = app.state.db.get_user(username) if username else None
     if not user:
         raise HTTPException(status_code=401)
@@ -517,6 +584,7 @@ def change_password(request: ChangePasswordRequest, username: str = Depends(get_
         raise HTTPException(status_code=500, detail="failed to change password")
     app.state.db.delete_refresh_tokens(user["id"])
     password_given(user["username"], request.new_passwd)
+    user = app.state.db.get_user_by_id(user["id"]) or user
     return {"status": "ok", **session_response(user)}
 
 # the email is optional and only informational, so just a format check: no verification, not unique

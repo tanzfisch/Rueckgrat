@@ -2,7 +2,9 @@
 #include "test_helpers.h"
 
 #include <fstream>
+#include <httplib.h>
 #include <sys/stat.h>
+#include <thread>
 
 using namespace rueckgrat::agent;
 using namespace rueckgrat::agent::test;
@@ -56,6 +58,55 @@ int main() {
         EXPECT_EQ(calls[0][0], "systemctl");
         EXPECT_EQ(calls[0][1], "restart");
         EXPECT_EQ(calls[0][2], "rueckgrat-agent");
+    }
+
+    // HTTP redirect + download + SHA-256 verification + detailed HTTP error reporting
+    {
+        httplib::Server srv;
+        const std::string payload = "downloaded-binary-v3";
+        srv.Get("/latest", [](const httplib::Request&, httplib::Response& res) {
+            res.set_redirect("/asset/v3", 302);
+        });
+        srv.Get("/asset/v3", [&payload](const httplib::Request&, httplib::Response& res) {
+            res.set_content(payload, "application/octet-stream");
+        });
+        srv.Get("/missing", [](const httplib::Request&, httplib::Response& res) {
+            res.status = 404;
+            res.set_content("not found", "text/plain");
+        });
+        const int port = srv.bind_to_any_port("127.0.0.1");
+        EXPECT_TRUE(port > 0);
+        std::thread srvThread([&srv]() { srv.listen_after_bind(); });
+        while (!srv.is_running()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+
+        const auto payloadFile = tmp.path() / "expected-v3";
+        {
+            std::ofstream out(payloadFile, std::ios::binary);
+            out << payload;
+        }
+        const std::string v3Hash = SelfUpdater::computeFileSha256(payloadFile);
+        const std::string baseUrl = "http://127.0.0.1:" + std::to_string(port);
+
+        // 404 reports HTTP status in error
+        const auto notFoundRes = updater.downloadAndApply(
+            {"0.51.4", baseUrl + "/missing", v3Hash}, "0.51.1", false);
+        EXPECT_TRUE(!notFoundRes.ok);
+        EXPECT_TRUE(!notFoundRes.updated);
+        EXPECT_TRUE(notFoundRes.error.find("HTTP 404") != std::string::npos);
+
+        // 302 redirect succeeds and atomically replaces binary
+        const auto dlRes = updater.downloadAndApply(
+            {"0.51.4", baseUrl + "/latest", v3Hash}, "0.51.1", false);
+        EXPECT_TRUE(dlRes.ok);
+        EXPECT_TRUE(dlRes.updated);
+        std::ifstream v3In(targetBin, std::ios::binary);
+        std::string v3Content((std::istreambuf_iterator<char>(v3In)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(v3Content, payload);
+
+        srv.stop();
+        srvThread.join();
     }
 
     return g_failures == 0 ? 0 : 1;

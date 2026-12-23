@@ -321,12 +321,13 @@ def test_dashboard_always_shows_agent_status(tmp_path):
     scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
     source = "\n".join(scripts)
     start = source.index("function dashAgentVersion(")
-    end = source.index("function renderDashUpdates(")
+    end = source.index("function renderDashSourceStatus(")
     funcs = source[start:end]
     gjs = shutil.which("gjs")
     if not gjs:
         pytest.skip("gjs not installed")
     harness = r'''
+let dashAgentUpdating = false;
 const elements = { dashAgentStatus: { innerHTML: "" } };
 const document = { getElementById: id => elements[id] || null };
 function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
@@ -380,6 +381,45 @@ def test_source_http_404_reports_error_detail(manager, monkeypatch):
     assert src["source_url"] == SOURCE
 
 
+def _make_gjs_harness(funcs: str, body: str) -> str:
+    return r"""
+let dashUpdatesOverride = null;
+let dashUpdatesChecking = false;
+let dashDeployRunning = false;
+let dashAgentUpdating = false;
+function makeEl() {
+  const classes = new Set();
+  return {
+    innerHTML: "",
+    textContent: "",
+    className: "",
+    disabled: false,
+    classes: classes,
+    classList: {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      toggle(c, v) { if (v) classes.add(c); else classes.delete(c); },
+      contains(c) { return classes.has(c); },
+    },
+  };
+}
+const elements = {
+  dashUpdates: makeEl(),
+  dashUpdatesDot: makeEl(),
+  dashUpdatesTitleText: makeEl(),
+  dashUpdatesChecked: makeEl(),
+  dashCheckUpdates: makeEl(),
+  dashSourceStatus: makeEl(),
+  dashDeployBtn: makeEl(),
+  dashAgentStatus: makeEl(),
+  dashUpdateAgentsBtn: makeEl(),
+  dashUpdateActionMsg: makeEl(),
+};
+const document = { getElementById: id => elements[id] || null };
+function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+""" + funcs + "\n" + body
+
+
 def test_dashboard_surfaces_source_update_error(tmp_path):
     html = DashboardPage().render(cluster_name="production")
     scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
@@ -390,16 +430,9 @@ def test_dashboard_surfaces_source_update_error(tmp_path):
     gjs = shutil.which("gjs")
     if not gjs:
         pytest.skip("gjs not installed")
-    harness = r"""
-let dashUpdatesOverride = null;
-let dashUpdatesChecking = false;
-const makeEl = () => ({ innerHTML: "", textContent: "", disabled: false, hidden: false, classList: { toggle(c, v) { if (c === "hidden") this.hidden = !!v; } } });
-const elements = { dashAgentStatus: makeEl(), dashUpdates: makeEl(), dashUpdatesChecked: makeEl(), dashCheckUpdates: makeEl() };
-const document = { getElementById: id => elements[id] || null };
-function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
-""" + funcs + r"""
+    harness = _make_gjs_harness(funcs, r"""
 renderDashUpdates({
-  nodes: [],
+  nodes: [{ node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.1" }],
   updates: {
     offline: false,
     checking: false,
@@ -408,15 +441,208 @@ renderDashUpdates({
     agents: { status: "up_to_date", latest_agent_version: "0.51.1", outdated_nodes: [] }
   }
 });
-print(JSON.stringify({ html: elements.dashUpdates.innerHTML, hidden: elements.dashUpdates.hidden }));
-"""
+print(JSON.stringify({
+  html: elements.dashSourceStatus.innerHTML,
+  hasError: elements.dashUpdates.classList.contains("has-error"),
+  hasUpdates: elements.dashUpdates.classList.contains("has-updates"),
+  deployHidden: elements.dashDeployBtn.classList.contains("hidden"),
+  dotClass: elements.dashUpdatesDot.className,
+}));
+""")
     path = tmp_path / "source_err.js"
     path.write_text(harness)
     run = subprocess.run([gjs, str(path)], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr
     import json
     out = json.loads(run.stdout)
-    assert out["hidden"] is False
+    assert out["hasError"] is True
+    assert out["hasUpdates"] is False
+    assert out["deployHidden"] is True
+    assert "dot-err" in out["dotClass"]
     assert "HTTP 404 Not Found" in out["html"]
     assert "deleted.tar.gz" in out["html"]
     assert "dot-err" in out["html"]
+
+
+def test_dashboard_unified_updates_card_states(tmp_path):
+    html = DashboardPage().render(cluster_name="production")
+    for elem_id in ("dashUpdates", "dashSourceStatus", "dashDeployBtn", "dashAgentStatus", "dashUpdateAgentsBtn", "dashUpdateActionMsg"):
+        assert f'id="{elem_id}"' in html
+    scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
+    source = "\n".join(scripts)
+    start = source.index("function dashAgentVersion(")
+    end = source.index("async function checkDashUpdates(")
+    funcs = source[start:end]
+    gjs = shutil.which("gjs")
+    if not gjs:
+        pytest.skip("gjs not installed")
+    harness = _make_gjs_harness(funcs, r"""
+function snap(data) {
+  renderDashUpdates(data);
+  return {
+    title: elements.dashUpdatesTitleText.textContent,
+    dot: elements.dashUpdatesDot.className,
+    hasUpdates: elements.dashUpdates.classList.contains("has-updates"),
+    hasError: elements.dashUpdates.classList.contains("has-error"),
+    checked: elements.dashUpdatesChecked.textContent,
+    checkDisabled: elements.dashCheckUpdates.disabled,
+    srcHtml: elements.dashSourceStatus.innerHTML,
+    deployHidden: elements.dashDeployBtn.classList.contains("hidden"),
+    deploySecondary: elements.dashDeployBtn.classList.contains("secondary"),
+    deployDisabled: elements.dashDeployBtn.disabled,
+    deployText: elements.dashDeployBtn.textContent,
+    agHtml: elements.dashAgentStatus.innerHTML,
+    agHidden: elements.dashUpdateAgentsBtn.classList.contains("hidden"),
+    agSecondary: elements.dashUpdateAgentsBtn.classList.contains("secondary"),
+    agDisabled: elements.dashUpdateAgentsBtn.disabled,
+    agText: elements.dashUpdateAgentsBtn.textContent,
+  };
+}
+const nodesOk = [{ node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.3" }];
+const nodesOld = [
+  { node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.3" },
+  { node_id: "w-1", hostname: "worker-box", agent_version: "0.51.2" },
+];
+const nodesQueued = [
+  { node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.3" },
+  { node_id: "w-1", hostname: "worker-box", agent_version: "0.51.2", agent_update_pending: "0.51.3" },
+];
+const out = {
+  source_update: snap({
+    nodes: nodesOk,
+    cluster: { deploy: { synced: 1, deploying: 0, pending: 0 } },
+    updates: {
+      offline: false, checking: false, checked_at: "2026-12-23T01:00:00+00:00",
+      source: { status: "update_available", source_url: "https://example.invalid/main.tar.gz" },
+      agents: { status: "up_to_date", latest_agent_version: "0.51.3", outdated_nodes: [] },
+    },
+  }),
+  agent_update: snap({
+    nodes: nodesOld,
+    cluster: { deploy: { synced: 2, deploying: 0, pending: 0 } },
+    updates: {
+      offline: false, checking: false, checked_at: "2026-12-23T01:00:00+00:00",
+      source: { status: "up_to_date", deployed_at: "2026-12-23T00:00:00+00:00" },
+      agents: { status: "update_available", latest_agent_version: "0.51.3", outdated_nodes: [{ node_id: "w-1", hostname: "worker-box", agent_version: "0.51.2" }] },
+    },
+  }),
+  agent_queued: snap({
+    nodes: nodesQueued,
+    cluster: { deploy: { synced: 2, deploying: 0, pending: 0 } },
+    updates: {
+      offline: false, checking: false, checked_at: "2026-12-23T01:00:00+00:00",
+      source: { status: "up_to_date" },
+      agents: { status: "update_available", latest_agent_version: "0.51.3", outdated_nodes: [{ node_id: "w-1", hostname: "worker-box", agent_version: "0.51.2" }] },
+    },
+  }),
+  all_up_to_date: snap({
+    nodes: nodesOk,
+    cluster: { deploy: { synced: 1, deploying: 0, pending: 0 } },
+    updates: {
+      offline: false, checking: false, checked_at: "2026-12-23T01:00:00+00:00",
+      source: { status: "up_to_date" },
+      agents: { status: "up_to_date", latest_agent_version: "0.51.3", outdated_nodes: [] },
+    },
+  }),
+  deploying: snap({
+    nodes: nodesOk,
+    cluster: { deploy: { synced: 0, deploying: 1, pending: 0 } },
+    updates: {
+      offline: false, checking: false, checked_at: "2026-12-23T01:00:00+00:00",
+      source: { status: "update_available" },
+      agents: { status: "up_to_date", latest_agent_version: "0.51.3", outdated_nodes: [] },
+    },
+  }),
+  offline: snap({
+    nodes: nodesOld,
+    cluster: { deploy: { synced: 2, deploying: 0, pending: 0 } },
+    updates: {
+      offline: true, checking: false, checked_at: null,
+      source: { status: "offline" },
+      agents: { status: "offline", latest_agent_version: "", outdated_nodes: [] },
+    },
+  }),
+  local_source: snap({
+    nodes: nodesOk,
+    cluster: { deploy: { synced: 1, deploying: 0, pending: 0 } },
+    updates: {
+      offline: false, checking: false, checked_at: "2026-12-23T01:00:00+00:00",
+      source: { status: "local_source" },
+      agents: { status: "up_to_date", latest_agent_version: "0.51.3", outdated_nodes: [] },
+    },
+  }),
+  agent_self_update_failed: snap({
+    nodes: [
+      { node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.1", last_error: "Self-update failed: Failed to download agent update (HTTP 502)" },
+    ],
+    cluster: { deploy: { synced: 1, deploying: 0, pending: 0 } },
+    updates: {
+      offline: false, checking: false, checked_at: "2026-12-23T01:00:00+00:00",
+      source: { status: "up_to_date" },
+      agents: { status: "update_available", latest_agent_version: "0.51.3", outdated_nodes: [{ node_id: "hub-1", hostname: "hub-box", agent_version: "0.51.1" }] },
+    },
+  }),
+};
+print(JSON.stringify(out));
+""")
+    path = tmp_path / "unified_updates.js"
+    path.write_text(harness)
+    run = subprocess.run([gjs, str(path)], capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr
+    import json
+    out = json.loads(run.stdout)
+
+    su = out["source_update"]
+    assert su["hasUpdates"] is True and su["title"] == "Updates available" and "dot-warn" in su["dot"]
+    assert su["deployHidden"] is False and su["deploySecondary"] is False and su["deployDisabled"] is False
+    assert su["deployText"] == "Apply & Deploy"
+    assert su["agHidden"] is True
+
+    au = out["agent_update"]
+    assert au["hasUpdates"] is True and au["title"] == "Updates available"
+    assert au["deployHidden"] is False and au["deploySecondary"] is True and au["deployText"] == "Redeploy"
+    assert au["agHidden"] is False and au["agSecondary"] is False and au["agDisabled"] is False
+    assert au["agText"] == "Update all agents"
+
+    aq = out["agent_queued"]
+    assert aq["agHidden"] is False and aq["agSecondary"] is True and aq["agDisabled"] is True
+    assert aq["agText"] == "Update queued"
+
+    ok = out["all_up_to_date"]
+    assert ok["hasUpdates"] is False and ok["hasError"] is False and ok["title"] == "Updates" and "dot-ok" in ok["dot"]
+    assert ok["deployHidden"] is False and ok["deploySecondary"] is True and ok["deployText"] == "Redeploy"
+    assert ok["agHidden"] is True
+
+    dep = out["deploying"]
+    assert dep["deployHidden"] is False and dep["deployDisabled"] is True and "Deploying" in dep["deployText"]
+
+    off = out["offline"]
+    assert off["checkDisabled"] is True and "offline" in off["checked"].lower() and off["agHidden"] is True
+
+    loc = out["local_source"]
+    assert "Local directory source active" in loc["srcHtml"] and loc["deployHidden"] is False and loc["deployText"] == "Redeploy"
+
+    af = out["agent_self_update_failed"]
+    assert af["hasError"] is True and "dot-err" in af["agHtml"]
+    assert "hub-box: Self-update failed: Failed to download agent update (HTTP 502)" in af["agHtml"]
+
+
+def test_api_updates_deploy_bumps_nodes_and_records_fingerprint(client, db, manager, remote):
+    _make_users(db)
+    manager.update_node_roles("w-1", ["stt"])
+    before_revs = {n["node_id"]: n["desired_revision"] for n in manager.list_nodes()}
+    before_roles = {n["node_id"]: list(n.get("roles") or []) for n in manager.list_nodes()}
+
+    assert client.post("/api/cluster/updates/deploy", headers=NON_ADMIN).status_code == 403
+
+    res = client.post("/api/cluster/updates/deploy", headers=ADMIN)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert {n["node_id"] for n in body["updated_nodes"]} == {"hub-1", "w-1"}
+    after_revs = {n["node_id"]: n["desired_revision"] for n in manager.list_nodes()}
+    after_roles = {n["node_id"]: list(n.get("roles") or []) for n in manager.list_nodes()}
+    assert after_revs["hub-1"] != before_revs["hub-1"]
+    assert after_revs["w-1"] != before_revs["w-1"]
+    assert after_roles == before_roles
+    assert manager.get_cluster_setting(UpdateChecker.DEPLOYED_SOURCE_KEY) != ""
+    assert UpdateChecker(manager).refresh()["source"]["status"] == "up_to_date"

@@ -4,6 +4,23 @@ import html
 
 
 class HubShell:
+    # #331 HTTP security headers applied to Hub Management pages and API responses
+    SECURITY_HEADERS = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; "
+            "connect-src 'self' ws: wss:; "
+            "font-src 'self' data:; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'"
+        ),
+    }
     """Shared dark-themed shell for the Hub Management sub-sites (Dashboard, Cluster, Logs, Users, Debug).
 
     Owns the common CSS, the header with the sub-site navigation, the sign-in box and the
@@ -15,9 +32,9 @@ class HubShell:
     SUBSITES = (
         ("dashboard", "/dashboard", "Dashboard"),
         ("cluster", "/cluster", "Cluster"),
-        ("logs", "/logs", "Logs"),
         ("users", "/users", "Users"),
         ("analytics", "/analytics", "Analytics"),
+        ("logs", "/logs", "Logs"),
         ("debug", "/debug", "Debug"),
     )
 
@@ -433,6 +450,7 @@ class HubShell:
   .usage-value { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
   .usage-value.over { color: var(--err); font-weight: 500; }
   .dot-warn { background: var(--warn); }
+  .dot-err { background: var(--err); }
   header { gap: 1rem; flex-wrap: wrap; }
   .brand { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
   .site-nav { display: flex; gap: .25rem; }

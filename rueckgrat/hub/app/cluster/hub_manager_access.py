@@ -79,6 +79,48 @@ class HubManagerAccess:
         return not any(ip.version == net.version and ip in net for net in cls._LOCAL_NETWORKS)
 
     @classmethod
+    def _extract_client_ip(cls, candidates: list[str]) -> str:
+        for raw in candidates:
+            text = (raw or "").strip()
+            if not text:
+                continue
+            ip = cls._parse_address(text)
+            if ip is not None:
+                return str(ip)
+            return text.lower()
+        return "unknown"
+
+    @classmethod
+    def client_ip(cls, request: Request) -> str:
+        """Client IP for rate limiting: prefers Cf-Connecting-Ip when behind Cloudflare,
+        then X-Forwarded-For / X-Real-IP, then the direct peer host."""
+        headers = request.headers
+        candidates: list[str] = []
+        if headers.get("cf-connecting-ip"):
+            candidates.append(headers["cf-connecting-ip"])
+        for value in headers.getlist("x-forwarded-for"):
+            candidates.extend(value.split(","))
+        if headers.get("x-real-ip"):
+            candidates.append(headers["x-real-ip"])
+        if request.client is not None and request.client.host:
+            candidates.append(request.client.host)
+        return cls._extract_client_ip(candidates)
+
+    @classmethod
+    def client_ip_from_environ(cls, environ: dict) -> str:
+        """WSGI environ equivalent of client_ip() (used by WebDAV auth)."""
+        candidates: list[str] = []
+        if environ.get("HTTP_CF_CONNECTING_IP"):
+            candidates.append(str(environ["HTTP_CF_CONNECTING_IP"]))
+        if environ.get("HTTP_X_FORWARDED_FOR"):
+            candidates.extend(str(environ["HTTP_X_FORWARDED_FOR"]).split(","))
+        if environ.get("HTTP_X_REAL_IP"):
+            candidates.append(str(environ["HTTP_X_REAL_IP"]))
+        if environ.get("REMOTE_ADDR"):
+            candidates.append(str(environ["REMOTE_ADDR"]))
+        return cls._extract_client_ip(candidates)
+
+    @classmethod
     def is_internet_request(cls, request: Request) -> bool:
         """True when the request came from the public internet: a Cloudflare header is present, or the Cloudflare
         client IP, any X-Forwarded-For hop, X-Real-IP or the direct peer is a public address."""
