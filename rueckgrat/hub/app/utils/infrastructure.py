@@ -52,6 +52,7 @@ CAPABILITY_REFRESH_SECONDS = 30     # a connected node is asked for its loaded m
 CAPABILITY_TIMEOUT = 5              # seconds for a node's /capabilities
 INTERNET_PROBE_SECONDS = 60
 INTERNET_PROBE_TIMEOUT = 3
+CHAT_TIMEOUT = 615                  # seconds the hub waits for a non-streamed chat without its own timeout: the node waits 600 for llama.cpp, so it answers first
 TTS_TIMEOUT = 240                   # seconds for one spoken chunk of a chat (its speech, the app's /tts): the user waits for it
 TTS_BACKGROUND_TIMEOUT = 28800      # seconds for one chunk of a background request (agent job, task or companion pass): it may wait
                                     # behind the other speakers in the node's queue, bounded by the job (AgentJob DEFAULT_TIME_LIMIT)
@@ -104,6 +105,10 @@ class WebSocketClientNode(WebSocketClient):
                 logger.warning(f"capabilities of node {self.uri}: {response.status_code} {response.reason}")
         except Exception as e:
             logger.debug(f"capabilities of node {self.uri} not fetched {repr(e)}")
+
+    def runs_at(self, addresses: set[str]) -> bool:
+        """this connection goes to the node at one of addresses (lower case)"""
+        return str(self.addr).strip().lower() in addresses
 
     def has(self, service_type: str) -> bool:
         """the node's module of service_type is loaded, by its last answer"""
@@ -378,6 +383,18 @@ class Infrastructure:
             logger.info(f"capabilities changed, not available: {', '.join(missing) or 'none'}")
             self._capability_state = state
 
+    def node_connected(self, addresses: set[str]) -> Optional[bool]:
+        """whether the hub's websocket to the node at one of addresses is open. the node accepts websocket connections
+        only once its startup (loading its modules) is done, so connected means the node is ready. None: the hub has no
+        connection to that node (not in its infrastructure, or this process has no websockets)"""
+        if not self._live:
+            return None
+        wanted = {str(a).strip().lower() for a in addresses if str(a or "").strip()}
+        matches = [node for node in self.nodes if node.runs_at(wanted)]
+        if not matches:
+            return None
+        return any(node.is_connected() for node in matches)
+
     def get_status(self) -> StatusResult:
         # the websocket supervisor already tracks every node, no need to poll them over http
         return StatusResult([
@@ -385,11 +402,27 @@ class Infrastructure:
             for node in self.nodes
         ])
 
+    def _is_node_url(self, url) -> bool:
+        """#331 True when url is http(s) on a cluster node (its address and port from the infrastructure config), the
+        only places that expect NODE_AUTH_TOKEN. Model files come from a node (/downloads/models/...) or straight from
+        their source (e.g. huggingface.co), which must never get the token"""
+        try:
+            parsed = urlparse(str(url))
+            port = parsed.port
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        host = parsed.hostname.strip().lower()
+        if port is None:
+            port = 443 if parsed.scheme == "https" else 80
+        return any(str(node.addr).strip().lower().strip("[]") == host and int(node.port) == port for node in self.nodes)
+
     def _download_file(self, url, filepath) -> int:
         if os.path.exists(filepath):
             return
         
-        r = requests.get(url, **self._node_header_kw(), stream=True)
+        r = requests.get(url, **(self._node_header_kw() if self._is_node_url(url) else {}), stream=True)
         r.raise_for_status()
 
         total_size = int(r.headers.get("content-length", 0))
@@ -637,19 +670,19 @@ class Infrastructure:
             logger.warning(f"failed dropping voice {voice} on tts node {repr(e)}")
             return False
 
-    @staticmethod
-    def _push_voice(base: str, voice: str) -> bool:
+    @classmethod
+    def _push_voice(cls, base: str, voice: str) -> bool:
         """makes sure the node has the voice wav. hub to node only, the node never calls back"""
         path = Path("/hub/voices") / f"{voice}.wav"
         if not path.exists():
             return False  # not a hub stored voice, the node decides what to do with it
         try:
-            if requests.head(f"{base}/voices/{voice}", **self._node_header_kw(), timeout=10).status_code == 200:
+            if requests.head(f"{base}/voices/{voice}", **cls._node_header_kw(), timeout=10).status_code == 200:
                 return True  # already cached on the node
             response = requests.put(
                 f"{base}/voices/{voice}",
                 data=path.read_bytes(),
-                headers=self._node_headers({"Content-Type": "audio/wav"}),
+                headers=cls._node_headers({"Content-Type": "audio/wav"}),
                 timeout=60,
             )
             if response.status_code != 200:
@@ -800,7 +833,7 @@ class Infrastructure:
                         url,
                         json=chat_request.model_dump(),
                         **self._node_header_kw(),
-                        timeout=240 if timeout is None else timeout + 15,     # the node times out first and says so
+                        timeout=CHAT_TIMEOUT if timeout is None else timeout + 15,     # the node times out first and says so
                     )
 
                 if response.status_code == 200:
@@ -825,6 +858,7 @@ class Infrastructure:
             self.download_queue.add(
                 url=url, 
                 download_path=download_path,
+                access_token=self._node_auth_token(),
                 max_retry=max_retry,
                 force_download=force_download,
                 callback=callback)
@@ -832,6 +866,7 @@ class Infrastructure:
             self.download_queue.download(
                 url=url, 
                 download_path=download_path, 
+                access_token=self._node_auth_token(),
                 force_download=force_download)    
 
     def get_model_url(self, model_name) -> Response:

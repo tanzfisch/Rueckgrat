@@ -64,7 +64,7 @@ from datetime import datetime, timedelta, timezone
 from app.common import get_logger, logger_context, Utils, API_VERSION, ChatRequest, GetMessagesRequest, MessageQueue, GetModelURLResponse, HubTTSRequest
 from app.common.transcript_command import TranscriptCommand
 logger = get_logger()
-# the release of this hub: compose.yml mounts the project's changelog.md next to app/ (/hub/changelog.md)
+# the release of this hub: the hub's compose file mounts the project's changelog.md next to app/ (/hub/changelog.md)
 HUB_VERSION = Utils.release_version(Path(__file__).resolve().parents[1])
 
 DB_PATH = "/hub/db/chat.db"

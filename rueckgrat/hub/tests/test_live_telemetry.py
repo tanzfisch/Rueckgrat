@@ -263,11 +263,40 @@ def test_heartbeat_stores_live_gpu_fields(db, manager, client):
     assert gpu["utilization_pct"] == 5.0 and gpu["vram_used_mb"] == 100
 
 
+def test_cluster_page_keeps_planned_budget_bars_and_valid_js(client, tmp_path):
+    html = client.get("/cluster").text
+    assert 'class="usage-row"' in html
+    assert "' &middot; rev ' + escapeHtml(n.applied_revision" not in html
+    assert "revisionText(n.applied_revision)" in html
+    gjs = shutil.which("gjs")
+    if gjs:
+        for i, script in enumerate(re.findall(r"<script>(.*?)<\/script>", html, re.S)):
+            path = tmp_path / f"cluster_{i}.js"
+            path.write_text(script)
+            check = subprocess.run(
+                [gjs, "-c", "new Function(new TextDecoder().decode(imports.gi.GLib.file_get_contents('"
+                     + str(path) + "')[1]));"],
+                capture_output=True, text=True, timeout=20,
+            )
+            assert "SyntaxError" not in check.stderr, check.stderr
+
+
 def test_dashboard_page_has_live_telemetry_and_valid_js(client, tmp_path):
     html = client.get("/dashboard").text
     assert 'id="dashLlmTelemetry"' in html
     assert "Live LLM Telemetry" in html
-    assert "renderDashGpuLive" in html
+    assert "renderDashGpuLive" not in html
+    assert "renderDashLive" in html
+    # Dashboard node cards show live CPU / RAM / HDD / GPU / VRAM, not the planned role budget bars
+    assert "renderDashUsage" not in html and "dashUsageRow" not in html and 'class="usage-row"' not in html
+    assert 'dashLiveRow("CPU"' in html and 'dashLiveRow("RAM"' in html and 'dashLiveRow("HDD"' in html
+    assert "cpu_util_pct" in html and "ram_free_mb" in html and "disk_free_gb" in html
+    # all live bars share one fixed-column grid so they start and end at the same edges
+    assert "grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 130px" in html
+    assert ".gpu-live-row { display: contents; }" in html
+    # no duplicate "rev rev-10"
+    assert "' &middot; rev ' + escapeHtml(n.applied_revision" not in html
+    assert "dashRevisionText(n.applied_revision)" in html
     assert "document.hidden" in html
     assert "Save" not in html.split("<script>")[-1] or True
     gjs = shutil.which("gjs")

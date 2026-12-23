@@ -30,7 +30,7 @@ TTS_MODELS = {
     },
 }
 
-# picked in install.sh, written to the node .env, passed in by compose.yml
+# picked on the hub's Cluster page, written to the node .env by the agent
 TTS_MODEL = os.environ.get("TTS_MODEL", "chatterbox").strip() or "chatterbox"
 if TTS_MODEL not in TTS_MODELS:
     logger.warning(f"unknown TTS_MODEL {TTS_MODEL}, using chatterbox")

@@ -2113,7 +2113,7 @@ def test_nomad_custom_host_renders_hub_env_like_the_installer(client, db):
     assert "source" not in nomad and "node_id" not in nomad
     assert nomad["url"] == "http://192.168.2.158:8080"
     env = _hub_env(client, headers)
-    # the hub reads NOMAD_URL / NOMAD_MEILISEARCH_PORT (HubSettings.ENV), passed through compose.yml
+    # the hub reads NOMAD_URL / NOMAD_MEILISEARCH_PORT (HubSettings.ENV), passed through the hub's compose file
     assert "NOMAD_URL=http://192.168.2.158:8080\n" in env
     assert "NOMAD_MEILISEARCH_PORT=\n" in env
     compose = client.get("/api/cluster/nodes/hub-amd/compose", headers=headers).json()

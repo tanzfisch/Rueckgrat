@@ -7,7 +7,7 @@ from rueckgrat_client.ui import theme
 from rueckgrat_client.common import Utils
 
 # Credits and Licenses show files from the project root. a source checkout reads them there,
-# the packaged app from assets/, where install.sh copies them before flet build
+# the packaged app from assets/, where the build scripts copy them before flet build
 ASSETS_DIR = os.getenv("FLET_ASSETS_DIR") or "assets"
 _HERE = Path(__file__).resolve()
 REPO_ROOT = _HERE.parents[4] if len(_HERE.parents) > 4 else None   # client_common/rueckgrat_client/ui/doc_settings_page.py -> project root

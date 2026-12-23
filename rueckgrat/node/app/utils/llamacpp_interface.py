@@ -6,7 +6,8 @@ import json
 from app.common import get_logger, ChatRequestLlama, ChatResponse
 logger = get_logger()
 
-LLAMA_TIMEOUT = 240     # seconds, when the request has no timeout (chat). jobs send a longer one
+LLAMA_TIMEOUT = 240     # seconds, when a streamed request has no timeout (chat). jobs send a longer one
+LLAMA_NON_STREAM_TIMEOUT = 600  # seconds, when a non-streamed request has no timeout: a long reply (tool setup) takes minutes on a slow node
 READY_TIMEOUT = 2       # seconds for llama-server's /health in ready()
 
 class LLamaCppInterface:
@@ -154,7 +155,7 @@ class LLamaCppInterface:
                     self.url,
                     json=payload,
                     headers=headers,
-                    timeout=request.timeout or LLAMA_TIMEOUT
+                    timeout=request.timeout or LLAMA_NON_STREAM_TIMEOUT
                 )
                 http_response.raise_for_status()
 

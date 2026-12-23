@@ -13,7 +13,7 @@ logger = get_logger()
 
 
 class Voices:
-    """the voices of the users: uploads and the predefined voices from characters/voices (mounted read only, see compose.yml),
+    """the voices of the users: uploads and the predefined voices from characters/voices (mounted read only into the hub),
     stored as /hub/voices/<uuid>.wav. used by the hub's voice routes and by the default contact of a new user"""
 
     PREDEFINED_VOICES_DIR = Path("/hub/characters/voices")

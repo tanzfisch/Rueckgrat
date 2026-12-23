@@ -1,5 +1,5 @@
 """#251 trust on first use of the hub's certificate: HubTrust against a TLS server in this process on localhost,
-its certificates made by openssl like install.sh's gen_caddy_cert. no window, no real hub"""
+its certificates made by openssl like the hub's caddy certificate. no window, no real hub"""
 import shutil
 import socket
 import ssl
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not shutil.which("openssl"), reason="needs opens
 
 
 def make_cert(folder: Path, name: str, san: str = "DNS:rueckgrat.hub,DNS:localhost,IP:127.0.0.1") -> tuple[Path, Path]:
-    """a self-signed key/cert pair the way install.sh makes caddy's"""
+    """a self-signed key/cert pair the way the hub's caddy certificate is made"""
     key, cert = folder / f"{name}.key", folder / f"{name}.cert"
     subprocess.run(["openssl", "req", "-x509", "-nodes", "-days", "2", "-newkey", "rsa:2048", "-keyout", str(key),
                     "-out", str(cert), "-subj", "/CN=rueckgrat.hub", "-addext", f"subjectAltName = {san}"],

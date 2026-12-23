@@ -1,4 +1,4 @@
-"""the node mounts rueckgrat/client_common/rueckgrat_client/common at app/common in the container (compose.yml); locally
+"""the node mounts rueckgrat/client_common/rueckgrat_client/common at app/common in the container; locally
 there is none, so tests load the shared package as app.common before anything imports it, like the hub's tests do"""
 import importlib.util
 import sys

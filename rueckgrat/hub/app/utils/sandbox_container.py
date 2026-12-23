@@ -5,7 +5,7 @@ IDLE_MINUTES without a command (SandboxReaper) and started again by the next one
 another runtime is made again (on its next use and when the hub starts): its files stay, the packages sudo apt installed
 (APT_PACKAGES, the image records them) are installed again (_replay). a reset (reset) makes a clean one: the record goes.
 the limits: MEMORY_GB, CPUS, PIDS, the capabilities a user with sudo needs for apt (CAPABILITIES, all others dropped), no
-docker socket, no host folder, not privileged, its own network. RUNTIME (HUB_SANDBOX_RUNTIME): runsc (gVisor, install.sh
+docker socket, no host folder, not privileged, its own network. RUNTIME (HUB_SANDBOX_RUNTIME): runsc (gVisor, rueckgrat/agent/install.sh
 installs it on the host) keeps root inside away from the host's kernel, sudo needs it registered with GVISOR_SUID.
 a docker without it runs runc (runtime).
 each command runs in its own session (setsid) under timeout, what it left running (a server started with &) is killed
@@ -27,7 +27,7 @@ logger = get_logger()
 RUNTIME = os.environ.get("HUB_SANDBOX_RUNTIME") or "runsc"
 FALLBACK_RUNTIME = "runc"   # docker's own, when RUNTIME is not installed
 GVISOR = "runsc"
-GVISOR_SUID = "--allow-suid"    # gVisor ignores setuid bits (sudo) without it, install.sh registers runsc with it
+GVISOR_SUID = "--allow-suid"    # gVisor ignores setuid bits (sudo) without it, rueckgrat/agent/install.sh registers runsc with it
 IDLE_MINUTES = float(os.environ.get("HUB_SANDBOX_IDLE_MINUTES") or 24 * 60)
 MEMORY_GB = 2
 CPUS = 2
@@ -202,11 +202,11 @@ def runtime() -> str:
     runtimes = docker_client().info().get("Runtimes") or {}
     if RUNTIME in runtimes:
         if RUNTIME == GVISOR and GVISOR_SUID not in (runtimes[RUNTIME] or {}).get("runtimeArgs", []):
-            logger.warning(f"the docker runtime {GVISOR} has no {GVISOR_SUID}: sudo fails in the sandboxes. run install.sh "
+            logger.warning(f"the docker runtime {GVISOR} has no {GVISOR_SUID}: sudo fails in the sandboxes. reinstall the agent (rueckgrat/agent/install.sh) "
                            f"or: sudo runsc install -- {GVISOR_SUID} && sudo systemctl reload docker")
         return RUNTIME
     logger.warning(f"the docker runtime {RUNTIME} (HUB_SANDBOX_RUNTIME) is not installed on the host: the sandboxes run "
-                   f"with {FALLBACK_RUNTIME}, root in them (sudo) reaches the host's kernel. install gVisor (install.sh) "
+                   f"with {FALLBACK_RUNTIME}, root in them (sudo) reaches the host's kernel. install gVisor (rueckgrat/agent/install.sh on the hub's host) "
                    f"or set HUB_SANDBOX_RUNTIME={FALLBACK_RUNTIME}")
     return FALLBACK_RUNTIME
 

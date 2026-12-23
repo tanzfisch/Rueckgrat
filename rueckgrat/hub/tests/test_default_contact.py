@@ -37,7 +37,7 @@ def hub(tmp_path, monkeypatch):
 
 
 def seed_user(db, name, password=""):
-    """what install.sh's seed_default_users does in the hub container for each default user"""
+    """what seeding the default users does in the hub container for each default user"""
     user_id = db.create_user(name, PasswordHasher().hash(password), nsfw_allowed=True, cameras_allowed=True,
                              surveillance_allowed=True)
     if user_id is None:

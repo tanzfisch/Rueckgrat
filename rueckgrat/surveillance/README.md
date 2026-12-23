@@ -38,7 +38,7 @@ Docker Compose 2.24 or newer. The surveillance client is a separate app: install
 [releases](https://github.com/tanzfisch/Rueckgrat/releases), or run it from a checkout as below. It needs the player
 libraries for your distro (Fedora has libmpv in RPM Fusion), a .venv here and requirements.txt.
 
-Packages (#277): `./install.sh --linux-packages surveillance` builds .deb, .rpm, Arch, .tar.gz and .AppImage (rueckgrat-surveillance,
+Packages (#277): `./scripts/build_packages.sh --linux-packages surveillance` builds .deb, .rpm, Arch, .tar.gz and .AppImage (rueckgrat-surveillance,
 needs libmpv), `scripts\windows_installer.ps1 surveillance` the Windows installer and zip, both into dist/ like chat's. A published
 release builds and attaches them too. The packaged app keeps its settings in the same place and asks for the hub at its first start.
 
@@ -46,8 +46,7 @@ release builds and attaches them too. The packaged app keeps its settings in the
 
 Turn on **Security Cameras** for the node on the hub's Cluster page and deploy
 again with **Apply & Deploy**. The node image then downloads the go2rtc release binary (version and SHA-256 pinned
-in node/Dockerfile) to /usr/local/bin/go2rtc. The binary is used as released, not patched. The deploy also adds
-compose.cameras.yml, which puts the node on the host network so discovery can reach the cameras' LAN
+in node/Dockerfile) to /usr/local/bin/go2rtc. The binary is used as released, not patched. The deploy also puts the node on the host network so discovery can reach the cameras' LAN
 (multicast and broadcast don't cross Docker's bridge).
 
 For a node outside Docker, put the go2rtc binary from https://github.com/AlexxIT/go2rtc/releases on the PATH or

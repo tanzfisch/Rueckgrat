@@ -50,13 +50,14 @@ class DashboardPage:
   .activity-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .activity-item { background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px; padding: .7rem .85rem; }
   .activity-item .stat-value { font-size: 1.2rem; }
-  .gpu-live { margin-top: .55rem; display: grid; gap: .35rem; }
-  .gpu-live-row { display: grid; grid-template-columns: minmax(70px, 1.2fr) 1fr minmax(90px, auto); gap: .5rem; align-items: center; font-size: .82rem; }
+  .gpu-live { margin-top: .55rem; display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 130px; column-gap: .6rem; row-gap: .35rem; align-items: center; font-size: .82rem; }
+  .gpu-live-row { display: contents; }
   .gpu-live-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gpu-bar { height: 7px; border-radius: 4px; background: var(--panel-alt); border: 1px solid var(--border); overflow: hidden; }
   .gpu-bar > span { display: block; height: 100%; background: var(--accent); }
   .gpu-bar > span.hot { background: #f59e0b; }
-  .gpu-live-val { text-align: right; font-variant-numeric: tabular-nums; }
+  .gpu-live-val { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gpu-live-note { grid-column: 1 / -1; font-size: .78rem; }
   .llm-live-head { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
   .section-head h2 { margin-bottom: .9rem; }
@@ -183,69 +184,24 @@ const MODEL_SLOT_LABELS = {
 };
 
 let dashData = null;
-let dashRoleEstimates = {};
 let dashLoading = false;
 
 function fmtGb(v) { return (Number(v) || 0).toFixed(1); }
 
-function dashNodeVramGb(n) {
-  const gpus = (n.hardware && Array.isArray(n.hardware.gpus)) ? n.hardware.gpus : [];
-  return gpus.reduce((sum, g) => sum + ((g.vram_total_mb || g.vram_mb || 0) / 1024), 0);
+function liveNumber(v) {
+  return (typeof v === "number" && isFinite(v) && v >= 0) ? v : null;
 }
 
-function dashNodeRamGb(n) {
-  const hw = n.hardware || {};
-  return (hw.ram_total_mb || hw.memory_total_mb || 0) / 1024;
-}
-
-function dashNodeDiskFreeGb(n) {
-  const hw = n.hardware || {};
-  return hw.disk_free_gb || (hw.disk_free_mb ? hw.disk_free_mb / 1024 : 0);
+function dashRevisionText(rev) {
+  const text = String(rev || "").trim();
+  if (!text) return "-";
+  return /^rev[-_ ]/i.test(text) ? text : ("rev " + text);
 }
 
 function dashNodeRoles(n) {
   const roles = Array.isArray(n.roles) ? n.roles.slice() : [];
   if (n.mode === "hub" && !roles.includes("hub")) roles.unshift("hub");
   return roles;
-}
-
-function dashUsageRow(label, used, total, isVram, roles, key) {
-  const over = (total > 0 && used > total) || (total === 0 && used > 0);
-  const denom = over ? used : (total > 0 ? total : 1);
-  const segs = Array.from(new Set(roles)).map(r => {
-    const val = (dashRoleEstimates[r] && dashRoleEstimates[r][key]) || 0;
-    if (val <= 0) return "";
-    const pct = Math.min(100, (val / denom) * 100);
-    const tip = escapeHtml(r + ": " + fmtGb(val) + " GB " + label);
-    return '<div class="usage-seg" style="width:' + pct.toFixed(2) + '%;background:' + roleColor(r) + '" title="' + tip + '"></div>';
-  }).join("");
-  const totalText = total > 0 ? fmtGb(total) + " GB" : (isVram ? "no GPU" : "?");
-  return (
-    '<div class="usage-row">' +
-      '<span class="usage-label">' + label + '</span>' +
-      '<div class="usage-track' + (over ? ' over' : '') + '">' + segs + '</div>' +
-      '<span class="usage-value' + (over ? ' over' : '') + '">' + fmtGb(used) + ' / ' + totalText + '</span>' +
-    '</div>'
-  );
-}
-
-function renderDashUsage(n) {
-  const roles = dashNodeRoles(n);
-  let ram = 0, vram = 0, disk = 0;
-  Array.from(new Set(roles)).forEach(r => {
-    const e = dashRoleEstimates[r];
-    if (!e) return;
-    ram += e.ram_gb || 0;
-    vram += e.vram_gb || 0;
-    disk += e.disk_gb || 0;
-  });
-  return (
-    '<div class="usage">' +
-      dashUsageRow("RAM", ram, dashNodeRamGb(n), false, roles, "ram_gb") +
-      dashUsageRow("VRAM", vram, dashNodeVramGb(n), true, roles, "vram_gb") +
-      dashUsageRow("HDD", disk, dashNodeDiskFreeGb(n), false, roles, "disk_gb") +
-    '</div>'
-  );
 }
 
 function renderDashRolePills(roles) {
@@ -274,6 +230,20 @@ function deployBadge(n) {
   else cls = "pill pending";
   const text = status === "Pending" && n.desired_revision ? ("Pending " + n.desired_revision) : status;
   return '<span class="' + cls + '">' + escapeHtml(text) + '</span>';
+}
+
+function runtimeBadge(n) {
+  const state = n.runtime_state || "";
+  if (!state) return "";
+  const labels = { stopped: "Stopped", initialising: "Initialising", ready: "Ready" };
+  const classes = { stopped: "pill err", initialising: "pill warn", ready: "pill ok" };
+  const titles = {
+    stopped: "The node's services are not running",
+    initialising: "The node is starting and loading its services",
+    ready: "The node has finished starting"
+  };
+  return ' <span class="' + (classes[state] || "pill") + '" title="' + escapeHtml(titles[state] || "") + '">' +
+    escapeHtml(labels[state] || state) + '</span>';
 }
 
 function fmtElapsed(startedAt) {
@@ -712,32 +682,68 @@ function gpuBar(pct) {
   return '<div class="gpu-bar"><span class="' + (v >= 90 ? "hot" : "") + '" style="width:' + v.toFixed(1) + '%"></span></div>';
 }
 
-function renderDashGpuLive(n, telemetry) {
+function dashLiveRow(label, pct, valueHtml, title) {
+  const bar = pct === null ? '<div class="gpu-bar"></div>' : gpuBar(pct);
+  return (
+    '<div class="gpu-live-row"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '>' +
+      '<span class="gpu-live-name muted">' + escapeHtml(label) + '</span>' +
+      bar +
+      '<span class="gpu-live-val">' + valueHtml + '</span>' +
+    '</div>'
+  );
+}
+
+function dashUsedTotal(usedMb, totalMb) {
+  return fmtMb(usedMb) + ' <span class="muted">/ ' + fmtMb(totalMb) + '</span>';
+}
+
+function renderDashLive(n, telemetry) {
+  const hw = n.hardware || {};
+  const rows = [];
+
+  const cpu = liveNumber(hw.cpu_util_pct);
+  rows.push(dashLiveRow("CPU", cpu === null ? null : Math.min(cpu, 100),
+    cpu === null ? '<span class="muted">&mdash;</span>' : Math.round(Math.min(cpu, 100)) + " %"));
+
+  const ramTotal = liveNumber(hw.ram_total_mb || hw.memory_total_mb);
+  const ramFree = liveNumber(hw.ram_free_mb);
+  if (ramTotal && ramFree !== null) {
+    const used = Math.max(0, ramTotal - ramFree);
+    rows.push(dashLiveRow("RAM", (used / ramTotal) * 100, dashUsedTotal(used, ramTotal), "RAM used / total"));
+  } else {
+    rows.push(dashLiveRow("RAM", null, '<span class="muted">&mdash;</span>'));
+  }
+
+  const diskTotal = liveNumber(hw.disk_total_gb);
+  const diskFree = liveNumber(hw.disk_free_gb !== undefined && hw.disk_free_gb !== null ? hw.disk_free_gb
+    : (hw.disk_free_mb ? hw.disk_free_mb / 1024 : null));
+  if (diskTotal && diskFree !== null) {
+    const used = Math.max(0, diskTotal - diskFree);
+    rows.push(dashLiveRow("HDD", (used / diskTotal) * 100,
+      fmtGb(used) + ' <span class="muted">/ ' + fmtGb(diskTotal) + ' GB</span>', "Disk used / total"));
+  } else {
+    rows.push(dashLiveRow("HDD", null, '<span class="muted">&mdash;</span>'));
+  }
+
   const node = (telemetry || []).find(t => t.node_id === n.node_id);
   const gpus = node && Array.isArray(node.gpus) ? node.gpus : [];
-  if (!gpus.length) return "";
-  const rows = gpus.map(g => {
-    const util = g.utilization_pct;
-    const utilText = (util === null || util === undefined) ? '<span class="muted">n/a</span>' : Math.round(util) + " %";
-    const vram = (g.vram_free_mb === null || g.vram_free_mb === undefined)
-      ? '<span class="muted">VRAM n/a</span>'
-      : fmtMb(g.vram_free_mb) + ' <span class="muted">free / ' + fmtMb(g.vram_total_mb) + '</span>';
-    const usedPct = (g.vram_total_mb > 0 && g.vram_used_mb !== null && g.vram_used_mb !== undefined) ? (g.vram_used_mb / g.vram_total_mb) * 100 : 0;
-    return (
-      '<div class="gpu-live-row" title="' + escapeHtml(g.name || "GPU") + '">' +
-        '<span class="gpu-live-name muted">' + escapeHtml(g.name || "GPU") + '</span>' +
-        gpuBar(util) +
-        '<span class="gpu-live-val">GPU ' + utilText + '</span>' +
-      '</div>' +
-      '<div class="gpu-live-row">' +
-        '<span class="gpu-live-name muted">VRAM headroom</span>' +
-        gpuBar(usedPct) +
-        '<span class="gpu-live-val">' + vram + '</span>' +
-      '</div>'
-    );
-  }).join("");
-  const stale = node && !node.online ? ' <span class="muted">(last seen before going offline)</span>' : "";
-  return '<div class="gpu-live"><div class="stat-label" style="margin-bottom:0">Live GPU' + stale + '</div>' + rows + '</div>';
+  gpus.forEach((g, i) => {
+    const name = g.name || ("GPU " + i);
+    const util = liveNumber(g.utilization_pct);
+    const label = gpus.length > 1 ? (name + " (" + i + ")") : name;
+    rows.push(dashLiveRow(label, util, util === null ? '<span class="muted">&mdash;</span>' : Math.round(util) + " %", name));
+    const total = liveNumber(g.vram_total_mb);
+    const used = liveNumber(g.vram_used_mb);
+    const vramLabel = gpus.length > 1 ? ("VRAM " + i) : "VRAM";
+    if (total && used !== null) {
+      rows.push(dashLiveRow(vramLabel, (used / total) * 100, dashUsedTotal(used, total), name + ": VRAM used / total"));
+    } else {
+      rows.push(dashLiveRow(vramLabel, null, '<span class="muted">&mdash;</span>', name));
+    }
+  });
+
+  const stale = node && !node.online && gpus.length ? '<div class="gpu-live-note muted">GPU values last seen before going offline</div>' : "";
+  return '<div class="gpu-live">' + rows.join("") + stale + '</div>';
 }
 
 function renderDashLlmTelemetry(t) {
@@ -795,19 +801,18 @@ function renderDashNodes(nodes, gpuTelemetry) {
             '<strong>' + escapeHtml(n.hostname || n.node_id) + '</strong>' +
             (n.ip ? ' <span class="muted">&middot; ' + escapeHtml(n.ip) + '</span>' : '') +
           '</div>' +
-          '<div>' + deployBadge(n) + '</div>' +
+          '<div>' + deployBadge(n) + runtimeBadge(n) + '</div>' +
         '</div>' +
         '<div class="meta-line">' +
           '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? "Online" : "Offline") + '</span> &middot; ' + escapeHtml(n.mode || "") +
           (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") +
           (n.agent_update_pending ? ' &middot; <span style="color:#fbbf24">update to ' + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ' queued</span>' : "") +
-          ' &middot; rev ' + escapeHtml(n.applied_revision || "-") +
+          ' &middot; ' + escapeHtml(dashRevisionText(n.applied_revision)) +
         '</div>' +
         renderDashDeployStrip(n, openLogs) +
         '<div class="role-pills">' + renderDashRolePills(roles) + '</div>' +
         '<div class="meta-line">' + fmtDashContainers(n.containers) + '</div>' +
-        renderDashUsage(n) +
-        renderDashGpuLive(n, gpuTelemetry) +
+        renderDashLive(n, gpuTelemetry) +
         (n.last_error ? '<div class="msg err">' + escapeHtml(n.last_error) + '</div>' : '') +
         '<div style="margin-top:.4rem"><a class="manage-link" href="/cluster">Manage in Cluster</a></div>' +
       '</div>'
@@ -870,7 +875,6 @@ function renderDashActivity(stats) {
 
 function renderDashboard(data) {
   dashData = data;
-  dashRoleEstimates = data.role_estimates || {};
   const cname = (data.cluster && data.cluster.name) || "";
   document.getElementById("headerCluster").textContent = cname ? ("· " + cname) : "";
   document.title = cname ? ("Rückgrat · Dashboard (" + cname + ")") : "Rückgrat · Dashboard";

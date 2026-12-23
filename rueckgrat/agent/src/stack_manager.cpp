@@ -1365,7 +1365,7 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
         "SIGNUP_MODE=invite\n";
 
     // Built locally from the Rueckgrat source (${RUECKGRAT_SRC_DIR}), mirroring hub & caddy in
-    // rueckgrat/compose.yml. /hub/config comes from ./config next to this compose file.
+    // the hub's stack. /hub/config comes from ./config next to this compose file.
     files.composeYml =
         "services:\n"
         "  caddy:\n"

@@ -427,6 +427,8 @@ class HubShell:
   .pill.pending { border-style: dashed; border-color: var(--accent); }
   .pill.ok { color: var(--ok); border-color: #1f5a36; }
   .pill.err { color: var(--err); border-color: #5c2329; }
+  .pill.warn { color: var(--warn); border-color: #6b4f12; }
+  .node-head .pill + .pill { margin-left: .3rem; }
   .usage { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .4rem; }
   .usage-row {
     display: grid;

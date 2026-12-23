@@ -56,7 +56,7 @@ dependencies = [
     "rueckgrat-client",
 ]
 
-# The Linux packages (install.sh --linux-packages) list theirs here as well: no Android extensions,
+# The Linux packages (scripts/build_packages.sh --linux-packages) list theirs here as well: no Android extensions,
 # no flet-audio (the desktop plays with aplay and sounddevice), sounddevice and soundfile for the audio.
 [tool.flet.linux]
 # so the generated hicolor icons are named com.flet.chat.png, matching the desktop entry

@@ -1,3 +1,0 @@
-# #311 Rückgrat installer and management desktop application
-flet[desktop,cli]==1.0.4
--e ../client_common
