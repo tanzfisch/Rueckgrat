@@ -109,6 +109,11 @@ void HttpServer::registerRoutes() {
             return;
         }
 
+        if (m_state.getMode() == AgentState::Mode::Worker && m_pairingManager.isOrphaned()) {
+            res.set_content(renderOrphanedHtml(), "text/html; charset=utf-8");
+            return;
+        }
+
         std::string hubUrl = m_state.getHubUrl();
         while (!hubUrl.empty() && hubUrl.back() == '/') {
             hubUrl.pop_back();
@@ -132,6 +137,7 @@ void HttpServer::registerRoutes() {
             {"mode", AgentState::modeToString(m_state.getMode())},
             {"cluster_id", m_state.getClusterId()},
             {"cluster_name", m_state.getClusterName()},
+            {"orphaned", m_pairingManager.isOrphaned()},
             {"cert_fingerprint", m_identity.getCertFingerprint()},
             {"port", m_boundPort.load()},
             {"hardware", m_hardwareProbe.probe().toJson()}
@@ -316,12 +322,31 @@ void HttpServer::registerRoutes() {
 
         const auto pairRes = m_pairingManager.pairWithHub(pairReq);
         if (!pairRes.ok) {
-            res.status = (pairRes.error == "Invalid pairing code") ? 403 : 400;
+            if (pairRes.error == "Invalid pairing code") {
+                res.status = 403;
+            } else if (pairRes.error.rfind("Node is already ", 0) == 0) {
+                res.status = 409;
+            } else {
+                res.status = 400;
+            }
             res.set_content(nlohmann::json{{"error", pairRes.error}}.dump(), "application/json");
             return;
         }
 
         res.set_content(nlohmann::json{{"ok", true}}.dump(), "application/json");
+    });
+
+    m_server->Post("/api/unpair", [this](const httplib::Request&, httplib::Response& res) {
+        const auto resetRes = m_pairingManager.resetOrphanedToUnpaired();
+        if (!resetRes.ok) {
+            res.status = (resetRes.error == "Node is not orphaned") ? 403 : 500;
+            res.set_content(nlohmann::json{{"error", resetRes.error}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(nlohmann::json{
+            {"ok", true},
+            {"mode", AgentState::modeToString(m_state.getMode())}
+        }.dump(), "application/json");
     });
     m_server->Get("/api/logs", [this](const httplib::Request& req, httplib::Response& res) {
         if (!isAuthorizedHubRequest(req)) {
@@ -506,7 +531,9 @@ std::string HttpServer::renderBootstrapHtml() const {
          << "<span id=\"deployElapsed\" class=\"muted\"></span>"
          << "<span id=\"deployMessage\" class=\"muted\"></span></div>"
          << "<div class=\"deploy-bar\"><span></span></div>"
-         << "<details id=\"deployLogBox\" open><summary>Build log</summary>"
+         << "<details id=\"deployLogBox\" open><summary>Build log"
+         << "<button type=\"button\" id=\"hubLogCopy\" class=\"secondary\" "
+            "style=\"padding:.1rem .45rem;font-size:.76rem;margin-left:.5rem;vertical-align:middle\">Copy</button></summary>"
          << "<pre id=\"hubLog\" class=\"deploy-log\"></pre></details>"
          << "<p id=\"deployError\" class=\"muted\" style=\"display:none;color:#e5534b;white-space:pre-wrap\"></p>"
          << "<div class=\"deploy-actions\">"
@@ -590,6 +617,13 @@ std::string HttpServer::renderBootstrapHtml() const {
          << "if(r.ok){await pollStatus();}else{cancelBtn.disabled=false;cancelBtn.textContent='Cancel';}}"
          << "catch(err){cancelBtn.disabled=false;cancelBtn.textContent='Cancel';hubStatus.textContent='Cancel failed: '+err;}}"
          << "document.getElementById('hubForm').addEventListener('submit',e=>{e.preventDefault();startHub();});"
+         // Copy the build log; navigator.clipboard needs a secure context, plain http on the LAN falls back to execCommand
+         << "async function copyToClipboard(text){if(navigator.clipboard&&window.isSecureContext){try{await navigator.clipboard.writeText(text);return true;}catch(_){}}"
+         << "const ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';"
+         << "document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){}ta.remove();return ok;}"
+         << "document.getElementById('hubLogCopy').addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();"
+         << "const b=e.currentTarget;b.textContent=(await copyToClipboard(logEl.textContent))?'Copied':'Copy failed';"
+         << "clearTimeout(b._copyTimer);b._copyTimer=setTimeout(()=>{b.textContent='Copy';},1200);});"
          << "retryBtn.addEventListener('click',()=>{startHub();});"
          << "cancelBtn.addEventListener('click',()=>{cancelHub();});"
          << "(async()=>{try{const r=await fetch('/api/bootstrap/status');if(!r.ok)return;const st=await r.json();"
@@ -600,6 +634,70 @@ std::string HttpServer::renderBootstrapHtml() const {
     return html.str();
 }
 
+
+std::string HttpServer::escapeHtml(const std::string& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (char c : input) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&#39;"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+std::string HttpServer::renderOrphanedHtml() const {
+    const std::string host = escapeHtml(LanDiscovery::getLocalHostname());
+    const std::string nodeId = escapeHtml(m_identity.getNodeId());
+    const std::string clusterName = escapeHtml(m_state.getClusterName());
+    const std::string hubUrl = escapeHtml(m_state.getHubUrl());
+    const auto status = m_pairingManager.getOrphanStatus();
+    const std::string reason = escapeHtml(status.reason);
+
+    std::ostringstream html;
+    html << "<!doctype html>\n"
+         << "<html lang=\"en\"><head><meta charset=\"utf-8\">"
+         << "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+         << "<title>R&uuml;ckgrat Node Disconnected</title>"
+         << "<style>"
+         << "body{font-family:system-ui,sans-serif;max-width:680px;margin:2rem auto;padding:0 1rem;background:#111;color:#eee}"
+         << "section{background:#1b1b1b;border:1px solid #2e2e2e;border-radius:8px;padding:1.25rem;margin:1rem 0}"
+         << "h1,h2{margin-top:0}button{font-size:1rem;padding:.5rem .85rem;border-radius:6px;border:1px solid #2d6cdf;background:#2d6cdf;color:#eee;cursor:pointer}"
+         << "button:hover{background:#2357b8}button:disabled{opacity:.5;cursor:default}"
+         << ".muted{color:#aaa;font-size:.9rem}.warn{color:#f59e0b}"
+         << "</style></head><body>"
+         << "<h1>R&uuml;ckgrat Node Disconnected</h1>"
+         << "<p class=\"muted\">Host: <strong>" << host << "</strong> &middot; Node ID: <code>"
+         << nodeId << "</code></p>"
+         << "<section><h2>Previous Hub Unreachable or Rejecting</h2>"
+         << "<p>This worker node was paired to cluster <strong>"
+         << (clusterName.empty() ? std::string("unknown") : clusterName) << "</strong>"
+         << (hubUrl.empty() ? std::string{} : (" (<code>" + hubUrl + "</code>)")) << ".</p>"
+         << (reason.empty() ? std::string{} : ("<p class=\"warn\">" + reason + "</p>"))
+         << "<p class=\"muted\">You can reconnect this node directly from your new Hub&rsquo;s Cluster page "
+         << "(<strong>Search for existing nodes</strong> &rarr; <strong>Reconnect</strong>), "
+         << "or reset it to unpaired here to get a fresh 6-digit pairing code.</p>"
+         << "<button type=\"button\" id=\"unpairBtn\">Reset to unpaired</button>"
+         << "<p id=\"unpairMsg\" class=\"muted\"></p>"
+         << "</section>"
+         << "<script>"
+         << "const btn=document.getElementById('unpairBtn');"
+         << "const msg=document.getElementById('unpairMsg');"
+         << "btn.addEventListener('click',async()=>{"
+         << "if(!confirm('Reset this node to unpaired so it can be paired with a new Hub?'))return;"
+         << "btn.disabled=true;msg.textContent='Resetting...';"
+         << "try{const r=await fetch('/api/unpair',{method:'POST'});const d=await r.json();"
+         << "if(r.ok){location.reload();}else{msg.textContent='Error: '+(d.error||r.status);btn.disabled=false;}"
+         << "}catch(e){msg.textContent='Error: '+e;btn.disabled=false;}"
+         << "});"
+         << "<\/script></body></html>";
+    return html.str();
+}
 
 bool HttpServer::isBootstrapRunning() const {
     std::lock_guard<std::mutex> lock(m_bootstrapMutex);

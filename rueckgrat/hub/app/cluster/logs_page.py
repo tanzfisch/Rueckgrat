@@ -103,6 +103,7 @@ class LogsPage:
         <label class="check"><input type="checkbox" id="logLive" checked> Live</label>
         <button type="button" class="secondary" id="logRefresh">Refresh</button>
         <button type="button" class="secondary" id="logDownload">Download</button>
+        <button type="button" class="secondary" id="logCopy">Copy</button>
       </div>
       <div id="logBanner" class="log-banner hidden"></div>
       <div class="log-meta">
@@ -258,9 +259,18 @@ document.getElementById("logLive").addEventListener("change", () => {
 });
 document.getElementById("logView").addEventListener("scroll", updateLogState);
 document.getElementById("logRefresh").addEventListener("click", loadLogs);
-document.getElementById("logDownload").addEventListener("click", () => {
-  const text = logEntries.map(e =>
+function formatLogsText() {
+  return logEntries.map(e =>
     [e.ts, e.node || e.node_id, e.service, e.level, e.line].join("\t")).join("\n") + "\n";
+}
+document.getElementById("logCopy").addEventListener("click", async e => {
+  const btn = e.currentTarget;
+  btn.textContent = (await copyToClipboard(formatLogsText())) ? "Copied" : "Copy failed";
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+});
+document.getElementById("logDownload").addEventListener("click", () => {
+  const text = formatLogsText();
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
   const a = document.createElement("a");
   a.href = url;

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -494,12 +495,70 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
     }
 
     const bool hadPrevious = std::filesystem::exists(m_stackDir, ec);
+    const bool hasServices = composeHasServices(files.composeYml);
+    bool stoppedPrevious = false;
+    // Brings back the previous stack's containers after they were stopped for an empty deploy that
+    // then could not be completed. Expects the previous stack to be back in m_stackDir.
+    const auto restartStoppedPrevious = [&]() {
+        if (!stoppedPrevious) {
+            return;
+        }
+        // Not cancelable: a canceled deploy must still be able to bring the previous stack back.
+        const auto rbRes = m_runner.run(
+            {"docker", "compose", "-f", (m_stackDir / "compose.yml").string(), "up", "-d", "--build",
+             "--remove-orphans"},
+            m_stackDir);
+        result.output += rbRes.output;
+        result.rolledBack = (rbRes.exitCode == 0);
+    };
+    if (!hasServices && hadPrevious) {
+        // No services assigned: stop the previous stack while it still lives in m_stackDir, so docker
+        // compose uses the same project name ("stack") it was started with. Doing this after the swap
+        // below would run against stack.prev/ and target a different project.
+        const auto previousCompose = m_stackDir / "compose.yml";
+        std::string previousComposeYml;
+        if (std::filesystem::exists(previousCompose, ec)) {
+            std::ifstream in(previousCompose, std::ios::binary);
+            previousComposeYml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        // An empty previous stack never started containers; docker compose down would fail on it
+        // the same way up does ("no service selected").
+        if (composeHasServices(previousComposeYml)) {
+            setDeployPhase("starting", "No services assigned, stopping previous stack...");
+            const auto downRes = runDeployCommand(
+                {"docker", "compose", "-f", previousCompose.string(), "down", "--remove-orphans"}, m_stackDir);
+            result.output += downRes.output;
+            if (downRes.canceled || isCancelRequested()) {
+                std::filesystem::remove_all(m_stagingDir, ec);
+                result.canceled = true;
+                stoppedPrevious = true;  // the teardown may be partial; restart what was running
+                restartStoppedPrevious();
+                result.rolledBack = false;
+                return result;
+            }
+            if (downRes.exitCode != 0) {
+                std::filesystem::remove_all(m_stagingDir, ec);
+                stoppedPrevious = true;  // the teardown may be partial; restart what was running
+                restartStoppedPrevious();
+                result.error = "docker compose down --remove-orphans failed (exit "
+                    + std::to_string(downRes.exitCode) + ")";
+                const std::string details = tail(downRes.output);
+                if (!details.empty()) {
+                    result.error += ":\n" + details;
+                }
+                return result;
+            }
+            stoppedPrevious = true;
+        }
+    }
+
     if (hadPrevious) {
         std::filesystem::remove_all(m_prevStackDir, ec);
         std::filesystem::rename(m_stackDir, m_prevStackDir, ec);
         if (ec) {
             std::filesystem::remove_all(m_stagingDir, ec);
             result.error = "Failed to back up previous stack";
+            restartStoppedPrevious();
             return result;
         }
     }
@@ -511,6 +570,7 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
         }
         std::filesystem::remove_all(m_stagingDir, ec);
         result.error = "Failed to activate staged stack";
+        restartStoppedPrevious();
         return result;
     }
 
@@ -522,6 +582,17 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
             std::filesystem::rename(m_prevStackDir, m_stackDir, ec);
         }
         result.canceled = true;
+        if (!ec) {
+            restartStoppedPrevious();
+        }
+        return result;
+    }
+
+    if (!hasServices) {
+        result.output += stoppedPrevious
+            ? "No services assigned; stopped the previous stack.\n"
+            : "No services assigned; nothing to start.\n";
+        result.ok = true;
         return result;
     }
 
@@ -566,12 +637,89 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
     return result;
 }
 
+bool StackManager::composeHasServices(const std::string& composeYml) {
+    const auto trim = [](std::string value) {
+        const auto notSpace = [](unsigned char c) { return !std::isspace(c); };
+        value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
+        value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(), value.end());
+        return value;
+    };
+    // Drops a trailing "# comment" (a # starts a comment only at the start or after whitespace).
+    const auto stripComment = [](const std::string& line) {
+        for (size_t i = 0; i < line.size(); ++i) {
+            if (line[i] == '#' && (i == 0 || std::isspace(static_cast<unsigned char>(line[i - 1])))) {
+                return line.substr(0, i);
+            }
+        }
+        return line;
+    };
+    const auto isEmptyValue = [&](const std::string& value) {
+        std::string compact;
+        for (const char c : value) {
+            if (!std::isspace(static_cast<unsigned char>(c))) {
+                compact += c;
+            }
+        }
+        return compact.empty() || compact == "{}" || compact == "null" || compact == "~";
+    };
+
+    std::istringstream lines(composeYml);
+    std::string rawLine;
+    bool inServices = false;
+    while (std::getline(lines, rawLine)) {
+        const std::string line = stripComment(rawLine);
+        const std::string content = trim(line);
+        if (content.empty() || content == "---" || content == "...") {
+            continue;
+        }
+        const size_t indent = line.find_first_not_of(" \\t");
+        if (!inServices) {
+            if (indent != 0) {
+                continue;
+            }
+            std::string key = content;
+            std::string value;
+            const size_t colon = content.find(':');
+            if (colon != std::string::npos) {
+                key = trim(content.substr(0, colon));
+                value = trim(content.substr(colon + 1));
+            }
+            if (key.size() >= 2 && (key.front() == '\"' || key.front() == '\'') && key.back() == key.front()) {
+                key = key.substr(1, key.size() - 2);
+            }
+            if (key != "services" || colon == std::string::npos) {
+                continue;
+            }
+            if (!isEmptyValue(value)) {
+                return true;  // e.g. services: {node: {...}}
+            }
+            inServices = true;
+            continue;
+        }
+        if (indent == 0) {
+            break;  // next top-level key (volumes:, networks:, ...)
+        }
+        if (!isEmptyValue(content)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<StackManager::ContainerStatus> StackManager::getContainerStatuses() const {
     std::vector<ContainerStatus> statuses;
     std::error_code ec;
     const auto composePath = m_stackDir / "compose.yml";
     if (!std::filesystem::exists(composePath, ec)) {
         return statuses;
+    }
+    {
+        std::ifstream in(composePath, std::ios::binary);
+        const std::string composeYml(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        if (!composeHasServices(composeYml)) {
+            // Nothing was started for this stack, and docker compose ps fails with "no service selected".
+            return statuses;
+        }
     }
 
     const auto res = m_runner.run(

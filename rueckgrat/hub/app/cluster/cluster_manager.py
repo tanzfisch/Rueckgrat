@@ -64,6 +64,8 @@ class ClusterManager:
     SERVICE_SETTINGS_KEY = "service_settings"
     # JSON list of non-hub services ticked in Cluster Setup, kept in cluster_settings
     ENABLED_ROLES_KEY = "enabled_roles_json"
+    # JSON object role -> node id of the Cluster Setup selection auto-saved on change but not applied yet
+    SETUP_DRAFT_KEY = "setup_draft_json"
     SERVICE_LEGACY_NODE_KEYS = {
         "llama": "llama_server_port",
         "instruct_llama": "instruct_server_port",
@@ -384,6 +386,47 @@ class ClusterManager:
             )
             conn.commit()
         return clean
+
+    def get_setup_draft(self) -> dict[str, str] | None:
+        """Cluster Setup selection (ticked services -> chosen node, "" if none) saved on change but not applied yet."""
+        raw = self._raw_settings_map().get(self.SETUP_DRAFT_KEY)
+        if raw is None:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        return {
+            role: str(node or "")
+            for role, node in parsed.items()
+            if isinstance(role, str) and role in StackRenderer.VALID_ROLES and role != "hub"
+        }
+
+    def set_setup_draft(self, assignments: dict) -> dict[str, str]:
+        """Auto-saves the Cluster Setup selection without deploying; Apply & Deploy or an import replaces it."""
+        if not isinstance(assignments, dict):
+            raise ClusterError("cluster.setup_role_assignments must be an object", status_code=400)
+        clean_roles = self._normalize_enabled_roles(list(assignments.keys()))
+        node_ids = {n["node_id"] for n in self.list_nodes()}
+        draft: dict[str, str] = {}
+        for role in clean_roles:
+            node = str(assignments.get(role) or "").strip()
+            draft[role] = node if node in node_ids else ""
+        with self._db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (self.SETUP_DRAFT_KEY, json.dumps(draft)),
+            )
+            conn.commit()
+        return draft
+
+    def clear_setup_draft(self) -> None:
+        with self._db.get_connection() as conn:
+            conn.execute("DELETE FROM cluster_settings WHERE key = ?", (self.SETUP_DRAFT_KEY,))
+            conn.commit()
 
     def _stored_service_settings(self, raw_advanced: dict) -> dict:
         stored = raw_advanced.get(self.SERVICE_SETTINGS_KEY)
@@ -904,6 +947,7 @@ class ClusterManager:
         if enabled_roles is None:
             enabled_roles = [r for r in legacy_enabled if r in StackRenderer.VALID_ROLES]
         self.set_enabled_roles(sorted(set(enabled_roles) | legacy_enabled))
+        self.clear_setup_draft()
         # imported settings are not deployed yet: remember it so Apply & Deploy pushes them even though the DB matches
         self._mark_pending_deploy()
 
@@ -1750,18 +1794,20 @@ class ClusterManager:
                 return candidate.rstrip("/")
         return ""
 
-    def pair_node(self, agent_url: str, pairing_code: str, hub_url: str = "") -> dict:
+    def pair_node(self, agent_url: str, pairing_code: str = "", hub_url: str = "") -> dict:
         code = (pairing_code or "").strip()
-        if not code:
-            raise ClusterError("pairing_code is required", status_code=400)
 
         info = self.probe_node(agent_url)
         node_id = str(info.get("node_id") or "").strip()
         if not node_id:
             raise ClusterError("Agent /api/info did not include node_id", status_code=502)
 
-        if info.get("mode") and info.get("mode") != "unpaired":
-            raise ClusterError(f"Agent is already in mode '{info.get('mode')}'", status_code=409)
+        mode = str(info.get("mode") or "unpaired")
+        if mode == "unpaired":
+            if not code:
+                raise ClusterError("pairing_code is required", status_code=400)
+        elif mode != "worker":
+            raise ClusterError(f"Agent is already in mode '{mode}'", status_code=409)
 
         settings = self.get_settings()
         resolved_hub_url = self.resolve_hub_url(settings, fallback=hub_url)
@@ -1782,8 +1828,16 @@ class ClusterManager:
         try:
             self._agent_client.pair(info["agent_url"], cert_fp, pair_payload)
         except AgentClientError as exc:
-            status = 403 if "(403)" in str(exc) else 502
-            raise ClusterError(str(exc), status_code=status) from exc
+            msg = str(exc)
+            if "(403)" in msg:
+                status = 403
+            elif "(409)" in msg:
+                status = 409
+            elif "(400)" in msg:
+                status = 400
+            else:
+                status = 502
+            raise ClusterError(msg, status_code=status) from exc
 
         hardware = info.get("hardware") if isinstance(info.get("hardware"), dict) else {}
         default_backend = self._detect_gpu_backend(hardware)
@@ -1960,8 +2014,9 @@ class ClusterManager:
             raise ClusterError(f"Unknown node: {node_id}", status_code=404)
         return self._render_stack_for_row(row, self.get_settings(), include_secrets=False)
 
-    def get_discovered_peers(self) -> list[dict]:
+    def get_discovered_peers(self, *, modes: tuple[str, ...] = ("unpaired",)) -> list[dict]:
         paired_ids = {node["node_id"] for node in self.list_nodes()}
+        allowed_modes = set(modes)
         now = time.monotonic()
         fresh: list[dict] = []
         with self._lock:
@@ -1969,7 +2024,7 @@ class ClusterManager:
             for peer_id, (seen_at, peer) in self._discovered_peers.items():
                 if now - seen_at > self.PEER_TTL_SECONDS or peer_id in paired_ids:
                     expired.append(peer_id)
-                elif peer.get("mode") == "unpaired":
+                elif peer.get("mode") in allowed_modes:
                     fresh.append(dict(peer))
             for peer_id in expired:
                 self._discovered_peers.pop(peer_id, None)
@@ -1994,6 +2049,8 @@ class ClusterManager:
                     "port": port,
                     "agent_url": f"https://{ip}:{port}" if ip else "",
                     "mode": str(item.get("mode") or "unpaired"),
+                    "cluster_id": str(item.get("cluster_id") or ""),
+                    "cluster_name": str(item.get("cluster_name") or ""),
                     "cert_fingerprint": str(item.get("cert_fingerprint") or ""),
                     "hardware": item.get("hardware") if isinstance(item.get("hardware"), dict) else {},
                 }

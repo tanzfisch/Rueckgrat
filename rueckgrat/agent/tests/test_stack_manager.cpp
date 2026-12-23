@@ -276,7 +276,7 @@ int main() {
 
         StackManager::StackFiles bg1;
         bg1.revision = "rev-bg-1";
-        bg1.composeYml = "services: {}\n";
+        bg1.composeYml = "services:\n  bg:\n    image: test:bg\n";
         const auto requestStart = std::chrono::steady_clock::now();
         bgManager.requestApply(bg1);
         const auto requestMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -628,6 +628,158 @@ int main() {
         const auto hubStack = StackManager::buildDefaultHubStack("production");
         EXPECT_TRUE(hubStack.composeYml.find("HOST_DOCKER_GID") != std::string::npos);
         EXPECT_TRUE(hubStack.extraFiles.at("caddy/Caddyfile").find("default_sni rueckgrat.hub") != std::string::npos);
+    }
+
+    // composeHasServices: empty vs non-empty services blocks
+    {
+        EXPECT_TRUE(!StackManager::composeHasServices("services:\n  {}\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices("services: {}\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices("services:{ }\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices("services:\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices("services:\n  # nothing assigned\n\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices("services:  # none\n  {}\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices("services: null\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices(""));
+        EXPECT_TRUE(!StackManager::composeHasServices(
+            "services:\n  {}\n\nvolumes:\n  node_images:\n"));
+        EXPECT_TRUE(!StackManager::composeHasServices("name: stack\nvolumes:\n  data:\n"));
+
+        EXPECT_TRUE(StackManager::composeHasServices("services:\n  hub:\n    image: test:1\n"));
+        EXPECT_TRUE(StackManager::composeHasServices("services:\n  {}\n  node:\n    image: test:1\n"));
+        EXPECT_TRUE(StackManager::composeHasServices("services: {node: {image: test:1}}\n"));
+        EXPECT_TRUE(StackManager::composeHasServices(
+            "services:  # assigned\n  node:\n    image: test:1\nvolumes:\n  node_images:\n"));
+        EXPECT_TRUE(StackManager::composeHasServices(
+            StackManager::buildDefaultHubStack("production").composeYml));
+    }
+
+    // Empty stack deploys: a node without assigned services gets "services:\n  {}\n" and must deploy
+    // cleanly instead of failing docker compose up with "no service selected".
+    {
+        struct Call {
+            std::vector<std::string> args;
+            std::filesystem::path wd;
+            std::string composeYml;
+        };
+        std::vector<Call> calls;
+        bool failNextDown = false;
+        MockCommandRunner emptyRunner([&](const std::vector<std::string>& args, const std::filesystem::path& wd) {
+            std::string composeYml;
+            for (size_t i = 0; i + 1 < args.size(); ++i) {
+                if (args[i] == "-f") {
+                    composeYml = readFile(args[i + 1]);
+                }
+            }
+            calls.push_back({args, wd, composeYml});
+            if (containsArg(args, "up") && composeYml.find("image:") == std::string::npos) {
+                return CommandRunner::Result{1, "no service selected\n"};
+            }
+            if (failNextDown && containsArg(args, "down")) {
+                failNextDown = false;
+                return CommandRunner::Result{1, "simulated compose down failure\n"};
+            }
+            return CommandRunner::Result{0, "ok\n"};
+        });
+        const auto countCalls = [&](const std::string& command, size_t from) {
+            size_t count = 0;
+            for (size_t i = from; i < calls.size(); ++i) {
+                count += containsArg(calls[i].args, command) ? 1 : 0;
+            }
+            return count;
+        };
+        const std::string emptyCompose = "services:\n  {}\n";
+
+        // 1. Empty stack onto a fresh node: succeeds without docker compose up
+        TempDir tmpEmpty("rg_stack_empty");
+        StackManager emptyManager(tmpEmpty.path(), emptyRunner);
+        StackManager::StackFiles empty1;
+        empty1.revision = "rev-empty-1";
+        empty1.composeYml = emptyCompose;
+        size_t before = calls.size();
+        const auto emptyRes1 = emptyManager.apply(empty1);
+        EXPECT_TRUE(emptyRes1.ok);
+        EXPECT_TRUE(!emptyRes1.rolledBack);
+        EXPECT_TRUE(emptyRes1.output.find("No services assigned") != std::string::npos);
+        EXPECT_EQ(countCalls("up", before), size_t{0});
+        EXPECT_EQ(countCalls("down", before), size_t{0});
+        EXPECT_EQ(readFile(emptyManager.getStackDir() / "compose.yml"), emptyCompose);
+        EXPECT_EQ(emptyManager.getDeployProgress().state, std::string("done"));
+
+        // Status of an empty stack is empty and does not run docker compose ps
+        before = calls.size();
+        EXPECT_EQ(emptyManager.getContainerStatuses().size(), size_t{0});
+        EXPECT_EQ(countCalls("ps", before), size_t{0});
+
+        // 2. Empty stack again onto the already empty node: succeeds, nothing to stop
+        StackManager::StackFiles empty2 = empty1;
+        empty2.revision = "rev-empty-2";
+        before = calls.size();
+        const auto emptyRes2 = emptyManager.apply(empty2);
+        EXPECT_TRUE(emptyRes2.ok);
+        EXPECT_TRUE(!emptyRes2.rolledBack);
+        EXPECT_EQ(countCalls("up", before), size_t{0});
+        EXPECT_EQ(countCalls("down", before), size_t{0});
+
+        // 3. Non-empty stack, then empty stack: previous containers are stopped with
+        //    down --remove-orphans against stack/compose.yml (project "stack") before the swap
+        StackManager::StackFiles full;
+        full.revision = "rev-full-3";
+        full.composeYml = "services:\n  node:\n    image: test:node\n";
+        EXPECT_TRUE(emptyManager.apply(full).ok);
+
+        StackManager::StackFiles empty4 = empty1;
+        empty4.revision = "rev-empty-4";
+        before = calls.size();
+        const auto emptyRes4 = emptyManager.apply(empty4);
+        EXPECT_TRUE(emptyRes4.ok);
+        EXPECT_TRUE(!emptyRes4.rolledBack);
+        EXPECT_TRUE(emptyRes4.output.find("stopped the previous stack") != std::string::npos);
+        EXPECT_EQ(countCalls("up", before), size_t{0});
+        EXPECT_EQ(countCalls("down", before), size_t{1});
+        for (size_t i = before; i < calls.size(); ++i) {
+            if (!containsArg(calls[i].args, "down")) {
+                continue;
+            }
+            EXPECT_TRUE(containsArg(calls[i].args, "--remove-orphans"));
+            EXPECT_TRUE(containsArg(calls[i].args, (emptyManager.getStackDir() / "compose.yml").string()));
+            EXPECT_TRUE(!containsArg(calls[i].args, (emptyManager.getPrevStackDir() / "compose.yml").string()));
+            EXPECT_EQ(calls[i].wd, emptyManager.getStackDir());
+            EXPECT_TRUE(calls[i].composeYml.find("test:node") != std::string::npos);
+        }
+        EXPECT_EQ(readFile(emptyManager.getStackDir() / "compose.yml"), emptyCompose);
+        EXPECT_TRUE(readFile(emptyManager.getPrevStackDir() / "compose.yml").find("test:node") != std::string::npos);
+
+        // 4. Empty stack after that empty stack: previous was empty too, so no down and no error
+        StackManager::StackFiles empty5 = empty1;
+        empty5.revision = "rev-empty-5";
+        before = calls.size();
+        const auto emptyRes5 = emptyManager.apply(empty5);
+        EXPECT_TRUE(emptyRes5.ok);
+        EXPECT_EQ(countCalls("up", before), size_t{0});
+        EXPECT_EQ(countCalls("down", before), size_t{0});
+
+        // 5. Services assigned again after an empty stack: normal up, no down
+        StackManager::StackFiles full6;
+        full6.revision = "rev-full-6";
+        full6.composeYml = "services:\n  node:\n    image: test:node6\n";
+        before = calls.size();
+        EXPECT_TRUE(emptyManager.apply(full6).ok);
+        EXPECT_EQ(countCalls("up", before), size_t{1});
+        EXPECT_EQ(countCalls("down", before), size_t{0});
+
+        // 6. down fails: the empty deploy fails, the previous stack stays active and is restarted
+        failNextDown = true;
+        StackManager::StackFiles empty7 = empty1;
+        empty7.revision = "rev-empty-7";
+        before = calls.size();
+        const auto emptyRes7 = emptyManager.apply(empty7);
+        EXPECT_TRUE(!emptyRes7.ok);
+        EXPECT_TRUE(emptyRes7.rolledBack);
+        EXPECT_TRUE(emptyRes7.error.find("docker compose down --remove-orphans failed") != std::string::npos);
+        EXPECT_TRUE(emptyRes7.error.find("simulated compose down failure") != std::string::npos);
+        EXPECT_EQ(countCalls("down", before), size_t{1});
+        EXPECT_EQ(countCalls("up", before), size_t{1});
+        EXPECT_TRUE(readFile(emptyManager.getStackDir() / "compose.yml").find("test:node6") != std::string::npos);
     }
 
     return g_failures == 0 ? 0 : 1;

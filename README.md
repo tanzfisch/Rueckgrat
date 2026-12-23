@@ -5,9 +5,11 @@
 **Status**: Alpha. Experimental, under active development.
 
 - expect rough edges and changes between releases
-- ready-made installers for chat (Linux, Windows and Android) and surveillance (Linux and Windows) are on the [releases page](https://github.com/tanzfisch/Rueckgrat/releases)
-- the backend (hub, nodes and services) is installed with [rueckgrat-agent](#linux)
 - see the [changelog](https://github.com/tanzfisch/Rueckgrat/blob/master/changelog.md) for more details
+
+**Quick start**:
+- **Backend** (hub, nodes and services): [install rueckgrat-agent](#install-rueckgrat-agent) (see [Getting started](#getting-started) for prerequisites and setup)
+- **Clients**: ready-made installers for Chat (Linux, Windows and Android) and Surveillance (Linux and Windows) are on the [releases page](https://github.com/tanzfisch/Rueckgrat/releases)
 
 # Features
 

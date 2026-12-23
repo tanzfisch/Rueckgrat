@@ -106,6 +106,9 @@ class HubShell:
   button.secondary:hover { background: #202531; }
   button.danger { background: transparent; border-color: #5c2329; color: #f87171; }
   button.danger:hover { background: #3b171b; }
+  button.copy-log-btn { padding: .1rem .45rem; font-size: .76rem; margin-left: .5rem; vertical-align: middle; }
+  .dbg-text-wrap { position: relative; }
+  .dbg-text-wrap > button.copy-log-btn { float: right; margin: 0 0 .15rem .5rem; }
   .status-dot {
     display: inline-block;
     width: 8px;
@@ -654,6 +657,65 @@ document.getElementById("setupAdminBtn").addEventListener("click", async () => {
 });
 
 document.getElementById("logoutBtn").addEventListener("click", () => { setToken(""); showLogin(); });
+
+// Copy buttons for log views: navigator.clipboard needs a secure context, plain http on the LAN falls back to execCommand
+async function copyToClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) {}
+  ta.remove();
+  return ok;
+}
+
+// data-copy-log names the id of the element to copy, or is empty to copy the <pre> next to / inside the button's container
+document.addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-copy-log]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = btn.getAttribute("data-copy-log");
+  const box = btn.closest("details") || btn.parentElement;
+  const target = id ? document.getElementById(id) : (box && box.querySelector("pre"));
+  const ok = target ? await copyToClipboard(target.textContent) : false;
+  if (!btn.dataset.copyLabel) btn.dataset.copyLabel = btn.textContent;
+  btn.textContent = ok ? "Copied" : "Copy failed";
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => { btn.textContent = btn.dataset.copyLabel; }, 1200);
+}, true);
+
+// true while the user has text selected inside el, so a refresh does not wipe the selection
+function hasSelectionInside(el) {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !el) return false;
+  const node = sel.getRangeAt(0).commonAncestorContainer;
+  return el.contains(node.nodeType === 1 ? node : node.parentNode);
+}
+
+// deploy log <details>: open while a deploy runs or failed, collapsed once Synced, unless the user toggled it for that status
+const deployLogOverrides = new Map();
+function deployLogIsOpen(nodeId, synced) {
+  const o = deployLogOverrides.get(nodeId);
+  return (o && o.synced === synced) ? o.open : !synced;
+}
+function trackDeployLogToggles(containerId) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  el.addEventListener("toggle", e => {
+    const d = e.target;
+    if (d instanceof HTMLDetailsElement && d.hasAttribute("data-deploy-log") && d.isConnected) {
+      deployLogOverrides.set(d.getAttribute("data-deploy-log"), { open: d.open, synced: d.getAttribute("data-deploy-synced") === "1" });
+    }
+  }, true);
+}
 """
 
     def render(

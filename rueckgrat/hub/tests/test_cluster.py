@@ -965,6 +965,25 @@ def test_cluster_ui_renders_deploy_progress_strip(client):
     assert "Deploy log" in ui.text
 
 
+def test_hub_manager_log_views_have_copy_buttons_and_deploy_log_stays_until_synced(client):
+    cluster = client.get("/cluster").text
+    dashboard = client.get("/dashboard").text
+    # shared copy helper with a fallback for plain http on the LAN
+    assert "async function copyToClipboard(text)" in cluster
+    assert 'document.execCommand("copy")' in cluster
+    assert 'button[data-copy-log]' in cluster
+    for html in (cluster, dashboard):
+        assert 'class="secondary copy-log-btn" data-copy-log>Copy</button></summary>' in html
+        # the deploy log is no longer dropped once Synced; it stays collapsed unless the user opened it
+        assert 'if (status === "Synced") return "";' not in html
+        assert "deployLogIsOpen(n.node_id, synced)" in html
+        assert "hasSelectionInside(" in html
+        assert "trackDeployLogToggles(" in html
+    assert 'data-copy-log="compose_' in cluster
+    assert 'id="logCopy"' in client.get("/logs").text
+    assert "dbg-text-wrap" in client.get("/debug").text
+
+
 def test_planner_model_choices_and_dynamic_role_estimates():
     from app.cluster.cluster_planner import ClusterPlanner
 
@@ -3698,3 +3717,165 @@ def test_stack_renderer_llama_and_instruct_healthchecks_use_configured_port():
     compose = stack["compose_yml"]
     assert 'test: ["CMD", "curl", "-f", "http://localhost:${LLAMA_SERVER_PORT:-8080}/health"]' in compose
     assert 'test: ["CMD", "curl", "-f", "http://localhost:${INSTRUCT_SERVER_PORT:-8081}/health"]' in compose
+
+
+def test_discover_and_reconnect_existing_worker_peers(client, manager, fake_agent):
+    headers = {"Authorization": "Bearer admin-jwt"}
+
+    # Report a mix of unpaired, existing worker, and other hub LAN peers
+    manager._ingest_discovered_peers([
+        {
+            "node_id": "unpaired-1",
+            "hostname": "fresh-box",
+            "ip": "192.168.2.150",
+            "port": 8443,
+            "mode": "unpaired",
+            "cert_fingerprint": "11" * 32,
+            "hardware": {"cpu_cores": 8},
+        },
+        {
+            "node_id": "existing-worker-1",
+            "hostname": "rueckgrat.image",
+            "ip": "192.168.2.239",
+            "port": 8443,
+            "mode": "worker",
+            "cluster_id": "ac4e90c5ad006fe2",
+            "cluster_name": "home",
+            "cert_fingerprint": "22" * 32,
+            "hardware": {"cpu_cores": 8},
+        },
+        {
+            "node_id": "other-hub-1",
+            "hostname": "other-hub",
+            "ip": "192.168.2.40",
+            "port": 8443,
+            "mode": "hub",
+            "cluster_id": "deadbeef12345678",
+            "cluster_name": "lab",
+            "cert_fingerprint": "33" * 32,
+            "hardware": {"cpu_cores": 12},
+        },
+    ])
+
+    # Default listing keeps discovered_peers unpaired-only and omits existing_peers
+    default_res = client.get("/api/cluster/nodes", headers=headers)
+    assert default_res.status_code == 200
+    default_data = default_res.json()
+    assert [p["node_id"] for p in default_data["discovered_peers"]] == ["unpaired-1"]
+    assert "existing_peers" not in default_data
+
+    # include_existing=true exposes configured worker peers with cluster metadata, excluding hubs
+    existing_res = client.get("/api/cluster/nodes?include_existing=true", headers=headers)
+    assert existing_res.status_code == 200
+    existing_data = existing_res.json()
+    assert [p["node_id"] for p in existing_data["discovered_peers"]] == ["unpaired-1"]
+    assert len(existing_data["existing_peers"]) == 1
+    peer = existing_data["existing_peers"][0]
+    assert peer["node_id"] == "existing-worker-1"
+    assert peer["mode"] == "worker"
+    assert peer["cluster_id"] == "ac4e90c5ad006fe2"
+    assert peer["cluster_name"] == "home"
+    assert peer["agent_url"] == "https://192.168.2.239:8443"
+
+    # Unpaired peer still requires a pairing code
+    missing_code = client.post(
+        "/api/cluster/nodes/pair",
+        headers=headers,
+        json={"agent_url": "https://192.168.2.177:8443", "pairing_code": ""},
+    )
+    assert missing_code.status_code == 400
+
+    # Hub peer is still rejected with 409
+    fake_agent.probes["https://192.168.2.40:8443"] = {
+        "node_id": "other-hub-1",
+        "hostname": "other-hub",
+        "agent_version": "0.51.6",
+        "mode": "hub",
+        "cert_fingerprint": "33" * 32,
+        "agent_url": "https://192.168.2.40:8443",
+        "hardware": {},
+    }
+    hub_reject = client.post(
+        "/api/cluster/nodes/pair",
+        headers=headers,
+        json={"agent_url": "https://192.168.2.40:8443", "pairing_code": ""},
+    )
+    assert hub_reject.status_code == 409
+
+    # Existing worker peer: if the remote agent refuses (409), Hub surfaces 409 + message
+    fake_agent.probes["https://192.168.2.239:8443"] = {
+        "node_id": "existing-worker-1",
+        "hostname": "rueckgrat.image",
+        "agent_version": "0.51.7",
+        "mode": "worker",
+        "cluster_id": "ac4e90c5ad006fe2",
+        "cluster_name": "home",
+        "cert_fingerprint": "22" * 32,
+        "agent_url": "https://192.168.2.239:8443",
+        "hardware": {"cpu_cores": 8},
+    }
+    fake_agent.reject_pair = "Agent pairing rejected (409): Node is already paired with an active Hub"
+    refused = client.post(
+        "/api/cluster/nodes/pair",
+        headers=headers,
+        json={"agent_url": "https://192.168.2.239:8443", "pairing_code": ""},
+    )
+    assert refused.status_code == 409
+    assert "active Hub" in refused.json()["detail"]
+
+    # When the worker accepts (orphaned), reconnect succeeds with empty pairing_code
+    fake_agent.reject_pair = None
+    reconnected = client.post(
+        "/api/cluster/nodes/pair",
+        headers=headers,
+        json={"agent_url": "https://192.168.2.239:8443", "pairing_code": ""},
+    )
+    assert reconnected.status_code == 200
+    assert reconnected.json()["node_id"] == "existing-worker-1"
+    assert fake_agent.pair_calls[-1][2]["pairing_code"] == ""
+
+    # Once paired, it disappears from existing_peers
+    after_res = client.get("/api/cluster/nodes?include_existing=true", headers=headers)
+    assert after_res.status_code == 200
+    assert after_res.json()["existing_peers"] == []
+
+    # Cluster UI renders Search for existing nodes, clickable peer URL link, and Reconnect
+    ui = client.get("/cluster")
+    assert ui.status_code == 200
+    assert "Search for existing nodes" in ui.text
+    assert 'class="peer-url"' in ui.text
+    assert "Reconnect" in ui.text
+
+
+def test_cluster_setup_selection_autosaves_across_reload(client, db, manager):
+    headers = {"Authorization": "Bearer admin-jwt"}
+    _insert_node_row(db, "hub-amd", "devbox", "https://192.168.2.39:8443", mode="hub", roles=["hub", "llama"], online=True)
+    _insert_node_row(db, "worker-tts", "chatterbox", "https://192.168.2.177:8443", roles=["tts"], online=True)
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["active_role_assignments"] == {"llama": "hub-amd", "tts": "worker-tts"}
+
+    # Cluster Setup changed but not applied: tts unticked, embedding ticked without a node, llama moved
+    saved = client.put("/api/cluster/settings", headers=headers,
+                       json={"defer_deploy": True,
+                             "setup_role_assignments": {"embedding": "", "llama": "worker-tts"}})
+    assert saved.status_code == 200, saved.text
+
+    # leaving the page and coming back (a fresh load) still shows the auto-saved selection
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["active_role_assignments"] == {"embedding": "", "llama": "worker-tts"}
+    # nothing was deployed or reassigned by the auto-save
+    assert _roles_by_id(manager) == {"hub-amd": ["hub", "llama"], "worker-tts": ["tts"]}
+
+    bad = client.put("/api/cluster/settings", headers=headers,
+                     json={"defer_deploy": True, "setup_role_assignments": {"bogus": ""}})
+    assert bad.status_code == 400
+
+    # Apply & Deploy makes the applied selection the shown one again
+    applied = client.post("/api/cluster/plan/apply", headers=headers,
+                          json={"role_assignments": {"embedding": "hub-amd", "llama": "worker-tts"}})
+    assert applied.status_code == 200, applied.text
+    assert manager.get_setup_draft() is None
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["active_role_assignments"].get("embedding") == "hub-amd"
+    assert listed["active_role_assignments"].get("llama") == "worker-tts"
+    assert "tts" not in listed["active_role_assignments"]

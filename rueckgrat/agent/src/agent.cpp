@@ -117,9 +117,11 @@ void Agent::performHeartbeatTick() {
     const auto response = m_hubClient.sendHeartbeat(
         hardware, containers, m_discovery.getPeers(), m_stackManager.getDeployProgress(), m_lastError);
     if (!response.ok) {
+        m_pairingManager.recordHeartbeatFailure(response.httpStatus, response.certMismatch, response.error);
         std::cerr << "[rueckgrat-agent] Heartbeat failed: " << response.error << "\n";
         return;
     }
+    m_pairingManager.recordHeartbeatSuccess();
 
     if (response.updateDirective.has_value()) {
         const auto updRes = m_selfUpdater.downloadAndApply(
