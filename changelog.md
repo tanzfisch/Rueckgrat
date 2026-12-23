@@ -10,7 +10,6 @@ Changelog
 - Usage Analytics per-host utilization: replaced the cluster-wide Avg GPU Util card with a Per-Host Utilization table showing the average GPU, CPU and RAM usage of each host (sampled at the end of each inference, with sample counts and RAM used/total on hover); hosts without a GPU or with an older agent show a dash instead of 0%. Per-host samples are stored in a new inference_usage_hosts table (created on existing databases too), and rueckgrat-agent now reports its CPU utilization (cpu_util_pct, from /proc/stat between heartbeats) in its hardware snapshot
 - Agent self-update reliability and error reporting: SelfUpdater::downloadAndApply now follows redirects hop-by-hop with a fresh client per hop, retries transient network/5xx errors up to 3 times, and preserves the exact HTTP status or transport error instead of a generic failure string; rueckgrat-agent now sends last_error in heartbeats so self-update failures surface directly in the Dashboard Updates card and node cards instead of failing silently
 
-
 0.51.3
 ------
 
