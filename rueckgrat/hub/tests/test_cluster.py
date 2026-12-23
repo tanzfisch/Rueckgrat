@@ -1014,7 +1014,7 @@ def test_cluster_ui_renders_deploy_progress_strip(client):
     ui = client.get("/cluster")
     assert ui.status_code == 200
     assert "function renderDeployStrip(" in ui.text
-    assert "details[data-deploy-log]" in ui.text
+    assert '<details data-deploy-log="' in ui.text
     assert "deploy_status" in ui.text
     assert "Deploy log" in ui.text
 
@@ -2786,6 +2786,64 @@ def test_cluster_manager_passes_node_cuda_version_to_stack(client, manager, fake
 
 def _revisions(manager):
     return {n["node_id"]: n["desired_revision"] for n in manager.list_nodes()}
+
+
+CF_TEST_TOKEN = "eyJhIjoiYWJjMTIzIiwidCI6IjQ1NiIsInMiOiJkZWYifQ=="
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        CF_TEST_TOKEN,
+        f"cloudflared.exe service install {CF_TEST_TOKEN}",
+        f"sudo cloudflared service install {CF_TEST_TOKEN}",
+        f"docker run cloudflare/cloudflared:latest tunnel --no-autoupdate run --token {CF_TEST_TOKEN}",
+        f'  "{CF_TEST_TOKEN}"\n',
+        f"\ncloudflared.exe service install '{CF_TEST_TOKEN}'  \n",
+        f"sudo cloudflared service install {CF_TEST_TOKEN}\r\n",
+    ],
+)
+def test_extract_cloudflare_tunnel_token_from_pasted_command(pasted):
+    assert StackRenderer.extract_cloudflare_tunnel_token(pasted) == CF_TEST_TOKEN
+
+
+@pytest.mark.parametrize("raw, expected", [("", ""), ("   ", ""), (None, ""), ("  my-test-token ", "my-test-token")])
+def test_extract_cloudflare_tunnel_token_fallback(raw, expected):
+    assert StackRenderer.extract_cloudflare_tunnel_token(raw) == expected
+
+
+def test_pasted_cloudflare_install_command_is_saved_and_rendered_as_token(client, db, manager):
+    headers = {"Authorization": "Bearer admin-jwt"}
+    upd = client.put(
+        "/api/cluster/settings",
+        headers=headers,
+        json={"advanced": {"cloudflare_enabled": "true",
+                           "cloudflare_tunnel_token": f"cloudflared.exe service install {CF_TEST_TOKEN}"}},
+    )
+    assert upd.status_code == 200
+    with db.get_connection() as conn:
+        stored = conn.execute(
+            "SELECT value FROM cluster_settings WHERE key = 'cloudflare_tunnel_token'"
+        ).fetchone()[0]
+    assert stored == CF_TEST_TOKEN
+
+    # a value saved earlier with the install command still in it is cleaned when the stack is rendered
+    with db.get_connection() as conn:
+        conn.execute(
+            "UPDATE cluster_settings SET value = ? WHERE key = 'cloudflare_tunnel_token'",
+            (f"sudo cloudflared service install {CF_TEST_TOKEN}",),
+        )
+        conn.commit()
+    rendered = StackRenderer().render(
+        revision="rev-1",
+        roles=["hub"],
+        gpu_backend="cpu",
+        cluster_name="home",
+        source_url="",
+        cluster_advanced={"cloudflare_enabled": "true",
+                          "cloudflare_tunnel_token": f"sudo cloudflared service install {CF_TEST_TOKEN}"},
+    )
+    assert f"CLOUDFLARE_TUNNEL_TOKEN={CF_TEST_TOKEN}\n" in rendered["env_file"]
 
 
 def test_cloudflare_default_node_runs_cloudflared_on_hub(client, db, manager):

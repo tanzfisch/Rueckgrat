@@ -427,6 +427,19 @@ class StackRenderer:
             "meilisearch_port": meili_port,
         }
 
+    # a Cloudflare tunnel token is base64 JSON ({"a": ...}), so it starts with eyJ; a pasted install command
+    # (cloudflared.exe service install eyJ..., sudo cloudflared service install eyJ..., docker run ... --token eyJ...)
+    # contains it as one word, possibly quoted
+    CLOUDFLARE_TUNNEL_TOKEN_RE = re.compile(r"eyJ[A-Za-z0-9+/_-]+={0,2}")
+
+    @classmethod
+    def extract_cloudflare_tunnel_token(cls, raw) -> str:
+        """The tunnel token itself when raw is (or contains) an eyJ... token, e.g. a pasted Cloudflare install
+        command; otherwise raw stripped, so other values are kept as entered."""
+        text = "" if raw is None else str(raw)
+        match = cls.CLOUDFLARE_TUNNEL_TOKEN_RE.search(text)
+        return match.group(0) if match else text.strip()
+
     def _resolve_cluster_advanced(self, cluster_advanced: dict | None) -> dict:
         ov = cluster_advanced if isinstance(cluster_advanced, dict) else {}
         out = dict(self.CLUSTER_ADVANCED_DEFAULTS)
@@ -444,7 +457,7 @@ class StackRenderer:
         if isinstance(ov.get("service_settings"), dict):
             out["service_settings"] = ov["service_settings"]
         out["hf_token"] = str(ov.get("hf_token") or "").strip()
-        out["cloudflare_tunnel_token"] = str(ov.get("cloudflare_tunnel_token") or "").strip()
+        out["cloudflare_tunnel_token"] = self.extract_cloudflare_tunnel_token(ov.get("cloudflare_tunnel_token"))
         out["hub_secret_key"] = str(ov.get("hub_secret_key") or "").strip()
         out["node_auth_token"] = str(ov.get("node_auth_token") or "").strip()
         out["llama_api_key"] = str(ov.get("llama_api_key") or "").strip()

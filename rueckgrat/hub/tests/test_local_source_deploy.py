@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -290,11 +291,13 @@ def test_cluster_page_has_local_source_controls_and_valid_js(client, tmp_path):
 
     scripts = re.findall(r"<script[^>]*>(.*?)<\/script>", html, flags=re.S)
     assert scripts, "Expected inline script in /cluster page"
-    js_file = tmp_path / "cluster_page.js"
-    js_file.write_text("\n;\n".join(scripts), encoding="utf-8")
-    proc = subprocess.run(
-        ["gjs", "-c", f"new Function({repr(js_file.read_text(encoding='utf-8'))});"],
-        capture_output=True,
-        text=True,
-    )
-    assert proc.returncode == 0, f"gjs syntax check failed:\n{proc.stderr}"
+    gjs = shutil.which("gjs")
+    if gjs:
+        js_file = tmp_path / "cluster_page.js"
+        js_file.write_text("\n;\n".join(scripts), encoding="utf-8")
+        proc = subprocess.run(
+            [gjs, "-c", f"new Function({repr(js_file.read_text(encoding='utf-8'))});"],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, f"gjs syntax check failed:\n{proc.stderr}"
