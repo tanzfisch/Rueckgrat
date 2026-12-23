@@ -189,5 +189,33 @@ int main() {
         EXPECT_TRUE(noTimeoutSnap.gpus[0].utilizationPct.has_value() && *noTimeoutSnap.gpus[0].utilizationPct == 5.0);
     }
 
+    // #332 AMD gfx_target_version parsing and KFD topology probing
+    EXPECT_EQ(HardwareProbe::parseAmdGfxTargetVersion(0), "");
+    EXPECT_EQ(HardwareProbe::parseAmdGfxTargetVersion(120000), "gfx1200");
+    EXPECT_EQ(HardwareProbe::parseAmdGfxTargetVersion(120001), "gfx1201");
+    EXPECT_EQ(HardwareProbe::parseAmdGfxTargetVersion(110000), "gfx1100");
+    EXPECT_EQ(HardwareProbe::parseAmdGfxTargetVersion(100300), "gfx1030");
+    EXPECT_EQ(HardwareProbe::parseAmdGfxTargetVersion(90010), "gfx90a");
+    {
+        TempDir kfdTmp("rg_hw_kfd");
+        std::filesystem::create_directories(kfdTmp.path() / "drm/card0/device");
+        { std::ofstream(kfdTmp.path() / "drm/card0/device/vendor") << "0x1002\n"; }
+        { std::ofstream(kfdTmp.path() / "drm/card0/device/mem_info_vram_total") << (16ULL * 1024 * 1024 * 1024) << "\n"; }
+        { std::ofstream(kfdTmp.path() / "drm/card0/device/mem_info_vram_used") << (512ULL * 1024 * 1024) << "\n"; }
+        std::filesystem::create_directories(kfdTmp.path() / "kfd/0");
+        { std::ofstream(kfdTmp.path() / "kfd/0/properties") << "cpu_cores_count 8\ngfx_target_version 0\n"; }
+        std::filesystem::create_directories(kfdTmp.path() / "kfd/1");
+        { std::ofstream(kfdTmp.path() / "kfd/1/properties") << "simd_count 32\ngfx_target_version 120000\n"; }
+        MockCommandRunner amdRunner([](const std::vector<std::string>&, const std::filesystem::path&) {
+            return CommandRunner::Result{1, {}};
+        });
+        HardwareProbe amdProbe(amdRunner, "/", kfdTmp.path() / "drm", kfdTmp.path() / "kfd");
+        const auto amdSnap = amdProbe.probe();
+        EXPECT_EQ(amdSnap.gpus.size(), 1u);
+        EXPECT_EQ(amdSnap.amdGfx, "gfx1200");
+        const auto amdRt = HardwareProbe::Snapshot::fromJson(amdSnap.toJson());
+        EXPECT_EQ(amdRt.amdGfx, "gfx1200");
+    }
+
     return g_failures == 0 ? 0 : 1;
 }

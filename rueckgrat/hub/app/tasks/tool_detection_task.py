@@ -397,6 +397,8 @@ class ToolDetectionTask(Task):
                                                     judge=cls.classify_judge or prompts.TOOL_CLASSIFY_JUDGE, name=name, text=text)
         try:
             reply = self.infrastructure.chat(messages=[{"role": "user", "content": prompt}], temperature=0, seed=0,
+                                             conversation_id=self.get_conversation_id() or -1,
+                                             user_id=self.get_user_id(),
                                              max_new_tokens=CLASSIFY_TOKENS_PER_TOOL + 50,
                                              timeout=CLASSIFY_TIMEOUT, json_schema=schema, llm=CLASSIFY_LLM)
         except Exception as e:     # laya's scores and the text scores still count

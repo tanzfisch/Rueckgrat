@@ -33,6 +33,7 @@ public:
         uint64_t diskFreeGb = 0;
         std::vector<GpuInfo> gpus;
         std::string cudaVersion;
+        std::string amdGfx;
         std::string arch;
 
         nlohmann::json toJson() const;
@@ -41,11 +42,13 @@ public:
 
     explicit HardwareProbe(const CommandRunner& runner,
                            std::filesystem::path diskPath = "/",
-                           std::filesystem::path drmPath = "/sys/class/drm");
+                           std::filesystem::path drmPath = "/sys/class/drm",
+                           std::filesystem::path kfdTopologyPath = "/sys/class/kfd/kfd/topology/nodes");
 
     Snapshot probe() const;
 
     static std::string parseCudaVersion(const std::string& nvidiaSmiOutput);
+    static std::string parseAmdGfxTargetVersion(uint64_t targetVersion);
     static std::string normalizeArch(const std::string& machine);
     static std::string detectArch();
 
@@ -57,10 +60,12 @@ private:
     void probeAmdGpus(Snapshot& snapshot) const;
     CommandRunner::Result runNvidiaSmi(const std::vector<std::string>& query) const;
     std::string probeCudaVersion() const;
+    std::string probeAmdGfx() const;
 
     const CommandRunner& m_runner;
     std::filesystem::path m_diskPath;
     std::filesystem::path m_drmPath;
+    std::filesystem::path m_kfdTopologyPath;
 };
 
 } // namespace rueckgrat::agent

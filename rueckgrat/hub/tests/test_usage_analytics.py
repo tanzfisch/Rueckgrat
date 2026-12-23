@@ -311,3 +311,52 @@ def test_manager_pages_reveal_nav_after_load(page_class):
     calls = [line.strip() for line in page_script.splitlines()
              if "showApp();" in line and not line.strip().startswith("function ")]
     assert calls, page_class.__name__ + " never calls showApp()"
+
+
+def test_chat_task_and_stream_telemetry_attribute_user_and_conversation(tmp_path):
+    from app.common import ChatRequest
+    from app.tasks.chat_task import ChatTask
+    from app.utils.db import ChatDB
+    from app.utils.infrastructure import Infrastructure
+    from app.utils.llm_telemetry import get_llm_telemetry
+
+    db = ChatDB(str(tmp_path / "chat.db"))
+    user_id = db.create_user("martin", "hash")
+    contact_id = db.create_contact(user_id, "Ada")
+    conversation_id = db.create_conversation(user_id, contact_id)
+    db.add_message(conversation_id, "user", "hello", "martin")
+
+    analytics = UsageAnalytics(db)
+    telemetry = get_llm_telemetry()
+    analytics.start()
+    try:
+        captured = {}
+        class FakeInfra:
+            def chat(self, **kwargs):
+                captured.update(kwargs)
+                return "stream-1"
+
+        req = ChatRequest(contact_id=contact_id, conversation_id=conversation_id, role="user", content="hello", name="martin", temperature=0.7)
+        task = ChatTask(req, db, FakeInfra(), callback=lambda _msg: None)
+        task._user_id = user_id
+        task.execute()
+        assert captured["conversation_id"] == conversation_id
+        assert captured["user_id"] == user_id
+
+        # Verify Infrastructure stream telemetry forwards conversation_id and user_id into UsageAnalytics
+        infra = object.__new__(Infrastructure)
+        infra._stream_telemetry = {}
+        infra._begin_stream_telemetry("s-42", "llm", conversation_id, user_id)
+        infra._end_stream_telemetry("s-42", {"model": "qwen", "prompt_tokens": 120, "completion_tokens": 45})
+
+        report = analytics.get_analytics("7d")
+        by_user = {row["username"]: row for row in report["users"]}
+        assert "martin" in by_user
+        assert by_user["martin"]["calls"] == 1
+        assert by_user["martin"]["total_tokens"] == 165
+        assert report["conversations"][0]["conversation_id"] == conversation_id
+        assert report["conversations"][0]["username"] == "martin"
+    finally:
+        with telemetry._lock:
+            if analytics.record_inference in telemetry._listeners:
+                telemetry._listeners.remove(analytics.record_inference)
