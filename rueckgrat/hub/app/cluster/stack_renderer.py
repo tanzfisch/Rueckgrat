@@ -35,6 +35,7 @@ class StackRenderer:
     )
     VALID_GPU_BACKENDS = ("cpu", "nvidia", "amd")
     DEFAULT_TORCH_CUDA_INDEX = "cu128"
+    DEFAULT_TORCH_ROCM_INDEX = "rocm6.3"
 
     REGISTRY_PATH_ENV = "RUECKGRAT_REGISTRY_PATH"
     CONTAINER_REGISTRY_PATH = Path("/app/data/registry.json")
@@ -545,6 +546,20 @@ class StackRenderer:
             return "cu118"
         return self.DEFAULT_TORCH_CUDA_INDEX
 
+    def torch_rocm_index(self, amd_gfx: str | None = None, gpus: list[dict] | None = None) -> str:
+        gfx = str(amd_gfx or "").strip().lower()
+        if gfx:
+            if gfx.startswith("gfx120"):
+                return "rocm6.4"
+            return self.DEFAULT_TORCH_ROCM_INDEX
+        for gpu in gpus or []:
+            if not isinstance(gpu, dict):
+                continue
+            name = str(gpu.get("name") or "").lower()
+            if any(token in name for token in ("navi 4", "rx 9060", "rx 9070", "r9700", "gfx120")):
+                return "rocm6.4"
+        return self.DEFAULT_TORCH_ROCM_INDEX
+
     def validate_gpu_backend(self, backend: str | None) -> str:
         value = (backend or "cpu").strip().lower()
         if value not in self.VALID_GPU_BACKENDS:
@@ -569,6 +584,8 @@ class StackRenderer:
         caddy_cert_pem: str = "",
         caddy_key_pem: str = "",
         cuda_version: str = "",
+        amd_gfx: str = "",
+        gpus: list[dict] | None = None,
     ) -> dict:
         clean_roles = self.validate_roles(roles)
         backend = self.validate_gpu_backend(gpu_backend)
@@ -619,6 +636,7 @@ class StackRenderer:
                 backend=backend,
                 host_network=has_cameras,
                 torch_cuda_index=self.torch_cuda_index(cuda_version),
+                torch_rocm_index=self.torch_rocm_index(amd_gfx, gpus),
             ))
             volumes.extend(["node_images", "node_voices"])
 
@@ -652,6 +670,7 @@ class StackRenderer:
             cluster_advanced=resolved_adv,
             cluster_nodes=cluster_nodes,
             torch_cuda_index=self.torch_cuda_index(cuda_version),
+            torch_rocm_index=self.torch_rocm_index(amd_gfx, gpus),
         )
         extra_files = self._render_extra_files(
             has_hub=has_hub,
@@ -768,8 +787,10 @@ class StackRenderer:
 
     def _render_caddyfile(self, hosts: list[str]) -> str:
         site_list = ", ".join(hosts) if hosts else "rueckgrat.hub, localhost"
+        default_sni = hosts[0] if hosts else "rueckgrat.hub"
         return (
             "{\n"
+            f"    default_sni {default_sni}\n"
             "    admin 0.0.0.0:2019 {\n"
             "        origins http://localhost:2019\n"
             "    }\n"
@@ -808,6 +829,8 @@ class StackRenderer:
             "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/node/data/registry.json:/app/data/registry.json:ro\n"
             "      - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models\n"
             "      - /var/run/docker.sock:/var/run/docker.sock\n"
+            "    group_add:\n"
+            "      - \"${HOST_DOCKER_GID:-989}\"\n"
             "    environment:\n"
             "      SIGNUP_MODE: ${SIGNUP_MODE:-invite}\n"
             "      HUB_PORT: ${HUB_PORT:-14223}\n"
@@ -845,7 +868,9 @@ class StackRenderer:
             "    tty: true\n"
         )
 
-    def _render_node_service(self, *, backend: str, host_network: bool, torch_cuda_index: str) -> str:
+    def _render_node_service(
+        self, *, backend: str, host_network: bool, torch_cuda_index: str, torch_rocm_index: str
+    ) -> str:
         lines = [
             "  node:",
             "    container_name: rueckgrat_node",
@@ -863,6 +888,7 @@ class StackRenderer:
             "        INSTALL_INSTRUCT_LLAMA: ${INSTALL_INSTRUCT_LLAMA:-false}",
             "        TORCH_BACKEND: ${TORCH_BACKEND:-cpu}",
             f"        TORCH_CUDA_INDEX: ${{TORCH_CUDA_INDEX:-{torch_cuda_index}}}",
+            f"        TORCH_ROCM_INDEX: ${{TORCH_ROCM_INDEX:-{torch_rocm_index}}}",
         ]
         if host_network:
             lines.append("    network_mode: host")
@@ -960,6 +986,8 @@ class StackRenderer:
             "    entrypoint: [\"/bin/sh\", \"-c\"]",
             "    command:",
             f"      - \"exec /app/llama-server ${{{prefix}_EXTRA_ARGS:-}}\"",
+            "    healthcheck:",
+            f"      test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:${{{prefix}_PORT:-{default_port}}}/health\"]",
         ]
         if backend == "nvidia":
             lines.append("    gpus: all")
@@ -1001,6 +1029,7 @@ class StackRenderer:
         cluster_advanced: dict,
         cluster_nodes: list[dict] | None,
         torch_cuda_index: str,
+        torch_rocm_index: str,
     ) -> str:
         torch_backend = {"nvidia": "cuda", "amd": "rocm", "cpu": "cpu"}[backend]
         llama_backend = {"nvidia": "cuda", "amd": "rocm", "cpu": "cpu"}[backend]
@@ -1032,6 +1061,7 @@ class StackRenderer:
             self._env_line("INSTRUCT_SERVER_PORT", node_runtime["instruct_server_port"]),
             self._env_line("TORCH_BACKEND", torch_backend),
             self._env_line("TORCH_CUDA_INDEX", torch_cuda_index),
+            self._env_line("TORCH_ROCM_INDEX", torch_rocm_index),
             self._env_line("LLAMA_SERVER_BACKEND", llama_backend),
             self._env_line("INSTALL_IMAGE_GEN", "true" if "image_gen" in role_set else "false"),
             self._env_line("INSTALL_TTS", "true" if "tts" in role_set else "false"),

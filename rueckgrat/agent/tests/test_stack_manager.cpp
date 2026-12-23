@@ -594,5 +594,34 @@ int main() {
         EXPECT_TRUE(!parsedCancel.desiredStack.has_value());
     }
 
+    // #332 Host AMD video/render GID injection for rootless container GPU access
+    {
+        const std::string baseEnv = "TORCH_BACKEND=rocm\nNODE_PORT=8001\n";
+        const std::string withGids = StackManager::withHostAmdGidsEnv(baseEnv, 44u, 992u);
+        EXPECT_TRUE(withGids.find("HOST_AMD_VIDEO=44\n") != std::string::npos);
+        EXPECT_TRUE(withGids.find("HOST_AMD_RENDER=992\n") != std::string::npos);
+
+        // Does not overwrite already-specified host GIDs
+        const std::string presetEnv = "HOST_AMD_VIDEO=27\nHOST_AMD_RENDER=109\n";
+        const std::string preserved = StackManager::withHostAmdGidsEnv(presetEnv, 44u, 992u);
+        EXPECT_EQ(preserved, presetEnv);
+    }
+
+    // Host Docker socket GID injection for hub containers
+    {
+        const std::string env = StackManager::withHostDockerGidEnv("HUB_PORT=14223\n", 989);
+        EXPECT_TRUE(env.find("HOST_DOCKER_GID=989\n") != std::string::npos);
+
+        const std::string preserved = StackManager::withHostDockerGidEnv("HOST_DOCKER_GID=123\n", 989);
+        EXPECT_EQ(preserved, std::string("HOST_DOCKER_GID=123\n"));
+
+        const std::string empty = StackManager::withHostDockerGidEnv("HUB_PORT=14223\n", std::nullopt);
+        EXPECT_EQ(empty, std::string("HUB_PORT=14223\n"));
+
+        const auto hubStack = StackManager::buildDefaultHubStack("production");
+        EXPECT_TRUE(hubStack.composeYml.find("HOST_DOCKER_GID") != std::string::npos);
+        EXPECT_TRUE(hubStack.extraFiles.at("caddy/Caddyfile").find("default_sni rueckgrat.hub") != std::string::npos);
+    }
+
     return g_failures == 0 ? 0 : 1;
 }

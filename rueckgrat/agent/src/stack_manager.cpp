@@ -6,6 +6,7 @@
 #include <ctime>
 #include <cerrno>
 #include <fcntl.h>
+#include <grp.h>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -463,6 +464,13 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
         std::filesystem::remove_all(m_stagingDir, ec);
         result.error = "Failed to write compose.yml";
         return result;
+    }
+
+    if (files.composeYml.find("HOST_AMD_") != std::string::npos) {
+        envFile = withHostAmdGidsEnv(envFile);
+    }
+    if (files.composeYml.find("HOST_DOCKER_GID") != std::string::npos) {
+        envFile = withHostDockerGidEnv(envFile);
     }
 
     if (!envFile.empty()) {
@@ -1381,6 +1389,8 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
         "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/node/data/registry.json:/app/data/registry.json:ro\n"
         "      - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models\n"
         "      - /var/run/docker.sock:/var/run/docker.sock\n"
+        "    group_add:\n"
+        "      - \"${HOST_DOCKER_GID:-989}\"\n"
         "    environment:\n"
         "      SIGNUP_MODE: ${SIGNUP_MODE:-invite}\n"
         "      HUB_PORT: ${HUB_PORT:-14223}\n"
@@ -1426,6 +1436,7 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
 
     files.extraFiles["caddy/Caddyfile"] =
         "{\n"
+        "    default_sni rueckgrat.hub\n"
         "    admin 0.0.0.0:2019 {\n"
         "        origins http://localhost:2019\n"
         "    }\n"
@@ -1506,6 +1517,90 @@ std::string StackManager::withSrcDirEnv(const std::string& envFile, const std::f
     quoted.push_back('"');
     result += "RUECKGRAT_SRC_DIR=" + quoted + "\n";
     return result;
+}
+
+namespace {
+
+std::optional<uint32_t> lookupGroupGid(const char* groupName) {
+    long bufSize = ::sysconf(_SC_GETGR_R_SIZE_MAX);
+    if (bufSize <= 0 || bufSize > 65536) {
+        bufSize = 16384;
+    }
+    std::vector<char> buffer(static_cast<size_t>(bufSize));
+    struct group grp{};
+    struct group* result = nullptr;
+    if (::getgrnam_r(groupName, &grp, buffer.data(), buffer.size(), &result) == 0 && result != nullptr) {
+        return static_cast<uint32_t>(result->gr_gid);
+    }
+    return std::nullopt;
+}
+
+std::optional<uint32_t> lookupDeviceGid(const char* path) {
+    struct stat st{};
+    if (::stat(path, &st) == 0 && st.st_gid != 0) {
+        return static_cast<uint32_t>(st.st_gid);
+    }
+    return std::nullopt;
+}
+
+bool envHasKey(const std::string& envFile, const std::string& key) {
+    const std::string prefix = key + "=";
+    std::istringstream lines(envFile);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const auto first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.compare(first, prefix.size(), prefix) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+std::string StackManager::withHostAmdGidsEnv(const std::string& envFile,
+                                             const std::optional<uint32_t>& videoGid,
+                                             const std::optional<uint32_t>& renderGid) {
+    std::string result = envFile;
+    if (!result.empty() && result.back() != '\n') {
+        result.push_back('\n');
+    }
+    if (videoGid.has_value() && !envHasKey(result, "HOST_AMD_VIDEO")) {
+        result += "HOST_AMD_VIDEO=" + std::to_string(*videoGid) + "\n";
+    }
+    if (renderGid.has_value() && !envHasKey(result, "HOST_AMD_RENDER")) {
+        result += "HOST_AMD_RENDER=" + std::to_string(*renderGid) + "\n";
+    }
+    return result;
+}
+
+std::string StackManager::withHostAmdGidsEnv(const std::string& envFile) {
+    const auto videoGid = lookupGroupGid("video");
+    auto renderGid = lookupDeviceGid("/dev/kfd");
+    if (!renderGid.has_value()) {
+        renderGid = lookupGroupGid("render");
+    }
+    return withHostAmdGidsEnv(envFile, videoGid, renderGid);
+}
+
+std::string StackManager::withHostDockerGidEnv(const std::string& envFile,
+                                               const std::optional<uint32_t>& dockerGid) {
+    std::string result = envFile;
+    if (!result.empty() && result.back() != '\n') {
+        result.push_back('\n');
+    }
+    if (dockerGid.has_value() && !envHasKey(result, "HOST_DOCKER_GID")) {
+        result += "HOST_DOCKER_GID=" + std::to_string(*dockerGid) + "\n";
+    }
+    return result;
+}
+
+std::string StackManager::withHostDockerGidEnv(const std::string& envFile) {
+    auto dockerGid = lookupDeviceGid("/var/run/docker.sock");
+    if (!dockerGid.has_value()) {
+        dockerGid = lookupGroupGid("docker");
+    }
+    return withHostDockerGidEnv(envFile, dockerGid);
 }
 
 std::string StackManager::tail(const std::string& text, size_t maxChars) {

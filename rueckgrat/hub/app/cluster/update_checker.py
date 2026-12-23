@@ -39,6 +39,7 @@ class UpdateChecker:
         self._cached_at = 0.0
         self._cached_key: tuple[str, str, bool] = ("", "", False)
         self._refreshing = False
+        self._last_head_error = ""
 
     # ---- deployed source fingerprint -------------------------------------------------------
 
@@ -85,11 +86,18 @@ class UpdateChecker:
 
     def _head(self, url: str) -> dict[str, str] | None:
         """Lower-cased headers of a HEAD of url, following redirects (e.g. github.com -> codeload.github.com)."""
+        self._last_head_error = ""
         request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "rueckgrat-hub"})
         try:
             with urllib.request.urlopen(request, timeout=self.TIMEOUT_SECONDS) as resp:
                 return {k.lower(): v for k, v in resp.headers.items()}
+        except urllib.error.HTTPError as exc:
+            self._last_head_error = f"HTTP {exc.code} {exc.reason}".strip()
+            logger.info(f"Update check failed for {url}: {self._last_head_error}")
+            return None
         except (urllib.error.URLError, OSError, ValueError) as exc:
+            reason = getattr(exc, "reason", None) or str(exc)
+            self._last_head_error = str(reason).strip() or type(exc).__name__
             logger.info(f"Update check could not reach {url}: {exc!r}")
             return None
 
@@ -137,17 +145,21 @@ class UpdateChecker:
     def _check_source(self) -> dict:
         settings = self._manager.get_settings()
         url = (settings.get("default_source_url") or "").strip()
-        result = {"status": "unknown", "source_url": url, "compared_by": "", "deployed_at": ""}
+        result = {"status": "unknown", "source_url": url, "compared_by": "", "deployed_at": "", "error": ""}
         if (settings.get("local_source_dir") or "").strip():
             result["status"] = "local_source"
             return result
         deployed = self._deployed_fingerprint()
         result["deployed_at"] = str(deployed.get("recorded_at") or "")
-        if not deployed or (deployed.get("url") or "") != url:
+        if not url.startswith(("http://", "https://")):
             return result
+        self._last_head_error = ""
         headers = self._head(url)
         if headers is None:
             result["status"] = "error"
+            result["error"] = self._last_head_error or "Could not reach source URL"
+            return result
+        if not deployed or (deployed.get("url") or "") != url:
             return result
         deployed_etag = str(deployed.get("etag") or "").strip()
         remote_etag = (headers.get("etag") or "").strip()

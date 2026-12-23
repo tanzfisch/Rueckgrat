@@ -2010,6 +2010,8 @@ class ClusterManager:
             caddy_cert_pem=caddy_cert_pem,
             caddy_key_pem=caddy_key_pem,
             cuda_version=str(hardware.get("cuda_version") or ""),
+            amd_gfx=str(hardware.get("amd_gfx") or ""),
+            gpus=hardware.get("gpus") if isinstance(hardware.get("gpus"), list) else None,
         )
 
     @staticmethod

@@ -99,7 +99,9 @@ class ContactGeneratorTask(Task):
         response_content = self.infrastructure.chat(
             messages=messages, 
             temperature=0.2, 
-            seed=random.randint(0, 100000)
+            seed=random.randint(0, 100000),
+            conversation_id=self.get_conversation_id() or -1,
+            user_id=self.get_user_id()
         )
         
         reply = Utils.json_loads(response_content)

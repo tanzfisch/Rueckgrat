@@ -64,6 +64,8 @@ class ChatTask(Task):
                 messages=messages,
                 temperature=self.request.temperature,
                 seed=self.seed if self.seed is not None else self.request.conversation_id,
+                conversation_id=self.request.conversation_id,
+                user_id=self.get_user_id(),
                 stream=True,
                 callback=self.callback
             )

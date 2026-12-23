@@ -698,27 +698,27 @@ class Infrastructure:
         if info is not None:
             info["error"] = reason
 
-    # live LLM telemetry: stream_id -> (llm slot, model, monotonic start, conversation_id)
+    # live LLM telemetry: stream_id -> (llm slot, model, monotonic start, conversation_id, user_id)
     _stream_telemetry: Dict[str, tuple] = {}
 
-    def _begin_stream_telemetry(self, stream_id: str, llm: str, conversation_id: int) -> None:
+    def _begin_stream_telemetry(self, stream_id: str, llm: str, conversation_id: int, user_id: Optional[int] = None) -> None:
         get_llm_telemetry().enter(llm)
-        self._stream_telemetry[stream_id] = (llm, llm, time.monotonic(), conversation_id)
+        self._stream_telemetry[stream_id] = (llm, llm, time.monotonic(), conversation_id, user_id)
 
     def _end_stream_telemetry(self, stream_id: str, data: Optional[dict] = None) -> None:
         """the stream ended: leaves the queue depth once, and records its tokens/sec when the node sent token counts"""
         entry = self._stream_telemetry.pop(stream_id, None)
         if entry is None:
             return
-        llm, _, started, conversation_id = entry
+        llm, _, started, conversation_id, user_id = entry
         telemetry = get_llm_telemetry()
         telemetry.exit(llm)
         if data and not data.get("error"):
             telemetry.record_inference(data.get("model") or llm, data.get("prompt_tokens") or 0,
                                        data.get("completion_tokens") or 0, time.monotonic() - started,
-                                       conversation_id=conversation_id, llm=llm, stream=True)
+                                       user_id=user_id, conversation_id=conversation_id, llm=llm, stream=True)
 
-    def chat(self, messages: list, temperature: float, seed: int, conversation_id: int = -1, stream: bool = False, callback = None, max_new_tokens: int = 1024, context_size: int=8192, timeout: Optional[float] = None, json_schema: Optional[dict] = None, info: Optional[dict] = None, llm: str = "llm") -> str:
+    def chat(self, messages: list, temperature: float, seed: int, conversation_id: int = -1, stream: bool = False, callback = None, max_new_tokens: int = 1024, context_size: int=8192, timeout: Optional[float] = None, json_schema: Optional[dict] = None, info: Optional[dict] = None, llm: str = "llm", user_id: Optional[int] = None) -> str:
         """the llm's reply (text), None when the node did not answer: info then has "error", else the node's
         finish_reason, prompt_tokens and completion_tokens. stream: the stream id, the reply goes to callback.
         llm: "llm" (the general one) or "instruct_llm" (the small one, pick_llm: the general one when it is not available)"""
@@ -753,7 +753,7 @@ class Infrastructure:
                     return None
 
                 self.callback_handlers[chat_request.stream_id] = (conversation_id, callback)
-                self._begin_stream_telemetry(chat_request.stream_id, llm, conversation_id)
+                self._begin_stream_telemetry(chat_request.stream_id, llm, conversation_id, user_id)
                 payload = {"chat": chat_request.model_dump()}
                 try:
                     node.send_message(json.dumps(payload))
@@ -780,7 +780,7 @@ class Infrastructure:
                         info.update({key: data[key] for key in ("finish_reason", "prompt_tokens", "completion_tokens") if data.get(key)})
                     get_llm_telemetry().record_inference(
                         data.get("model") or llm, data.get("prompt_tokens") or 0, data.get("completion_tokens") or 0,
-                        time.monotonic() - started, conversation_id=conversation_id, llm=llm, stream=False)
+                        time.monotonic() - started, user_id=user_id, conversation_id=conversation_id, llm=llm, stream=False)
                     return data.get("content", "")
                 return self._chat_failed(f"chat failed, the node answered {response.status_code}", info)
 

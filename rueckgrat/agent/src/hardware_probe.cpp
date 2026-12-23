@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <sys/statvfs.h>
 #include <thread>
@@ -110,6 +111,7 @@ nlohmann::json HardwareProbe::Snapshot::toJson() const {
         {"disk_free_gb", diskFreeGb},
         {"gpus", std::move(gpuArray)},
         {"cuda_version", cudaVersion},
+        {"amd_gfx", amdGfx},
         {"arch", arch}
     };
 }
@@ -132,16 +134,19 @@ HardwareProbe::Snapshot HardwareProbe::Snapshot::fromJson(const nlohmann::json& 
         }
     }
     snap.cudaVersion = data.value("cuda_version", std::string{});
+    snap.amdGfx = data.value("amd_gfx", std::string{});
     snap.arch = data.value("arch", std::string{});
     return snap;
 }
 
 HardwareProbe::HardwareProbe(const CommandRunner& runner,
                              std::filesystem::path diskPath,
-                             std::filesystem::path drmPath)
+                             std::filesystem::path drmPath,
+                             std::filesystem::path kfdTopologyPath)
     : m_runner(runner),
       m_diskPath(std::move(diskPath)),
-      m_drmPath(std::move(drmPath)) {}
+      m_drmPath(std::move(drmPath)),
+      m_kfdTopologyPath(std::move(kfdTopologyPath)) {}
 
 HardwareProbe::Snapshot HardwareProbe::probe() const {
     Snapshot snapshot;
@@ -151,6 +156,7 @@ HardwareProbe::Snapshot HardwareProbe::probe() const {
     probeGpus(snapshot);
     if (!snapshot.gpus.empty()) {
         snapshot.cudaVersion = probeCudaVersion();
+        snapshot.amdGfx = probeAmdGfx();
     }
     snapshot.arch = detectArch();
     return snapshot;
@@ -232,6 +238,48 @@ std::string HardwareProbe::probeCudaVersion() const {
         return {};
     }
     return parseCudaVersion(result.output);
+}
+
+std::string HardwareProbe::parseAmdGfxTargetVersion(uint64_t targetVersion) {
+    if (targetVersion == 0) {
+        return {};
+    }
+    const uint64_t major = targetVersion / 10000;
+    const uint64_t minor = (targetVersion / 100) % 100;
+    const uint64_t stepping = targetVersion % 100;
+    std::ostringstream oss;
+    oss << "gfx" << major << std::hex << minor << stepping;
+    return oss.str();
+}
+
+std::string HardwareProbe::probeAmdGfx() const {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(m_kfdTopologyPath, ec)) {
+        return {};
+    }
+    std::vector<std::filesystem::path> nodes;
+    for (const auto& entry : std::filesystem::directory_iterator(m_kfdTopologyPath, ec)) {
+        if (entry.is_directory(ec)) {
+            nodes.push_back(entry.path());
+        }
+    }
+    std::sort(nodes.begin(), nodes.end());
+    for (const auto& nodeDir : nodes) {
+        std::ifstream props(nodeDir / "properties");
+        if (!props.is_open()) {
+            continue;
+        }
+        std::string line;
+        while (std::getline(props, line)) {
+            std::istringstream iss(line);
+            std::string key;
+            uint64_t value = 0;
+            if (iss >> key >> value && key == "gfx_target_version" && value > 0) {
+                return parseAmdGfxTargetVersion(value);
+            }
+        }
+    }
+    return {};
 }
 
 void HardwareProbe::probeNvidiaGpus(Snapshot& snapshot) const {

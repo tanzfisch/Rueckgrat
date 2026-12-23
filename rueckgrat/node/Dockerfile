@@ -54,13 +54,18 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       pip install --no-deps chatterbox-tts; \
     fi && \
     if [ "$INSTALL_STT" = "true" ]; then \
-      pip install -r requirements_stt.txt; \
+      pip install -r requirements_stt.txt && \
+      { [ "$TORCH_BACKEND" != "cuda" ] || pip install nvidia-cublas-cu12 nvidia-cudnn-cu12; }; \
     fi && \
     if [ "$INSTALL_EMBEDDING" = "true" ]; then \
       pip install -r requirements_embedding.txt; \
     fi && \
     if [ "$INSTALL_DECISION" = "true" ]; then \
       pip install -r requirements_decision.txt; \
+    fi && \
+    if [ "$TORCH_BACKEND" = "cuda" ]; then \
+      python -c "import glob, pathlib; dirs = sorted(glob.glob('/usr/local/lib/python*/site-packages/nvidia/*/lib')); pathlib.Path('/etc/ld.so.conf.d/nvidia-pip.conf').write_text(''.join(d + '\n' for d in dirs))" && \
+      ldconfig; \
     fi
 
 ARG INSTALL_LLAMA=false

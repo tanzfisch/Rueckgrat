@@ -42,6 +42,8 @@ class TranscriptSummaryTask(Task):
             messages=[{"role": "system", "content": prompts.TRANSCRIPT_SUMMARY_PROMPT}, {"role": "user", "content": text}],
             temperature=0.3,
             seed=random.randint(0, 100000),
+            conversation_id=self.get_conversation_id() or -1,
+            user_id=self.get_user_id(),
             max_new_tokens=512,
         )
         return reply.strip() if reply and reply.strip() else None
@@ -86,6 +88,8 @@ class TranscriptEnhanceTask(Task):
                       {"role": "user", "content": json.dumps({"segments": texts}, ensure_ascii=False)}],
             temperature=0.2,
             seed=random.randint(0, 100000),
+            conversation_id=self.get_conversation_id() or -1,
+            user_id=self.get_user_id(),
             max_new_tokens=2048,
             json_schema=schema,
         )
@@ -102,6 +106,8 @@ class TranscriptEnhanceTask(Task):
                           {"role": "user", "content": self.source[i]}],
                 temperature=0.2,
                 seed=random.randint(0, 100000),
+                conversation_id=self.get_conversation_id() or -1,
+                user_id=self.get_user_id(),
                 max_new_tokens=1024,
             )
             self.texts[i] = self._checked(self.source[i], reply)

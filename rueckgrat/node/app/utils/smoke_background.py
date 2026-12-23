@@ -15,10 +15,10 @@ class SmokeBackground:
     (FULL_FRAME_CHANGE, e.g. heavy smoke filling the room, or the light), every smoke box counts"""
 
     WIDTH = 160
-    PIXEL_THRESHOLD = 12        # of 255 grey levels, well above the camera noise (a static wall: 0..2 on average)
-    CHANGED_RATIO = 0.05        # of the box's pixels
-    MEAN_DELTA = 6.0            # grey levels, on average over the box
-    FULL_FRAME_CHANGE = 0.6     # of the picture's pixels
+    PIXEL_THRESHOLD = 20        # of 255 grey levels, above camera noise and gentle lighting/exposure shifts
+    CHANGED_RATIO = 0.06        # of the box's pixels
+    MEAN_DELTA = 8.5           # grey levels, on average over the box
+    FULL_FRAME_CHANGE = 0.75    # of the picture's pixels
     LEARN_RATE = 0.05           # how much of each frame goes into the background (looked at about once a second)
 
     def __init__(self):

@@ -3634,3 +3634,67 @@ def test_debug_ui_route_nav_and_js_syntax(client, tmp_path):
                     capture_output=True, text=True, timeout=20,
                 )
                 assert "SyntaxError" not in check.stderr, check.stderr
+
+
+def test_stack_renderer_torch_rocm_index_for_rdna4_and_older():
+    renderer = StackRenderer()
+    assert renderer.torch_rocm_index("gfx1200") == "rocm6.4"
+    assert renderer.torch_rocm_index("gfx1201") == "rocm6.4"
+    assert renderer.torch_rocm_index("gfx1100") == "rocm6.3"
+    assert renderer.torch_rocm_index("gfx1030") == "rocm6.3"
+    # Fallback by GPU name when an older agent does not report amd_gfx yet
+    assert renderer.torch_rocm_index("", [{"name": "Advanced Micro Devices, Inc. [AMD/ATI] Navi 44 [RX 9060 XT] (rev c0)"}]) == "rocm6.4"
+    assert renderer.torch_rocm_index("", [{"name": "Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XT/7900 XTX]"}]) == "rocm6.3"
+
+    stack = renderer.render(
+        revision="rev-1",
+        roles=["image_gen"],
+        gpu_backend="amd",
+        cluster_name="home",
+        source_url="https://example.com/src.tar.gz",
+        amd_gfx="gfx1200",
+    )
+    assert "TORCH_ROCM_INDEX: ${TORCH_ROCM_INDEX:-rocm6.4}" in stack["compose_yml"]
+    assert "TORCH_ROCM_INDEX=rocm6.4" in stack["env_file"]
+
+
+def test_stack_renderer_hub_includes_docker_socket_group_add():
+    renderer = StackRenderer()
+    stack = renderer.render(
+        revision="rev-1",
+        roles=["hub"],
+        gpu_backend="cpu",
+        cluster_name="home",
+        source_url="https://example.com/src.tar.gz",
+    )
+    assert "/var/run/docker.sock:/var/run/docker.sock" in stack["compose_yml"]
+    assert 'group_add:\n      - "${HOST_DOCKER_GID:-989}"' in stack["compose_yml"]
+
+
+def test_stack_renderer_caddyfile_sets_default_sni_for_ip_tls():
+    renderer = StackRenderer()
+    stack = renderer.render(
+        revision="rev-1",
+        roles=["hub"],
+        gpu_backend="cpu",
+        cluster_name="home",
+        source_url="https://example.com/src.tar.gz",
+        cluster_nodes=[{"node_id": "n1", "mode": "hub", "roles": ["hub"], "ip": "192.168.2.39", "hostname": "devbox"}],
+    )
+    caddyfile = stack["extra_files"]["caddy/Caddyfile"]
+    assert "default_sni rueckgrat.hub" in caddyfile
+    assert "192.168.2.39" in caddyfile
+
+
+def test_stack_renderer_llama_and_instruct_healthchecks_use_configured_port():
+    renderer = StackRenderer()
+    stack = renderer.render(
+        revision="rev-1",
+        roles=["llama", "instruct_llama"],
+        gpu_backend="nvidia",
+        cluster_name="home",
+        source_url="https://example.com/src.tar.gz",
+    )
+    compose = stack["compose_yml"]
+    assert 'test: ["CMD", "curl", "-f", "http://localhost:${LLAMA_SERVER_PORT:-8080}/health"]' in compose
+    assert 'test: ["CMD", "curl", "-f", "http://localhost:${INSTRUCT_SERVER_PORT:-8081}/health"]' in compose

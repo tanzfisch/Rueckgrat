@@ -95,7 +95,10 @@ class AgentJob:
         if self.infrastructure is None:
             raise RuntimeError(f"{self.role} agent has no llm (infrastructure)")
         started, info = time.monotonic(), {}
+        ctx = self.tool_context or {}
         reply = self.infrastructure.chat(messages=messages, temperature=temperature, seed=random.randint(0, 100000),
+                                         conversation_id=ctx.get("conversation_id") or -1,
+                                         user_id=ctx.get("user_id"),
                                          max_new_tokens=self.infrastructure.long_reply_tokens(), timeout=timeout,
                                          json_schema=json_schema, info=info, llm=llm) or ""
         self.llm_error = info.get("error", "")
