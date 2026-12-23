@@ -251,6 +251,19 @@ def test_a_package_gets_the_line_for_its_package_manager(monkeypatch):
     assert asyncio.run(installer.install(Path("/c/a.rpm"))) and shown == ["sudo zypper install /c/a.rpm"]
 
 
+def test_the_update_ready_dialog_has_a_copy_button_for_the_command():
+    """the line to install the downloaded package can be copied with one click"""
+    import flet as ft
+    from rueckgrat_client.ui.copy_button import CopyButton
+    shown = []
+    LinuxInstaller(page=SimpleNamespace(show_dialog=shown.append))._offer("sudo apt install /c/a.deb")
+    assert len(shown) == 1 and shown[0].title.value == "Update ready"
+    row = next(c for c in shown[0].content.controls if isinstance(c, ft.Row))
+    copy = next(c for c in row.controls if isinstance(c, CopyButton))
+    assert copy.text() == "sudo apt install /c/a.deb"
+    assert any(isinstance(c, ft.Text) and c.value == "sudo apt install /c/a.deb" for c in row.controls)
+
+
 def test_the_tar_bundle_is_swapped_for_the_new_one_and_started_again(tmp_path, monkeypatch):
     exe = bundle(tmp_path / "apps" / "my-chat")
     new = tmp_path / "new" / "rueckgrat-chat"

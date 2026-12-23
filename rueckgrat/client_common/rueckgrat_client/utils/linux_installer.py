@@ -12,6 +12,7 @@ import flet as ft
 
 from rueckgrat_client.common import get_logger
 from rueckgrat_client.ui.app_dialog import AppDialog
+from rueckgrat_client.ui.copy_button import CopyButton
 logger = get_logger()
 
 
@@ -123,6 +124,7 @@ class LinuxInstaller:
 
         dialog = AppDialog(title=ft.Text("Update ready"), content=ft.Column(tight=True, controls=[
             ft.Text("A new version is downloaded. Install it in a terminal:"),
-            ft.Text(command, selectable=True, font_family="monospace")]),
+            ft.Row([ft.Text(command, selectable=True, font_family="monospace", expand=True),
+                    CopyButton(command, tooltip="Copy command")], vertical_alignment=ft.CrossAxisAlignment.CENTER)]),
             actions=[ft.TextButton("Close", on_click=close)], actions_alignment=ft.MainAxisAlignment.END)
         self._page.show_dialog(dialog)
