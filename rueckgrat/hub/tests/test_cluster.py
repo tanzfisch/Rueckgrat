@@ -956,6 +956,60 @@ def test_deploy_json_column_migrates_existing_cluster_nodes(db, fake_agent):
     assert mgr.get_node("old-node")["deploy_status"] == "Downloading"
 
 
+def test_heartbeat_model_download_progress_fields(client, manager, fake_agent):
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    token = fake_agent.pair_calls[0][2]["auth_token"]
+    auth = {"Authorization": f"Bearer {token}"}
+
+    def beat(deploy):
+        res = client.post(
+            "/api/cluster/heartbeat",
+            headers=auth,
+            json={"node_id": "worker-gpu-1", "applied_revision": "", "deploy": deploy},
+        )
+        assert res.status_code == 200
+        return manager.get_node("worker-gpu-1")["deploy"]
+
+    base = {"state": "downloading_models", "target_revision": "rev-1", "started_at": 1797900000}
+
+    # Newer agent reports determinate progress across all model files
+    stored = beat(dict(base, message="Downloading qwen (1/8): 9.0 / 24.5 GB (37%)",
+                       progress_bytes=9 * 1024**3, progress_total_bytes=24 * 1024**3 + 512 * 1024**2,
+                       progress_pct=36.7, progress_speed_bps=18.4 * 1024**2))
+    assert stored["progress_total_bytes"] == 24 * 1024**3 + 512 * 1024**2
+    assert stored["progress_bytes"] == 9 * 1024**3
+    assert stored["progress_pct"] == 36.7
+    assert stored["progress_speed_bps"] == 18.4 * 1024**2
+    listed = client.get("/api/cluster/nodes", headers={"Authorization": "Bearer admin-jwt"}).json()["nodes"]
+    assert listed[0]["deploy"]["progress_pct"] == 36.7
+
+    # Bytes above the total are clamped
+    stored = beat(dict(base, progress_bytes=5000, progress_total_bytes=1000))
+    assert stored["progress_bytes"] == 1000
+    assert stored["progress_pct"] == 100.0
+
+    # Older agent (no progress fields), unknown total, or garbage: no progress fields stored
+    for deploy in (
+        dict(base, message="Downloading qwen (1/8): 9.0 GB"),
+        dict(base, progress_bytes=10, progress_total_bytes=0, progress_pct=-1),
+        dict(base, progress_bytes="x", progress_total_bytes="y"),
+        dict(base, state="building", progress_bytes=0, progress_total_bytes=0, progress_pct=-1),
+    ):
+        stored = beat(deploy)
+        assert "progress_pct" not in stored
+        assert "progress_total_bytes" not in stored
+
+
+def test_cluster_ui_renders_determinate_download_progress_bar(client):
+    for path, renderer in (("/cluster", "renderDeployStrip"), ("/dashboard", "renderDashDeployStrip")):
+        html = client.get(path).text
+        assert "function deployBarHtml(d, finished)" in html
+        assert "deployBarHtml(d, failed || canceled)" in html
+        assert '<div class="deploy-bar determinate"><span style="width:' in html
+        assert ".deploy-bar.determinate > span" in html
+        assert renderer in html
+
+
 def test_cluster_ui_renders_deploy_progress_strip(client):
     ui = client.get("/cluster")
     assert ui.status_code == 200

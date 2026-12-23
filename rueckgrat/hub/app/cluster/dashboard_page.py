@@ -263,6 +263,16 @@ function updateDeployElapsed() {
   });
 }
 
+function deployBarHtml(d, finished) {
+  // Determinate bar while the agent reports a known total (model downloads); otherwise the sliding bar.
+  const pct = d ? Number(d.progress_pct) : NaN;
+  if (!finished && d && Number(d.progress_total_bytes) > 0 && Number.isFinite(pct) && pct >= 0) {
+    const width = Math.max(0, Math.min(100, pct)).toFixed(1);
+    return '<div class="deploy-bar determinate"><span style="width:' + width + '%"></span></div>';
+  }
+  return '<div class="deploy-bar"><span></span></div>';
+}
+
 function renderDashDeployStrip(n) {
   const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
   const synced = status === "Synced";
@@ -299,7 +309,7 @@ function renderDashDeployStrip(n) {
         (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
         (message ? '<span class="muted">' + ((target || started) ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
       '</div>' +
-      '<div class="deploy-bar"><span></span></div>' +
+      deployBarHtml(d, failed || canceled) +
       logHtml +
     '</div>'
   );

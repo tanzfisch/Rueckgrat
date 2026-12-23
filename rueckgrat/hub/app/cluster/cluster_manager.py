@@ -2309,6 +2309,29 @@ class ClusterManager:
             "started_at": max(started_at, 0),
             "log_tail": lines,
             "error": str(raw.get("error") or "")[-self.DEPLOY_ERROR_CHARS:],
+            **self._normalize_deploy_progress(raw),
+        }
+
+    @staticmethod
+    def _normalize_deploy_progress(raw: dict) -> dict:
+        """Determinate download progress (progress_total_bytes, progress_bytes, progress_pct,
+        progress_speed_bps) reported by newer agents; empty when unknown or not sent (older agents)."""
+        try:
+            total = int(raw.get("progress_total_bytes") or 0)
+            done = int(raw.get("progress_bytes") or 0)
+            speed = float(raw.get("progress_speed_bps") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return {}
+        if total <= 0:
+            return {}
+        done = min(max(done, 0), total)
+        if speed != speed or speed < 0:  # NaN or negative
+            speed = 0.0
+        return {
+            "progress_bytes": done,
+            "progress_total_bytes": total,
+            "progress_pct": round(100.0 * done / total, 1),
+            "progress_speed_bps": speed,
         }
 
     def _deploy_status(self, desired_rev: str, applied_rev: str, deploy: dict, canceled_rev: int = 0) -> str:

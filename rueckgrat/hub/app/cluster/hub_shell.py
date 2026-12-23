@@ -201,6 +201,12 @@ class HubShell:
     background: var(--accent);
     animation: deploy-slide 1.4s ease-in-out infinite;
   }
+  .deploy-bar.determinate > span {
+    left: 0;
+    width: 0;
+    animation: none;
+    transition: width .4s ease;
+  }
   .deploy-strip.failed .deploy-bar > span { animation: none; width: 100%; background: var(--err); }
   .deploy-strip.canceled .deploy-bar > span { animation: none; left: 0; width: 100%; background: var(--warn); }
   .deploy-strip.canceling .deploy-bar > span { background: var(--warn); }

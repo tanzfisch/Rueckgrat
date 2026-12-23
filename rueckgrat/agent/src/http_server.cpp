@@ -502,6 +502,7 @@ std::string HttpServer::renderBootstrapHtml() const {
          << ".deploy-phase{font-weight:600}.deploy-strip.failed .deploy-phase{color:#e5534b}.deploy-strip.canceled .deploy-phase{color:#f59e0b}"
          << ".deploy-bar{position:relative;height:4px;margin-top:.35rem;background:#2e2e2e;border-radius:2px;overflow:hidden}"
          << ".deploy-bar>span{position:absolute;top:0;bottom:0;width:35%;border-radius:2px;background:#2d6cdf;animation:deploy-slide 1.4s ease-in-out infinite}"
+         << ".deploy-bar.determinate>span{left:0;width:0;animation:none;transition:width .4s ease}"
          << ".deploy-strip.done .deploy-bar>span{animation:none;left:0;width:100%;background:#3fb950}"
          << ".deploy-strip.failed .deploy-bar>span{animation:none;left:0;width:100%;background:#e5534b}"
          << ".deploy-strip.canceled .deploy-bar>span{animation:none;left:0;width:100%;background:#f59e0b}"
@@ -530,7 +531,7 @@ std::string HttpServer::renderBootstrapHtml() const {
          << "<div class=\"deploy-head\"><span id=\"deployPhase\" class=\"deploy-phase\"></span>"
          << "<span id=\"deployElapsed\" class=\"muted\"></span>"
          << "<span id=\"deployMessage\" class=\"muted\"></span></div>"
-         << "<div class=\"deploy-bar\"><span></span></div>"
+         << "<div class=\"deploy-bar\" id=\"deployBar\"><span></span></div>"
          << "<details id=\"deployLogBox\" open><summary>Build log"
          << "<button type=\"button\" id=\"hubLogCopy\" class=\"secondary\" "
             "style=\"padding:.1rem .45rem;font-size:.76rem;margin-left:.5rem;vertical-align:middle\">Copy</button></summary>"
@@ -580,6 +581,9 @@ std::string HttpServer::renderBootstrapHtml() const {
          << "document.getElementById('deployPhase').textContent=PHASES[state]||(startedLocally?'Queued':state);"
          << "if(typeof d.elapsed_sec==='number'){elapsedBase=d.elapsed_sec;elapsedAt=Date.now();}"
          << "const msg=document.getElementById('deployMessage');msg.textContent=d.message?('\\u00b7 '+d.message):'';"
+         << "const bar=document.getElementById('deployBar');const pct=Number(d.progress_pct);"
+         << "const known=ACTIVE.indexOf(state)>=0&&Number(d.progress_total_bytes)>0&&typeof d.progress_pct==='number'&&isFinite(pct)&&pct>=0;"
+         << "bar.classList.toggle('determinate',known);bar.firstElementChild.style.width=known?(Math.max(0,Math.min(100,pct)).toFixed(1)+'%'):'';"
          << "const lines=Array.isArray(d.log_tail)?d.log_tail.slice():[];"
          << "if(state==='failed'&&d.error){String(d.error).split('\\n').forEach(l=>{if(l&&lines.indexOf(l)<0)lines.push(l);});}"
          << "const stick=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<8;const prevTop=logEl.scrollTop;"
@@ -695,7 +699,7 @@ std::string HttpServer::renderOrphanedHtml() const {
          << "if(r.ok){location.reload();}else{msg.textContent='Error: '+(d.error||r.status);btn.disabled=false;}"
          << "}catch(e){msg.textContent='Error: '+e;btn.disabled=false;}"
          << "});"
-         << "<\/script></body></html>";
+         << "</script></body></html>";
     return html.str();
 }
 
