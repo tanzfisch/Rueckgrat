@@ -1,6 +1,12 @@
 Changelog
 =========
 
+0.51.6
+------
+
+- Linux client packaging fix: fixed a Bash dynamic-scoping bug in scripts/build_packages.sh where install_dependencies() did not declare pkg and check as local, overwriting build_linux_packages()'s pkg variable with the last dependency (pkg-config for chat, libmpv-dev for surveillance) and causing nfpm to emit .deb, .rpm, and Arch packages named pkg-config or libmpv-dev instead of rueckgrat-chat or rueckgrat-surveillance. Added pre-nfpm and post-build dpkg-deb package-name sanity checks that fail the build and remove any misnamed .deb
+- Linux client Update ready dialog: added a Copy button beside the terminal install command (apt, pacman, dnf, zypper, rpm) in the shared LinuxInstaller dialog used by both Chat and Surveillance
+
 0.51.5
 ------
 

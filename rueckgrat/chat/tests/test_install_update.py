@@ -166,3 +166,28 @@ def test_every_release_job_attaches_its_update_entry_with_the_full_history():
     assert "dist/rueckgrat-chat-update-android.json" in uploads["apk"]
     assert "dist/rueckgrat-${{ matrix.app }}-*-${{ matrix.arch }}.*" in uploads["linux-packages"]     # matches rueckgrat-<app>-update-linux-<arch>.json
     assert "dist/rueckgrat-${{ matrix.app }}-update-windows.json" in uploads["windows-installer"]
+
+
+def test_build_packages_is_valid_bash():
+    result = subprocess.run(["bash", "-n", "scripts/build_packages.sh"], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_install_dependencies_keeps_the_callers_package_name():
+    """a .deb named pkg-config (the last build tool install_dependencies checked) replaced the system's pkg-config:
+    bash locals are visible to the functions they call, so install_dependencies' loop variable pkg overwrote
+    build_linux_packages' local pkg="rueckgrat-<app>"
+    """
+    for app, tools in (("chat", "curl ninja-build libgtk-3-dev clang cmake pkg-config"),
+                       ("surveillance", "curl ninja-build libgtk-3-dev clang cmake pkg-config libmpv-dev")):
+        result = _bash(f'''
+caller() {{
+    local pkg="rueckgrat-{app}"
+    read_tty() {{ REPLY=n; }}  # never install anything that is missing on this machine
+    install_dependencies python3 python3-venv {tools}
+    echo "$pkg"
+}}
+caller
+''')
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().splitlines()[-1] == f"rueckgrat-{app}", result.stdout
