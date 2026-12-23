@@ -365,6 +365,23 @@ int main() {
 
         StackManager* mgrPtr = nullptr;
         MockCommandRunner runner([&](const std::vector<std::string>& args, const std::filesystem::path&) {
+            if (!args.empty() && args[0] == "curl"
+                && std::find(args.begin(), args.end(), "-sSLI") != args.end()) {
+                // HEAD size probe: answer like a CDN redirect followed by the file response.
+                std::string headPath;
+                for (size_t i = 0; i + 1 < args.size(); ++i) {
+                    if (args[i] == "-o") {
+                        headPath = args[i + 1];
+                    }
+                }
+                EXPECT_TRUE(!headPath.empty());
+                if (!headPath.empty()) {
+                    std::ofstream headOut(headPath, std::ios::binary);
+                    headOut << "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: https://cdn.example.com/x\r\n\r\n"
+                               "HTTP/2 200\r\ncontent-length: 1048576\r\n\r\n";
+                }
+                return CommandRunner::Result{0, ""};
+            }
             if (!args.empty() && args[0] == "curl") {
                 ++curlCallCount;
                 if (mgrPtr != nullptr && mgrPtr->getDeployProgress().state == "downloading_models") {
@@ -780,6 +797,135 @@ int main() {
         EXPECT_EQ(countCalls("down", before), size_t{1});
         EXPECT_EQ(countCalls("up", before), size_t{1});
         EXPECT_TRUE(readFile(emptyManager.getStackDir() / "compose.yml").find("test:node6") != std::string::npos);
+    }
+
+    // Model download status names the file being downloaded (shards of one model share the
+    // model id), and overall progress counts later files that are still to download.
+    {
+        TempDir dir("rg_stack_model_names");
+        const auto modelsDir = dir.path() / "models";
+
+        StackManager* mgrPtr = nullptr;
+        std::vector<std::string> startMessages;
+        std::vector<std::string> liveMessages;
+        std::vector<uint64_t> liveTotals;
+        StackManager::StackFiles files;
+        files.revision = "rev-model-names-1";
+        files.composeYml = "services:\n  node:\n    image: busybox\n";
+        files.modelsDir = modelsDir.string();
+        files.modelDownloads = {
+            {"QwenTest", "https://example.com/QwenTest-00001-of-00002.gguf", "llm/QwenTest-00001-of-00002.gguf", false},
+            {"QwenTest", "https://example.com/QwenTest-00002-of-00002.gguf", "llm/QwenTest-00002-of-00002.gguf", false},
+            {"public-model", "https://example.com/models/weights.bin", "other/weights.bin", false},
+        };
+
+        MockCommandRunner runner([&](const std::vector<std::string>& args, const std::filesystem::path&) {
+            if (args.empty() || args[0] != "curl") {
+                return CommandRunner::Result{0, "ok"};
+            }
+            const bool isHead = std::find(args.begin(), args.end(), "-sSLI") != args.end();
+            std::string outPath;
+            for (size_t i = 0; i + 1 < args.size(); ++i) {
+                if (args[i] == "-o") {
+                    outPath = args[i + 1];
+                }
+            }
+            if (outPath.empty()) {
+                return CommandRunner::Result{1, "no output path"};
+            }
+            // First shard 1000 bytes, second shard 3000 bytes, weights.bin 4000 bytes.
+            const std::string url = args.back();
+            const std::string size = url.find("00001") != std::string::npos ? "1000"
+                                   : url.find("00002") != std::string::npos ? "3000" : "4000";
+            if (isHead) {
+                std::ofstream out(outPath, std::ios::binary);
+                out << "HTTP/2 200\r\ncontent-length: " << size << "\r\n\r\n";
+                return CommandRunner::Result{0, ""};
+            }
+            if (mgrPtr != nullptr) {
+                startMessages.push_back(mgrPtr->getDeployProgress().message);
+            }
+            {
+                std::ofstream out(outPath, std::ios::binary);
+                out << std::string(static_cast<size_t>(std::stoul(size) / 2), 'x');
+            }
+            // Give the progress poller (every 500 ms) time to report live progress.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+            if (mgrPtr != nullptr) {
+                const auto progress = mgrPtr->getDeployProgress();
+                liveMessages.push_back(progress.message);
+                liveTotals.push_back(progress.progressTotalBytes);
+            }
+            {
+                std::ofstream out(outPath, std::ios::binary);
+                out << std::string(static_cast<size_t>(std::stoul(size)), 'x');
+            }
+            return CommandRunner::Result{0, ""};
+        });
+
+        StackManager manager(dir.path(), runner);
+        mgrPtr = &manager;
+        const auto applyRes = manager.apply(files);
+        EXPECT_TRUE(applyRes.ok);
+        EXPECT_EQ(startMessages.size(), 3u);
+        EXPECT_EQ(liveMessages.size(), 3u);
+        if (startMessages.size() == 3 && liveMessages.size() == 3) {
+            EXPECT_EQ(startMessages[0], std::string("Downloading QwenTest-00001-of-00002.gguf (1/3)..."));
+            EXPECT_EQ(startMessages[1], std::string("Downloading QwenTest-00002-of-00002.gguf (2/3)..."));
+            EXPECT_EQ(startMessages[2], std::string("Downloading public-model weights.bin (3/3)..."));
+            EXPECT_TRUE(liveMessages[0].find("Downloading QwenTest-00001-of-00002.gguf (1/3): ") == 0);
+            EXPECT_TRUE(liveMessages[1].find("Downloading QwenTest-00002-of-00002.gguf (2/3): ") == 0);
+            EXPECT_TRUE(liveMessages[2].find("Downloading public-model weights.bin (3/3): ") == 0);
+            // All three files together: 1000 + 3000 + 4000 bytes.
+            EXPECT_EQ(liveTotals[0], uint64_t{8000});
+            EXPECT_EQ(liveTotals[1], uint64_t{8000});
+            EXPECT_EQ(liveTotals[2], uint64_t{8000});
+            EXPECT_TRUE(liveMessages[0].find(" / 7.8 KB ") != std::string::npos);
+        }
+    }
+
+    // --- Model download progress: header parsing, formatting, JSON fields ---
+    {
+        // Redirect hops (small Content-Length) are ignored; the final 200 gives the size.
+        const std::string redirected =
+            "HTTP/1.1 302 Found\r\nContent-Length: 142\r\nLocation: https://cdn-lfs.example.com/x\r\n\r\n"
+            "HTTP/2 200 \r\ncontent-type: application/octet-stream\r\nContent-Length: 26306674688\r\n\r\n";
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes(redirected), uint64_t{26306674688ULL});
+
+        // Resumed download: the 206 Content-Range total wins over the remaining Content-Length.
+        const std::string resumed =
+            "HTTP/2 302 \r\ncontent-length: 0\r\nlocation: https://cdn.example.com/x\r\n\r\n"
+            "HTTP/2 206 \r\ncontent-length: 500\r\ncontent-range: bytes 500-999/1000\r\n\r\n";
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes(resumed), uint64_t{1000});
+
+        // Unknown total: chunked 200 without Content-Length, errors, empty dump, unknown range total.
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"), uint64_t{0});
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 50\r\n\r\n"), uint64_t{0});
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes(""), uint64_t{0});
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-1/*\r\n\r\n"), uint64_t{0});
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes("HTTP/1.1 200 OK\nContent-Length: 12abc\n\n"), uint64_t{0});
+        EXPECT_EQ(StackManager::parseDownloadTotalBytes("HTTP/1.1 200 OK\nContent-Length: 4096\n\n"), uint64_t{4096});
+
+        const uint64_t gb = 1024ULL * 1024ULL * 1024ULL;
+        EXPECT_EQ(StackManager::formatDownloadProgress(9 * gb, 0, 0.0), std::string("9.0 GB"));
+        EXPECT_EQ(StackManager::formatDownloadProgress(9 * gb, 24 * gb + gb / 2, 0.0),
+                  std::string("9.0 / 24.5 GB (37%)"));
+        const std::string withSpeed = StackManager::formatDownloadProgress(
+            9 * gb, 24 * gb + gb / 2, 18.4 * 1024.0 * 1024.0);
+        EXPECT_EQ(withSpeed, std::string("9.0 / 24.5 GB (37%) \xC2\xB7 18.4 MB/s \xC2\xB7 ~14m left"));
+        // Downloaded more than the reported total is clamped to 100%.
+        EXPECT_EQ(StackManager::formatDownloadProgress(2000, 1000, 0.0), std::string("1000 / 1000 B (100%)"));
+
+        StackManager::DeployProgress progress;
+        EXPECT_EQ(progress.toJson().at("progress_pct").get<double>(), -1.0);
+        EXPECT_EQ(progress.toJson().at("progress_total_bytes").get<uint64_t>(), uint64_t{0});
+        progress.progressBytes = 250;
+        progress.progressTotalBytes = 1000;
+        progress.progressSpeedBps = 50.0;
+        const auto progressJson = progress.toJson();
+        EXPECT_EQ(progressJson.at("progress_pct").get<double>(), 25.0);
+        EXPECT_EQ(progressJson.at("progress_bytes").get<uint64_t>(), uint64_t{250});
+        EXPECT_EQ(progressJson.at("progress_speed_bps").get<double>(), 50.0);
     }
 
     return g_failures == 0 ? 0 : 1;

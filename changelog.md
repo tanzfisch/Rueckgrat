@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.51.8
+------
+
+- Real progress bar for model downloads: rueckgrat-agent now learns each model file's size from a HEAD request and from the response headers of the download itself (curl -D, following Hugging Face redirects to the CDN and reading Content-Range for resumed downloads). While models download, the deploy progress reports progress_bytes, progress_total_bytes, progress_pct and progress_speed_bps (across all model files when every size is known, otherwise for the current file), and the message reads e.g. "Downloading Qwen... (1/8): 9.0 / 24.5 GB (37%) · 18.4 MB/s · ~14m left". The Cluster and Dashboard node cards and the agent's Hub setup page show a determinate bar at that percentage instead of the sliding animation, and keep the sliding animation when no total is known (image builds, older agents). The download status now names the file being downloaded, so consecutive shards of one model can be told apart: the file name replaces the model id when it already contains it, otherwise the model id and file name are both shown, e.g. "Downloading Qwen3.8-...-00002-of-00002.gguf (2/8): ..." or "Downloading public-model weights.bin (3/3): ...". Fixed the overall progress across all model files, which left later files still to download out of the total, so the percentage could reach 100% before the last file and then drop back.
+
 0.51.7
 ------
 
