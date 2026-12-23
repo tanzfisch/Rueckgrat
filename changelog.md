@@ -7,7 +7,7 @@ Changelog
 - Linux client packaging fix: fixed a Bash dynamic-scoping bug in scripts/build_packages.sh where install_dependencies() did not declare pkg and check as local, overwriting build_linux_packages()'s pkg variable with the last dependency (pkg-config for chat, libmpv-dev for surveillance) and causing nfpm to emit .deb, .rpm, and Arch packages named pkg-config or libmpv-dev instead of rueckgrat-chat or rueckgrat-surveillance. Added pre-nfpm and post-build dpkg-deb package-name sanity checks that fail the build and remove any misnamed .deb
 - Linux client Update ready dialog: added a Copy button beside the terminal install command (apt, pacman, dnf, zypper, rpm) in the shared LinuxInstaller dialog used by both Chat and Surveillance
 
-0.51.5
+0.51.5 Dont use this one !!!!!!!!! (it was breaking the chat installer which lead to destroying the window manager) !!!!!!!!!
 ------
 
 - Hub deploy builds the sandbox image and runs SMB again: the stack the Hub Manager renders for the hub node now builds rueckgrat-sandbox:latest (a sandbox service with scale 0, so it is built with the stack but never started), which the contacts' sandbox containers, share_file and saving TTS audio need, and it runs rueckgrat_smb next to the hub when the file share is set to smb. Both were only done by the old install.sh, so since the new install method the hub logged "sandboxes not renewed ImageNotFound" and sharing files from a contact's sandbox failed, and the SMB shares were not served
