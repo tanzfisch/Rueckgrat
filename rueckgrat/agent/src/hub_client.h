@@ -22,6 +22,7 @@ public:
         std::optional<StackManager::StackFiles> desiredStack;
         std::optional<SelfUpdater::UpdateDirective> updateDirective;
         int cancelRevision = 0;
+        bool certMismatch = false;
     };
 
     HubClient(const AgentState& state, const NodeIdentity& identity);

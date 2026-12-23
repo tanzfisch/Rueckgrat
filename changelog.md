@@ -1,6 +1,14 @@
 Changelog
 =========
 
+0.51.7
+------
+
+- Reconnect existing / orphaned LAN nodes from Hub Manager: the Cluster page's Add / Discovered Nodes section now has a "Search for existing nodes" button (backed by GET /api/cluster/nodes?include_existing=true) that lists already-configured worker nodes still beaconing on the LAN with their cluster name, a direct "Open agent page" link, and a "Reconnect" button calling POST /api/cluster/nodes/pair without requiring a pairing code. rueckgrat-agent now tracks when a paired worker is orphaned (configured Hub rejects heartbeats with 401/403, fails pinned TLS fingerprint verification, or stays unreachable for at least 2 minutes), allows /api/pair without a code while orphaned (still refusing with 409 while healthy), and renders a minimal recovery page on / with a "Reset to unpaired" action instead of redirecting to the dead or rejecting Hub. Also fixed a bug in cluster_page.py where the delegated card button click listener had been placed inside _STYLES instead of _SCRIPT
+- Cluster Setup keeps its ticked services and chosen nodes across navigation: changing a Cluster Setup checkbox, a service's node or Auto-suggest now auto-saves the selection on the Hub (PUT /api/cluster/settings with setup_role_assignments, stored as a not-yet-applied draft) without deploying, and the Cluster page shows that selection again when reopened, e.g. after visiting Logs; Apply & Deploy or importing settings clears the draft
+- Copy buttons on log views: the deploy logs on the Cluster and Dashboard pages, the Compose preview, the Logs page (copies the same text as Download), the protocol text blocks on the Debug page, and the Build log on the agent's Hub setup page each get a Copy button that also works over plain http on the LAN. The deploy log no longer disappears when a deploy finishes: it stays open while a deploy runs or failed, collapses once the node is Synced, remembers manual open/close across refreshes, and the node cards are not re-rendered while log text is selected
+- Nodes without assigned services can be deployed and updated: when the Hub renders a stack with no services ("services:" followed by "{}"), rueckgrat-agent no longer runs docker compose up -d --build, which failed with "no service selected" and rolled back. Instead it stops the previous stack with docker compose down --remove-orphans (run in the stack directory before the swap, so it uses the same compose project the containers were started with), skips that when the previous stack was empty too, and reports the deploy as done. The agent's container status no longer runs docker compose ps for such an empty stack
+
 0.51.6
 ------
 

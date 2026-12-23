@@ -44,7 +44,7 @@ class ProbeNodeRequest(BaseModel):
 
 class PairNodeRequest(BaseModel):
     agent_url: str
-    pairing_code: str
+    pairing_code: str = ""
     hub_url: str = ""
 
 
@@ -97,6 +97,8 @@ class UpdateSettingsRequest(BaseModel):
     advanced: dict | None = None
     # auto-save: store the settings without deploying; Apply & Deploy pushes them later
     defer_deploy: bool = False
+    # auto-save: Cluster Setup selection (ticked service -> chosen node) not applied yet
+    setup_role_assignments: dict[str, str] | None = None
     service_settings: dict | None = None
 
 
@@ -259,6 +261,16 @@ class ClusterRouter:
         for role in enabled_roles:
             merged.setdefault(role, "")
         return merged
+
+    def _setup_selection(self, manager: ClusterManager, nodes: list[dict]) -> dict[str, str]:
+        """What Cluster Setup shows ticked: a selection auto-saved on change but not applied yet, otherwise the
+        services assigned to nodes plus the stored selection."""
+        draft = manager.get_setup_draft()
+        if draft is not None:
+            return draft
+        return ClusterRouter._with_enabled_roles(
+            self._planner.infer_active_role_assignments(nodes), manager.get_enabled_roles()
+        )
 
     @staticmethod
     def _renderer_order(roles: list[str]) -> list[str]:
@@ -660,12 +672,12 @@ class ClusterRouter:
             return result
 
         @router.get("/api/cluster/nodes")
-        def list_cluster_nodes(request: Request, _username: str = user_dep):
+        def list_cluster_nodes(request: Request, include_existing: bool = False, _username: str = user_dep):
             manager = self._get_manager()
             nodes = NodeReadiness(getattr(request.app.state, "infrastructure", None)).add_to(manager.list_nodes())
             settings = manager.get_settings()
             selected_models = settings.get("models") or self._planner.get_default_models()
-            return {
+            payload = {
                 "nodes": nodes,
                 "settings": settings,
                 "discovered_peers": manager.get_discovered_peers(),
@@ -679,11 +691,12 @@ class ClusterRouter:
                 "estimates_source": self._planner.get_estimates_source(),
                 "estimates_are_placeholder": self._planner.get_estimates_source() != "registry.json",
                 "active_feature_assignments": self._planner.infer_active_feature_assignments(nodes),
-                "active_role_assignments": ClusterRouter._with_enabled_roles(
-                    self._planner.infer_active_role_assignments(nodes), manager.get_enabled_roles()
-                ),
+                "active_role_assignments": self._setup_selection(manager, nodes),
                 "enabled_roles": manager.get_enabled_roles(),
             }
+            if include_existing:
+                payload["existing_peers"] = manager.get_discovered_peers(modes=("worker",))
+            return payload
 
         @router.post("/api/cluster/plan")
         def plan_cluster_features(payload: PlanRequest, _username: str = user_dep):
@@ -810,6 +823,7 @@ class ClusterRouter:
                     ])
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
+            manager.clear_setup_draft()
 
             if local_source is not None:
                 for node in manager.bump_all_nodes_for_deploy(set(updated_by_id) | nomad_bumped):
@@ -927,6 +941,9 @@ class ClusterRouter:
                 kwargs = payload.model_dump()
                 if kwargs.get("service_settings") is None:
                     kwargs.pop("service_settings", None)
+                setup_draft = kwargs.pop("setup_role_assignments", None)
+                if setup_draft is not None:
+                    manager.set_setup_draft(setup_draft)
                 return manager.update_settings(**kwargs)
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc

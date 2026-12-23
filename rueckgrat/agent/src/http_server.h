@@ -44,6 +44,8 @@ public:
 private:
     void registerRoutes();
     std::string renderBootstrapHtml() const;
+    std::string renderOrphanedHtml() const;
+    static std::string escapeHtml(const std::string& input);
     static bool waitForHubReady(const std::string& hubUrl, std::chrono::seconds timeout);
     static std::string extractRequestHost(const std::string& hostHeader);
     static bool isHubReachable(const std::string& hubUrl);

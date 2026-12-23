@@ -108,6 +108,9 @@ public:
     static std::string withHostDockerGidEnv(const std::string& envFile,
                                             const std::optional<uint32_t>& dockerGid);
     std::vector<ContainerStatus> getContainerStatuses() const;
+    // False when a compose file defines no services (e.g. "services:\n  {}\n" rendered for a node
+    // without assigned services); such a stack is deployed by stopping the previous one instead of up.
+    static bool composeHasServices(const std::string& composeYml);
 
     const std::filesystem::path& getStackDir() const;
     const std::filesystem::path& getPrevStackDir() const;

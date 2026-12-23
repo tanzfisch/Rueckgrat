@@ -304,7 +304,10 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
     if (actualFp != expectedFingerprint) {
         SSL_shutdown(ssl.get());
         ::close(sock);
-        return {false, 0, "Hub TLS certificate fingerprint mismatch", std::nullopt, std::nullopt};
+        HeartbeatResponse res;
+        res.error = "Hub TLS certificate fingerprint mismatch";
+        res.certMismatch = true;
+        return res;
     }
 
     std::ostringstream req;
