@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <ctime>
 #include <cerrno>
@@ -76,8 +77,21 @@ nlohmann::json StackManager::DeployProgress::toJson() const {
         {"started_at", startedAt},
         {"log_tail", logTail},
         {"error", error},
-        {"canceled_revision", canceledRevision}
+        {"canceled_revision", canceledRevision},
+        {"progress_bytes", progressTotalBytes > 0 ? progressBytes : 0},
+        {"progress_total_bytes", progressTotalBytes},
+        {"progress_pct", getProgressPct()},
+        {"progress_speed_bps", progressTotalBytes > 0 ? progressSpeedBps : 0.0}
     };
+}
+
+double StackManager::DeployProgress::getProgressPct() const {
+    if (progressTotalBytes == 0) {
+        return -1.0;
+    }
+    const double pct = 100.0 * static_cast<double>(std::min(progressBytes, progressTotalBytes))
+        / static_cast<double>(progressTotalBytes);
+    return std::round(pct * 10.0) / 10.0;
 }
 
 int StackManager::parseRevisionNumber(const std::string& revision) {
@@ -127,6 +141,9 @@ void StackManager::markProgressCanceled(const std::string& revision) {
     m_progress.message = "Canceled by user";
     m_progress.error.clear();
     m_progress.canceledRevision = canceledRev;
+    m_progress.progressBytes = 0;
+    m_progress.progressTotalBytes = 0;
+    m_progress.progressSpeedBps = 0.0;
 }
 
 bool StackManager::cancel(int revision) {
@@ -268,9 +285,20 @@ void StackManager::beginDeployProgress(const std::string& revision) {
 }
 
 void StackManager::setDeployPhase(const std::string& state, const std::string& message) const {
+    setDeployDownloadProgress(state, message, 0, 0, 0.0);
+}
+
+void StackManager::setDeployDownloadProgress(const std::string& state,
+                                             const std::string& message,
+                                             uint64_t bytes,
+                                             uint64_t totalBytes,
+                                             double speedBps) const {
     std::lock_guard<std::mutex> lock(m_progressMutex);
     m_progress.state = state;
     m_progress.message = message;
+    m_progress.progressBytes = totalBytes > 0 ? bytes : 0;
+    m_progress.progressTotalBytes = totalBytes;
+    m_progress.progressSpeedBps = totalBytes > 0 && speedBps > 0.0 ? speedBps : 0.0;
 }
 
 void StackManager::finishDeployProgress(const ApplyResult& result) {
@@ -281,6 +309,9 @@ void StackManager::finishDeployProgress(const ApplyResult& result) {
         m_partialLine.clear();
     }
     m_progress.canceledRevision = canceledRev;
+    m_progress.progressBytes = 0;
+    m_progress.progressTotalBytes = 0;
+    m_progress.progressSpeedBps = 0.0;
     if (result.ok) {
         m_progress.state = "done";
         m_progress.message = "Deployment finished";
@@ -715,7 +746,7 @@ std::vector<StackManager::ContainerStatus> StackManager::getContainerStatuses() 
     }
     {
         std::ifstream in(composePath, std::ios::binary);
-        const std::string composeYml(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        const std::string composeYml{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
         if (!composeHasServices(composeYml)) {
             // Nothing was started for this stack, and docker compose ps fails with "no service selected".
             return statuses;
@@ -1841,6 +1872,151 @@ std::string StackManager::formatByteSize(uintmax_t bytes) {
     return oss.str();
 }
 
+namespace {
+
+std::string trimAscii(const std::string& value) {
+    size_t begin = 0;
+    size_t end = value.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(value[begin]))) {
+        ++begin;
+    }
+    while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1]))) {
+        --end;
+    }
+    return value.substr(begin, end - begin);
+}
+
+std::optional<uint64_t> parseUintHeader(const std::string& value) {
+    const std::string digits = trimAscii(value);
+    if (digits.empty() || digits.size() > 19
+        || !std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        return std::nullopt;
+    }
+    try {
+        return static_cast<uint64_t>(std::stoull(digits));
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::string formatEta(double seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0) {
+        return {};
+    }
+    const auto total = static_cast<uint64_t>(std::llround(seconds));
+    if (total < 60) {
+        return "~" + std::to_string(std::max<uint64_t>(total, 1)) + "s left";
+    }
+    if (total < 3600) {
+        return "~" + std::to_string((total + 30) / 60) + "m left";
+    }
+    uint64_t hours = total / 3600;
+    uint64_t minutes = ((total % 3600) + 30) / 60;
+    if (minutes == 60) {
+        ++hours;
+        minutes = 0;
+    }
+    return "~" + std::to_string(hours) + "h " + std::to_string(minutes) + "m left";
+}
+
+} // namespace
+
+uint64_t StackManager::parseDownloadTotalBytes(const std::string& dumpedHeaders) {
+    int status = 0;
+    uint64_t contentLength = 0;
+    uint64_t rangeTotal = 0;
+    uint64_t result = 0;
+    bool haveBlock = false;
+
+    auto finishBlock = [&]() {
+        if (!haveBlock) {
+            return;
+        }
+        if (status == 206 && rangeTotal > 0) {
+            result = rangeTotal;
+        } else if (status == 200 && contentLength > 0) {
+            result = contentLength;
+        } else if (status >= 400) {
+            result = 0;
+        }
+        // 3xx redirects (often with a tiny Content-Length) leave the previous result unchanged.
+    };
+
+    std::istringstream lines(dumpedHeaders);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.rfind("HTTP/", 0) == 0) {
+            finishBlock();
+            haveBlock = true;
+            status = 0;
+            contentLength = 0;
+            rangeTotal = 0;
+            std::istringstream statusLine(line);
+            std::string version;
+            statusLine >> version >> status;
+            continue;
+        }
+        if (!haveBlock) {
+            continue;
+        }
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) {
+            continue;
+        }
+        std::string name = trimAscii(line.substr(0, colon));
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const std::string value = trimAscii(line.substr(colon + 1));
+        if (name == "content-length") {
+            contentLength = parseUintHeader(value).value_or(0);
+        } else if (name == "content-range") {
+            const auto slash = value.rfind('/');
+            if (slash != std::string::npos) {
+                rangeTotal = parseUintHeader(value.substr(slash + 1)).value_or(0);
+            }
+        }
+    }
+    finishBlock();
+    return result;
+}
+
+std::string StackManager::formatDownloadProgress(uintmax_t bytes, uint64_t totalBytes, double speedBps) {
+    if (totalBytes == 0) {
+        return formatByteSize(bytes);
+    }
+    const uint64_t done = std::min<uint64_t>(bytes, totalBytes);
+    const int pct = static_cast<int>(std::llround(100.0 * static_cast<double>(done) / static_cast<double>(totalBytes)));
+    // Show both sizes in the unit of the total, e.g. "9.0 / 24.5 GB".
+    std::string totalText = formatByteSize(totalBytes);
+    const auto space = totalText.rfind(' ');
+    const std::string unit = space == std::string::npos ? std::string() : totalText.substr(space + 1);
+    double divisor = 1.0;
+    if (unit == "KB") divisor = 1024.0;
+    else if (unit == "MB") divisor = 1024.0 * 1024.0;
+    else if (unit == "GB") divisor = 1024.0 * 1024.0 * 1024.0;
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1);
+    if (divisor == 1.0) {
+        oss << done << " / " << totalText;
+    } else {
+        oss << (static_cast<double>(done) / divisor) << " / " << totalText;
+    }
+    oss << " (" << std::min(pct, 100) << "%)";
+    if (speedBps > 0.0 && std::isfinite(speedBps)) {
+        oss << " \xC2\xB7 " << formatByteSize(static_cast<uintmax_t>(speedBps)) << "/s";
+        if (done < totalBytes) {
+            const std::string eta = formatEta(static_cast<double>(totalBytes - done) / speedBps);
+            if (!eta.empty()) {
+                oss << " \xC2\xB7 " << eta;
+            }
+        }
+    }
+    return oss.str();
+}
+
 StackManager::ModelDownloadResult StackManager::downloadModels(const StackFiles& files) const {
     ModelDownloadResult result;
     const std::filesystem::path modelsDir(files.modelsDir);
@@ -1906,6 +2082,22 @@ StackManager::ModelDownloadResult StackManager::downloadModels(const StackFiles&
     const size_t total = files.modelDownloads.size();
     setDeployPhase("downloading_models", "Checking " + std::to_string(total) + " model file(s)...");
 
+    // Size of each model file when known: from disk for files already present, otherwise from a HEAD
+    // request. When every size is known, progress covers all files together; otherwise it covers
+    // the current file (its size comes from the response headers of the download itself).
+    std::vector<uint64_t> fileSizes(total, 0);
+    std::vector<bool> filePresent(total, false);
+    bool allSizesKnown = true;
+    // In the agent data dir: the target's parent directory may not exist yet.
+    const std::filesystem::path headPath = m_dataDir / (".model-head-" + std::to_string(::getpid()) + ".headers");
+    std::filesystem::create_directories(m_dataDir, ec);
+    struct ScopedHeadFile {
+        std::filesystem::path path;
+        ~ScopedHeadFile() {
+            std::error_code rmEc;
+            std::filesystem::remove(path, rmEc);
+        }
+    } headGuard{headPath};
     for (size_t idx = 0; idx < total; ++idx) {
         if (isCancelRequested()) {
             result.canceled = true;
@@ -1913,7 +2105,74 @@ StackManager::ModelDownloadResult StackManager::downloadModels(const StackFiles&
         }
         const auto& item = files.modelDownloads[idx];
         const auto& target = targets[idx];
-        const std::string label = item.modelId.empty() ? target.filename().string() : item.modelId;
+        std::error_code statEc;
+        if (std::filesystem::exists(target, statEc) && !statEc
+            && std::filesystem::is_regular_file(target, statEc) && !statEc) {
+            const auto existingSize = std::filesystem::file_size(target, statEc);
+            if (!statEc && existingSize > 0) {
+                filePresent[idx] = true;
+                fileSizes[idx] = existingSize;
+                continue;
+            }
+        }
+        {
+            std::error_code rmEc;
+            std::filesystem::remove(headPath, rmEc);
+        }
+        // -I: HEAD request; -o writes the response headers (all redirect hops) to the file.
+        std::vector<std::string> headArgs = {
+            "curl", "-sSLI",
+            "--connect-timeout", "15",
+            "--max-time", "30",
+            "-o", headPath.string()
+        };
+        if (item.useHfAuth && !hfConfigGuard.path.empty()) {
+            headArgs.push_back("-K");
+            headArgs.push_back(hfConfigGuard.path.string());
+        }
+        headArgs.push_back(item.url);
+        const auto headRes = runDeployCommand(headArgs);
+        if (headRes.canceled || isCancelRequested()) {
+            std::error_code rmEc;
+            std::filesystem::remove(headPath, rmEc);
+            result.canceled = true;
+            return result;
+        }
+        if (headRes.exitCode == 0) {
+            std::ifstream in(headPath, std::ios::binary);
+            const std::string headers{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            fileSizes[idx] = parseDownloadTotalBytes(headers);
+        }
+        std::error_code rmEc;
+        std::filesystem::remove(headPath, rmEc);
+        if (fileSizes[idx] == 0) {
+            allSizesKnown = false;
+        }
+    }
+    uint64_t allTotalBytes = 0;
+    for (const uint64_t size : fileSizes) {
+        allTotalBytes += size;
+    }
+    if (allTotalBytes == 0) {
+        allSizesKnown = false;
+    }
+
+    for (size_t idx = 0; idx < total; ++idx) {
+        if (isCancelRequested()) {
+            result.canceled = true;
+            return result;
+        }
+        const auto& item = files.modelDownloads[idx];
+        const auto& target = targets[idx];
+        // Name the file being downloaded, so consecutive shards of one model are distinguishable.
+        // The file name alone is enough when it already contains the model id.
+        const std::string fileName = target.filename().string();
+        std::string label = fileName;
+        if (fileName.empty()) {
+            label = item.modelId;
+        } else if (!item.modelId.empty() && fileName.find(item.modelId) == std::string::npos) {
+            label = item.modelId + " " + fileName;
+        }
         const std::string counter = "(" + std::to_string(idx + 1) + "/" + std::to_string(total) + ")";
 
         std::error_code statEc;
@@ -1949,19 +2208,100 @@ StackManager::ModelDownloadResult StackManager::downloadModels(const StackFiles&
         }
         curlArgs.push_back(item.url);
 
-        // Poll .part file size every 500ms so DeployProgress.message shows live MB downloaded.
+        // curl -D dumps the response headers (all redirect hops) so the total size can be read.
+        const std::filesystem::path headerPath(partPath.string() + ".headers");
+        {
+            std::error_code rmEc;
+            std::filesystem::remove(headerPath, rmEc);
+        }
+        curlArgs.insert(curlArgs.end() - 1, {"-D", headerPath.string()});
+        struct ScopedHeaderFile {
+            std::filesystem::path path;
+            ~ScopedHeaderFile() {
+                std::error_code rmEc;
+                std::filesystem::remove(path, rmEc);
+            }
+        } headerGuard{headerPath};
+
+        // Bytes of the other files for progress across all files. Files before this one are done
+        // (downloaded or already present), and so are later ones that were already present.
+        // Later files still to download count toward the total, but not toward the bytes done.
+        uint64_t doneOtherBytes = 0;
+        uint64_t allOtherBytes = 0;
+        for (size_t j = 0; j < total; ++j) {
+            if (j == idx) {
+                continue;
+            }
+            allOtherBytes += fileSizes[j];
+            if (j < idx || filePresent[j]) {
+                doneOtherBytes += fileSizes[j];
+            }
+        }
+        const bool overallProgress = allSizesKnown;
+
+        // Poll .part file size every 500ms so DeployProgress shows live download progress.
         std::mutex pollMutex;
         std::condition_variable pollCv;
         bool curlDone = false;
         std::thread progressThread([&]() {
             std::unique_lock<std::mutex> lock(pollMutex);
+            uint64_t lastBytes = 0;
+            auto lastTime = std::chrono::steady_clock::now();
+            double speedBps = 0.0;
+            bool haveSample = false;
             while (!pollCv.wait_for(lock, std::chrono::milliseconds(500), [&]() { return curlDone; })) {
                 std::error_code sizeEc;
                 const auto bytes = std::filesystem::file_size(partPath, sizeEc);
-                if (!sizeEc && bytes > 0) {
-                    setDeployPhase("downloading_models",
-                                   "Downloading " + label + " " + counter + ": " + formatByteSize(bytes));
+                if (sizeEc) {
+                    continue;
                 }
+                const auto now = std::chrono::steady_clock::now();
+                if (!haveSample) {
+                    lastBytes = bytes;
+                    lastTime = now;
+                    haveSample = true;
+                } else {
+                    const double elapsed = std::chrono::duration<double>(now - lastTime).count();
+                    if (elapsed >= 2.0) {
+                        if (bytes >= lastBytes) {
+                            const double instant = static_cast<double>(bytes - lastBytes) / elapsed;
+                            speedBps = speedBps > 0.0 ? 0.7 * speedBps + 0.3 * instant : instant;
+                        } else {
+                            speedBps = 0.0;  // restarted from scratch (e.g. curl retry)
+                        }
+                        lastBytes = bytes;
+                        lastTime = now;
+                    }
+                }
+                if (bytes == 0) {
+                    continue;
+                }
+
+                uint64_t currentTotal = fileSizes[idx];
+                {
+                    std::ifstream in(headerPath, std::ios::binary);
+                    if (in) {
+                        const std::string headers{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+                        const uint64_t headerTotal = parseDownloadTotalBytes(headers);
+                        if (headerTotal > 0) {
+                            currentTotal = headerTotal;
+                        }
+                    }
+                }
+
+                uint64_t doneBytes = bytes;
+                uint64_t totalBytes = currentTotal;
+                if (overallProgress) {
+                    const uint64_t currentSize = currentTotal > 0 ? currentTotal : fileSizes[idx];
+                    doneBytes = doneOtherBytes + std::min<uint64_t>(bytes, currentSize);
+                    totalBytes = allOtherBytes + currentSize;
+                } else if (currentTotal > 0 && bytes > currentTotal) {
+                    doneBytes = currentTotal;
+                }
+                setDeployDownloadProgress("downloading_models",
+                                          "Downloading " + label + " " + counter + ": "
+                                              + formatDownloadProgress(doneBytes, totalBytes, speedBps),
+                                          doneBytes, totalBytes, speedBps);
             }
         });
 
@@ -2008,6 +2348,10 @@ StackManager::ModelDownloadResult StackManager::downloadModels(const StackFiles&
         }
 
         appendDeployOutput("Downloaded: " + item.relPath + " (" + formatByteSize(finalSize) + ")\n");
+        if (!overallProgress) {
+            setDeployPhase("downloading_models", "Downloading " + label + " " + counter + ": "
+                                                 + formatByteSize(finalSize));
+        }
     }
 
     result.ok = true;

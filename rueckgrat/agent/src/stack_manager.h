@@ -74,8 +74,15 @@ public:
         std::vector<std::string> logTail;
         std::string error;
         int canceledRevision = 0;
+        // Determinate progress of the current model download; progressTotalBytes == 0 means unknown
+        // (indeterminate), e.g. while building images or when the server sent no size.
+        uint64_t progressBytes = 0;
+        uint64_t progressTotalBytes = 0;
+        double progressSpeedBps = 0.0;
 
         nlohmann::json toJson() const;
+        // 0..100 when progressTotalBytes > 0, otherwise -1.
+        double getProgressPct() const;
     };
 
     StackManager(std::filesystem::path dataDir,
@@ -111,6 +118,12 @@ public:
     // False when a compose file defines no services (e.g. "services:\n  {}\n" rendered for a node
     // without assigned services); such a stack is deployed by stopping the previous one instead of up.
     static bool composeHasServices(const std::string& composeYml);
+    // Total size of the downloaded file from response headers dumped by curl -D: the total from
+    // Content-Range of the last 206 response, else Content-Length of the last 200 response.
+    // Redirect (3xx) blocks and error responses are ignored. Returns 0 when unknown.
+    static uint64_t parseDownloadTotalBytes(const std::string& dumpedHeaders);
+    // "9.0 GB", or "9.0 / 24.5 GB (37%) · 18.4 MB/s · ~14m left" when the total is known.
+    static std::string formatDownloadProgress(uintmax_t bytes, uint64_t totalBytes, double speedBps);
 
     const std::filesystem::path& getStackDir() const;
     const std::filesystem::path& getPrevStackDir() const;
@@ -165,6 +178,12 @@ private:
     void deployLoop();
     void beginDeployProgress(const std::string& revision);
     void setDeployPhase(const std::string& state, const std::string& message) const;
+    // Like setDeployPhase, but also records determinate download progress (totalBytes 0 = unknown).
+    void setDeployDownloadProgress(const std::string& state,
+                                   const std::string& message,
+                                   uint64_t bytes,
+                                   uint64_t totalBytes,
+                                   double speedBps) const;
     void finishDeployProgress(const ApplyResult& result);
     void appendDeployOutput(const std::string& chunk) const;
     void pushDeployLine(const std::string& line) const;
