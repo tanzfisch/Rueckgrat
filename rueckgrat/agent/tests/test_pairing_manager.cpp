@@ -33,8 +33,56 @@ int main() {
     EXPECT_EQ(state.getClusterName(), "staging");
     EXPECT_EQ(pairing.getPairingCode(), "");
 
-    // Second pairing attempt rejected
+    // Second pairing attempt rejected while healthy (not orphaned)
+    EXPECT_TRUE(!pairing.isOrphaned());
     EXPECT_TRUE(!pairing.pairWithHub(okReq).ok);
+    EXPECT_TRUE(!pairing.resetOrphanedToUnpaired().ok);
+
+    // 401 from Hub marks worker orphaned and allows re-pairing without a code
+    pairing.recordHeartbeatFailure(401, false, "Hub returned HTTP 401");
+    EXPECT_TRUE(pairing.isOrphaned());
+
+    PairingManager::PairRequest reconnectReq;
+    reconnectReq.pairingCode = "";
+    reconnectReq.hubUrl = "http://192.168.2.39:14223";
+    reconnectReq.authToken = "tok-new-1";
+    reconnectReq.clusterId = "cid-2";
+    reconnectReq.clusterName = "reinstalled";
+    const auto reconnectRes = pairing.pairWithHub(reconnectReq);
+    EXPECT_TRUE(reconnectRes.ok);
+    EXPECT_TRUE(!pairing.isOrphaned());
+    EXPECT_EQ(state.getHubUrl(), "http://192.168.2.39:14223");
+    EXPECT_EQ(state.getAuthToken(), "tok-new-1");
+    EXPECT_EQ(state.getClusterName(), "reinstalled");
+
+    // 403 marks orphaned; heartbeat success clears orphaned state
+    pairing.recordHeartbeatFailure(403, false, "Hub returned HTTP 403");
+    EXPECT_TRUE(pairing.isOrphaned());
+    pairing.recordHeartbeatSuccess();
+    EXPECT_TRUE(!pairing.isOrphaned());
+    EXPECT_TRUE(!pairing.pairWithHub(reconnectReq).ok);
+
+    // TLS cert fingerprint mismatch marks orphaned immediately
+    pairing.recordHeartbeatFailure(0, true, "Hub TLS certificate fingerprint mismatch");
+    EXPECT_TRUE(pairing.isOrphaned());
+    pairing.recordHeartbeatSuccess();
+    EXPECT_TRUE(!pairing.isOrphaned());
+
+    // Continuous unreachability marks orphaned at >= 120s, not before
+    const auto t0 = std::chrono::steady_clock::now();
+    pairing.recordHeartbeatFailure(0, false, "HTTP request to Hub failed", t0);
+    EXPECT_TRUE(!pairing.isOrphaned());
+    pairing.recordHeartbeatFailure(0, false, "HTTP request to Hub failed", t0 + std::chrono::seconds(119));
+    EXPECT_TRUE(!pairing.isOrphaned());
+    pairing.recordHeartbeatFailure(0, false, "HTTP request to Hub failed", t0 + std::chrono::seconds(120));
+    EXPECT_TRUE(pairing.isOrphaned());
+
+    // Orphaned worker can reset to unpaired with a fresh 6-digit code
+    const auto resetRes = pairing.resetOrphanedToUnpaired();
+    EXPECT_TRUE(resetRes.ok);
+    EXPECT_TRUE(state.getMode() == AgentState::Mode::Unpaired);
+    EXPECT_TRUE(!pairing.isOrphaned());
+    EXPECT_EQ(pairing.getPairingCode().size(), 6u);
 
     // Test Hub promotion on fresh state
     TempDir tmpHub("rg_pair_hub");

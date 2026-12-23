@@ -263,9 +263,9 @@ function updateDeployElapsed() {
   });
 }
 
-function renderDashDeployStrip(n, openLogs) {
+function renderDashDeployStrip(n) {
   const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
-  if (status === "Synced") return "";
+  const synced = status === "Synced";
   const d = n.deploy || {};
   const nid = escapeHtml(n.node_id);
   const failed = status === "Failed";
@@ -284,6 +284,14 @@ function renderDashDeployStrip(n, openLogs) {
   const showLog = lines.length > 0 && status !== "Pending";
   const started = (status !== "Pending" && !canceled && Number(d.started_at) > 0) ? String(Number(d.started_at)) : "";
   const cls = "deploy-strip" + (failed ? " failed" : "") + (canceled ? " canceled" : "") + (canceling ? " canceling" : "");
+  const logHtml = showLog
+        ? '<details data-deploy-log="' + nid + '" data-deploy-synced="' + (synced ? "1" : "0") + '"' + (deployLogIsOpen(n.node_id, synced) ? " open" : "") + '>' +
+            '<summary>Deploy log <button type="button" class="secondary copy-log-btn" data-copy-log>Copy</button></summary>' +
+            '<pre class="deploy-log" data-deploy-log-pre="' + nid + '">' + escapeHtml(lines.join("\n")) + '</pre>' +
+          '</details>'
+        : '';
+  // once Synced only the (collapsed) deploy log of the last deploy stays, without the progress strip
+  if (synced) return showLog ? '<div class="deploy-strip synced">' + logHtml + '</div>' : "";
   return (
     '<div class="' + cls + '">' +
       '<div class="deploy-head">' +
@@ -292,12 +300,7 @@ function renderDashDeployStrip(n, openLogs) {
         (message ? '<span class="muted">' + ((target || started) ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
       '</div>' +
       '<div class="deploy-bar"><span></span></div>' +
-      (showLog
-        ? '<details data-deploy-log="' + nid + '"' + (openLogs.has(n.node_id) ? " open" : "") + '>' +
-            '<summary>Deploy log</summary>' +
-            '<pre class="deploy-log">' + escapeHtml(lines.join("\n")) + '</pre>' +
-          '</details>'
-        : '') +
+      logHtml +
     '</div>'
   );
 }
@@ -788,9 +791,11 @@ function renderDashNodes(nodes, gpuTelemetry) {
     grid.innerHTML = '<p class="muted">No paired nodes yet. <a class="manage-link" href="/cluster">Pair a node in Cluster</a>.</p>';
     return;
   }
-  const openLogs = new Set(
-    Array.from(grid.querySelectorAll("details[data-deploy-log]")).filter(d => d.open).map(d => d.getAttribute("data-deploy-log"))
-  );
+  if (hasSelectionInside(grid)) return;
+  const deployLogScroll = {};
+  grid.querySelectorAll("pre.deploy-log").forEach(pre => {
+    deployLogScroll[pre.getAttribute("data-deploy-log-pre")] = pre.scrollTop;
+  });
   grid.innerHTML = nodes.map(n => {
     const roles = dashNodeRoles(n);
     return (
@@ -809,7 +814,7 @@ function renderDashNodes(nodes, gpuTelemetry) {
           (n.agent_update_pending ? ' &middot; <span style="color:#fbbf24">update to ' + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ' queued</span>' : "") +
           ' &middot; ' + escapeHtml(dashRevisionText(n.applied_revision)) +
         '</div>' +
-        renderDashDeployStrip(n, openLogs) +
+        renderDashDeployStrip(n) +
         '<div class="role-pills">' + renderDashRolePills(roles) + '</div>' +
         '<div class="meta-line">' + fmtDashContainers(n.containers) + '</div>' +
         renderDashLive(n, gpuTelemetry) +
@@ -818,6 +823,10 @@ function renderDashNodes(nodes, gpuTelemetry) {
       '</div>'
     );
   }).join("");
+  grid.querySelectorAll("pre.deploy-log").forEach(pre => {
+    const key = pre.getAttribute("data-deploy-log-pre");
+    pre.scrollTop = (key in deployLogScroll) ? deployLogScroll[key] : pre.scrollHeight;
+  });
   updateDeployElapsed();
 }
 
@@ -909,6 +918,7 @@ async function loadDashboard() {
   }
 }
 
+trackDeployLogToggles("dashNodeGrid");
 window.onHubLogin = loadDashboard;
 setInterval(() => { if (getToken() && !document.hidden) loadDashboard(); }, 3000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && getToken()) loadDashboard(); });

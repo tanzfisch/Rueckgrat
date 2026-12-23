@@ -217,21 +217,23 @@ class ClusterPage:
       <form id="probeForm" class="row" style="margin-bottom:.9rem">
         <input id="probeUrl" style="flex:1;min-width:240px" placeholder="Add host by IP:port (e.g. 192.168.2.177:8443)" required>
         <button type="submit" class="secondary">Probe host</button>
+        <button type="button" id="searchExistingBtn" class="secondary">Search for existing nodes</button>
       </form>
       <div id="probeResult"></div>
       <div id="peersList"><p class="muted">No unpaired LAN nodes discovered yet.</p></div>
+      <div id="existingPeersList"></div>
       <div id="pairMsg" class="msg"></div>
     </section>
 
     <section id="setupSection">
+      <h2>Cluster Setup</h2>
+      <p class="muted setup-intro">Choose what R&uuml;ckgrat should do and tick the individual services underneath. Use Auto-suggest to place each service on a node that has room for it, or pick the node yourself on the right.</p>
       <div class="row" style="gap:.5rem;align-items:flex-end;margin-bottom:.9rem">
         <label class="field">Cluster name
           <input id="setClusterName" placeholder="production">
         </label>
         <span id="clusterNameMsg" class="msg autosave-msg" style="margin:0"></span>
       </div>
-      <h2>Cluster Setup</h2>
-      <p class="muted setup-intro">Choose what R&uuml;ckgrat should do and tick the individual services underneath. Use Auto-suggest to place each service on a node that has room for it, or pick the node yourself on the right.</p>
       <div id="setupFeatures"><p class="muted">Loading features...</p></div>
       <div id="setupNomad" class="nomad-setup" style="margin-top:.9rem;padding:.7rem .9rem;border:1px solid var(--border, #334155);border-radius:8px">
         <div class="row" style="gap:.5rem;align-items:center">
@@ -521,18 +523,40 @@ function renderSettings(s) {
 function renderPeerCard(peer, prefix) {
   const url = peer.agent_url || ("https://" + peer.ip + ":" + (peer.port || 8443));
   const idAttr = prefix + "_" + escapeHtml(peer.node_id || url).replace(/[^a-zA-Z0-9_-]/g, "_");
+  const isWorker = peer.mode === "worker";
+  const clusterNote = isWorker
+    ? ' <span class="muted">(already configured' + (peer.cluster_name ? ' &middot; cluster ' + escapeHtml(peer.cluster_name) : '') + ')</span>'
+    : '';
+  const actions = isWorker
+    ? '<button type="button" data-pair-url="' + escapeHtml(url) + '">Reconnect</button>'
+    : '<input id="code_' + idAttr + '" style="width:120px" placeholder="6-digit code" maxlength="12">' +
+      '<button type="button" data-pair-url="' + escapeHtml(url) + '" data-code-input="code_' + idAttr + '">Approve &amp; Pair</button>';
   return (
     '<div class="peer-row">' +
       '<div>' +
-        '<strong>' + escapeHtml(peer.hostname || peer.node_id || url) + '</strong>' +
-        '<div class="muted">' + escapeHtml(url) + ' &middot; ' + escapeHtml(fmtHardware(peer.hardware)) + '</div>' +
+        '<strong>' + escapeHtml(peer.hostname || peer.node_id || url) + '</strong>' + clusterNote +
+        '<div class="muted"><a class="peer-url" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + escapeHtml(url) + '</a> &middot; ' + escapeHtml(fmtHardware(peer.hardware)) + '</div>' +
       '</div>' +
-      '<div class="row">' +
-        '<input id="code_' + idAttr + '" style="width:120px" placeholder="6-digit code" maxlength="12">' +
-        '<button type="button" data-pair-url="' + escapeHtml(url) + '" data-code-input="code_' + idAttr + '">Approve &amp; Pair</button>' +
-      '</div>' +
+      '<div class="row">' + actions + '</div>' +
     '</div>'
   );
+}
+
+let existingSearchActive = false;
+
+function renderExistingPeers(peers) {
+  const el = document.getElementById("existingPeersList");
+  if (!existingSearchActive) {
+    el.innerHTML = "";
+    return;
+  }
+  if (!peers.length) {
+    el.innerHTML = '<p class="muted" style="margin-top:.6rem">No existing worker nodes found on the LAN.</p>';
+    return;
+  }
+  el.innerHTML =
+    '<div class="muted" style="margin:.75rem 0 .35rem;font-weight:600">Existing nodes on the LAN</div>' +
+    peers.map(p => renderPeerCard(p, "existing")).join("");
 }
 
 function renderPeers(peers) {
@@ -1151,9 +1175,9 @@ function runtimeBadge(n) {
   return ' <span class="' + (classes[state] || "pill") + '">' + escapeHtml(labels[state] || state) + '</span>';
 }
 
-function renderDeployStrip(n, openLogs, logScroll) {
+function renderDeployStrip(n) {
   const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
-  if (status === "Synced") return "";
+  const synced = status === "Synced";
   const d = n.deploy || {};
   const nid = escapeHtml(n.node_id);
   const failed = status === "Failed";
@@ -1173,6 +1197,14 @@ function renderDeployStrip(n, openLogs, logScroll) {
   const showLog = lines.length > 0 && status !== "Pending";
   const started = (status !== "Pending" && !canceled && Number(d.started_at) > 0) ? String(Number(d.started_at)) : "";
   const cls = "deploy-strip" + (failed ? " failed" : "") + (canceled ? " canceled" : "") + (canceling ? " canceling" : "");
+  const logHtml = showLog
+        ? '<details data-deploy-log="' + nid + '" data-deploy-synced="' + (synced ? "1" : "0") + '"' + (deployLogIsOpen(n.node_id, synced) ? " open" : "") + '>' +
+            '<summary>Deploy log <button type="button" class="secondary copy-log-btn" data-copy-log>Copy</button></summary>' +
+            '<pre class="deploy-log" data-deploy-log-pre="' + nid + '">' + escapeHtml(lines.join("\n")) + '</pre>' +
+          '</details>'
+        : '';
+  // once Synced only the (collapsed) deploy log of the last deploy stays, without the progress strip
+  if (synced) return showLog ? '<div class="deploy-strip synced">' + logHtml + '</div>' : "";
   return (
     '<div class="' + cls + '">' +
       '<div class="deploy-head">' +
@@ -1182,12 +1214,7 @@ function renderDeployStrip(n, openLogs, logScroll) {
         (canCancel ? '<button type="button" class="secondary deploy-cancel-btn" data-cancel-node="' + nid + '">Cancel</button>' : '') +
       '</div>' +
       '<div class="deploy-bar"><span></span></div>' +
-      (showLog
-        ? '<details data-deploy-log="' + nid + '"' + (openLogs.has(n.node_id) ? " open" : "") + '>' +
-            '<summary>Deploy log</summary>' +
-            '<pre class="deploy-log" data-deploy-log-pre="' + nid + '">' + escapeHtml(lines.join("\n")) + '</pre>' +
-          '</details>'
-        : '') +
+      logHtml +
     '</div>'
   );
 }
@@ -1202,11 +1229,9 @@ function renderNodes(nodes, validBackends) {
   if (active && active.closest("#nodesList") && (active.tagName === "INPUT" || active.tagName === "SELECT")) {
     return;
   }
+  if (hasSelectionInside(el)) return;
   const openAdvanced = new Set(
     Array.from(el.querySelectorAll("details[data-node]")).filter(d => d.open).map(d => d.getAttribute("data-node"))
-  );
-  const openDeployLogs = new Set(
-    Array.from(el.querySelectorAll("details[data-deploy-log]")).filter(d => d.open).map(d => d.getAttribute("data-deploy-log"))
   );
   const deployLogScroll = {};
   el.querySelectorAll("pre.deploy-log").forEach(pre => {
@@ -1267,7 +1292,7 @@ function renderNodes(nodes, validBackends) {
             : '') +
           (n.last_error ? '<br><span style="color:var(--err)">Last error: ' + escapeHtml(n.last_error) + '</span>' : '') +
         '</div>' +
-        renderDeployStrip(n, openDeployLogs, deployLogScroll) +
+        renderDeployStrip(n) +
         '<div class="role-pills" id="pills_' + nid + '"></div>' +
         '<div id="usage_' + nid + '"></div>' +
         '<details data-node="' + nid + '"' + (openAdvanced.has(nid) ? " open" : "") + '>' +
@@ -1286,6 +1311,7 @@ function renderNodes(nodes, validBackends) {
           '</div>' +
           '<div class="row node-compose-row" style="margin-top:.75rem">' +
             '<button type="button" class="secondary" data-compose-node="' + nid + '">Preview Compose</button>' +
+            '<button type="button" class="secondary copy-log-btn" data-copy-log="compose_' + nid + '">Copy</button>' +
           '</div>' +
           '<pre id="compose_' + nid + '" class="compose hidden"></pre>' +
         '</details>' +
@@ -1337,10 +1363,12 @@ function readNodeAdvancedFromCard(card) {
 
 async function loadState() {
   try {
-    const data = await apiFetch("/api/cluster/nodes");
+    const url = existingSearchActive ? "/api/cluster/nodes?include_existing=true" : "/api/cluster/nodes";
+    const data = await apiFetch(url);
     showApp();
     renderSettings(data.settings || {});
     renderPeers(data.discovered_peers || []);
+    if (existingSearchActive) renderExistingPeers(data.existing_peers || []);
     currentNodes = data.nodes || [];
     renderCloudflareNodeOptions(currentNodes);
     renderLocalSourceNodeOptions(currentNodes);
@@ -1363,10 +1391,11 @@ async function loadState() {
 }
 
 async function pairHost(agentUrl, inputId) {
-  const code = (document.getElementById(inputId)?.value || "").trim();
+  const code = inputId ? (document.getElementById(inputId)?.value || "").trim() : "";
+  const isReconnect = !inputId;
   const msg = document.getElementById("pairMsg");
   msg.className = "msg";
-  msg.textContent = "Pairing " + agentUrl + "...";
+  msg.textContent = (isReconnect ? "Reconnecting " : "Pairing ") + agentUrl + "...";
   try {
     const hubUrl = window.location.origin;
     await apiFetch("/api/cluster/nodes/pair", {
@@ -1375,8 +1404,24 @@ async function pairHost(agentUrl, inputId) {
     });
     document.getElementById("probeResult").innerHTML = "";
     msg.className = "msg ok";
-    msg.textContent = "Paired " + agentUrl + ".";
+    msg.textContent = (isReconnect ? "Reconnected " : "Paired ") + agentUrl + ".";
     await loadState();
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = err.message;
+  }
+}
+
+async function searchExistingNodes() {
+  existingSearchActive = true;
+  const msg = document.getElementById("pairMsg");
+  msg.className = "msg";
+  msg.textContent = "Searching for existing nodes on the LAN...";
+  try {
+    const data = await apiFetch("/api/cluster/nodes?include_existing=true");
+    renderPeers(data.discovered_peers || []);
+    renderExistingPeers(data.existing_peers || []);
+    msg.textContent = "";
   } catch (err) {
     msg.className = "msg err";
     msg.textContent = err.message;
@@ -1502,6 +1547,7 @@ const markNodeDirty = e => {
 };
 const onNodeEdit = e => { markNodeDirty(e); refreshNodeSummaries(); };
 // typing only marks the draft dirty (so the auto-refresh keeps it); saving happens on change (select, blur, Enter)
+trackDeployLogToggles("nodesList");
 document.getElementById("nodesList").addEventListener("input", onNodeEdit);
 function isNodeOverrideField(t) {
   if (!t) return false;
@@ -1542,7 +1588,25 @@ document.getElementById("setupSection").addEventListener("change", e => {
   updateSetupResourceHints();
   refreshSetupTree();
   refreshNodeSummaries();
+  if (t.type === "checkbox" || (t.tagName === "SELECT" && t.classList.contains("node-select"))) saveSetupSelection();
 });
+
+function saveSetupSelection() {
+  return queueAutosave("setupSelection", doSaveSetupSelection);
+}
+
+async function doSaveSetupSelection() {
+  // auto-save the ticked services and their nodes so they survive leaving and reopening the page; nothing is deployed
+  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  try {
+    await putDeferredSettings({ setup_role_assignments: plannedRoleAssignments() });
+    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    return true;
+  } catch (err) {
+    showAutosaveMsg("setupMsg", err.message, "err");
+    return false;
+  }
+}
 
 document.getElementById("setupSection").addEventListener("click", e => {
   const advBtn = e.target.closest(".service-adv-toggle");
@@ -1596,6 +1660,7 @@ document.getElementById("setupSuggestBtn").addEventListener("click", async () =>
     setupDirty = true;
     refreshSetupTree();
     refreshNodeSummaries();
+    saveSetupSelection();
     msg.className = "msg" + (plan.fits_all === false ? " err" : " ok");
     msg.textContent = plan.fits_all === false
       ? "Suggestion filled in, but at least one node would be over capacity."
@@ -2054,6 +2119,20 @@ document.getElementById("probeForm").addEventListener("submit", async e => {
   }
 });
 
+document.getElementById("searchExistingBtn").addEventListener("click", searchExistingNodes);
+
+// #331 buttons of the rendered node and peer cards: their ids and urls go into data attributes (HTML-escaped),
+// not into inline onclick JavaScript strings, where an escaped quote would be decoded back before it runs
+document.addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  if (btn.hasAttribute("data-pair-url")) pairHost(btn.getAttribute("data-pair-url"), btn.getAttribute("data-code-input"));
+  else if (btn.hasAttribute("data-cancel-node")) cancelNodeDeploy(btn.getAttribute("data-cancel-node"), btn);
+  else if (btn.hasAttribute("data-update-node")) updateAgents(btn.getAttribute("data-update-node"));
+  else if (btn.hasAttribute("data-remove-node")) removeNode(btn.getAttribute("data-remove-node"));
+  else if (btn.hasAttribute("data-compose-node")) toggleCompose(btn.getAttribute("data-compose-node"));
+});
+
 window.onHubLogin = loadState;
 setInterval(() => { if (getToken()) loadState(); }, 5000);
 setInterval(updateDeployElapsed, 1000);
@@ -2090,18 +2169,8 @@ setInterval(updateDeployElapsed, 1000);
   .adv-check-row { display: flex; flex-direction: row; align-items: center; gap: .45rem; font-size: .9rem; color: var(--text); cursor: pointer; }
   .adv-check-row > input[type=checkbox] { width: auto; margin: 0; }
   .adv-check-help { font-size: .82rem; padding-left: 1.45rem; }
-
-// #331 buttons of the rendered node and peer cards: their ids and urls go into data attributes (HTML-escaped),
-// not into inline onclick JavaScript strings, where an escaped quote would be decoded back before it runs
-document.addEventListener("click", e => {
-  const btn = e.target.closest("button");
-  if (!btn) return;
-  if (btn.hasAttribute("data-pair-url")) pairHost(btn.getAttribute("data-pair-url"), btn.getAttribute("data-code-input"));
-  else if (btn.hasAttribute("data-cancel-node")) cancelNodeDeploy(btn.getAttribute("data-cancel-node"), btn);
-  else if (btn.hasAttribute("data-update-node")) updateAgents(btn.getAttribute("data-update-node"));
-  else if (btn.hasAttribute("data-remove-node")) removeNode(btn.getAttribute("data-remove-node"));
-  else if (btn.hasAttribute("data-compose-node")) toggleCompose(btn.getAttribute("data-compose-node"));
-});
+  a.peer-url { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  a.peer-url:hover { color: var(--text); }
 """
 
     def render(self, cluster_name: str = "") -> str:

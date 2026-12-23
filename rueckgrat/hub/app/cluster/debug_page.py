@@ -365,7 +365,8 @@ async function loadProtocolTools() {
 }
 
 function dbgText(text) {
-  return '<pre class="dbg-text' + (protoFull ? "" : " clipped") + '">' + escapeHtml(String(text)) + "</pre>";
+  return '<div class="dbg-text-wrap"><button type="button" class="secondary copy-log-btn" data-copy-log>Copy</button>' +
+    '<pre class="dbg-text' + (protoFull ? "" : " clipped") + '">' + escapeHtml(String(text)) + "</pre></div>";
 }
 
 function dbgPlanItems(plan) {

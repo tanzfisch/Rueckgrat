@@ -105,6 +105,9 @@ int main() {
         EXPECT_TRUE(rootUnpaired->body.find("/api/bootstrap/status") != std::string::npos);
         EXPECT_TRUE(rootUnpaired->body.find("@keyframes deploy-slide") != std::string::npos);
         EXPECT_TRUE(rootUnpaired->body.find("Build log") != std::string::npos);
+        // Build log has a Copy button that works over plain http too
+        EXPECT_TRUE(rootUnpaired->body.find("id=\"hubLogCopy\"") != std::string::npos);
+        EXPECT_TRUE(rootUnpaired->body.find("execCommand('copy')") != std::string::npos);
 
         const auto scriptStart = rootUnpaired->body.find("<script>");
         const auto scriptEnd = rootUnpaired->body.find("</script>");
@@ -632,6 +635,89 @@ int main() {
         }
 
         linkServer.stop();
+    }
+
+    // 9. Orphaned worker recovery page, /api/pair reconnect without code, and /api/unpair
+    {
+        TempDir tmpOrphan("rg_http_orphan");
+        NodeIdentity orphanId(tmpOrphan.path());
+        EXPECT_TRUE(orphanId.loadOrCreate());
+
+        AgentState orphanState(tmpOrphan.path() / "state.json");
+        orphanState.setNodeId(orphanId.getNodeId());
+        HardwareProbe orphanProbe(runner, "/");
+        LanDiscovery orphanDiscovery(orphanState, orphanId, orphanProbe, 0);
+        PairingManager orphanPairing(orphanState);
+        StackManager orphanStack(tmpOrphan.path(), runner);
+
+        HttpServer orphanServer(
+            orphanState, orphanId, orphanProbe, orphanDiscovery, orphanPairing, orphanStack, runner, 0, "127.0.0.1");
+        EXPECT_TRUE(orphanServer.start());
+        httplib::SSLClient orphanClient("127.0.0.1", orphanServer.getBoundPort());
+        orphanClient.enable_server_certificate_verification(false);
+
+        // Pair initially as worker
+        nlohmann::json initPair = {
+            {"pairing_code", orphanPairing.getPairingCode()},
+            {"hub_url", "http://192.168.2.39:14223"},
+            {"auth_token", "tok-old"},
+            {"cluster_id", "cid-old"},
+            {"cluster_name", "home"}
+        };
+        const auto initRes = orphanClient.Post("/api/pair", initPair.dump(), "application/json");
+        EXPECT_TRUE(initRes && initRes->status == 200);
+
+        // Healthy worker rejects /api/pair (409) and /api/unpair (403)
+        nlohmann::json reconnectBody = {
+            {"pairing_code", ""},
+            {"hub_url", "http://192.168.2.50:14223"},
+            {"auth_token", "tok-new"},
+            {"cluster_id", "cid-new"},
+            {"cluster_name", "home-new"}
+        };
+        const auto healthyPair = orphanClient.Post("/api/pair", reconnectBody.dump(), "application/json");
+        EXPECT_TRUE(healthyPair && healthyPair->status == 409);
+        const auto healthyUnpair = orphanClient.Post("/api/unpair", "{}", "application/json");
+        EXPECT_TRUE(healthyUnpair && healthyUnpair->status == 403);
+
+        // Mark orphaned via 401 -> /api/info reports orphaned=true and GET / serves recovery page (200)
+        orphanPairing.recordHeartbeatFailure(401, false, "Hub returned HTTP 401");
+        const auto infoOrphan = orphanClient.Get("/api/info");
+        EXPECT_TRUE(infoOrphan && infoOrphan->status == 200);
+        if (infoOrphan) {
+            const auto j = nlohmann::json::parse(infoOrphan->body);
+            EXPECT_TRUE(j.value("orphaned", false));
+        }
+
+        const auto orphanPage = orphanClient.Get("/");
+        EXPECT_TRUE(orphanPage && orphanPage->status == 200);
+        if (orphanPage) {
+            EXPECT_TRUE(orphanPage->body.find("Reset to unpaired") != std::string::npos);
+            const auto sStart = orphanPage->body.find("<script>");
+            const auto sEnd = orphanPage->body.find("<\/script>");
+            EXPECT_TRUE(sStart != std::string::npos && sEnd != std::string::npos && sEnd > sStart);
+            if (sStart != std::string::npos && sEnd != std::string::npos && sEnd > sStart) {
+                EXPECT_TRUE(hasBalancedJsSyntax(orphanPage->body.substr(sStart + 8, sEnd - sStart - 8)));
+            }
+        }
+
+        // Reconnect via /api/pair with empty pairing_code succeeds and clears orphaned state
+        const auto rePair = orphanClient.Post("/api/pair", reconnectBody.dump(), "application/json");
+        EXPECT_TRUE(rePair && rePair->status == 200);
+        EXPECT_TRUE(!orphanPairing.isOrphaned());
+        const auto afterRoot = orphanClient.Get("/");
+        EXPECT_TRUE(afterRoot && afterRoot->status == 302);
+        if (afterRoot) {
+            EXPECT_EQ(afterRoot->get_header_value("Location"), "http://192.168.2.50:14223/");
+        }
+
+        // Orphan again and reset via POST /api/unpair -> returns to unpaired
+        orphanPairing.recordHeartbeatFailure(403, false, "Hub returned HTTP 403");
+        const auto unpairRes = orphanClient.Post("/api/unpair", "{}", "application/json");
+        EXPECT_TRUE(unpairRes && unpairRes->status == 200);
+        EXPECT_TRUE(orphanState.getMode() == AgentState::Mode::Unpaired);
+
+        orphanServer.stop();
     }
 
     return g_failures == 0 ? 0 : 1;
