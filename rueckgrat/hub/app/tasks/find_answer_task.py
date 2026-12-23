@@ -8,7 +8,7 @@ from app.common import get_logger, Utils
 from ..utils import clock
 logger = get_logger()
 
-# the prompt must fit one llama slot: LLAMA_SERVER_MAX_CONTEXT 8192 / LLAMA_SERVER_N_PARALLEL 2 (compose.yml, the node's .env,
+# the prompt must fit one llama slot: LLAMA_SERVER_MAX_CONTEXT 8192 / LLAMA_SERVER_N_PARALLEL 2 (the node's .env,
 # the hub can't read it). a longer prompt is refused with 400 "exceeds the available context size"
 CONTEXT_TOKENS = 4096
 REPLY_TOKENS = 300      # the json answer, at most 100 words

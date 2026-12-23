@@ -76,14 +76,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           apt-get update
-          # sudo: install.sh installs missing build tools with sudo apt; gh: uploads the packages to the release
+          # sudo: scripts/build_packages.sh installs missing build tools with sudo apt; gh: uploads the packages to the release
           apt-get install -y --no-install-recommends \
             sudo git gh ca-certificates curl jq python3 python3-venv \
             unzip zip xz-utils file binutils \
             build-essential clang cmake ninja-build pkg-config lld llvm \
             libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-          # install.sh checks for python3.13 -m venv and creates the venv with python3; Debian 12 has Python 3.11,
+          # scripts/build_packages.sh checks for python3.13 -m venv and creates the venv with python3; Debian 12 has Python 3.11,
           # which flet 1.0.4 supports (it needs 3.10 or newer). the app bundles its own Python anyway
           ln -sf /usr/bin/python3 /usr/local/bin/python3.13
           git config --system --add safe.directory '*'
@@ -95,7 +95,7 @@ jobs:
             git reset -q --mixed "$GITHUB_SHA"
           fi
 
-      # install.sh looks for python3 and python3.13 -m venv; Ubuntu 24.04 only has 3.12.
+      # scripts/build_packages.sh looks for python3 and python3.13 -m venv; Ubuntu 24.04 only has 3.12.
       # not in the Debian container, the step above prepares its Python
       - name: Set up Python 3.13
         if: matrix.app != 'surveillance'
@@ -106,7 +106,7 @@ jobs:
       # --yes lets the script apt-install GTK 3 and the build tools (libmpv-dev for the surveillance) and lets flet
       # install Flutter 3.44.8 (the version flet 1.0.4 needs; on aarch64 it clones that tag)
       - name: Build the Linux packages
-        run: ./install.sh --linux-packages ${{ matrix.app }} --yes
+        run: ./scripts/build_packages.sh --linux-packages ${{ matrix.app }} --yes
 
       - name: Attach the packages to the release
         if: env.UPLOAD == 'true'
@@ -214,14 +214,14 @@ jobs:
             exit 1
           fi
 
-      # --yes lets flet install Flutter 3.44.8, a JDK 17 and the Android SDK without asking. install.sh passes the build
+      # --yes lets flet install Flutter 3.44.8, a JDK 17 and the Android SDK without asking. scripts/build_packages.sh passes the build
       # number (the commits up to the tag, Android's versionCode) and the signing key of the step above
       - name: Build the APK
         env:
           FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: ./install.sh --apk --yes
+        run: ./scripts/build_packages.sh --apk --yes
 
       - name: Attach the APK to the release
         if: env.UPLOAD == 'true'
@@ -261,7 +261,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      # makes the venv, copies the assets like install.sh does, runs flet build windows (--yes lets flet install
+      # makes the venv, copies the assets like scripts/build_packages.sh does, runs flet build windows (--yes lets flet install
       # Flutter 3.44.8) and packs build\windows with Inno Setup and as a zip into dist\. the code both apps share is the
       # rueckgrat_client package in rueckgrat/client_common, flet installs it ([tool.flet.dev_packages])
       - name: Build the Windows installer

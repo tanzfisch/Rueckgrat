@@ -13,7 +13,7 @@ class SurveillanceConfig:
     XDG_CONFIG_HOME): the hub's host and port, the session (stay logged in), the log level and (#286) the appearance (theme, font_scale). next to it the app keeps
     the certificates it trusts (hub-certs, see HubTrust). nothing of chat's is read, the client runs without chat.
     it has what Hub needs of a config: host, port, data_dir(), reload(), refresh_token.
-    install.sh sets the hub with: python -m app.surveillance_config HOST PORT"""
+    the deploy sets the hub with: python -m app.surveillance_config HOST PORT"""
 
     DEFAULT_HOST = "rueckgrat.hub"
     DEFAULT_PORT = "443"

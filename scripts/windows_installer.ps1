@@ -1,5 +1,5 @@
 # #277 builds the Windows installer (rueckgrat-<app>-<version>-x64-setup.exe) and a zip (rueckgrat-<app>-<version>-x64.zip) of the
-# chat or the surveillance app in dist\ of the project, the counterpart of install.sh --linux-packages [chat|surveillance].
+# chat or the surveillance app in dist\ of the project, the counterpart of scripts/build_packages.sh --linux-packages [chat|surveillance].
 # Needs Visual Studio (Build Tools) with the "Desktop development with C++" workload, Inno Setup 6 and git; flet installs
 # Flutter itself. chat\install.ps1 -Installer runs it for the chat:
 #   scripts\windows_installer.ps1 surveillance
@@ -28,12 +28,12 @@ if (-not $iscc) {
     throw "Inno Setup 6 not found, install it with: winget install JRSoftware.InnoSetup"
 }
 
-# the files are named after the release tag, or the commit when HEAD is not a release (dist_suffix in install.sh)
+# the files are named after the release tag, or the commit when HEAD is not a release (dist_suffix in scripts/build_packages.sh)
 $version = git -C $root describe --tags --exact-match HEAD 2>$null
 if (-not $version) { $version = git -C $root rev-parse --short HEAD 2>$null }
 if (-not $version) { $version = "unknown" }
 
-# same as prepare_flet_build in install.sh: the app trusts the hub through the caddy cert bundled in assets, the
+# same as prepare_flet_build in scripts/build_packages.sh: the app trusts the hub through the caddy cert bundled in assets, the
 # Credits and Licenses settings pages and the version read these, the build has no project root
 New-Item -ItemType Directory -Force $assets | Out-Null
 $cert = "$root\rueckgrat\caddy\rueckgrat-caddy.cert"
@@ -46,7 +46,7 @@ if (Test-Path $cert) {
 }
 Copy-Item "$root\CREDITS.md", "$root\THIRD_PARTY_LICENSES.md", "$root\changelog.md" $assets -Force
 
-# #285 which build this is, like prepare_flet_build in install.sh: the app updates itself to a release's build with a
+# #285 which build this is, like prepare_flet_build in scripts/build_packages.sh: the app updates itself to a release's build with a
 # higher code (the commits up to HEAD)
 $code = git -C $root rev-list --count HEAD 2>$null
 if (-not $code) { $code = "0" }
@@ -89,7 +89,7 @@ if ($LASTEXITCODE) { throw "Inno Setup failed" }
 Write-Host "installer: $dist\$file-setup.exe"
 
 # #285 the setup in the release's update entry, attached next to it: the installed apps find their newer build there
-# (ClientUpdate), the same shape as install.sh's update_entry
+# (ClientUpdate), the same shape as scripts/build_packages.sh's update_entry
 $setup = "$dist\$file-setup.exe"
 $exe = [ordered]@{ file = "$file-setup.exe"; sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower(); size = (Get-Item $setup).Length }
 $build = [ordered]@{ version = $release; code = [int]$code; files = [ordered]@{ exe = $exe } }

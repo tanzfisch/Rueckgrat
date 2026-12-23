@@ -1,4 +1,4 @@
-# #277 the surveillance app's Linux packages (install.sh --linux-packages surveillance) and Windows installer
+# #277 the surveillance app's Linux packages (scripts/build_packages.sh --linux-packages surveillance) and Windows installer
 # (scripts/windows_installer.ps1 surveillance), built with flet like chat's. shown in the Windows exe's properties
 [tool.flet]
 company = "Martin A. Loga"

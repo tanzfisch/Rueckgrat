@@ -74,6 +74,7 @@ MODULES = [
 async def lifespan(app: FastAPI):
     # every module by the service type the hub knows it by. a module that fails to start or load its model is logged and
     # reported as not loaded (GET /capabilities), it never stops the node: the other modules, the llm too, keep working
+    app.state.ready = False     # true once every module is loaded and the node serves (GET /health)
     app.state.modules = modules = Modules()
     for service, flag, factory in MODULES:
         modules.add(service, factory if os.getenv(flag) == "true" else None)
@@ -97,8 +98,10 @@ async def lifespan(app: FastAPI):
     "          │      Node initialized     │\n"
     "          ╰───────────────────────────╯")
 
+    app.state.ready = True
     yield
 
+    app.state.ready = False
     app.state.cleanup_worker.stop()
     if app.state.cameras:
         app.state.cameras.stop()
@@ -120,7 +123,7 @@ async def _enforce_node_auth(request: Request, call_next):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "ready": bool(getattr(app.state, "ready", False))}
 
 @app.get("/capabilities")
 def capabilities():

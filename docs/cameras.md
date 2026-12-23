@@ -6,7 +6,7 @@ How the surveillance parts fit together and how to install them is in [rueckgrat
 
 # Before you start
 
-- **The camera relay:** one node runs the camera relay (the `camera_relay` service). It is off unless you turn on **Security Cameras** for that node on the hub's Cluster page (**Cluster Setup**). The hub then puts that node on the host network with `compose.cameras.yml` (Docker Compose 2.24 or newer), because the discovery messages are multicast and do not cross Docker's bridge network.
+- **The camera relay:** one node runs the camera relay (the `camera_relay` service). It is off unless you turn on **Security Cameras** for that node on the hub's Cluster page (**Cluster Setup**). The hub then puts that node on the host network (Docker Compose 2.24 or newer), because the discovery messages are multicast and do not cross Docker's bridge network.
 - **Same network:** the cameras have to be in the same IPv4 network as that node. Multicast does not cross routers or VLANs.
 - **Standard protocols:** Rückgrat connects to cameras over ONVIF and RTSP. It does not speak a maker's own protocol (Reolink's port 9000, Tapo's cloud, and so on), so a camera must have RTSP or ONVIF switched on.
 - **Who can add cameras:** a user who may change the surveillance (the surveillance manage permission) scans for cameras and enters their logins. Users who may only look at the cameras can watch them.
@@ -85,7 +85,7 @@ The streams have to be H.264 or H.265. A camera that sends MJPEG on one of its s
 
 **The camera is not found by Scan**
 
-- Check that the node with the camera relay is running and has **Security Cameras** turned on, so it runs on the host network (`compose.cameras.yml`). Without the host network the multicast discoveries get no answers.
+- Check that the node with the camera relay is running and has **Security Cameras** turned on, so it runs on the host network. Without the host network the multicast discoveries get no answers.
 - Check that the camera is powered and on the network: does it show up in the router's list of clients? Is it in the same network as the node? A PoE camera that does not power on may be on a passive PoE injector (see Reolink).
 - Turn on RTSP and ONVIF on the camera (Reolink has them off by default). A camera that only answers on its maker's own port is not found.
 - If the node's network is larger than a /24, the port probe only checks the /24 around the node's own address. ONVIF WS-Discovery and mDNS still work across the whole network.

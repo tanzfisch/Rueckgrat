@@ -18,7 +18,7 @@ class HubTrust:
     a hub with a certificate they don't know (caddy's self-signed one) is pinned on first use: check() fetches it from
     the TLS handshake, the user compares its fingerprint and accept() stores it. from then on only that certificate is
     trusted for this host:port, a different one is CHANGED and nothing connects until the user forgets the pin.
-    the certificate install.sh copied next to the app is the hub's already, it is pinned without asking.
+    the certificate the build script copied next to the app is the hub's already, it is pinned without asking.
     one PEM file per hub in pin_dir, so the pins of other hubs stay when the network settings point somewhere else"""
     PUBLIC = "public"            # verified by the public CAs, nothing pinned
     PINNED = "pinned"            # verified by this hub's pinned certificate
@@ -28,7 +28,7 @@ class HubTrust:
     DECLINED = "declined"        # the user did not trust it, asked again at the next start
     UNREACHABLE = "unreachable"  # no TLS handshake, checked again later
 
-    INSTALLER_CERT = "rueckgrat-caddy.cert"  # install.sh copies the hub's certificate there (deploy_chat_native)
+    INSTALLER_CERT = "rueckgrat-caddy.cert"  # the build scripts copy the hub's certificate there (scripts/build_packages.sh, scripts/windows_installer.ps1)
     BUNDLE = "rueckgrat-ca-bundle.pem"       # public CAs + the installer's certificate until the hub was checked
     TIMEOUT = 5  # s, of a handshake
 

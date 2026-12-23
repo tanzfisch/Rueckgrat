@@ -115,6 +115,82 @@ if command -v nvidia-smi >/dev/null 2>&1; then
     fi
 fi
 
+# gVisor (runsc): the hub runs the contacts' sandbox containers in it (HUB_SANDBOX_RUNTIME), so root in a sandbox
+# (sudo) stays away from the host's kernel. From gVisor's apt repository (https://gvisor.dev/docs/user_guide/install/),
+# registered with Docker with --allow-suid (sudo in a sandbox needs its setuid bit, which gVisor ignores without it).
+# Without it the hub runs the sandboxes with runc and says so in its log, so a failure here never stops the install.
+GVISOR_ARGS="--allow-suid"
+
+gvisor_registered() {
+    docker info --format '{{json .Runtimes.runsc}}' 2>/dev/null | grep -q -- "\"${GVISOR_ARGS}\""
+}
+
+install_gvisor() {
+    echo "==> Checking gVisor (runsc) for the contacts' sandboxes..."
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "Warning: Docker is not installed, skipping gVisor. The sandboxes run with runc."
+        return 0
+    fi
+    if gvisor_registered; then
+        echo "gVisor (runsc) is registered with Docker."
+        return 0
+    fi
+    if ! command -v runsc >/dev/null 2>&1; then
+        local distro="" arch
+        if [[ -f /etc/os-release ]]; then
+            . /etc/os-release
+            distro="${ID:-} ${ID_LIKE:-}"
+        fi
+        arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+        if [[ ! "$distro" =~ debian|ubuntu ]] || ! command -v apt-get >/dev/null 2>&1; then
+            echo "Warning: gVisor comes from an apt repository (Debian, Ubuntu). Install it by hand (https://gvisor.dev/docs/user_guide/install/). Until then the sandboxes run with runc."
+            return 0
+        fi
+        case "${arch}" in
+            amd64|arm64|x86_64|aarch64) ;;
+            *)
+                echo "Warning: gVisor has no packages for ${arch}. The sandboxes run with runc."
+                return 0
+                ;;
+        esac
+        echo "Installing gVisor (runsc)..."
+        local keyring=/usr/share/keyrings/gvisor-archive-keyring.gpg tmp
+        tmp="$(mktemp -d)"
+        if ! { apt-get install -y ca-certificates curl gnupg >/dev/null \
+                && curl -fsSL https://gvisor.dev/archive.key -o "$tmp/key.asc" \
+                && gpg --batch --yes --dearmor -o "$tmp/keyring.gpg" "$tmp/key.asc"; }; then
+            rm -rf "$tmp"
+            echo "Warning: could not add gVisor's apt repository. The sandboxes run with runc."
+            return 0
+        fi
+        mkdir -p /usr/share/keyrings
+        cp "$tmp/keyring.gpg" "$keyring"
+        chmod 644 "$keyring"
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=$keyring] https://storage.googleapis.com/gvisor/releases release main" > /etc/apt/sources.list.d/gvisor.list
+        rm -rf "$tmp"
+        if ! { apt-get update -y >/dev/null && apt-get install -y runsc; }; then
+            echo "Warning: could not install runsc. The sandboxes run with runc."
+            return 0
+        fi
+    fi
+
+    # "runsc install" writes the runtime to /etc/docker/daemon.json (its runtimeArgs replaced, the rest kept),
+    # a reload of Docker reads it, running containers keep running
+    echo "Registering gVisor (runsc ${GVISOR_ARGS}) with Docker..."
+    if ! runsc install -- ${GVISOR_ARGS}; then
+        echo "Warning: runsc install failed. The sandboxes run with runc."
+        return 0
+    fi
+    systemctl reload docker || systemctl restart docker || true
+    if gvisor_registered; then
+        echo "gVisor registered with Docker."
+    else
+        echo "Warning: Docker has no runsc runtime with ${GVISOR_ARGS}, the sandboxes run with runc or without sudo."
+    fi
+}
+
+install_gvisor || echo "Warning: gVisor setup failed. The sandboxes run with runc."
+
 mkdir -p "${DATA_DIR}"
 
 if [[ -n "${RELEASE_URL}" ]]; then

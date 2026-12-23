@@ -21,6 +21,7 @@ from .hub_manager_access import HubManagerAccess
 from .hub_shell import HubShell
 from .debug_page import DebugPage
 from .logs_page import LogsPage
+from .node_readiness import NodeReadiness
 from .stack_renderer import StackRenderer
 from .update_checker import UpdateChecker
 
@@ -659,9 +660,9 @@ class ClusterRouter:
             return result
 
         @router.get("/api/cluster/nodes")
-        def list_cluster_nodes(_username: str = user_dep):
+        def list_cluster_nodes(request: Request, _username: str = user_dep):
             manager = self._get_manager()
-            nodes = manager.list_nodes()
+            nodes = NodeReadiness(getattr(request.app.state, "infrastructure", None)).add_to(manager.list_nodes())
             settings = manager.get_settings()
             selected_models = settings.get("models") or self._planner.get_default_models()
             return {
@@ -963,7 +964,7 @@ class ClusterRouter:
         @router.get("/api/dashboard")
         def dashboard_data(request: Request, _username: str = user_dep):
             manager = self._get_manager()
-            nodes = manager.list_nodes()
+            nodes = NodeReadiness(getattr(request.app.state, "infrastructure", None)).add_to(manager.list_nodes())
             pending_agent_updates = manager.get_pending_agent_update_versions()
             for node in nodes:
                 node["agent_update_pending"] = pending_agent_updates.get(node["node_id"], "")

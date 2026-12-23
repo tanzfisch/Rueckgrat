@@ -3,6 +3,7 @@ import sys
 import logging
 import threading
 import argparse
+import re
 from pathlib import Path
 from contextvars import ContextVar
 from contextlib import contextmanager
@@ -134,6 +135,37 @@ class QuietPathFilter(logging.Filter):
             return True
         return str(record.args[2]).split("?", 1)[0] not in self.QUIET_PATHS
 
+class RedactSecretsFilter(logging.Filter):
+    """#331 the websockets library (uvicorn's websocket server, the hub's websocket clients) logs every handshake
+    header at DEBUG, among them "authorization: Bearer <token>". Such header lines and any "Bearer <token>" in a
+    log message are logged with the secret replaced by "***"."""
+    _HEADER = re.compile(r"^(\s*[<>]\s*)(authorization|proxy-authorization|cookie|set-cookie)(\s*:\s*).+$", re.IGNORECASE)
+    _BEARER = re.compile(r"(bearer\s+)[A-Za-z0-9\-._~+/=]+", re.IGNORECASE)
+    _QUERY = re.compile(r"([?&](?:access_token|token|refresh_token)=)[^&\s\"']+", re.IGNORECASE)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        redacted = self._HEADER.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + "***", msg)
+        redacted = self._BEARER.sub(lambda m: m.group(1) + "***", redacted)
+        redacted = self._QUERY.sub(lambda m: m.group(1) + "***", redacted)
+        if redacted != msg:
+            record.msg = redacted
+            record.args = ()
+        return True
+
+    @classmethod
+    def install(cls) -> None:
+        # a logger's filters only see records logged to that logger itself, so the handlers get it too
+        for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "websockets", "websockets.client", "websockets.server"):
+            log = logging.getLogger(name)
+            for target in [log, *log.handlers]:
+                if not any(isinstance(f, cls) for f in target.filters):
+                    target.addFilter(cls())
+
+
 def console_stream():
     """stderr, or the terminal itself when a packaged flet app has replaced stderr.
     dart_bridge._DartBridgeNativeWriter has no fileno; on Linux its fwrite still goes
@@ -194,6 +226,8 @@ class Logger:
         access = logging.getLogger("uvicorn.access")
         if not any(isinstance(f, QuietPathFilter) for f in access.filters):
             access.addFilter(QuietPathFilter())
+
+        RedactSecretsFilter.install()
 
     def get_logger(self):
         return self._logger

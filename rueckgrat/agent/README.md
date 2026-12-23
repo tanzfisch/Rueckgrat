@@ -69,7 +69,7 @@ While the node is `unpaired`, open `https://<host>:8443` and use **Start a new H
 - **Cluster name**: e.g. `production`.
 - **Source**: pre-filled with `https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz`. A GitHub tarball URL or a local checkout path such as `/home/<user>/dev/Rueckgrat` both work.
 
-The agent prepares the source, writes a local-build Hub `compose.yml` (build context `${RUECKGRAT_SRC_DIR}/rueckgrat/hub`, with the `characters`, `changelog.md` and `client_common` mounts from `rueckgrat/compose.yml`) plus a minimal `config/infrastructure.json` into `<data_dir>/stack/`, and runs `docker compose up -d --build --remove-orphans`. If it fails, the page shows the error and the compose output.
+The agent prepares the source, writes a local-build Hub `compose.yml` (build context `${RUECKGRAT_SRC_DIR}/rueckgrat/hub`, with the `characters`, `changelog.md` and `client_common` mounts the hub needs) plus a minimal `config/infrastructure.json` into `<data_dir>/stack/`, and runs `docker compose up -d --build --remove-orphans`. If it fails, the page shows the error and the compose output.
 
 The bootstrap stack also starts Caddy in front of the Hub: the Hub serves plain HTTP on port 14223, Caddy serves HTTPS on port 443 (HTTP on port 80) with a self-signed certificate. `SIGNUP_MODE` is `invite`; while the Hub has no users, its Hub Management sign-in screen creates the first admin account.
 

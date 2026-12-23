@@ -90,11 +90,28 @@ class HubManagerAccess:
             return text.lower()
         return "unknown"
 
+    # #331 peers that may put the client address into Cf-Connecting-Ip / X-Forwarded-For / X-Real-IP: Caddy and
+    # cloudflared reach the hub from loopback or a Docker bridge network (172.16.0.0/12). Any other peer (a LAN or
+    # internet client on the published hub port) could write those headers itself to get a new rate-limit bucket
+    _PROXY_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "172.16.0.0/12"))
+
+    @classmethod
+    def _peer_is_proxy(cls, peer: str) -> bool:
+        peer = (peer or "").strip()
+        if peer.lower() in cls._LOCAL_HOST_NAMES:
+            return True
+        ip = cls._parse_address(peer)
+        return ip is not None and any(ip.version == net.version and ip in net for net in cls._PROXY_NETWORKS)
+
     @classmethod
     def client_ip(cls, request: Request) -> str:
         """Client IP for rate limiting: prefers Cf-Connecting-Ip when behind Cloudflare,
-        then X-Forwarded-For / X-Real-IP, then the direct peer host."""
+        then X-Forwarded-For / X-Real-IP, then the direct peer host. The forwarded headers only count when the
+        direct peer is a local proxy (Caddy, cloudflared), otherwise the peer itself is the client."""
         headers = request.headers
+        peer = request.client.host if request.client is not None and request.client.host else ""
+        if peer and not cls._peer_is_proxy(peer):
+            return cls._extract_client_ip([peer])
         candidates: list[str] = []
         if headers.get("cf-connecting-ip"):
             candidates.append(headers["cf-connecting-ip"])
@@ -110,6 +127,9 @@ class HubManagerAccess:
     def client_ip_from_environ(cls, environ: dict) -> str:
         """WSGI environ equivalent of client_ip() (used by WebDAV auth)."""
         candidates: list[str] = []
+        peer = str(environ.get("REMOTE_ADDR") or "")
+        if peer and not cls._peer_is_proxy(peer):
+            return cls._extract_client_ip([peer])
         if environ.get("HTTP_CF_CONNECTING_IP"):
             candidates.append(str(environ["HTTP_CF_CONNECTING_IP"]))
         if environ.get("HTTP_X_FORWARDED_FOR"):

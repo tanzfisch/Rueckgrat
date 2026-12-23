@@ -241,7 +241,7 @@ From a checkout, run `sudo ./uninstall.sh` in `rueckgrat/agent` with the flags `
 Download the APK from the [releases page](https://github.com/tanzfisch/Rueckgrat/releases), or build it from a checkout with the build script:
 
 ```bash
-./install.sh --apk
+./scripts/build_packages.sh --apk
 adb install -r dist/rueckgrat-chat[version].apk
 ```
 
@@ -250,13 +250,13 @@ adb install -r dist/rueckgrat-chat[version].apk
 The build script can also pack the chat client for Linux: a `.deb` (Debian, Ubuntu), an `.rpm` (Fedora, RHEL, openSUSE), a `.pkg.tar.zst` (Arch), a `.tar.gz` and an `.AppImage` for every other distribution. They are built for the CPU of the machine you build on, and need its GTK 3 development files. Ready-made packages are on the [releases page](https://github.com/tanzfisch/Rueckgrat/releases).
 
 ```bash
-./install.sh --linux-packages
+./scripts/build_packages.sh --linux-packages
 sudo apt install ./dist/rueckgrat-chat[version]-x86_64.deb
 ```
 
 The app lands in `/opt/rueckgrat-chat`, started with `rueckgrat-chat` or from the application menu.
 
-The surveillance app is packed the same way with `./install.sh --linux-packages surveillance`: `rueckgrat-surveillance` in `/opt/rueckgrat-surveillance`, menu entry "Rückgrat Surveillance". It needs libmpv for the video (the build installs `libmpv-dev`); the release packages are built on Ubuntu 24.04 and need libmpv.so.2, so Debian 13, Ubuntu 24.04 or newer.
+The surveillance app is packed the same way with `./scripts/build_packages.sh --linux-packages surveillance`: `rueckgrat-surveillance` in `/opt/rueckgrat-surveillance`, menu entry "Rückgrat Surveillance". It needs libmpv for the video (the build installs `libmpv-dev`); the release packages are built on Ubuntu 24.04 and need libmpv.so.2, so Debian 13, Ubuntu 24.04 or newer.
 
 Publishing a GitHub release also builds these packages of chat and surveillance for x86_64 and aarch64, and the Android APK, and attaches them to the release. To build them again for an existing tag, run the Release workflow from the Actions tab.
 
@@ -332,7 +332,6 @@ Following an example setup that worked fine for the dev
 | TTS (Chatterbox) | NVIDIA RTX 3080 10GB | ~4-5 GB |
 | Text embeddings (bge-small-en-v1.5) | CPU | 0 GB |
 
-The models of this setup are in [config_example.json](rueckgrat/config/config_example.json).
 
 # Development
 

@@ -32,7 +32,7 @@ The optional Cloudflare path and the LAN path can both be used at the same time.
 The chat app is the same codebase for:
 
 - the native desktop client (`rueckgrat/chat/run.sh`, also Windows via `run.ps1`)
-- the Android APK from the releases, or built with `./install.sh --apk`
+- the Android APK from the releases, or built with `./scripts/build_packages.sh --apk`
 - a local browser UI of that same app (`rueckgrat/chat/web_run.sh`, which runs `flet run --web`)
 
 The hub and Caddy do not serve the chat UI. The web mode is only a local front end of the client, which then connects to the hub the same way the desktop and Android apps do.
@@ -66,7 +66,7 @@ Service types the hub knows, and the node modules behind them:
 | `image` | `text_to_image` | Image generation |
 | `decision` | `text_to_decision` | Laya tool detection and similar judgements |
 | `embedding` | `text_to_embedding` | Text embeddings for memory search |
-| `cameras` | `camera_relay` | Finds IP cameras in the node's network (ONVIF, mDNS, RTSP probe), relays their streams with go2rtc. Off unless **Security Cameras** is chosen for the node on the Cluster page, which puts this node on the host network (`compose.cameras.yml`, Docker Compose 2.24+). Adding cameras: [Cameras](cameras.md) |
+| `cameras` | `camera_relay` | Finds IP cameras in the node's network (ONVIF, mDNS, RTSP probe), relays their streams with go2rtc. Off unless **Security Cameras** is chosen for the node on the Cluster page, which puts this node on the host network (Docker Compose 2.24+). Adding cameras: [Cameras](cameras.md) |
 
 Only the LLM is mandatory. A missing or down optional module is a warning or a capability that is off, not a failed node: the other modules on that node keep working. If a module fails to load at startup, `GET /capabilities` reports it as not loaded.
 
