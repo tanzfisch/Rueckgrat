@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.i18n import t
 
 
 class AppDialog(ft.AlertDialog):
@@ -67,7 +68,7 @@ class AppDialog(ft.AlertDialog):
                 pass
 
         box = cls(title=ft.Text(title), content=ft.Text(message, no_wrap=False),
-                  actions=[ft.TextButton("Close", on_click=close)], actions_alignment=ft.MainAxisAlignment.END)
+                  actions=[ft.TextButton(t("common.close"), on_click=close)], actions_alignment=ft.MainAxisAlignment.END)
         page.show_dialog(box)
         return box
 

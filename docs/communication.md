@@ -33,9 +33,8 @@ The chat app is the same codebase for:
 
 - the native desktop client (`rueckgrat/chat/run.sh`, also Windows via `run.ps1`)
 - the Android APK from the releases, or built with `./scripts/build_packages.sh --apk`
-- a local browser UI of that same app (`rueckgrat/chat/web_run.sh`, which runs `flet run --web`)
 
-The hub and Caddy do not serve the chat UI. The web mode is only a local front end of the client, which then connects to the hub the same way the desktop and Android apps do.
+The hub and Caddy do not serve the chat UI.
 
 On first start the app opens a network settings page. Later the same host and port can be changed under settings. The defaults, from `RueckgratConfig`, are host `rueckgrat.hub` and port `443`. The client always uses `https://{host}:{port}` for REST and `wss://{host}:{port}/ws` for the main websocket (and `/ws/tts` and `/ws/audio` for speech).
 

@@ -7,6 +7,7 @@ import posixpath
 import time
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.ui.widgets.file_card import size_text
 from .file_open_button import FileOpenButton
 
@@ -28,27 +29,27 @@ class FilesPanel(ft.Container):
         self._file_picker = None    # a flet 1.0 service, made on the first save (see FileCard)
         self._clipboard = None      # a flet 1.0 service, made on the first copy
         self._load_gen = 0          # only the latest listing is shown
-        self.up_btn = ft.IconButton(icon=ft.Icons.ARROW_UPWARD, icon_size=18, icon_color=theme.TEXT, tooltip="Up",
+        self.up_btn = ft.IconButton(icon=ft.Icons.ARROW_UPWARD, icon_size=18, icon_color=theme.TEXT, tooltip=t("files.up"),
                                     on_click=lambda e: self.open(posixpath.dirname(self.path)))
         self.path_text = ft.Text("/", color=theme.TEXT_DIM, size=12, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
                                  expand=True)
-        self.exclude = ft.Checkbox(label="Skip .git, caches and packages in zips", value=True,
+        self.exclude = ft.Checkbox(label=t("files.skip_caches"), value=True,
                                    label_style=ft.TextStyle(size=12, color=theme.TEXT_DIM))
         self.status = ft.Text("", size=12, color=theme.TEXT_DIM, visible=False)
         self.listing = ft.ListView(expand=True, spacing=0)
         header = ft.Row([
             ft.Icon(ft.Icons.FOLDER_OPEN, color=theme.TEXT, size=20),
-            ft.Text("Files", color=theme.TEXT, weight=ft.FontWeight.BOLD, size=16, expand=True),
-            ft.IconButton(icon=ft.Icons.REFRESH, icon_size=20, icon_color=theme.TEXT, tooltip="Refresh",
+            ft.Text(t("files.title"), color=theme.TEXT, weight=ft.FontWeight.BOLD, size=16, expand=True),
+            ft.IconButton(icon=ft.Icons.REFRESH, icon_size=20, icon_color=theme.TEXT, tooltip=t("common.refresh"),
                           on_click=lambda e: self.refresh()),
-            ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip="Close",
+            ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip=t("common.close"),
                           on_click=lambda e: self.on_close()),
         ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         folder = ft.Row([
             self.up_btn,
             self.path_text,
             ft.IconButton(icon=ft.Icons.FOLDER_ZIP_OUTLINED, icon_size=18, icon_color=theme.TEXT,
-                          tooltip="Save this folder as zip", on_click=lambda e: self.page.run_task(self._save_zip, self.path)),
+                          tooltip=t("files.save_folder_zip"), on_click=lambda e: self.page.run_task(self._save_zip, self.path)),
         ], spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         super().__init__(
             content=ft.Column([header, folder, self.exclude, ft.Divider(height=1, color=theme.CODE_BORDER),
@@ -104,7 +105,7 @@ class FilesPanel(ft.Container):
 
     def _copy_button(self, entry: dict) -> ft.Control:
         return ft.IconButton(icon=ft.Icons.CONTENT_COPY, icon_size=18, icon_color=theme.TEXT,
-                             tooltip="copy path", on_click=lambda e, p=entry["path"]: self.page.run_task(self._copy_path, p))
+                             tooltip=t("files.copy_path"), on_click=lambda e, p=entry["path"]: self.page.run_task(self._copy_path, p))
 
     async def _copy_path(self, path: str):
         """the entry's sandbox path into the clipboard, to paste it into a chat"""
@@ -115,9 +116,9 @@ class FilesPanel(ft.Container):
             await self._clipboard.set(text)
         except Exception as e:
             logger.error(f"copying {text} failed: {e}")
-            self.page.show_dialog(ft.SnackBar(ft.Text("The path could not be copied")))
+            self.page.show_dialog(ft.SnackBar(ft.Text(t("files.copy_path_error"))))
             return
-        self.page.show_dialog(ft.SnackBar(ft.Text(f"Copied {text}")))
+        self.page.show_dialog(ft.SnackBar(ft.Text(t("files.copied_path", path=text))))
 
     def _open_button(self, entry: dict) -> FileOpenButton:
         """the same preview or play button a file chip under a message uses (FileOpenButton)"""
@@ -134,7 +135,7 @@ class FilesPanel(ft.Container):
             action = ft.Row([
                 self._copy_button(entry),
                 ft.IconButton(icon=ft.Icons.FOLDER_ZIP_OUTLINED, icon_size=18, icon_color=theme.TEXT,
-                              tooltip=f"Save {entry['name']} as zip",
+                              tooltip=t("files.save_item_zip", name=entry['name']),
                               on_click=lambda e, p=entry["path"]: self.page.run_task(self._save_zip, p)),
             ], spacing=0, tight=True)
         elif entry["type"] == "file":
@@ -142,7 +143,7 @@ class FilesPanel(ft.Container):
                 self._copy_button(entry),
                 self._open_button(entry),
                 ft.IconButton(icon=ft.Icons.DOWNLOAD, icon_size=18, icon_color=theme.TEXT,
-                              tooltip=f"Save {entry['name']}",
+                              tooltip=t("files.save_item", name=entry['name']),
                               on_click=lambda e, p=entry["path"]: self.page.run_task(self._save_file, p)),
             ], spacing=0, tight=True)
         else:

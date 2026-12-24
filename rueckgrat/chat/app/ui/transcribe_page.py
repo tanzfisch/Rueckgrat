@@ -1,5 +1,6 @@
 import asyncio
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 
@@ -46,23 +47,23 @@ class TranscribePage(BasePage):
 
     def __init__(self, navigator):
         super().__init__(navigator)
-        self.language_btn = ft.IconButton(tooltip="language", on_click=lambda e: self.page.run_task(self._pick_language),
+        self.language_btn = ft.IconButton(tooltip=t("transcribe.language"), on_click=lambda e: self.page.run_task(self._pick_language),
                                           width=40, height=40, style=theme.STYLES["icon_button"]["style"])
-        self.history_btn = ft.IconButton(icon=ft.Icons.HISTORY, tooltip="earlier transcripts", on_click=self._open_history,
+        self.history_btn = ft.IconButton(icon=ft.Icons.HISTORY, tooltip=t("transcribe.earlier"), on_click=self._open_history,
                                          width=40, height=40, style=theme.STYLES["icon_button"]["style"])
-        self.new_btn = ft.IconButton(icon=ft.Icons.ADD, tooltip="new transcript", visible=False, on_click=self._on_new,
+        self.new_btn = ft.IconButton(icon=ft.Icons.ADD, tooltip=t("transcribe.new"), visible=False, on_click=self._on_new,
                                      width=40, height=40, style=theme.STYLES["icon_button"]["style"])
         # shown only while the text can be edited: the theme draws a disabled icon button like an enabled one
-        self.edit_btn = ft.IconButton(icon=ft.Icons.EDIT, tooltip="edit the text", visible=False,
+        self.edit_btn = ft.IconButton(icon=ft.Icons.EDIT, tooltip=t("transcribe.edit_text"), visible=False,
                                       on_click=lambda e: self.page.run_task(self._toggle_edit),
                                       width=40, height=40, style=theme.STYLES["icon_button"]["style"])
-        self.export_btn = ft.IconButton(icon=ft.Icons.DOWNLOAD, tooltip="export as markdown", visible=False,
+        self.export_btn = ft.IconButton(icon=ft.Icons.DOWNLOAD, tooltip=t("transcribe.export_md"), visible=False,
                                         on_click=lambda e: self.page.run_task(self._export),
                                         width=40, height=40, style=theme.STYLES["icon_button"]["style"])
-        self.summary_btn = ft.IconButton(icon=ft.Icons.SUMMARIZE, tooltip="summary", visible=False,
+        self.summary_btn = ft.IconButton(icon=ft.Icons.SUMMARIZE, tooltip=t("transcribe.summary_tooltip"), visible=False,
                                          on_click=lambda e: self.page.run_task(self._summarize),
                                          width=40, height=40, style=theme.STYLES["icon_button"]["style"])
-        self.enhance_btn = ft.IconButton(icon=ft.Icons.AUTO_FIX_HIGH, tooltip="enhanced copy: filler words out, grammar fixed",
+        self.enhance_btn = ft.IconButton(icon=ft.Icons.AUTO_FIX_HIGH, tooltip=t("transcribe.enhanced_tooltip"),
                                          visible=False, on_click=lambda e: self.page.run_task(self._enhance),
                                          width=40, height=40, style=theme.STYLES["icon_button"]["style"])
         self.header = Header(navigator, selected_contact=False, actions=[self.language_btn, self.new_btn, self.history_btn, self.edit_btn,
@@ -87,12 +88,12 @@ class TranscribePage(BasePage):
         self.title = ft.Text("", weight=ft.FontWeight.BOLD, color=theme.TEXT, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
         self.bookmark_bar = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=6, visible=False)
         self.partial = ft.Text("", italic=True, color=theme.TEXT_DIM, selectable=False)
-        self.hint = ft.Text("Tap the record button to start. The text shows up here while you record.", color=theme.TEXT_DIM)
+        self.hint = ft.Text(t("transcribe.tap_to_start"), color=theme.TEXT_DIM)
         self.text = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=8, on_scroll=self._on_scroll,
                               scroll_interval=200, controls=[self.hint])
-        self.record_btn = ft.IconButton(icon=ft.Icons.FIBER_MANUAL_RECORD, icon_color=theme.ERROR, icon_size=40, tooltip="record",
+        self.record_btn = ft.IconButton(icon=ft.Icons.FIBER_MANUAL_RECORD, icon_color=theme.ERROR, icon_size=40, tooltip=t("transcribe.record"),
                                         on_click=lambda e: self.page.run_task(self._toggle_record))
-        self.bookmark_btn = ft.IconButton(icon=ft.Icons.BOOKMARK_ADD, icon_size=36, tooltip="bookmark", visible=False,
+        self.bookmark_btn = ft.IconButton(icon=ft.Icons.BOOKMARK_ADD, icon_size=36, tooltip=t("transcribe.bookmark"), visible=False,
                                           on_click=self._on_bookmark)
         self.busy_text = ft.Text("", color=theme.TEXT_DIM)
         self.busy_row = ft.Row(visible=False, spacing=8, controls=[ft.ProgressRing(width=16, height=16, stroke_width=2), self.busy_text])
@@ -103,13 +104,13 @@ class TranscribePage(BasePage):
             border_radius=theme.RADIUS // 2,
             padding=ft.Padding(left=12, top=4, right=4, bottom=12),
             content=ft.Column(spacing=4, controls=[
-                ft.Row(controls=[ft.Text("Summary", weight=ft.FontWeight.BOLD, color=theme.TEXT, expand=True),
-                                 ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, tooltip="close the summary",
+                ft.Row(controls=[ft.Text(t("transcribe.summary"), weight=ft.FontWeight.BOLD, color=theme.TEXT, expand=True),
+                                 ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, tooltip=t("transcribe.close_summary"),
                                                on_click=lambda e: self._show_summary(""))]),
                 self.summary_text,
             ]),
         )
-        self.heading_btn = ft.IconButton(icon=ft.Icons.TITLE, icon_size=36, tooltip="add a heading at the cursor or make the marked text one", visible=False,
+        self.heading_btn = ft.IconButton(icon=ft.Icons.TITLE, icon_size=36, tooltip=t("transcribe.add_heading"), visible=False,
                                          on_click=lambda e: self.page.run_task(self._add_heading))
         self.bookmark_list = ft.Column(scroll=ft.ScrollMode.AUTO, spacing=4, expand=True)
         self.bookmark_side = ft.Container(
@@ -117,7 +118,7 @@ class TranscribePage(BasePage):
             visible=False,
             padding=ft.Padding(left=12, top=0, right=0, bottom=0),
             content=ft.Column(spacing=8, controls=[
-                ft.Text("Bookmarks", weight=ft.FontWeight.BOLD, color=theme.TEXT), self.bookmark_list]),
+                ft.Text(t("transcribe.bookmarks"), weight=ft.FontWeight.BOLD, color=theme.TEXT), self.bookmark_list]),
         )
         self.elapsed = ft.Text("", color=theme.TEXT, size=16)
         bar = ft.Container(
@@ -188,7 +189,7 @@ class TranscribePage(BasePage):
             await self.recording.stop()
             return
         if not Capabilities.has("stt"):     # the button shows it already (mic off), a tap says it
-            MessageBox.show(self.page, NO_STT + ". The saved transcripts can still be opened, edited and exported.", title="Recording")
+            MessageBox.show(self.page, NO_STT + ". The saved transcripts can still be opened, edited and exported.", title=t("transcribe.recording"))
             return
         if self._editing:           # continuing: the edits first, the new text comes after them
             await self._toggle_edit()
@@ -198,7 +199,7 @@ class TranscribePage(BasePage):
             recording = await TranscriptRecording.start(self.page, self._language, self.transcript)
         except Exception as e:      # no mic permission, no audio device, hub not reachable
             logger.error(f"failed to start the recording: {e!r}")
-            MessageBox.error(self.page, f"The recording could not be started: {e}")
+            MessageBox.error(self.page, t("transcribe.start_error", error=e))
             self._show_buttons()
             return
         if not self._active:        # left meanwhile: it records, the next visit shows it
@@ -227,8 +228,8 @@ class TranscribePage(BasePage):
         if not self._active:
             return
         if self.recording and self.recording.error:
-            MessageBox.error(self.page, f"{self.recording.error.capitalize()}. The recording stopped, the text so far is kept.",
-                             title="Recording stopped")
+            MessageBox.error(self.page, t("transcribe.stopped_reason", reason=self.recording.error.capitalize()),
+                             title=t("transcribe.recording_stopped"))
             self.recording.error = ""
         if self.recording and not self.recording.streamer and not self.recording.stopping:
             self.recording.listen(None)     # stopped: the transcript stays on the page
@@ -302,7 +303,7 @@ class TranscribePage(BasePage):
         if not recording:
             self.elapsed.value = clock(self.transcript.end) if self.transcript else ""
         elif stopping:
-            self.elapsed.value = "finishing…"
+            self.elapsed.value = t("transcribe.finishing")
         for control in (self.record_btn, self.bookmark_btn, self.heading_btn, self.language_btn, self.new_btn, self.history_btn,
                         self.edit_btn, self.summary_btn, self.enhance_btn, self.export_btn, self.elapsed):
             _update(control)
@@ -433,7 +434,7 @@ class TranscribePage(BasePage):
             if text == segment.shown:
                 return True
             if not await asyncio.to_thread(Hub.edit_transcript_segment, self.transcript.id, segment.id, text):
-                MessageBox.error(self.page, "The change could not be saved.")
+                MessageBox.error(self.page, t("transcribe.save_error"))
                 return False
         segment.edited = text
         if not text:
@@ -450,7 +451,7 @@ class TranscribePage(BasePage):
                 if data and self.can_edit():
                     self.transcript.settle(data)
                 if not self.editable():
-                    MessageBox.error(self.page, "The text can not be edited: the hub's copy of this transcript could not be loaded.")
+                    MessageBox.error(self.page, t("transcribe.edit_load_error"))
                     self._render()
                     return
             self._editing = True
@@ -475,7 +476,7 @@ class TranscribePage(BasePage):
         at = transcript.heading_time(segment, offset)
         segment_id = await asyncio.to_thread(Hub.add_transcript_heading, transcript.id, at, NEW_HEADING)
         if not segment_id:
-            MessageBox.error(self.page, "The heading could not be saved.")
+            MessageBox.error(self.page, t("transcribe.heading_save_error"))
             return
         heading = transcript.add_segment(at, at, NEW_HEADING, segment_id, TranscriptCommand.HEADING)
         self._render()
@@ -504,7 +505,7 @@ class TranscribePage(BasePage):
         async with self._hub_lock:
             ids = await asyncio.to_thread(Hub.split_transcript_segment, transcript.id, segment.id, parts)
             if len(ids) != len(parts):
-                MessageBox.error(self.page, "The heading could not be made.")
+                MessageBox.error(self.page, t("transcribe.heading_make_error"))
                 return True
             transcript.replace_segment(segment, parts, ids)
         self._fields.pop(id(segment), None)
@@ -514,7 +515,7 @@ class TranscribePage(BasePage):
     async def _bookmark_at_cursor(self):
         """a bookmark where the cursor is: its time is the cursor's share of the utterance, Transcript.anchor puts it there"""
         if self._cursor is None:
-            MessageBox.show(self.page, "Tap into the text where the bookmark should go.", "Bookmark")
+            MessageBox.show(self.page, t("transcribe.bookmark_tap_hint"), t("transcribe.bookmark_title"))
             return
         segment, offset = self._cursor
         transcript = self.transcript
@@ -522,7 +523,7 @@ class TranscribePage(BasePage):
         label = transcript.next_label()
         bookmark_id = await asyncio.to_thread(Hub.add_transcript_bookmark, transcript.id, at, label)
         if not bookmark_id:
-            MessageBox.error(self.page, "The bookmark could not be saved.")
+            MessageBox.error(self.page, t("transcribe.bookmark_save_error"))
             return
         transcript.add_bookmark(at, bookmark_id, label)
         self._render()
@@ -562,7 +563,7 @@ class TranscribePage(BasePage):
                     ft.Text(preview, size=12, color=theme.TEXT_DIM, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
                             visible=bool(preview)),
                 ]),
-                ft.IconButton(icon=ft.Icons.EDIT, icon_size=16, tooltip="rename or delete",
+                ft.IconButton(icon=ft.Icons.EDIT, icon_size=16, tooltip=t("transcribe.rename_or_delete"),
                               on_click=lambda e, b=bookmark: self.page.run_task(self._edit_bookmark, b)),
             ]),
         )
@@ -599,12 +600,12 @@ class TranscribePage(BasePage):
         page.show_dialog(AppDialog(fit_width=False,
             modal=False,
             on_dismiss=lambda e: done.done() or done.set_result(""),
-            title=ft.Text("Bookmark"),
+            title=ft.Text(t("transcribe.bookmark_title")),
             content=ft.Container(width=320, content=field),
             actions=[
-                ft.TextButton("Delete", on_click=lambda e: close("delete"), style=theme.STYLES["button"]["style"]),
-                ft.TextButton("Cancel", on_click=lambda e: close(""), style=theme.STYLES["button"]["style"]),
-                ft.TextButton("Save", on_click=lambda e: close("save"), style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.delete"), on_click=lambda e: close("delete"), style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.cancel"), on_click=lambda e: close(""), style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.save"), on_click=lambda e: close("save"), style=theme.STYLES["button"]["style"]),
             ],
         ))
         action = await done
@@ -619,7 +620,7 @@ class TranscribePage(BasePage):
             return
         # not stored yet (recording, hub not reached): TranscriptRecording sends the new label along
         if bookmark.id > 0 and not await asyncio.to_thread(Hub.rename_transcript_bookmark, transcript.id, bookmark.id, label):
-            MessageBox.error(self.page, "The bookmark could not be renamed.")
+            MessageBox.error(self.page, t("transcribe.bookmark_rename_error"))
             return
         bookmark.label = label
         self._render()
@@ -629,7 +630,7 @@ class TranscribePage(BasePage):
         if not await MessageBox.open(self.page, f"Delete {transcript.name(bookmark)}?", "Delete bookmark"):
             return
         if bookmark.id > 0 and not await asyncio.to_thread(Hub.delete_transcript_bookmark, transcript.id, bookmark.id):
-            MessageBox.error(self.page, "The bookmark could not be deleted.")
+            MessageBox.error(self.page, t("transcribe.bookmark_delete_error"))
             return
         if bookmark in transcript.bookmarks:
             transcript.remove_bookmark(bookmark)
@@ -661,7 +662,7 @@ class TranscribePage(BasePage):
         if transcript is not self.transcript or not self._active:
             return      # another one shown meanwhile, or left
         if not summary:
-            MessageBox.error(self.page, "The summary could not be made. Is the language model running?")
+            MessageBox.error(self.page, t("transcribe.summary_error"))
             return
         self._show_summary(summary)
 
@@ -680,7 +681,7 @@ class TranscribePage(BasePage):
             self._set_busy("")
         if not data:
             if self._active:
-                MessageBox.error(self.page, "The enhanced copy could not be made. Is the language model running?")
+                MessageBox.error(self.page, t("transcribe.enhanced_error"))
             return
         if self._active and not self.recording:     # left meanwhile: the next visit opens it (the newest)
             self._show(Transcript.from_dict(data))
@@ -706,7 +707,7 @@ class TranscribePage(BasePage):
     async def _show_history(self):
         transcripts = await asyncio.to_thread(Hub.get_transcripts)
         if transcripts is None:
-            MessageBox.error(self.page, "The transcripts could not be loaded.")
+            MessageBox.error(self.page, t("transcribe.load_all_error"))
             return
         page = self.page
         tiles = ft.ListView(spacing=4)
@@ -715,7 +716,7 @@ class TranscribePage(BasePage):
             page.pop_dialog()
             data = await asyncio.to_thread(Hub.get_transcript, transcript_id)
             if data is None:
-                MessageBox.error(page, "The transcript could not be loaded.")
+                MessageBox.error(page, t("transcribe.load_one_error"))
                 return
             if self._active and not self.recording:
                 self._show(Transcript.from_dict(data))
@@ -725,7 +726,7 @@ class TranscribePage(BasePage):
             if not await MessageBox.open(page, "Delete this transcript with its bookmarks?", "Delete transcript"):
                 return
             if not await asyncio.to_thread(Hub.delete_transcript, item["id"]):
-                MessageBox.error(page, "The transcript could not be deleted.")
+                MessageBox.error(page, t("transcribe.delete_error"))
                 return
             if tile in tiles.controls:
                 tiles.controls.remove(tile)
@@ -745,9 +746,9 @@ class TranscribePage(BasePage):
             tile.trailing = ft.IconButton(icon=ft.Icons.DELETE, on_click=lambda e, i=item, t=tile: page.run_task(delete, i, t))
             tiles.controls.append(tile)
         if not tiles.controls:
-            tiles.controls.append(ft.Text("No transcripts yet.", color=theme.TEXT_DIM))
+            tiles.controls.append(ft.Text(t("transcribe.no_transcripts"), color=theme.TEXT_DIM))
         page.show_dialog(AppDialog(fit_width=False,
             modal=False,
-            title=ft.Text("Transcripts"),
+            title=ft.Text(t("transcribe.transcripts")),
             content=ft.Container(width=400, height=500, content=tiles),
         ))

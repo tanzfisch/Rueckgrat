@@ -124,6 +124,15 @@ class SurveillanceConfig:
         self._set("app", "software_video_rendering", "true" if value else "false")
 
     @property
+    def ui_language(self) -> str:
+        """#233 UI language code ('auto' or a supported language code), this device only"""
+        return self.config.get("app", "ui_language", fallback="auto").strip() or "auto"
+
+    @ui_language.setter
+    def ui_language(self, value: str):
+        self._set("app", "ui_language", (value or "auto").strip() or "auto")
+
+    @property
     def log_level(self) -> str:
         return self.config.get("app", "log_level", fallback="INFO")
 

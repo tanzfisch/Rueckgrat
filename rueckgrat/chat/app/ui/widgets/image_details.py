@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime, timezone
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.utils import Hub, Paths
 from .image import Image
 from .files_panel import FilesPanel
@@ -45,10 +46,10 @@ class ImageDetailsPanel(ft.Container):
         self._body = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10)
         header = ft.Row([
             ft.Icon(ft.Icons.INFO_OUTLINE, color=theme.TEXT, size=20),
-            ft.Text("Details", color=theme.TEXT, weight=ft.FontWeight.BOLD, size=16, expand=True),
-            *([ft.IconButton(icon=ft.Icons.EDIT, icon_size=20, icon_color=theme.TEXT, tooltip="Use these settings",
+            ft.Text(t("image_details.title"), color=theme.TEXT, weight=ft.FontWeight.BOLD, size=16, expand=True),
+            *([ft.IconButton(icon=ft.Icons.EDIT, icon_size=20, icon_color=theme.TEXT, tooltip=t("image_details.use_settings"),
                              on_click=self._reuse)] if on_reuse else []),
-            ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip="Close",
+            ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip=t("common.close"),
                           on_click=lambda e: self._on_close()),
         ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         super().__init__(
@@ -100,11 +101,11 @@ class ImageDetailsPanel(ft.Container):
         self._load_gen += 1
         gen, file_key = self._load_gen, self._file_key
         if not file_key:
-            self._show([ft.Text("Tap an image to see how it was made.", color=theme.TEXT_DIM)])
+            self._show([ft.Text(t("image_details.tap_hint"), color=theme.TEXT_DIM)])
             return
         generation = self._generations.get(file_key)
         if generation is None:
-            self._show([ft.Text("loading...", color=theme.TEXT_DIM)])
+            self._show([ft.Text(t("common.loading"), color=theme.TEXT_DIM)])
             generation = await asyncio.to_thread(Hub.get_image_generation, file_key)
             if gen != self._load_gen:
                 return      # another image was selected meanwhile
@@ -118,9 +119,9 @@ class ImageDetailsPanel(ft.Container):
         controls: list[ft.Control] = [ft.Container(alignment=ft.Alignment.CENTER, content=Image(image_path, max_edge=THUMB_EDGE))]
         controls += self._source_rows(source)
         if generation is None:
-            controls.append(ft.Text("⚠ could not ask the hub for the generation info", color=theme.ERROR))
+            controls.append(ft.Text(t("image_details.hub_error"), color=theme.ERROR))
         elif not generation:
-            controls.append(ft.Text("There is no generation info for this image.", color=theme.TEXT_DIM))
+            controls.append(ft.Text(t("image_details.no_info"), color=theme.TEXT_DIM))
         else:
             controls += [self._field(label, value) for label, value in self.fields(generation)]
             reference = generation.get("reference_image_key")
@@ -148,7 +149,7 @@ class ImageDetailsPanel(ft.Container):
             rows.append(self._field("Created", local_time(source["created_at"], "%Y-%m-%d %H:%M")))
         contact_id, conversation_id = source.get("contact_id"), source.get("conversation_id")
         if contact_id is not None and conversation_id is not None and self._on_open_conversation:
-            rows.append(ft.TextButton("open conversation", icon=ft.Icons.CHAT, style=theme.STYLES["button"]["style"],
+            rows.append(ft.TextButton(t("image_details.open_conversation"), icon=ft.Icons.CHAT, style=theme.STYLES["button"]["style"],
                                       on_click=lambda e: self._on_open_conversation(contact_id, conversation_id)))
         return rows
 
@@ -166,7 +167,7 @@ class ImageDetailsPanel(ft.Container):
         if not image_path.exists():
             Hub.download_file(f"images/{file_key}", Paths.get_image_path())
         return ft.Column(spacing=2, controls=[
-            ft.Text("Face reference", size=12, color=theme.TEXT_LABEL),
+            ft.Text(t("image_details.face_reference"), size=12, color=theme.TEXT_LABEL),
             ft.Row(spacing=8, controls=[
                 Image(image_path, size=(REFERENCE_EDGE, REFERENCE_EDGE), fit=ft.BoxFit.COVER),
                 ft.Text(file_key, size=11, color=theme.TEXT_DIM, selectable=True, expand=True),

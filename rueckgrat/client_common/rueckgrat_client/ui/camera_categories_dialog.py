@@ -2,6 +2,7 @@ import asyncio
 from pathlib import Path
 
 import flet as ft
+from rueckgrat_client.common.i18n import t
 
 from .app_dialog import AppDialog
 from .camera_dialog import CameraDialog
@@ -68,7 +69,7 @@ class CameraCategoriesDialog(AppDialog):
         self._tabs = ft.Tabs(
             length=2, selected_index=0, expand=True,
             content=ft.Column(expand=True, controls=[
-                ft.TabBar(tabs=[ft.Tab(label="Detection Rules"), ft.Tab(label="Alarm settings")]),
+                ft.TabBar(tabs=[ft.Tab(label=t("alarms.tab_rules")), ft.Tab(label=t("alarms.tab_settings"))]),
                 ft.TabBarView(expand=True, controls=[
                     ft.Container(self._rules_tab, padding=ft.Padding.only(top=8)),
                     ft.Container(self._situations_page, padding=ft.Padding.only(top=16)),   # room for the Situation label above its border
@@ -90,8 +91,8 @@ class CameraCategoriesDialog(AppDialog):
         self._editing_situation_id: int | None = None
         self._saved_controls: dict = {}
         self._saved_categories: dict = {}
-        super().__init__(title=ft.Text("Alarms"), content=ft.Container(self._tabs, width=self.WIDTH),
-                         actions=[ft.TextButton("Close", on_click=self._close_clicked)],
+        super().__init__(title=ft.Text(t("alarms.title")), content=ft.Container(self._tabs, width=self.WIDTH),
+                         actions=[ft.TextButton(t("common.close"), on_click=self._close_clicked)],
                          actions_alignment=ft.MainAxisAlignment.END, **kwargs)
 
     @staticmethod
@@ -122,7 +123,7 @@ class CameraCategoriesDialog(AppDialog):
     async def load(self) -> None:
         categories = await asyncio.to_thread(self._hub.get_camera_categories)
         if categories is None:
-            AppDialog.show_error(self, "the hub did not answer")
+            AppDialog.show_error(self, t("common.hub_no_answer"))
         self._categories = categories or {"kinds": {}, "alarms": {}, "categories": [], "alarm_kinds": []}
         rules = await asyncio.to_thread(getattr(self._hub, "get_camera_alarm_rules", lambda: None))
         self._rules = list((rules or {}).get("rules") or [])
@@ -154,8 +155,8 @@ class CameraCategoriesDialog(AppDialog):
             categories = []
         else:
             self._category_widgets = {}
-            situations = [ft.Text("The hub has no alarm situations", **grey)]
-            categories = [ft.Text("Alarms of each category", **grey)] + \
+            situations = [ft.Text(t("alarms.no_situations"), **grey)]
+            categories = [ft.Text(t("alarms.categories_title"), **grey)] + \
                 [self._category_row(category) for category in self._categories["categories"]]
         self._situation_header.controls = header
         self._situation_header.visible = self._situation_divider.visible = bool(header)
@@ -203,7 +204,7 @@ class CameraCategoriesDialog(AppDialog):
         if done and self._on_changed is not None:
             await self._on_changed()
         if not done:
-            AppDialog.show_error(self, "the hub refused it")
+            AppDialog.show_error(self, t("common.hub_refused"))
         return done
 
     # ---------------------------------------------------------------- #294 the priority-ordered alarm rules
@@ -239,19 +240,19 @@ class CameraCategoriesDialog(AppDialog):
         return f"{what} · {who} · {where} · {when}"
 
     def _rule_controls(self, grey: dict) -> list:
-        add = ft.IconButton(ft.Icons.ADD, tooltip="Add rule", on_click=self._add_rule_clicked, disabled=self._read_only)
-        controls = [ft.Row([ft.Text("Rules: the first rule that matches an event gives its category and colour",
+        add = ft.IconButton(ft.Icons.ADD, tooltip=t("alarms.add_rule"), on_click=self._add_rule_clicked, disabled=self._read_only)
+        controls = [ft.Row([ft.Text(t("alarms.rules_hint"),
                                     expand=True, **grey), add], vertical_alignment=ft.CrossAxisAlignment.CENTER)]
         controls += [self._rule_row(index) for index in range(len(self._rules))]
         if not self._rules:
-            controls.append(ft.Text("No rules yet", size=12, italic=True, color=ft.Colors.GREY_500))
+            controls.append(ft.Text(t("alarms.no_rules"), size=12, italic=True, color=ft.Colors.GREY_500))
         controls.append(ft.Row([ft.Container(width=10, height=10, border_radius=5, bgcolor=CameraAlarmRules.DEFAULT_COLOR),
                                 ft.Text(self.NO_RULE_NOTE, **grey)], spacing=8))
         return controls
 
     def _rule_row(self, index: int) -> ft.Row:
         rule = self._rules[index]
-        enabled = ft.Checkbox(value=bool(rule.get("enabled", True)), tooltip="Enabled", disabled=self._read_only)
+        enabled = ft.Checkbox(value=bool(rule.get("enabled", True)), tooltip=t("alarms.enabled"), disabled=self._read_only)
 
         async def toggled(e, i=index):
             await self._store_rules([dict(r, enabled=bool(enabled.value)) if n == i else r for n, r in enumerate(self._rules)])
@@ -259,18 +260,18 @@ class CameraCategoriesDialog(AppDialog):
         text_color = None if rule.get("enabled", True) else ft.Colors.GREY_600
         return ft.Row([
             enabled,
-            ft.Container(width=12, height=12, border_radius=6, bgcolor=self.rule_color(rule), tooltip="Colour"),
+            ft.Container(width=12, height=12, border_radius=6, bgcolor=self.rule_color(rule), tooltip=t("alarms.colour")),
             ft.Column([ft.Text(self.rule_summary(rule), size=13, color=text_color, max_lines=2),
                        ft.Text(self.category_text(rule.get("category") or "normal"), size=11, color=ft.Colors.GREY_500)],
                       spacing=0, expand=True),
-            ft.IconButton(ft.Icons.ARROW_UPWARD, tooltip="Move up", icon_size=18, disabled=self._read_only or index == 0,
+            ft.IconButton(ft.Icons.ARROW_UPWARD, tooltip=t("alarms.move_up"), icon_size=18, disabled=self._read_only or index == 0,
                           on_click=lambda e, i=index: self.page.run_task(self.move_rule, i, -1)),
-            ft.IconButton(ft.Icons.ARROW_DOWNWARD, tooltip="Move down", icon_size=18,
+            ft.IconButton(ft.Icons.ARROW_DOWNWARD, tooltip=t("alarms.move_down"), icon_size=18,
                           disabled=self._read_only or index == len(self._rules) - 1,
                           on_click=lambda e, i=index: self.page.run_task(self.move_rule, i, 1)),
-            ft.IconButton(ft.Icons.EDIT, tooltip="Edit", icon_size=18, disabled=self._read_only,
+            ft.IconButton(ft.Icons.EDIT, tooltip=t("common.edit"), icon_size=18, disabled=self._read_only,
                           on_click=lambda e, i=index: self._edit_rule(i)),
-            ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Delete", icon_size=18, disabled=self._read_only,
+            ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip=t("common.delete"), icon_size=18, disabled=self._read_only,
                           on_click=lambda e, i=index: self._confirm_delete_rule(i)),
         ], spacing=2, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
@@ -290,10 +291,10 @@ class CameraCategoriesDialog(AppDialog):
             self._refresh_control(dialog)
 
         dialog = AppDialog(
-            title=ft.Text("Delete rule"),
-            content=ft.Text(f"Delete rule \"{summary}\"?", no_wrap=False),
-            actions=[ft.TextButton("Cancel", on_click=cancel),
-                     ft.TextButton("Delete", on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
+            title=ft.Text(t("alarms.delete_rule")),
+            content=ft.Text(t("alarms.delete_rule_confirm", summary=summary), no_wrap=False),
+            actions=[ft.TextButton(t("common.cancel"), on_click=cancel),
+                     ft.TextButton(t("common.delete"), on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
             actions_alignment=ft.MainAxisAlignment.END,
         )
         try:
@@ -309,7 +310,7 @@ class CameraCategoriesDialog(AppDialog):
         if done and self._on_changed is not None:
             await self._on_changed()
         if not done:
-            AppDialog.show_error(self, "the hub refused it")
+            AppDialog.show_error(self, t("common.hub_refused"))
         return bool(done)
 
     async def move_rule(self, index: int, step: int) -> bool:
@@ -377,7 +378,7 @@ class CameraCategoriesDialog(AppDialog):
             return [], []
         sid = selected["id"]
         dropdown = ft.Dropdown(
-            label="Situation",
+            label=t("alarms.situation"),
             value=str(sid),
             width=self.CONTROL_FIELD_WIDTH,
             options=[
@@ -389,12 +390,12 @@ class CameraCategoriesDialog(AppDialog):
             ],
             on_select=self._situation_selected,
         )
-        add_btn = ft.IconButton(ft.Icons.ADD, tooltip="Add situation", disabled=self._read_only,
+        add_btn = ft.IconButton(ft.Icons.ADD, tooltip=t("alarms.add_situation"), disabled=self._read_only,
                                 on_click=lambda e: self._prompt_situation_name(create=True))
-        rename_btn = ft.IconButton(ft.Icons.EDIT, tooltip="Rename situation", disabled=self._read_only,
+        rename_btn = ft.IconButton(ft.Icons.EDIT, tooltip=t("alarms.rename_situation"), disabled=self._read_only,
                                    on_click=lambda e: self._prompt_situation_name(create=False))
         delete_btn = ft.IconButton(
-            ft.Icons.DELETE_OUTLINE, tooltip="Delete situation",
+            ft.Icons.DELETE_OUTLINE, tooltip=t("alarms.delete_situation"),
             disabled=self._read_only or len(self._situations) <= 1,
             on_click=self._confirm_delete_situation,
         )
@@ -406,12 +407,12 @@ class CameraCategoriesDialog(AppDialog):
 
         # False-alarm & escalation controls
         ctrl = AlarmSituation.normalize_controls(selected.get("controls"))
-        f_persist_s = ft.TextField(label="Persistence (s)", value=str(ctrl["persistence_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
-        f_persist_n = ft.TextField(label="Confirm count", value=str(ctrl["persistence_count"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
-        f_escalate = ft.TextField(label="Pre-alarm delay (s)", value=str(ctrl["escalation_delay_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
-        f_known = ft.TextField(label="Known-person delay (s)", value=str(ctrl["known_person_delay_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
-        f_cooldown = ft.TextField(label="Camera cooldown (s)", value=str(ctrl["camera_cooldown_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
-        f_snooze = ft.TextField(label="Snooze (min)", value=str(ctrl["snooze_minutes"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
+        f_persist_s = ft.TextField(label=t("alarms.persistence"), value=str(ctrl["persistence_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
+        f_persist_n = ft.TextField(label=t("alarms.confirm_count"), value=str(ctrl["persistence_count"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
+        f_escalate = ft.TextField(label=t("alarms.pre_alarm_delay"), value=str(ctrl["escalation_delay_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
+        f_known = ft.TextField(label=t("alarms.known_person_delay"), value=str(ctrl["known_person_delay_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
+        f_cooldown = ft.TextField(label=t("alarms.camera_cooldown"), value=str(ctrl["camera_cooldown_seconds"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
+        f_snooze = ft.TextField(label=t("alarms.snooze_min"), value=str(ctrl["snooze_minutes"]), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only)
         for field, explanation in (
             (f_persist_s, self.CONTROL_NOTES["persistence_seconds"]),
             (f_persist_n, self.CONTROL_NOTES["persistence_count"]),
@@ -428,8 +429,8 @@ class CameraCategoriesDialog(AppDialog):
         cats = AlarmSituation.normalize_categories(selected.get("categories"))
         cat_widgets: dict[str, dict] = {}
         sound_options = [ft.dropdown.Option(k, v) for k, v in AlarmSituation.SOUND_LABELS.items()]
-        clip_options = [ft.dropdown.Option("", "None")] + [ft.dropdown.Option(c, c) for c in self._warning_clips]
-        script_options = [ft.dropdown.Option("", "None")] + [ft.dropdown.Option(s, s) for s in self._scripts]
+        clip_options = [ft.dropdown.Option("", t("common.none"))] + [ft.dropdown.Option(c, c) for c in self._warning_clips]
+        script_options = [ft.dropdown.Option("", t("common.none"))] + [ft.dropdown.Option(s, s) for s in self._scripts]
 
         category_controls = [ft.Text("Actions per category of the situation " + str(selected["name"]), **grey),
                              ft.Text(self.FILES_NOTE, **grey)]
@@ -446,26 +447,26 @@ class CameraCategoriesDialog(AppDialog):
 
             w = {
                 "notify": ft.Checkbox(value=bool(cfg["notify"]), disabled=self._read_only),
-                "sound": ft.Dropdown(label="Sound", value=cfg["sound"], options=sound_options, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
+                "sound": ft.Dropdown(label=t("alarms.sound"), value=cfg["sound"], options=sound_options, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
                 "sound_volume": ft.Slider(min=0.0, max=1.0, divisions=10, value=float(cfg["sound_volume"]),
                                           width=self.CONTROL_FIELD_WIDTH - 16,
                                           label="{value}", disabled=self._read_only),
                 "sound_loop": ft.Checkbox(value=bool(cfg["sound_loop"]), disabled=self._read_only),
                 "flash_overlay": ft.Checkbox(value=bool(cfg["flash_overlay"]), disabled=self._read_only),
-                "flash_color": ft.Dropdown(label="Border colour", width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
+                "flash_color": ft.Dropdown(label=t("alarms.border_colour"), width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
                 "bring_to_front": ft.Checkbox(value=bool(cfg["bring_to_front"]), disabled=self._read_only),
                 "auto_switch_camera": ft.Checkbox(value=bool(cfg["auto_switch_camera"]), disabled=self._read_only),
                 "tts_announcement": ft.Checkbox(value=bool(cfg["tts_announcement"]), disabled=self._read_only),
                 "camera_spotlight": ft.Checkbox(value=bool(cfg["camera_spotlight"]), disabled=self._read_only),
                 "camera_siren": ft.Checkbox(value=bool(cfg["camera_siren"]), disabled=self._read_only),
-                "warning_clip": ft.Dropdown(label="Warning clip", value=cur_clip, options=c_opts, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
-                "script": ft.Dropdown(label="Script (.py/.sh)", value=cur_script, options=s_opts, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
+                "warning_clip": ft.Dropdown(label=t("alarms.warning_clip"), value=cur_clip, options=c_opts, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
+                "script": ft.Dropdown(label=t("alarms.script"), value=cur_script, options=s_opts, width=self.CONTROL_FIELD_WIDTH, disabled=self._read_only),
             }
             cat_widgets[cat] = w
             self._category_widgets[cat] = w
             self._flash_colors[cat] = AlarmSituation.normalize_flash_color(cfg.get("flash_color"))
             self._fill_flash_colors(cat)
-            self._test_buttons[cat] = ft.OutlinedButton("Test", icon=ft.Icons.PLAY_ARROW, tooltip=self.TEST_TOOLTIP,
+            self._test_buttons[cat] = ft.OutlinedButton(t("common.test"), icon=ft.Icons.PLAY_ARROW, tooltip=self.TEST_TOOLTIP,
                                                        on_click=lambda e, c=cat: self.test_button_clicked(c))
             category_tabs.append(ft.Container(
                 padding=ft.Padding.only(top=8),
@@ -613,7 +614,7 @@ class CameraCategoriesDialog(AppDialog):
         updated = await asyncio.to_thread(
             self._hub.update_camera_alarm_situation, self._editing_situation_id, controls=controls, categories=cats)
         if not updated:
-            AppDialog.show_error(self, "the hub refused it")
+            AppDialog.show_error(self, t("common.hub_refused"))
             return False
         self._saved_controls = dict(controls)
         self._saved_categories = {cat: dict(c) for cat, c in cats.items()}
@@ -681,7 +682,7 @@ class CameraCategoriesDialog(AppDialog):
                    for k, label in self.FLASH_COLORS.items()]
         if color not in self.FLASH_COLORS:
             options.append(ft.DropdownOption(color, text=color, leading_icon=ft.Icon(ft.Icons.CIRCLE, color=color, size=16)))
-        options.append(ft.DropdownOption(self.CUSTOM_COLOR, text="Custom ...", leading_icon=ft.Icon(ft.Icons.COLORIZE, size=16)))
+        options.append(ft.DropdownOption(self.CUSTOM_COLOR, text=t("common.custom_ellipsis"), leading_icon=ft.Icon(ft.Icons.COLORIZE, size=16)))
         dropdown = self._category_widgets[category]["flash_color"]
         dropdown.options = options
         dropdown.value = color
@@ -795,8 +796,8 @@ class CameraCategoriesDialog(AppDialog):
 
     def _browse_button(self, kind: str, category: str) -> ft.OutlinedButton:
         what = self.UPLOADS[kind][0]
-        return ft.OutlinedButton("Browse", icon=ft.Icons.UPLOAD_FILE, disabled=self._read_only,
-                                 tooltip=f"Upload a {what} from this computer to the hub",
+        return ft.OutlinedButton(t("common.browse"), icon=ft.Icons.UPLOAD_FILE, disabled=self._read_only,
+                                 tooltip=t("alarms.upload_tooltip", what=what),
                                  on_click=lambda e: self.page.run_task(self.browse_file, kind, category))
 
     async def browse_file(self, kind: str, category: str) -> None:
@@ -822,7 +823,7 @@ class CameraCategoriesDialog(AppDialog):
             data = picked.bytes if getattr(picked, "bytes", None) else (
                 await asyncio.to_thread(Path(picked.path).read_bytes) if picked.path else b"")
         except OSError as ex:
-            AppDialog.show_error(self, f"{name!r} could not be read: {ex}")
+            AppDialog.show_error(self, t("alarms.read_error", name=name, error=ex))
             return
         await self.upload_file(kind, category, name, data)
 
@@ -831,7 +832,7 @@ class CameraCategoriesDialog(AppDialog):
         upload = getattr(self._hub, self.UPLOADS[kind][4], None)
         answer = await asyncio.to_thread(upload, name, data, overwrite) if upload is not None else None
         if not isinstance(answer, dict):
-            AppDialog.show_error(self, f"the {self.UPLOADS[kind][0]} could not be uploaded")
+            AppDialog.show_error(self, t("alarms.upload_error", what=self.UPLOADS[kind][0]))
             return None
         if answer.get("exists"):
             self._ask_existing_file(kind, category, name, data)
@@ -873,7 +874,7 @@ class CameraCategoriesDialog(AppDialog):
             upload = getattr(self._hub, self.UPLOADS[kind][4], None)
             answer = await asyncio.to_thread(upload, name, data, False, True) if upload is not None else None
             if not isinstance(answer, dict) or answer.get("exists"):
-                AppDialog.show_error(self, f"the {what} could not be uploaded")
+                AppDialog.show_error(self, t("alarms.upload_error", what=what))
                 return
             stored = str(answer.get("name") or name)
             names = answer.get(self.UPLOADS[kind][2])
@@ -883,11 +884,11 @@ class CameraCategoriesDialog(AppDialog):
             await self.save_situation()
 
         dialog = AppDialog(
-            title=ft.Text(f"{what.capitalize()} already on the hub"),
-            content=ft.Text(f"A {what} named {name!r} is on the hub already.", no_wrap=False),
-            actions=[ft.TextButton("Cancel", on_click=lambda e: close()),
-                     ft.TextButton("Keep both", on_click=keep_both),
-                     ft.TextButton("Replace", on_click=replace)],
+            title=ft.Text(t("alarms.already_on_hub_title", what=what.capitalize())),
+            content=ft.Text(t("alarms.already_on_hub_body", what=what, name=name), no_wrap=False),
+            actions=[ft.TextButton(t("common.cancel"), on_click=lambda e: close()),
+                     ft.TextButton(t("alarms.keep_both"), on_click=keep_both),
+                     ft.TextButton(t("alarms.replace"), on_click=replace)],
             actions_alignment=ft.MainAxisAlignment.END,
         )
         try:
@@ -925,10 +926,10 @@ class CameraCategoriesDialog(AppDialog):
             self._refresh_control(dialog)
 
         dialog = AppDialog(
-            title=ft.Text("Delete situation"),
-            content=ft.Text(f"Delete situation \"{selected['name']}\"?", no_wrap=False),
-            actions=[ft.TextButton("Cancel", on_click=cancel),
-                     ft.TextButton("Delete", on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
+            title=ft.Text(t("alarms.delete_situation")),
+            content=ft.Text(t("alarms.delete_situation_confirm", name=selected["name"]), no_wrap=False),
+            actions=[ft.TextButton(t("common.cancel"), on_click=cancel),
+                     ft.TextButton(t("common.delete"), on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
             actions_alignment=ft.MainAxisAlignment.END,
         )
         try:
@@ -948,7 +949,7 @@ class CameraCategoriesDialog(AppDialog):
 
     def _prompt_situation_name(self, create: bool) -> None:
         selected = self._selected_situation()
-        field = ft.TextField(label="Situation name", value="" if create else (selected["name"] if selected else ""), autofocus=True)
+        field = ft.TextField(label=t("alarms.situation_name"), value="" if create else (selected["name"] if selected else ""), autofocus=True)
 
         async def submit(e):
             name = (field.value or "").strip()
@@ -961,11 +962,11 @@ class CameraCategoriesDialog(AppDialog):
                 if created:
                     self._selected_situation_id = created["id"]
                 else:
-                    AppDialog.show_error(self, "invalid or duplicate situation name")
+                    AppDialog.show_error(self, t("alarms.invalid_situation_name"))
             elif selected is not None:
                 updated = await asyncio.to_thread(self._hub.update_camera_alarm_situation, selected["id"], name=name)
                 if not updated:
-                    AppDialog.show_error(self, "invalid or duplicate situation name")
+                    AppDialog.show_error(self, t("alarms.invalid_situation_name"))
             await self.load()
             if self._on_changed is not None:
                 await self._on_changed()
@@ -977,7 +978,7 @@ class CameraCategoriesDialog(AppDialog):
         dlg = AppDialog(
             title=ft.Text("New situation" if create else "Rename situation"),
             content=field,
-            actions=[ft.TextButton("Cancel", on_click=cancel), ft.TextButton("Save", on_click=submit)],
+            actions=[ft.TextButton(t("common.cancel"), on_click=cancel), ft.TextButton(t("common.save"), on_click=submit)],
             actions_alignment=ft.MainAxisAlignment.END,
         )
         try:

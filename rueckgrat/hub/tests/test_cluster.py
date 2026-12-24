@@ -1535,7 +1535,10 @@ def test_dashboard_ui_uses_shared_hub_management_shell(client):
     assert 'id="dashSummary"' in html
     assert 'id="capStrip"' in html
     assert 'id="dashNodeGrid"' in html
-    assert 'id="dashServiceTable"' in html
+    assert 'id="dashLlmLive"' in html
+    assert 'id="dashServiceTable"' not in html
+    assert "Active Services &amp; Models" not in html
+    assert "renderDashServices" not in html
     assert 'id="dashActivityGrid"' in html
     assert "/api/dashboard" in html
     assert "rg_cluster_jwt" in html

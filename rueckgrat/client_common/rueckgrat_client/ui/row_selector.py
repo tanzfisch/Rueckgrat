@@ -15,12 +15,14 @@ class RowSelector(ft.Column):
         image_only: bool = True,
         max_columns: int = 5,
         on_selection_changed=None,
+        labels: Dict[str, str] | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
         self.buttons: list[ft.Container] = []
         self.selected = None
         self.on_selection_changed = on_selection_changed
+        self._labels = labels or {}
 
         if isinstance(options, dict):
             items = list(options.items())
@@ -46,6 +48,7 @@ class RowSelector(ft.Column):
         self.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
 
     def _make_button(self, name: str, image: str, image_only: bool) -> ft.Container:
+        label = self._labels.get(name, name)
         if image and image_only:
             content = ft.Image(src=image, width=theme.scaled(36), height=theme.scaled(36), fit=ft.BoxFit.CONTAIN)
         elif image:
@@ -54,11 +57,11 @@ class RowSelector(ft.Column):
                 alignment=ft.MainAxisAlignment.CENTER,
                 controls=[
                     ft.Image(src=image, width=theme.scaled(36), height=theme.scaled(36), fit=ft.BoxFit.CONTAIN),
-                    ft.Text(name, color=theme.TEXT),
+                    ft.Text(label, color=theme.TEXT),
                 ],
             )
         else:
-            content = ft.Text(name, color=theme.TEXT, text_align=ft.TextAlign.CENTER)
+            content = ft.Text(label, color=theme.TEXT, text_align=ft.TextAlign.CENTER)
 
         return ft.Container(
             content=content,

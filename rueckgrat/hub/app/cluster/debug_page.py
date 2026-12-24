@@ -59,36 +59,36 @@ class DebugPage:
 """
 
     _CONTENT = r"""    <section id="debugOffline">
-      <div class="dbg-head"><h2>Offline Simulation</h2><span class="dbg-state" id="offlineState"></span></div>
-      <p class="dbg-hint">The hub acts as if there were no internet, to test the offline fallbacks (web search, Wikipedia, maps, rates, public links). The LAN still works. Saves on change, no restart needed.</p>
+      <div class="dbg-head"><h2>{{i18n:debug.offline_title}}</h2><span class="dbg-state" id="offlineState"></span></div>
+      <p class="dbg-hint">{{i18n:debug.offline_hint}}</p>
       <label class="dbg-switch">
         <input type="checkbox" id="offlineToggle" disabled>
         <span class="track"></span>
-        <span id="offlineLabel">Simulated offline</span>
+        <span id="offlineLabel">{{i18n:debug.offline_label}}</span>
       </label>
     </section>
 
     <section id="debugMaintenance">
-      <div class="dbg-head"><h2>Maintenance</h2><span class="dbg-state" id="maintState"></span></div>
-      <p class="dbg-hint" id="maintWindow">Loading...</p>
+      <div class="dbg-head"><h2>{{i18n:debug.maint_title}}</h2><span class="dbg-state" id="maintState"></span></div>
+      <p class="dbg-hint" id="maintWindow">{{i18n:common.loading}}</p>
       <table class="dbg-table" id="maintJobs">
-        <thead><tr><th>Job</th><th>Done</th><th>Waiting</th><th>Details</th></tr></thead>
+        <thead><tr><th>{{i18n:debug.col_job}}</th><th>{{i18n:debug.col_done}}</th><th>{{i18n:debug.col_waiting}}</th><th>{{i18n:debug.col_details}}</th></tr></thead>
         <tbody><tr><td colspan="4" class="dbg-empty">Loading...</td></tr></tbody>
       </table>
       <div class="dbg-filters">
-        <label class="field">Job
-          <select id="maintJob"><option value="">All jobs</option></select>
+        <label class="field">{{i18n:debug.col_job}}
+          <select id="maintJob"><option value="">{{i18n:debug.all_jobs}}</option></select>
         </label>
-        <label class="field">Scope
+        <label class="field">{{i18n:debug.scope}}
           <select id="maintScope">
-            <option value="batch">One night's batch</option>
-            <option value="all">All waiting</option>
+            <option value="batch">{{i18n:debug.scope_batch}}</option>
+            <option value="all">{{i18n:debug.scope_all}}</option>
           </select>
         </label>
-        <label class="field">User
-          <select id="maintUser"><option value="">All users</option></select>
+        <label class="field">{{i18n:analytics.col_user}}
+          <select id="maintUser"><option value="">{{i18n:debug.all_users}}</option></select>
         </label>
-        <button type="button" id="maintRun">Run now</button>
+        <button type="button" id="maintRun">{{i18n:debug.run_now}}</button>
       </div>
       <div class="dbg-run" id="maintRunState"></div>
     </section>
@@ -137,7 +137,7 @@ function showOfflineState(text, error) {
 
 function renderOffline(enabled) {
   document.getElementById("offlineToggle").checked = !!enabled;
-  document.getElementById("offlineLabel").textContent = enabled ? "Simulated offline: on" : "Simulated offline: off";
+  document.getElementById("offlineLabel").textContent = enabled ? tr("debug.offline_on") : tr("debug.offline_off");
 }
 
 async function loadOffline() {
@@ -147,7 +147,7 @@ async function loadOffline() {
     renderOffline(data.enabled);
     toggle.disabled = false;
   } catch (err) {
-    if (err.message !== "Unauthorized") showOfflineState("Could not load: " + err.message, true);
+    if (err.message !== "Unauthorized") showOfflineState(tr("common.load_failed", { err: err.message }), true);
   }
 }
 
@@ -157,10 +157,9 @@ async function saveOffline() {
   try {
     const data = await apiFetch("/api/cluster/debug/offline-simulate", { method: "PUT", body: JSON.stringify({ enabled: toggle.checked }) });
     renderOffline(data.enabled);
-    showOfflineState(data.enabled ? "Saved \u2014 simulated offline is on, the hub picks this up within seconds"
-                                  : "Saved \u2014 simulated offline is off, the hub probes the internet again", false);
+    showOfflineState(data.enabled ? tr("debug.offline_saved_on") : tr("debug.offline_saved_off"), false);
   } catch (err) {
-    if (err.message !== "Unauthorized") showOfflineState("Could not save: " + err.message, true);
+    if (err.message !== "Unauthorized") showOfflineState(tr("common.save_failed", { err: err.message }), true);
     loadOffline();
   } finally {
     toggle.disabled = false;
@@ -293,11 +292,13 @@ window.onHubLogin = () => { loadOffline(); loadMaintenance(); };
     def __init__(self, shell: HubShell | None = None) -> None:
         self._shell = shell or HubShell()
 
-    def render(self, cluster_name: str = "") -> str:
+    def render(self, cluster_name: str = "", lang: str = "en") -> str:
         return self._shell.render(
             active="debug",
             title="Debug",
+            title_key="nav.debug",
             cluster_name=cluster_name,
+            lang=lang,
             content=self._CONTENT,
             styles=self._STYLES,
             script=self._SCRIPT,

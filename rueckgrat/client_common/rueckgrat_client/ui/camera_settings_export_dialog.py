@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 
@@ -28,10 +29,10 @@ class CameraSettingsExportDialog(AppDialog):
             except RuntimeError:
                 pass                                # not on a page (tests)
 
-        super().__init__(title=ft.Text("Export settings"),
+        super().__init__(title=ft.Text(t("cameras.export_settings")),
                          content=ft.Column([ft.Icon(ft.Icons.WARNING_AMBER, color=ft.Colors.AMBER),
                                             ft.Text(self.WARNING, no_wrap=False)], spacing=8, tight=True,
                                            horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-                         actions=[ft.TextButton("Cancel", on_click=cancel),
-                                  ft.FilledButton("Export JSON", on_click=export)],
+                         actions=[ft.TextButton(t("common.cancel"), on_click=cancel),
+                                  ft.FilledButton(t("camera_transfer.export_json"), on_click=export)],
                          actions_alignment=ft.MainAxisAlignment.END, **kwargs)

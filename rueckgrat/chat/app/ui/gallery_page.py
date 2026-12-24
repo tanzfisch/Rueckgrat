@@ -1,5 +1,6 @@
 import asyncio
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from app.ui import theme
 
 from app.ui import BasePage
@@ -31,7 +32,7 @@ async def broken_image_fallback(slot: ft.Container, image_path, is_active=lambda
     the hub lost and can't generate again) warn instead"""
     await asyncio.sleep(IMAGE_TIMEOUT)
     if is_active() and not image_path.exists():
-        slot.content = ft.Icon(ft.Icons.BROKEN_IMAGE, color=theme.ERROR, tooltip="image could not be loaded")
+        slot.content = ft.Icon(ft.Icons.BROKEN_IMAGE, color=theme.ERROR, tooltip=t("gallery.load_error"))
         _update(slot)
 
 
@@ -50,7 +51,7 @@ class GalleryPage(BasePage):
         self.on_select = on_select
         self.details_btn = None if on_select else ft.IconButton(
             icon=ft.Icons.INFO_OUTLINE,
-            tooltip="image details",
+            tooltip=t("gallery.image_details"),
             width=40,
             height=40,
             style=theme.STYLES["icon_button"]["style"],
@@ -63,7 +64,7 @@ class GalleryPage(BasePage):
         self._loading_page = False
         self._next_offset: int | None = 0
         self._shown: set[str] = set()
-        self.status = ft.Text("loading...", color=theme.TEXT_DIM)
+        self.status = ft.Text(t("common.loading"), color=theme.TEXT_DIM)
         self.grid = ft.GridView(
             expand=True,
             max_extent=THUMB_SIZE,
@@ -147,7 +148,7 @@ class GalleryPage(BasePage):
                 if not self._active:
                     return
                 if result is None:
-                    self.status.value = "⚠ could not load the images"
+                    self.status.value = t("gallery.load_images_error")
                     self.status.color = theme.ERROR
                     self.status.visible = True
                     _update(self.status)
@@ -156,7 +157,7 @@ class GalleryPage(BasePage):
                 tiles = [self._tile(item) for item in result.get("images", []) if item.get("file_key") and item["file_key"] not in self._shown]
             self.grid.controls += tiles
             self.status.visible = not self.grid.controls
-            self.status.value = "no images yet"
+            self.status.value = t("gallery.empty")
             self.status.color = theme.TEXT_DIM
             _update(self.status)
             _update(self.grid)

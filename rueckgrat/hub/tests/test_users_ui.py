@@ -281,7 +281,8 @@ def test_sign_in_screen_admin_setup_and_create_account_visibility(client):
     mode = script[script.index("function showLoginMode(status)"):script.index("function showApp()")]
     # Create account only when signup is open and the hub already has a user
     assert 'adminSetupNeeded || status.signup_mode !== "open"' in mode
-    assert 'adminSetupNeeded ? "Create admin account" : "Sign in to Hub"' in mode
+    assert 'adminSetupNeeded ? tr("auth.setup_admin_title") : tr("auth.sign_in_title")' in mode
+    assert "Create admin account" in script and "Sign in to Hub" in script
     # in admin setup the normal Sign in button is hidden
     assert 'loginSubmitBtn").classList.toggle("hidden", adminSetupNeeded)' in mode
 

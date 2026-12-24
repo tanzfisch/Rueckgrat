@@ -115,14 +115,22 @@ FONT_SCALES = {"smaller": 0.8, "normal": 1.0, "bigger": 1.2}   # the user's choi
 font_scale = 1.0                                               # the active one, any positive value works
 SIZE_FACTOR = BASE_FONT_FACTOR
 
-# text font + color emoji fallback (#68). code blocks keep markdown's monospace default
-TEXT_FONT = "DejaVu Sans"
-EMOJI_FALLBACK = ["Noto Color Emoji"]
-# #298 the full Noto Color Emoji (OFL 1.1, its LICENSE beside it) ships with the shared package under a family name of
-# its own, used by flag_text only: Windows' Segoe UI Emoji has no flags. Other emoji keep the system's emoji font, the
-# bundled font's space glyph would widen the gaps between words
+# #298 / #233 bundled fonts (OFL 1.1, LICENSE beside them) shipped with rueckgrat_client
+_FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+# #298 the full Noto Color Emoji ships under a family name of its own, used by flag_text only: Windows' Segoe UI Emoji
+# has no flags. Other emoji keep the system's emoji font, the bundled font's space glyph would widen the gaps between words
 FLAG_FONT = "Rueckgrat Flags"
-FLAG_FONT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "NotoColorEmoji.ttf")
+FLAG_FONT_FILE = os.path.join(_FONTS_DIR, "NotoColorEmoji.ttf")
+# #233 bundled Indic script fonts so Hindi (हिन्दी) and Bengali (বাংলা) render on Linux/Windows machines without system Indic fonts
+DEVANAGARI_FONT = "Noto Sans Devanagari"
+DEVANAGARI_FONT_FILE = os.path.join(_FONTS_DIR, "NotoSansDevanagari-Regular.ttf")
+BENGALI_FONT = "Noto Sans Bengali"
+BENGALI_FONT_FILE = os.path.join(_FONTS_DIR, "NotoSansBengali-Regular.ttf")
+SCRIPT_FALLBACK = [DEVANAGARI_FONT, BENGALI_FONT]
+
+# text font + color emoji and bundled script fallback (#68, #233). code blocks keep markdown's monospace default
+TEXT_FONT = "DejaVu Sans"
+EMOJI_FALLBACK = ["Noto Color Emoji", *SCRIPT_FALLBACK]
 
 # the names of the active palette, filled in by set_mode()
 BACKGROUND = SURFACE = SURFACE_2 = SURFACE_3 = SURFACE_4 = SURFACE_FIELD = PRESSED = CODE_BORDER = ""
@@ -222,8 +230,8 @@ def _styles() -> dict:
         ),
         "input_box": dict(bgcolor=TRANSPARENT, border=ft.NoInputBorder(), color=TEXT),
         "label": dict(color=TEXT),
-        "label_slider": ft.TextStyle(color=TEXT_DIM, size=12),
-        "section_heading": ft.TextStyle(color=TEXT, size=18*SIZE_FACTOR, weight=ft.FontWeight.BOLD),   # settings and contact profile sections
+        "label_slider": ft.TextStyle(color=TEXT_DIM, size=12, font_family_fallback=SCRIPT_FALLBACK),
+        "section_heading": ft.TextStyle(color=TEXT, size=18*SIZE_FACTOR, weight=ft.FontWeight.BOLD, font_family_fallback=SCRIPT_FALLBACK),   # settings and contact profile sections
         "contact_card": dict(bgcolor=SURFACE, border_radius=RADIUS, padding=10),
         "overlay_scrim": dict(bgcolor=ft.Colors.with_opacity(150 / 255, ft.Colors.BLACK)),
         "overlay_dialog": dict(bgcolor=TEAL, border_radius=RADIUS),
@@ -257,21 +265,21 @@ def _flet_theme() -> ft.Theme:
         icon_theme=ft.IconTheme(size=scaled(24)),                       # icons without a size of their own, with the text size
         icon_button_theme=ft.IconButtonTheme(style=ft.ButtonStyle(icon_size=scaled(24))),
         text_theme=ft.TextTheme(
-            display_large=ft.TextStyle(size=57*s, color=TEXT),
-            display_medium=ft.TextStyle(size=45*s, color=TEXT),
-            display_small=ft.TextStyle(size=36*s, color=TEXT),
-            headline_large=ft.TextStyle(size=32*s, color=TEXT),
-            headline_medium=ft.TextStyle(size=28*s, color=TEXT),
-            headline_small=ft.TextStyle(size=24*s, color=TEXT),
-            title_large=ft.TextStyle(size=22*s, color=TEXT),
-            title_medium=ft.TextStyle(size=16*s, color=TEXT),
-            title_small=ft.TextStyle(size=14*s, color=TEXT),
-            body_large=ft.TextStyle(size=16*s, color=TEXT),
-            body_medium=ft.TextStyle(size=14*s, color=TEXT),
-            body_small=ft.TextStyle(size=12*s, color=TEXT),
-            label_large=ft.TextStyle(size=14*s, color=TEXT),
-            label_medium=ft.TextStyle(size=12*s, color=TEXT),
-            label_small=ft.TextStyle(size=11*s, color=TEXT),
+            display_large=ft.TextStyle(size=57*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            display_medium=ft.TextStyle(size=45*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            display_small=ft.TextStyle(size=36*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            headline_large=ft.TextStyle(size=32*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            headline_medium=ft.TextStyle(size=28*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            headline_small=ft.TextStyle(size=24*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            title_large=ft.TextStyle(size=22*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            title_medium=ft.TextStyle(size=16*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            title_small=ft.TextStyle(size=14*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            body_large=ft.TextStyle(size=16*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            body_medium=ft.TextStyle(size=14*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            body_small=ft.TextStyle(size=12*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            label_large=ft.TextStyle(size=14*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            label_medium=ft.TextStyle(size=12*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
+            label_small=ft.TextStyle(size=11*s, color=TEXT, font_family_fallback=SCRIPT_FALLBACK),
         ),
     )
 
@@ -298,7 +306,12 @@ def apply_theme(page: ft.Page, new_mode: str | None = None, new_font_scale: floa
         set_mode(new_mode)
     page.theme_mode = ft.ThemeMode.DARK if mode == DARK else ft.ThemeMode.LIGHT
     page.bgcolor = BACKGROUND
-    page.fonts = {**(page.fonts or {}), FLAG_FONT: FLAG_FONT_FILE}   # #298, by its full path inside the package
+    page.fonts = {
+        **(page.fonts or {}),
+        FLAG_FONT: FLAG_FONT_FILE,
+        DEVANAGARI_FONT: DEVANAGARI_FONT_FILE,
+        BENGALI_FONT: BENGALI_FONT_FILE,
+    }   # #298 / #233, by full path inside the package
     page.theme = _flet_theme()
     page.dark_theme = _flet_theme()
 

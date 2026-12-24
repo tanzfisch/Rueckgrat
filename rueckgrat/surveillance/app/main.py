@@ -5,6 +5,7 @@ import time
 import flet as ft
 
 from rueckgrat_client.common import get_logger, set_log_level
+from rueckgrat_client.common.i18n import set_language, t
 from rueckgrat_client.utils.hub import Hub
 from rueckgrat_client.utils.hub_trust import HubTrust
 from rueckgrat_client.utils.client_update import ClientUpdate
@@ -29,7 +30,7 @@ class SurveillanceApp:
     def __init__(self, page: ft.Page, config: SurveillanceConfig):
         self._page = page
         self._config = config
-        page.title = "Rückgrat surveillance"
+        page.title = t("auth.surveillance_title")
         page.padding = 0
         self._update = ClientUpdate.for_platform("surveillance", config, page)     # #285 the app updates itself from GitHub
         self._settings_open = False
@@ -41,7 +42,7 @@ class SurveillanceApp:
         if not self._config.has_config():
             await self._ask_hub()
         if not await self._trusted():
-            self._page.add(ft.Text("the hub's certificate is not trusted"))
+            self._page.add(ft.Text(t("auth.cert_not_trusted")))
             return
         refreshed = await Hub.refresh_session() if Hub.has_stored_session() else False
         if refreshed is False:
@@ -81,7 +82,7 @@ class SurveillanceApp:
         """back to the cameras. a forgotten certificate (#251) is asked again first, the hub may have been changed"""
         self._settings_open = False
         if Hub.hub_trust().pending() and not await self._trusted():
-            self._show(ft.Text("the hub's certificate is not trusted"))
+            self._show(ft.Text(t("auth.cert_not_trusted")))
             return
         if Hub.access_token or Hub.has_stored_session():
             self._show(self._cameras())
@@ -102,7 +103,7 @@ class SurveillanceApp:
         if not self._settings_open:
             self._show(LoginView(self._login))
         if not await self._trusted() and not self._settings_open:
-            self._show(ft.Text("the hub's certificate is not trusted"))
+            self._show(ft.Text(t("auth.cert_not_trusted")))
 
     async def _show_cameras(self) -> str | None:
         """the cameras for a user who may use the surveillance tool (Hub.surveillance_allowed): None. for the others: they are
@@ -166,8 +167,8 @@ class SurveillanceApp:
             if not answer.done():
                 answer.set_result(result)
 
-        actions = [ft.TextButton(ok_text, on_click=lambda e: close(True)), ft.TextButton("Cancel", on_click=lambda e: close(False))] \
-            if ok_text else [ft.TextButton("Ok", on_click=lambda e: close(False))]
+        actions = [ft.TextButton(ok_text, on_click=lambda e: close(True)), ft.TextButton(t("common.cancel"), on_click=lambda e: close(False))] \
+            if ok_text else [ft.TextButton(t("common.ok"), on_click=lambda e: close(False))]
         dialog = AppDialog(fit_width=False, modal=False, on_dismiss=lambda e: close(False), title=ft.Text(title), content=ft.Text(message, selectable=True), actions=actions)
         self._page.show_dialog(dialog)
         return await answer
@@ -203,6 +204,7 @@ class SurveillanceApp:
 def main():
     config = SurveillanceConfig()
     set_log_level(config.log_level)
+    set_language(config.ui_language)
     Hub.init(config)
     atexit.register(Hub.shutdown)
     # #287 the alarms of the surveillance events: a notification (the Notifier shared with chat)

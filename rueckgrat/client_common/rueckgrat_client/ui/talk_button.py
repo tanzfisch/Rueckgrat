@@ -1,6 +1,7 @@
 import asyncio
 
 import flet as ft
+from ..common.i18n import t
 
 from rueckgrat_client.common import get_logger
 from rueckgrat_client.common.camera.ui.camera_tile import CameraTile
@@ -28,7 +29,7 @@ class TalkButton(ft.IconButton):
         self._ready = False                     # the camera answered (talk.ready)
         self._was_muted = True
         self._owner: ft.Page | None = None       # the page while talking: the streamer's thread hands its messages over to it
-        super().__init__(ft.Icons.MIC_OFF, tooltip="Talk", selected=False, on_click=self._clicked, **kwargs)
+        super().__init__(ft.Icons.MIC_OFF, tooltip=t("common.talk"), selected=False, on_click=self._clicked, **kwargs)
 
     def is_talking(self) -> bool:
         return self._streamer is not None

@@ -387,8 +387,12 @@ def get_users(request: Request):
     if "text/html" in request.headers.get("accept", "").lower():
         from app.cluster.hub_manager_access import HubManagerAccess
         HubManagerAccess(app.state.cluster).enforce(request)   # #326 LAN-only unless allowed from the internet
+        from app.cluster.web_i18n import WebI18n
         return HTMLResponse(
-            content=users_page.render(cluster_name=app.state.cluster.get_settings().get("cluster_name", "")),
+            content=users_page.render(
+                cluster_name=app.state.cluster.get_settings().get("cluster_name", ""),
+                lang=WebI18n.resolve_request_language(request),
+            ),
             headers=HubShell.SECURITY_HEADERS,
         )
     # invite mode: the hub is public, never hand out who has an account.

@@ -1,6 +1,7 @@
 import json
 import asyncio
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from pathlib import Path
 from app.ui import theme
 
@@ -160,10 +161,10 @@ class ContactList(ft.ListView):
 
         MessageBox.confirm(
             self.page,
-            "Are you sure you want to delete this contact?",
+            t("contacts.delete_confirm"),
             on_confirm=delete,
-            title="Delete contact",
-            ok_text="Delete",
+            title=t("contacts.delete_contact"),
+            ok_text=t("common.delete"),
         )
 
 
@@ -179,8 +180,8 @@ class ContactsPage(BasePage):
         self.list_view = ContactList(navigator, leading=[
             ft.Row(
                 controls=[
-                    OneLineBubble("new", on_clicked=self._on_add_contact, expand=True),
-                    OneLineBubble("import", on_clicked=self._on_import_contact, expand=True),
+                    OneLineBubble(t("common.new"), on_clicked=self._on_add_contact, expand=True),
+                    OneLineBubble(t("common.import"), on_clicked=self._on_import_contact, expand=True),
                 ]
             )
         ])
@@ -222,7 +223,7 @@ class ContactsPage(BasePage):
 
     async def _pick_import(self):
         files = await self.import_contact_picker.pick_files(
-            dialog_title="Import Profile",
+            dialog_title=t("contacts.import_profile"),
             initial_directory=str((Path.cwd() / "../../characters").resolve()),
             file_type=ft.FilePickerFileType.CUSTOM,
             allowed_extensions=["json"],
@@ -254,4 +255,4 @@ class ContactsPage(BasePage):
     async def _session_expired(self):
         await Hub.logout()
         self.navigator("login")
-        MessageBox.error(self.page, "your session has expired, please log in again", title="Logged out")
+        MessageBox.error(self.page, t("auth.session_expired"), title=t("auth.logged_out"))

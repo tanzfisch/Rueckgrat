@@ -2,6 +2,7 @@ import copy
 import json
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from app.ui import BasePage
 from app.ui.widgets import Header, VoiceSelector, ProfileImageSlot, MessageBox
@@ -14,66 +15,74 @@ from rueckgrat_client.common import (
 
 logger = get_logger()
 
-COMPANION_SECTION = "Companion"   # shown under the companion switch, only while it is on
+COMPANION_SECTION = "profile.section.companion"   # shown under the companion switch, only while it is on
 
 PROFILE_SECTIONS = [
     (COMPANION_SECTION, [
-        ("Chattiness (default balanced)", ["companion_settings", "chattiness"], "select"),
-        ("Quiet from (default 22:00)", ["companion_settings", "quiet_from"], "select"),
-        ("Quiet until (default 08:00, the same hour twice: never quiet)", ["companion_settings", "quiet_until"], "select"),
-        ("Photos (default allowed)", ["companion_settings", "photos"], "select"),
-        ("Reach-out window (default 1 hour)", ["companion_settings", "reach_window"], "select"),
-        ("Surveillance events (default off)", ["companion_settings", "surveillance_events"], "select"),
+        ("profile.field.chattiness", ["companion_settings", "chattiness"], "select"),
+        ("profile.field.quiet_from", ["companion_settings", "quiet_from"], "select"),
+        ("profile.field.quiet_until", ["companion_settings", "quiet_until"], "select"),
+        ("profile.field.photos", ["companion_settings", "photos"], "select"),
+        ("profile.field.reach_window", ["companion_settings", "reach_window"], "select"),
+        ("profile.field.surveillance_events", ["companion_settings", "surveillance_events"], "select"),
     ]),
-    ("Story", [
-        ("Background", ["background_hook"], "text"),
-        ("Relationship to you", ["relationship"], "text"),
-        ("Body language", ["body_language"], "text"),
-        ("Style", ["style"], "text"),
+    ("profile.section.story", [
+        ("profile.field.background", ["background_hook"], "text"),
+        ("profile.field.relationship", ["relationship"], "text"),
+        ("profile.field.body_language", ["body_language"], "text"),
+        ("profile.field.style", ["style"], "text"),
     ]),
-    ("Objectives", [
-        ("Primary objective", ["objectives", "primary"], "text"),
-        ("Secondary objectives (one per line)", ["objectives", "secondary"], "list"),
+    ("profile.section.objectives", [
+        ("profile.field.primary_objective", ["objectives", "primary"], "text"),
+        ("profile.field.secondary_objectives", ["objectives", "secondary"], "list"),
     ]),
-    ("Interaction", [
-        ("Tone", ["interaction_style", "tone"], "text"),
-        ("Engagement", ["interaction_style", "engagement"], "text"),
-        ("Quirks (one per line)", ["interaction_style", "quirks"], "list"),
+    ("profile.section.interaction", [
+        ("profile.field.tone", ["interaction_style", "tone"], "text"),
+        ("profile.field.engagement", ["interaction_style", "engagement"], "text"),
+        ("profile.field.quirks", ["interaction_style", "quirks"], "list"),
     ]),
-    ("Appearance", [
-        ("Image style", ["appearance", "image_style"], "select"),
-        ("General", ["appearance", "general"], "text"),
-        ("Face", ["appearance", "face"], "text"),
-        ("Hair", ["appearance", "hair"], "text"),
-        ("Skin", ["appearance", "skin"], "text"),
-        ("Upper body", ["appearance", "upper_body"], "text"),
-        ("Body", ["appearance", "body"], "text"),
+    ("profile.section.appearance", [
+        ("profile.field.image_style", ["appearance", "image_style"], "select"),
+        ("profile.field.general", ["appearance", "general"], "text"),
+        ("profile.field.face", ["appearance", "face"], "text"),
+        ("profile.field.hair", ["appearance", "hair"], "text"),
+        ("profile.field.skin", ["appearance", "skin"], "text"),
+        ("profile.field.upper_body", ["appearance", "upper_body"], "text"),
+        ("profile.field.body", ["appearance", "body"], "text"),
     ]),
-    ("Profile picture setting", [
-        ("Location", ["profile_picture_context", "location"], "text"),
-        ("Topic", ["profile_picture_context", "topic"], "text"),
-        ("Action", ["profile_picture_context", "assistant", "action"], "text"),
-        ("Head", ["profile_picture_context", "assistant", "head"], "text"),
-        ("Upper body clothing", ["profile_picture_context", "assistant", "upper_body"], "text"),
-        ("Lower body clothing", ["profile_picture_context", "assistant", "body"], "text"),
+    ("profile.section.picture_setting", [
+        ("profile.field.location", ["profile_picture_context", "location"], "text"),
+        ("profile.field.topic", ["profile_picture_context", "topic"], "text"),
+        ("profile.field.action", ["profile_picture_context", "assistant", "action"], "text"),
+        ("profile.field.head", ["profile_picture_context", "assistant", "head"], "text"),
+        ("profile.field.upper_clothing", ["profile_picture_context", "assistant", "upper_body"], "text"),
+        ("profile.field.lower_clothing", ["profile_picture_context", "assistant", "body"], "text"),
     ]),
-    ("Image Generation", [
-        ("Seed", ["image_parameters", "seed"], "long"),
-        ("Steps", ["image_parameters", "steps"], "long"),
-        ("Cfg", ["image_parameters", "cfg"], "float"),
-    ]),    
+    ("profile.section.image_gen", [
+        ("profile.field.seed", ["image_parameters", "seed"], "long"),
+        ("profile.field.steps", ["image_parameters", "steps"], "long"),
+        ("profile.field.cfg", ["image_parameters", "cfg"], "float"),
+    ]),
 ]
 
 # #253 the fields of one circumstance (its key is its own field): what it leaves empty stays global
 CIRCUMSTANCE_FIELDS = [
-    ("When it applies", ["description"], "text"),
-    ("Secondary objectives (one per line)", ["objectives", "secondary"], "list"),
-    ("Tone", ["interaction_style", "tone"], "text"),
-    ("Engagement", ["interaction_style", "engagement"], "text"),
-    ("Quirks (one per line)", ["interaction_style", "quirks"], "list"),
-    ("Body language", ["body_language"], "text"),
-    ("Style", ["style"], "text"),
+    ("profile.field.when_applies", ["description"], "text"),
+    ("profile.field.secondary_objectives", ["objectives", "secondary"], "list"),
+    ("profile.field.tone", ["interaction_style", "tone"], "text"),
+    ("profile.field.engagement", ["interaction_style", "engagement"], "text"),
+    ("profile.field.quirks", ["interaction_style", "quirks"], "list"),
+    ("profile.field.body_language", ["body_language"], "text"),
+    ("profile.field.style", ["style"], "text"),
 ]
+
+SELECT_I18N_PREFIX = {
+    ("appearance", "image_style"): "style.",
+    ("companion_settings", "chattiness"): "companion.chattiness.",
+    ("companion_settings", "photos"): "companion.photos.",
+    ("companion_settings", "reach_window"): "companion.reach_window.",
+    ("companion_settings", "surveillance_events"): "companion.surveillance.",
+}
 
 SELECT_OPTIONS = {
     ("appearance", "image_style"): IMAGE_STYLE_OPTIONS,
@@ -108,15 +117,17 @@ SELECT_ROW_HEIGHT = 48
 
 
 def _select_field(label: str, path: list[str]) -> ft.Dropdown:
-    options = SELECT_OPTIONS[tuple(path)]
+    key_path = tuple(path)
+    options = SELECT_OPTIONS[key_path]
+    prefix = SELECT_I18N_PREFIX.get(key_path)
     return ft.Dropdown(
         label=label,
         menu_height=SELECT_MAX_VISIBLE * SELECT_ROW_HEIGHT if len(options) > SELECT_MAX_VISIBLE else None,
         options=[
             ft.DropdownOption(
                 key=option,
-                text=f"{option.replace('_', ' ')}: {description}" if description else option.replace('_', ' '),
-                leading_icon=_option_image(SELECT_ICONS.get(tuple(path), {}).get(option)),
+                text=t(f"{prefix}{option}") if prefix else (f"{option.replace('_', ' ')}: {description}" if description else option.replace('_', ' ')),
+                leading_icon=_option_image(SELECT_ICONS.get(key_path, {}).get(option)),
             )
             for option, description in options.items()
         ],
@@ -189,16 +200,16 @@ class CircumstanceCard(ft.Container):
     """#253 one circumstance on the profile page: its key (name(), a flet control has a key of its own), the CIRCUMSTANCE_FIELDS, a delete button"""
 
     def __init__(self, key: str, circumstance: dict, on_delete):
-        self._name = _text_field("Circumstance (a short word, e.g. beach)", "text")
+        self._name = _text_field(t("profile.circumstance_name"), "text")
         self._name.value = key
-        self._fields = [(path, kind, _text_field(label, kind)) for label, path, kind in CIRCUMSTANCE_FIELDS]
+        self._fields = [(path, kind, _text_field(t(label), kind)) for label, path, kind in CIRCUMSTANCE_FIELDS]
         for path, kind, field in self._fields:
             _fill_field(field, path, kind, circumstance)
         super().__init__(
             border=ft.Border.all(1, theme.TEXT), border_radius=8, padding=8,
             content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[    # #253 full-width fields, narrow ones wrap every few words
                 ft.Row([ft.Container(content=self._name, expand=True),
-                        ft.IconButton(icon=ft.Icons.DELETE, tooltip="delete the circumstance", on_click=lambda e: on_delete(self))]),
+                        ft.IconButton(icon=ft.Icons.DELETE, tooltip=t("profile.delete_circumstance"), on_click=lambda e: on_delete(self))]),
                 *[field for _, _, field in self._fields],
             ]),
         )
@@ -224,17 +235,17 @@ class ProfilePage(BasePage):
         self.header = Header(navigator, False, True)
         self.header.on_go_back = self.on_go_back
 
-        self.name = _text_field("Name", "text")
-        self.male_radio = ft.Radio(value="male", label="Male")
-        self.female_radio = ft.Radio(value="female", label="Female")
+        self.name = _text_field(t("wizard.contact.name"), "text")
+        self.male_radio = ft.Radio(value="male", label=t("profile.male"))
+        self.female_radio = ft.Radio(value="female", label=t("profile.female"))
         self.gender_group = ft.RadioGroup(
             value="male",
             content=ft.Row(controls=[self.male_radio, self.female_radio]),
         )
-        self.role = _text_field("Role", "text")
-        self.personality = _text_field("Persona", "text")
+        self.role = _text_field(t("profile.role"), "text")
+        self.personality = _text_field(t("profile.persona"), "text")
         self.voice_selector = VoiceSelector(Hub.get_predefined_voices(), on_play_sample=Text_To_Speech.play_voice_sample)
-        self.companion_switch = ft.Switch(label="Companion (plans its own day, may write first)", active_color=theme.ACCENT,
+        self.companion_switch = ft.Switch(label=t("profile.companion_switch"), active_color=theme.ACCENT,
                                           on_change=lambda e: self._show_companion_settings())
         self.companion_loaded = False   # the hub's state, a different switch value is sent on save
 
@@ -244,9 +255,9 @@ class ProfilePage(BasePage):
         profile_controls, companion_controls = [], []
         for section, fields in PROFILE_SECTIONS:
             controls = companion_controls if section == COMPANION_SECTION else profile_controls
-            controls.append(ft.Text(section, style=theme.STYLES["section_heading"]))
+            controls.append(ft.Text(t(section), style=theme.STYLES["section_heading"]))
             for label, path, kind in fields:
-                field = _select_field(label, path) if kind == "select" else _text_field(label, kind)
+                field = _select_field(t(label), path) if kind == "select" else _text_field(t(label), kind)
                 field.visible = tuple(path) not in SURVEILLANCE_FIELDS or Hub.surveillance_allowed
                 self.profile_fields.append((path, kind, field))
                 controls.append(field)
@@ -254,15 +265,15 @@ class ProfilePage(BasePage):
         # #253 the circumstances: a card each, "add" makes an empty one
         self.circumstances = ft.Column(spacing=12)
         profile_controls += [
-            ft.Text("Circumstances (what they leave empty stays as above)", style=theme.STYLES["section_heading"]),
+            ft.Text(t("profile.circumstances_heading"), style=theme.STYLES["section_heading"]),
             self.circumstances,
-            ft.Button("Add circumstance", on_click=lambda e: self.add_circumstance(), style=theme.STYLES["button"]["style"]),
+            ft.Button(t("profile.add_circumstance"), on_click=lambda e: self.add_circumstance(), style=theme.STYLES["button"]["style"]),
         ]
         self.file_picker = ft.FilePicker()
 
         # the contact's current profile image, a tap on it or on the pen changes it. hidden for a new contact
         self.profile_image = ProfileImageSlot(
-            title="Contact image",
+            title=t("profile.contact_image"),
             on_upload=lambda data: Hub.upload_contact_image(self.contact_id, data),
             on_pick=lambda file_key: Hub.pick_contact_image(self.contact_id, file_key),
             visible=False,
@@ -287,7 +298,7 @@ class ProfilePage(BasePage):
                                 ft.Row(
                                     tight=True,
                                     controls=[
-                                        ft.Text("Gender"),
+                                        ft.Text(t("wizard.contact.gender")),
                                         self.gender_group,
                                     ]
                                 ),
@@ -295,7 +306,7 @@ class ProfilePage(BasePage):
                                 self.companion_settings,
                                 Capabilities.bind(ft.Row(     # only while the hub can speak
                                     controls=[
-                                        ft.Text("Voice"),
+                                        ft.Text(t("wizard.contact.voice")),
                                         ft.Container(content=self.voice_selector, expand=True),
                                     ]
                                 ), "tts"),
@@ -307,12 +318,12 @@ class ProfilePage(BasePage):
                         ft.Column(
                             tight=True,
                             controls=[
-                                ft.Button("Load", width=float("inf"), on_click=self._on_load, style=theme.STYLES["button"]["style"]),
-                                ft.Button("Export", width=float("inf"), on_click=self._on_export, style=theme.STYLES["button"]["style"]),
+                                ft.Button(t("common.load"), width=float("inf"), on_click=self._on_load, style=theme.STYLES["button"]["style"]),
+                                ft.Button(t("common.export"), width=float("inf"), on_click=self._on_export, style=theme.STYLES["button"]["style"]),
                                 ft.Row(
                                     controls=[
-                                        ft.Button("Cancel", expand=True, on_click=self._on_cancel, style=theme.STYLES["button"]["style"]),
-                                        ft.Button("Save Profile", expand=True, on_click=self._on_save, style=theme.STYLES["button"]["style"]),
+                                        ft.Button(t("common.cancel"), expand=True, on_click=self._on_cancel, style=theme.STYLES["button"]["style"]),
+                                        ft.Button(t("profile.save_profile"), expand=True, on_click=self._on_save, style=theme.STYLES["button"]["style"]),
                                     ]
                                 ),
                             ],
@@ -417,7 +428,7 @@ class ProfilePage(BasePage):
             if tasks:
                 listed = "\n".join(f"- {task['task']}" for task in tasks[:5]) + ("\n- ..." if len(tasks) > 5 else "")
                 MessageBox.confirm(self.page, f"Switching the companion off deletes its {len(tasks)} open task(s):\n{listed}",
-                                   self._save, title="Companion off", ok_text="Switch off")
+                                   self._save, title=t("profile.companion_off_title"), ok_text=t("profile.companion_off_ok"))
                 return
         self._save()
 

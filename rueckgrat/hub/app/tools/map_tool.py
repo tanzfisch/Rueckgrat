@@ -37,6 +37,23 @@ SHORT_WHERE = re.compile(r"^\s*where(?:'s|\u2019s|\s+is|\s+are)\s+(?P<place>[^\s
 NOT_PLACES = frozenset("i me my mine you your yours we us our ours he him his she her hers it its they them their theirs "
                        "this that these those there here everyone everybody someone somebody something a an".split())
 WHERE_SCORE = 0.9   # the mandatory threshold (MapTool.thresholds[1])
+# #233 the same short question in other languages. the place follows the question word ("Wo ist Berlin?", "Где Берлин?"),
+# or comes before it in Vietnamese and Chinese ("Berlin ở đâu?", "柏林在哪里？"). checked after SHORT_WHERE, so English stays as it was
+SHORT_WHERE_PLACE_LAST = re.compile(
+    r"^\s*¿?\s*(?:wo\s+(?:ist|sind|liegt|liegen)|où\s+(?:est|sont)|ou\s+(?:est|sont)|dónde\s+(?:está|están|queda)|"
+    r"donde\s+(?:está|están|queda|esta)|gdzie\s+(?:jest|są|leży)|onde\s+(?:é|fica|ficam|está)|"
+    r"где\s+(?:находится|находятся)?|कहाँ\s+है|কোথায়)\s+(?P<place>[^\s?!.]+(?:\s+[^\s?!.]+){0,2})\s*[?!.]*\s*$",
+    re.IGNORECASE)
+SHORT_WHERE_PLACE_FIRST = re.compile(
+    r"^\s*(?P<place>[^\s?!.]+(?:\s+[^\s?!.]+){0,2}?)\s*(?:ở\s+đâu|在哪(?:里|儿)?|कहाँ\s+है|কোথায়)\s*[?？!।.。]*\s*$", re.IGNORECASE)
+# articles and pronouns before a place in those languages, like NOT_PLACES ("Wo ist das?", "Où est-il ?")
+NOT_PLACES_OTHER = frozenset(
+    "der die das den dem ein eine es er sie mein meine dein deine ich wir ihr "
+    "le la les un une ce cette il elle moi mon ma mes ton ta tes nous vous "
+    "el los las uno una mi mis tu tus yo nosotros "
+    "o a os as um uma meu minha "
+    "to ten ta mój moja ja "
+    "мой моя это он она".split())
 
 # zoom for a place without a bounding box, by its photon type
 PHOTON_ZOOM = {"house": MAX_ZOOM, "street": 16, "locality": 15, "district": 14, "city": 12, "county": 10, "state": 7, "country": 5}
@@ -358,13 +375,25 @@ class MapTool(Tool):
         """WHERE_SCORE for a short question where a place is (SHORT_WHERE), else 0.0"""
         match = SHORT_WHERE.match(prompt or "")
         if not match:
-            return 0.0
+            return cls._other_language_where(prompt or "")
         words = match.group("place").split()
         if words[0].lower() in NOT_PLACES:
             return 0.0
         if words[0].lower() == "the" and (len(words) == 1 or not words[1][:1].isupper()):
             return 0.0
         return WHERE_SCORE
+
+    @classmethod
+    def _other_language_where(cls, prompt: str) -> float:
+        """WHERE_SCORE for a short question where a place is in another language (SHORT_WHERE_PLACE_LAST / _FIRST), else 0.0"""
+        for pattern in (SHORT_WHERE_PLACE_LAST, SHORT_WHERE_PLACE_FIRST):
+            match = pattern.match(prompt)
+            if match:
+                place = match.group("place").strip()
+                if not place or place.split()[0].lower() in NOT_PLACES_OTHER or place.lower() in NOT_PLACES_OTHER:
+                    return 0.0
+                return WHERE_SCORE
+        return 0.0
 
     @classmethod
     def name(cls) -> str:

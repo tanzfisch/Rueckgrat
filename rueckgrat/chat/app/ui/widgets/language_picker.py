@@ -1,5 +1,6 @@
 import asyncio
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui.app_dialog import AppDialog
 
 from rueckgrat_client.common.languages import LANGUAGES
@@ -21,7 +22,7 @@ class LanguagePicker:
         self._future = None
         tiles = [ft.ListTile(
             leading=ft.Icon(ft.Icons.LANGUAGE),
-            title=ft.Text("Auto-detect"),
+            title=ft.Text(t("translate.auto_detect")),
             selected=not current,
             on_click=lambda e: self._pick(self.AUTO),
         )] if auto else []

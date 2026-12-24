@@ -3,6 +3,7 @@ from pathlib import Path
 import flet as ft
 from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from app.ui.gallery_page import GalleryPage, broken_image_fallback
 from app.ui.widgets.image import Image
@@ -102,7 +103,7 @@ class ProfileImageSlot(ft.Row):
                             bottom=0,
                             border_radius=20,
                             bgcolor=theme.SCRIM_SOFT,
-                            content=ft.IconButton(ft.Icons.EDIT, icon_size=18, tooltip="Change image", on_click=self._on_edit_image),
+                            content=ft.IconButton(ft.Icons.EDIT, icon_size=18, tooltip=t("profile_image.change"), on_click=self._on_edit_image),
                         ),
                     ],
                 ),
@@ -128,12 +129,12 @@ class ProfileImageSlot(ft.Row):
 
     def _on_edit_image(self, e=None):
         actions = [
-            ft.TextButton("Upload image", on_click=self._on_upload_image, style=theme.STYLES["button"]["style"]),
-            ft.TextButton("Choose from gallery", on_click=self._on_choose_from_gallery, style=theme.STYLES["button"]["style"]),
+            ft.TextButton(t("profile_image.upload"), on_click=self._on_upload_image, style=theme.STYLES["button"]["style"]),
+            ft.TextButton(t("profile_image.choose_gallery"), on_click=self._on_choose_from_gallery, style=theme.STYLES["button"]["style"]),
         ]
         if self.file_key and self.on_remove:
-            actions.append(ft.TextButton("Remove", on_click=self._on_remove_image, style=theme.STYLES["button"]["style"]))
-        actions.append(ft.TextButton("Cancel", on_click=lambda e: self.page.pop_dialog(), style=theme.STYLES["button"]["style"]))
+            actions.append(ft.TextButton(t("common.remove"), on_click=self._on_remove_image, style=theme.STYLES["button"]["style"]))
+        actions.append(ft.TextButton(t("common.cancel"), on_click=lambda e: self.page.pop_dialog(), style=theme.STYLES["button"]["style"]))
         self.page.show_dialog(AppDialog(fit_width=False, title=ft.Text(self.title), actions=actions))
 
     async def _on_upload_image(self, e=None):
@@ -173,9 +174,9 @@ class ProfileImageSlot(ft.Row):
         gallery = GalleryPage(None, on_select=select)
         self.page.show_dialog(
             AppDialog(fit_width=False,
-                title=ft.Text("Choose from gallery"),
+                title=ft.Text(t("profile_image.choose_gallery")),
                 content=ft.Container(width=500, height=600, content=gallery),
-                actions=[ft.TextButton("Cancel", on_click=close, style=theme.STYLES["button"]["style"])],
+                actions=[ft.TextButton(t("common.cancel"), on_click=close, style=theme.STYLES["button"]["style"])],
                 on_dismiss=lambda e: gallery.on_leave(),
             )
         )
@@ -187,7 +188,7 @@ class ProfileImageSlot(ft.Row):
             return
         ok = await asyncio.to_thread(self.on_remove)
         if not ok:
-            self.page.show_dialog(ft.SnackBar(ft.Text("The image could not be removed")))
+            self.page.show_dialog(ft.SnackBar(ft.Text(t("profile_image.remove_error"))))
             return
         self.show("")
 
@@ -195,6 +196,6 @@ class ProfileImageSlot(ft.Row):
         """send: an upload (bytes) or pick (file key) call, both answer the new file key"""
         file_key = await asyncio.to_thread(send, value)
         if not file_key:
-            self.page.show_dialog(ft.SnackBar(ft.Text("The image could not be set")))
+            self.page.show_dialog(ft.SnackBar(ft.Text(t("profile_image.set_error"))))
             return
         self.show(file_key)

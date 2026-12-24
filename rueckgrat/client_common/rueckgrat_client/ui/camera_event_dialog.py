@@ -5,6 +5,7 @@ from datetime import datetime
 import flet as ft
 
 from . import theme
+from ..common.i18n import t
 from .app_dialog import AppDialog
 from .camera_clip_cache import CameraClipCache
 from rueckgrat_client.utils.clip_audio_player import ClipAudioPlayer
@@ -52,12 +53,12 @@ class CameraEventDialog(AppDialog):
         self._follow_at: float | None = None    # the playhead's time, the frame it shows is where stepping starts
         self._playing = False
         self._sound: ClipAudioPlayer | None = None      # #301 the clip's sound, once loaded
-        self._frame_text = ft.Text(f"clip: {event.get('frames', 0)} frames", color=ft.Colors.GREY_500)
-        self._play_button = ft.IconButton(ft.Icons.PLAY_ARROW, tooltip="Play the clip", on_click=self._play_clicked)
-        self._clip_row = ft.Row([ft.IconButton(self._beginning_icon(), tooltip="Jump to beginning", on_click=self._beginning_clicked),
-                                 ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous frame", on_click=self._previous_clicked),
+        self._frame_text = ft.Text(t("camera_event.clip_frames", count=event.get('frames', 0)), color=ft.Colors.GREY_500)
+        self._play_button = ft.IconButton(ft.Icons.PLAY_ARROW, tooltip=t("camera_event.play_clip"), on_click=self._play_clicked)
+        self._clip_row = ft.Row([ft.IconButton(self._beginning_icon(), tooltip=t("camera_event.jump_start"), on_click=self._beginning_clicked),
+                                 ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip=t("camera_event.prev_frame"), on_click=self._previous_clicked),
                                  self._play_button,
-                                 ft.IconButton(ft.Icons.SKIP_NEXT, tooltip="Next frame", on_click=self._next_clicked),
+                                 ft.IconButton(ft.Icons.SKIP_NEXT, tooltip=t("camera_event.next_frame"), on_click=self._next_clicked),
                                  self._frame_text], spacing=4)
         self._image_width, self._image_height = self.IMAGE_WIDTH, self.IMAGE_HEIGHT
         picture = self._zoomable(image)
@@ -75,7 +76,7 @@ class CameraEventDialog(AppDialog):
         # tight, not scrolling: the dialog is as high as its content, no empty space above Close
         super().__init__(title=ft.Text(event.get("message", "") or "event"), content=ft.Column(
             [picture] + clip_rows + [self._details], tight=True, width=self.IMAGE_WIDTH, spacing=4),
-            actions=[ft.TextButton("Close", on_click=self._close_clicked)], actions_alignment=ft.MainAxisAlignment.END,
+            actions=[ft.TextButton(t("common.close"), on_click=self._close_clicked)], actions_alignment=ft.MainAxisAlignment.END,
             inset_padding=ft.Padding.symmetric(horizontal=16, vertical=12),
             content_padding=ft.Padding.only(left=12, right=12, top=8, bottom=0),
             title_padding=ft.Padding.only(left=16, right=16, top=12),
@@ -102,7 +103,7 @@ class CameraEventDialog(AppDialog):
             self._frames = frames               # a grown clip has more after them: the frame shown keeps its index
             self._follow_playhead()
             if not self._held:
-                self._frame_text.value = f"clip: {len(frames)} frames" + self.rate_text(frames)
+                self._frame_text.value = t("camera_event.clip_frames", count=len(frames)) + self.rate_text(frames)
             self._refresh()
         if frames and self._event.get("audio_at") is not None:
             wav = await asyncio.to_thread(self._clip.get_camera_event_audio, self._event["id"])
@@ -271,7 +272,7 @@ class CameraEventDialog(AppDialog):
                                           tight=True, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
                                 width=width, height=height, bgcolor=ft.Colors.BLACK, alignment=ft.Alignment.CENTER)
         if not image:
-            return ft.Container(ft.Text("no snapshot", color=ft.Colors.WHITE_70), width=width, height=height,
+            return ft.Container(ft.Text(t("camera_event.no_snapshot"), color=ft.Colors.WHITE_70), width=width, height=height,
                                 bgcolor=ft.Colors.BLACK, alignment=ft.Alignment.CENTER)
         picture = ft.Image(src=image, fit=ft.BoxFit.CONTAIN, width=width, height=height, gapless_playback=True)
         return _ZoomablePicture(picture, width=width, height=height, min_scale=1.0, max_scale=6.0, pan_enabled=True,
@@ -351,8 +352,8 @@ class CameraEventDialog(AppDialog):
                 self._refresh()     # #302 not on a page itself under a camera on its own: its details are shown there
                 await self._on_name(self._event, face)
             # #308 a face named already (wrong) can be named anew or made unknown again too
-            controls.append(ft.TextButton("Who is this?", icon=ft.Icons.PERSON_ADD, on_click=name_clicked) if not face.get("name")
-                            else ft.TextButton("Change", icon=ft.Icons.EDIT, tooltip="Named wrong? Say who it is, or nobody known",
+            controls.append(ft.TextButton(t("cameras.who_is_this"), icon=ft.Icons.PERSON_ADD, on_click=name_clicked) if not face.get("name")
+                            else ft.TextButton(t("camera_event.change"), icon=ft.Icons.EDIT, tooltip=t("camera_event.change_tooltip"),
                                                on_click=name_clicked))
         return controls
 

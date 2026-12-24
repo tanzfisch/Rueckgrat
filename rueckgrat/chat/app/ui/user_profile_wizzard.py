@@ -1,6 +1,7 @@
 import json
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from app.utils import Hub
 from app.ui.wizzard_base import WizardPage, wizard_row
@@ -16,7 +17,7 @@ class UserProfileForm(ft.Column):
         super().__init__(expand=True, spacing=14, scroll=ft.ScrollMode.AUTO)
 
         self.profile_image = ProfileImageSlot(
-            title="Profile image",
+            title=t("wizard.user.profile_image"),
             file_key=image_key,
             on_upload=Hub.upload_user_image,
             on_pick=Hub.pick_user_image,
@@ -26,7 +27,7 @@ class UserProfileForm(ft.Column):
 
         self.name_input = ft.TextField(
             value=((profile or {}).get("name") or "").strip(),
-            hint_text="Name of your character",
+            hint_text=t("wizard.user.name_hint"),
             on_change=self.on_name_changed,
             filled=True,
             bgcolor=theme.SURFACE_FIELD,
@@ -39,7 +40,7 @@ class UserProfileForm(ft.Column):
         self.gender.select(profile["gender"] if profile else "male")
 
         self.backstory = ft.TextField(
-            hint_text="Type optional backstory here ...",
+            hint_text=t("wizard.user.backstory_hint"),
             multiline=True,
             min_lines=4,
             max_lines=8,
@@ -52,9 +53,9 @@ class UserProfileForm(ft.Column):
 
         self.controls = [
             self.profile_image,
-            wizard_row("Name", self.name_input),
-            wizard_row("Gender", self.gender),
-            wizard_row("Backstory", self.backstory)
+            wizard_row(t("wizard.contact.name"), self.name_input),
+            wizard_row(t("wizard.contact.gender"), self.gender),
+            wizard_row(t("wizard.contact.backstory"), self.backstory),
         ]
 
     def on_name_changed(self, e=None):
@@ -65,7 +66,7 @@ class UserProfileForm(ft.Column):
     def validate_name(self) -> bool:
         if (self.name_input.value or "").strip():
             return True
-        self.name_input.error = "Please enter a name for your character"
+        self.name_input.error = t("wizard.user.name_required")
         self.name_input.update()
         return False
 
@@ -94,7 +95,7 @@ class WhereForm(ft.Column):
         )
         self.email_input = ft.TextField(
             value=Hub.get_email(),
-            hint_text="optional",
+            hint_text=t("common.optional"),
             on_change=self.on_email_changed,
             filled=True,
             bgcolor=theme.SURFACE_FIELD,
@@ -103,8 +104,8 @@ class WhereForm(ft.Column):
             height=44,
         )
         self.controls = [
-            wizard_row("Time zone", self.timezone),
-            wizard_row("Email", self.email_input),
+            wizard_row(t("wizard.user.timezone"), self.timezone),
+            wizard_row(t("settings.account.email"), self.email_input),
         ]
 
     def get_changed_timezone(self) -> str | None:
@@ -122,7 +123,7 @@ class WhereForm(ft.Column):
         email = (self.email_input.value or "").strip()
         if not email or ("@" in email and "." in email.rsplit("@", 1)[1]):
             return True
-        self.email_input.error = "Please enter a valid email or leave it empty"
+        self.email_input.error = t("wizard.user.email_invalid")
         self.email_input.update()
         return False
 
@@ -176,17 +177,17 @@ class UserProfileWizard(WizardPage):
         if not error and email:
             error = Hub.set_email(email)
         if error:
-            MessageBox.error(self.page, error, title="Not saved")
+            MessageBox.error(self.page, error, title=t("common.not_saved"))
             return
         self._show_profile()
 
     def _show_where(self):
-        self.cancel_btn.content = "Skip"
-        self._show(self.where, "Next", "Profile Settings", "")
+        self.cancel_btn.content = t("common.skip")
+        self._show(self.where, t("common.next"), t("wizard.user.settings_title"), "")
 
     def _show_profile(self):
-        self.cancel_btn.content = "Skip" if self.first_setup else "Cancel"
-        self._show(self.form, "Save", "About you", "Your own role play or real character as it will be described to the AI")
+        self.cancel_btn.content = t("common.skip") if self.first_setup else t("common.cancel")
+        self._show(self.form, t("common.save"), t("wizard.user.about_title"), t("wizard.user.about_subtitle"))
 
     def on_enter(self, **kwargs):
         self.first_setup = kwargs.get("first_setup", False)

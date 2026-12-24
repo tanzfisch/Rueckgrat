@@ -1,6 +1,7 @@
 import asyncio
 import flet as ft
 
+from rueckgrat_client.common.i18n import t
 from app.ui import theme
 from app.utils.capabilities import Capabilities
 
@@ -55,7 +56,7 @@ class ConnectionBanner(ft.SafeArea):
             page.run_task(self._show_lost, self._gen)
         elif state == "reconnected" and was_visible:
             # the red strip goes away right now, the green one only stays for HIDE_AFTER
-            self._set(True, ft.Icons.CLOUD_DONE, "reconnected", theme.TEAL_FILL)
+            self._set(True, ft.Icons.CLOUD_DONE, t("banner.reconnected"), theme.TEAL_FILL)
             page.run_task(self._hide_later, self._gen)
         else:
             self._set(False)
@@ -66,7 +67,7 @@ class ConnectionBanner(ft.SafeArea):
     async def _show_lost(self, gen: int):
         await asyncio.sleep(self.SHOW_AFTER)
         if gen == self._gen:
-            self._set(True, ft.Icons.CLOUD_OFF, "connection lost, reconnecting…", theme.ERROR)
+            self._set(True, ft.Icons.CLOUD_OFF, t("banner.connection_lost"), theme.ERROR)
 
     async def _hide_later(self, gen: int):
         await asyncio.sleep(self.HIDE_AFTER)
@@ -80,14 +81,21 @@ class ConnectionBanner(ft.SafeArea):
 
     def _render(self):
         missing = [] if self._lost else [name for name in Capabilities.missing() if name in SERVICE_ICONS]
-        self.missing.controls = [ft.Icon(SERVICE_ICONS[name][0], size=18, color=theme.ON_ACCENT,
-                                         tooltip=f"{SERVICE_ICONS[name][1]} unavailable") for name in missing]
+        self.missing.controls = [
+            ft.Icon(
+                SERVICE_ICONS[name][0],
+                size=18,
+                color=theme.ON_ACCENT,
+                tooltip=t("banner.service_unavailable", service=t(f"banner.service.{name}")),
+            )
+            for name in missing
+        ]
         self.missing.visible = bool(missing)
         self.visible = self._connection is not None or bool(missing)
         if self._connection:
             icon, text, color = self._connection
         else:
-            icon, text, color = ft.Icons.WARNING_AMBER, "not available:", theme.WARNING
+            icon, text, color = ft.Icons.WARNING_AMBER, t("banner.not_available"), theme.WARNING
         self.icon.icon = icon
         self.text.value = text
         self.strip.bgcolor = ft.Colors.with_opacity(self.OPACITY, color)

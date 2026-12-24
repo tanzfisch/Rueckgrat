@@ -85,115 +85,115 @@ class UsersPage:
     _CONTENT = r"""    <div id="usersMsg" class="msg hidden"></div>
 
     <div id="usersSummary" class="stat-grid">
-      <div class="stat-card"><div class="stat-label">Users</div><div class="stat-value muted">Loading...</div></div>
+      <div class="stat-card"><div class="stat-label">{{i18n:nav.users}}</div><div class="stat-value muted">{{i18n:common.loading}}</div></div>
     </div>
 
     <section id="createUserSection">
-      <h2>Create user</h2>
+      <h2>{{i18n:users.create_user}}</h2>
       <form id="createUserForm">
         <div class="create-grid">
-          <label class="field">Username
+          <label class="field">{{i18n:auth.username}}
             <input id="newUsername" autocomplete="off" required>
           </label>
-          <label class="field">Password
+          <label class="field">{{i18n:auth.password}}
             <input id="newPassword" type="password" autocomplete="new-password" required>
           </label>
-          <button type="submit">Create user</button>
+          <button type="submit">{{i18n:users.create_user}}</button>
         </div>
         <div class="perm-checks" style="margin-top:.85rem">
-          <span class="muted" style="font-size:.82rem">Permissions:</span>
-          <label><input type="checkbox" id="newNsfw"> NSFW content</label>
-          <label><input type="checkbox" id="newCameras"> Cameras</label>
-          <label><input type="checkbox" id="newSurveillance"> Surveillance tool</label>
-          <label><input type="checkbox" id="newManage"> Manage surveillance</label>
-          <label><input type="checkbox" id="newAdmin"> Admin (Hub Management)</label>
+          <span class="muted" style="font-size:.82rem">{{i18n:users.permissions}}</span>
+          <label><input type="checkbox" id="newNsfw"> {{i18n:users.perm_nsfw}}</label>
+          <label><input type="checkbox" id="newCameras"> {{i18n:users.perm_cameras}}</label>
+          <label><input type="checkbox" id="newSurveillance"> {{i18n:users.perm_surveillance}}</label>
+          <label><input type="checkbox" id="newManage"> {{i18n:users.perm_manage}}</label>
+          <label><input type="checkbox" id="newAdmin"> {{i18n:users.perm_admin}}</label>
         </div>
-        <p class="muted" style="margin:.6rem 0 0">The surveillance tool includes the cameras, managing the surveillance includes the surveillance tool. A new user gets the default contact, like a signup in the app.</p>
+        <p class="muted" style="margin:.6rem 0 0">{{i18n:users.create_hint}}</p>
       </form>
     </section>
 
     <section id="usersSection">
-      <h2>Users</h2>
+      <h2>{{i18n:nav.users}}</h2>
       <div class="table-wrap">
         <table class="users-table">
           <thead>
             <tr>
               <th>ID</th>
-              <th>User</th>
+              <th>{{i18n:users.col_user}}</th>
               <th>NSFW</th>
-              <th>Cameras</th>
-              <th>Surveillance</th>
-              <th>Manage</th>
-              <th>Admin</th>
-              <th>Created (UTC)</th>
+              <th>{{i18n:users.perm_cameras}}</th>
+              <th>{{i18n:users.col_surveillance}}</th>
+              <th>{{i18n:users.col_manage}}</th>
+              <th>{{i18n:users.col_admin}}</th>
+              <th>{{i18n:protocols.col_created}}</th>
               <th></th>
             </tr>
           </thead>
-          <tbody id="usersBody"><tr><td colspan="9" class="muted">Loading users...</td></tr></tbody>
+          <tbody id="usersBody"><tr><td colspan="9" class="muted">{{i18n:users.loading_users}}</td></tr></tbody>
         </table>
       </div>
-      <p class="muted" style="margin:.75rem 0 0">Changing a permission logs that user out of every app; they log in again with the new access. Admins may open Hub Management; you cannot remove your own admin access or the last admin's. A password reset logs the user out of their stay-logged-in sessions.</p>
+      <p class="muted" style="margin:.75rem 0 0">{{i18n:users.table_hint}}</p>
     </section>
 
     <section id="createInviteSection">
-      <h2>Create invite</h2>
+      <h2>{{i18n:users.create_invite}}</h2>
       <form id="createInviteForm">
         <div class="create-grid">
-          <label class="field">Email (optional)
-            <input id="inviteEmail" type="email" autocomplete="off" placeholder="Any email">
+          <label class="field">{{i18n:users.invite_email}}
+            <input id="inviteEmail" type="email" autocomplete="off" placeholder="{{i18n:users.invite_email_placeholder}}">
           </label>
-          <label class="field">Expires in days (0 = never)
+          <label class="field">{{i18n:users.invite_expires}}
             <input id="inviteDays" type="number" min="0" step="any" value="7">
           </label>
-          <label class="field">Max uses
+          <label class="field">{{i18n:users.invite_max_uses}}
             <input id="inviteMaxUses" type="number" min="1" step="1" value="1">
           </label>
-          <button type="submit">Create invite</button>
+          <button type="submit">{{i18n:users.create_invite}}</button>
         </div>
         <!-- #330 invites are not sent by email (yet); an email only limits who can sign up with the invite -->
-        <p class="muted" style="margin:.6rem 0 0">Emails are currently not used to send invites. An email entered here only limits the invite to people who sign up with that email address.</p>
+        <p class="muted" style="margin:.6rem 0 0">{{i18n:users.invite_email_hint}}</p>
         <div class="perm-checks" style="margin-top:.85rem">
-          <span class="muted" style="font-size:.82rem">Permissions:</span>
-          <label><input type="checkbox" id="inviteNsfw"> NSFW content</label>
-          <label><input type="checkbox" id="inviteCameras"> Cameras</label>
-          <label><input type="checkbox" id="inviteSurveillance"> Surveillance tool</label>
-          <label><input type="checkbox" id="inviteManage"> Manage surveillance</label>
+          <span class="muted" style="font-size:.82rem">{{i18n:users.permissions}}</span>
+          <label><input type="checkbox" id="inviteNsfw"> {{i18n:users.perm_nsfw}}</label>
+          <label><input type="checkbox" id="inviteCameras"> {{i18n:users.perm_cameras}}</label>
+          <label><input type="checkbox" id="inviteSurveillance"> {{i18n:users.perm_surveillance}}</label>
+          <label><input type="checkbox" id="inviteManage"> {{i18n:users.perm_manage}}</label>
         </div>
       </form>
       <div id="inviteTokenBox" class="invite-token hidden">
-        <strong>New invite <span id="inviteTokenId"></span> created</strong>
+        <strong>{{i18n:users.invite_created_prefix}} <span id="inviteTokenId"></span> {{i18n:users.invite_created_suffix}}</strong>
         <div class="token-row">
           <code id="inviteToken"></code>
-          <button type="button" class="secondary" id="copyInviteToken">Copy</button>
+          <button type="button" class="secondary" id="copyInviteToken">{{i18n:common.copy}}</button>
         </div>
-        <p class="signup-url muted">Signup link: <span id="inviteSignupUrl"></span></p>
-        <p class="muted" style="margin:.4rem 0 0;font-size:.82rem">This token is only shown once. Copy it now and give it to the person who signs up.</p>
+        <p class="signup-url muted">{{i18n:users.signup_link}} <span id="inviteSignupUrl"></span></p>
+        <p class="muted" style="margin:.4rem 0 0;font-size:.82rem">{{i18n:users.token_once_hint}}</p>
       </div>
     </section>
 
     <section id="invitesSection">
-      <h2>Invites</h2>
+      <h2>{{i18n:users.invites}}</h2>
       <div class="table-wrap">
         <table class="users-table">
           <thead>
             <tr>
               <th>ID</th>
-              <th>Email</th>
-              <th>Uses</th>
-              <th>Expires (UTC)</th>
-              <th>Status</th>
+              <th>{{i18n:users.col_email}}</th>
+              <th>{{i18n:users.col_uses}}</th>
+              <th>{{i18n:users.col_expires}}</th>
+              <th>{{i18n:protocols.col_status}}</th>
               <th>NSFW</th>
-              <th>Cameras</th>
-              <th>Surveillance</th>
-              <th>Manage</th>
-              <th>Created (UTC)</th>
+              <th>{{i18n:users.perm_cameras}}</th>
+              <th>{{i18n:users.col_surveillance}}</th>
+              <th>{{i18n:users.col_manage}}</th>
+              <th>{{i18n:protocols.col_created}}</th>
               <th></th>
             </tr>
           </thead>
-          <tbody id="invitesBody"><tr><td colspan="11" class="muted">Loading invites...</td></tr></tbody>
+          <tbody id="invitesBody"><tr><td colspan="11" class="muted">{{i18n:users.loading_invites}}</td></tr></tbody>
         </table>
       </div>
-      <p class="muted" style="margin:.75rem 0 0">Invites are needed for signups only when signup is set to invite (Cluster, Advanced). Changing an invite's permissions only affects users who sign up with it from now on. Removing an invite stops further signups with it.</p>
+      <p class="muted" style="margin:.75rem 0 0">{{i18n:users.invites_hint}}</p>
     </section>
 """
 
@@ -513,11 +513,13 @@ window.onHubLogin = () => { loadUsers(); loadInvites(); };
     def __init__(self, shell: HubShell | None = None) -> None:
         self._shell = shell or HubShell()
 
-    def render(self, cluster_name: str = "") -> str:
+    def render(self, cluster_name: str = "", lang: str = "en") -> str:
         return self._shell.render(
             active="users",
             title="Users",
+            title_key="nav.users",
             cluster_name=cluster_name,
+            lang=lang,
             content=self._CONTENT,
             styles=self._STYLES,
             script=self._SCRIPT,

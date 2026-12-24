@@ -6,6 +6,8 @@ from app.utils import Hub
 from rueckgrat_client.common import get_logger, Debounce
 from app.ui import theme
 
+from rueckgrat_client.common.i18n import t
+
 logger = get_logger()
 
 
@@ -34,7 +36,7 @@ class UserSelectionPage(ft.Column):
                 padding=10,
                 margin=10,
                 content=ft.Button(
-                    "Add User",
+                    t("auth.add_user"),
                     on_click=lambda e: goto_create(),
                     **theme.STYLES["button"],
                 ),
@@ -48,14 +50,14 @@ class PasswordPage(ft.Container):
         self.user_bubble = OneLineBubble()
         self.user_bubble.visible = not ask_name
         self.name_edit = ft.TextField(
-            label="Name",
+            label=t("auth.name"),
             visible=ask_name,
             autofocus=ask_name,
             text_align=ft.TextAlign.CENTER,
             **theme.STYLES["field"],
         )
         self.password_edit = ft.TextField(
-            label="Password" if ask_name else None,
+            label=t("auth.password") if ask_name else None,
             password=True,
             can_reveal_password=True,
             text_align=ft.TextAlign.CENTER,
@@ -81,7 +83,7 @@ class PasswordPage(ft.Container):
                     ft.Row(
                         controls=[
                             ft.Button("Sign Up" if ask_name else "Change User", expand=True, on_click=lambda e: goto_select(), **theme.STYLES["button"]),
-                            ft.Button("Login", expand=True, on_click=lambda e: check_login(), **theme.STYLES["button"]),
+                            ft.Button(t("auth.login"), expand=True, on_click=lambda e: check_login(), **theme.STYLES["button"]),
                         ]
                     ),
                 ],
@@ -96,11 +98,11 @@ class PasswordPage(ft.Container):
 class AddUserPage(ft.Column):
     def __init__(self, create_user, goto_select, invite_required=False):
         super().__init__(expand=True, spacing=8)
-        self.name_edit = ft.TextField(label="Name", expand=True, **theme.STYLES["field"])
-        self.pass_edit = ft.TextField(label="Password", password=True, can_reveal_password=True, expand=True, **theme.STYLES["field"])
+        self.name_edit = ft.TextField(label=t("auth.name"), expand=True, **theme.STYLES["field"])
+        self.pass_edit = ft.TextField(label=t("auth.password"), password=True, can_reveal_password=True, expand=True, **theme.STYLES["field"])
         # only shown when the hub runs in invite mode
-        self.invite_edit = ft.TextField(label="Invite code", visible=invite_required, expand=True, **theme.STYLES["field"])
-        self.email_edit = ft.TextField(label="Email (if the invite is for one)", visible=invite_required, expand=True, **theme.STYLES["field"])
+        self.invite_edit = ft.TextField(label=t("auth.invite_code"), visible=invite_required, expand=True, **theme.STYLES["field"])
+        self.email_edit = ft.TextField(label=t("auth.invite_email"), visible=invite_required, expand=True, **theme.STYLES["field"])
         self.error_text = ft.Text("", color=theme.ERROR, visible=False, text_align=ft.TextAlign.CENTER)
 
         self.controls = [
@@ -126,8 +128,8 @@ class AddUserPage(ft.Column):
                 margin=10,
                 content=ft.Row(
                     controls=[
-                        ft.Button("Cancel", expand=True, on_click=lambda e: goto_select(), **theme.STYLES["button"]),
-                        ft.Button("Create", expand=True, on_click=lambda e: create_user(), **theme.STYLES["button"]),
+                        ft.Button(t("common.cancel"), expand=True, on_click=lambda e: goto_select(), **theme.STYLES["button"]),
+                        ft.Button(t("auth.create"), expand=True, on_click=lambda e: create_user(), **theme.STYLES["button"]),
                     ]
                 ),                
             )
@@ -219,7 +221,7 @@ class LoginPage(BasePage):
             invite = (self.add_page.invite_edit.value or "").strip()
             email = (self.add_page.email_edit.value or "").strip() or None
             if not invite:
-                self.add_page.show_error("an invite code is required to sign up")
+                self.add_page.show_error(t("auth.invite_required"))
                 return
 
         user_id, error = Hub.create_user(name, pwd, invite, email)
@@ -230,7 +232,7 @@ class LoginPage(BasePage):
         self.add_page.show_error(None)
         error = Hub.login_user(name, pwd)
         if error:
-            self.add_page.show_error(f"account created but login failed: {error}")
+            self.add_page.show_error(t("auth.created_login_failed", error=error))
         else:
             self.on_successful_login()
 

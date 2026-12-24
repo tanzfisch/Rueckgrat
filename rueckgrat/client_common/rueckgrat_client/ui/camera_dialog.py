@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 from .camera_zone_dialog import CameraZoneDialog
@@ -46,11 +47,11 @@ class CameraDialog(AppDialog):
         self._zone_list = ft.Column([], spacing=0, tight=True)
         title = camera.get("name", "Camera")
         self._was_enabled = bool(camera.get("enabled", True))
-        self._enabled = ft.Switch(label="Enabled", value=self._was_enabled)
-        self._label = ft.TextField(label="Name", value=camera.get("label") or title, max_length=100, counter="")
-        self._username = ft.TextField(label="Camera user", max_length=200, counter="",
+        self._enabled = ft.Switch(label=t("alarms.enabled"), value=self._was_enabled)
+        self._label = ft.TextField(label=t("cameras.name"), value=camera.get("label") or title, max_length=100, counter="")
+        self._username = ft.TextField(label=t("camera_dialog.user"), max_length=200, counter="",
                                       hint_text="unchanged" if camera.get("has_login") else "")
-        self._password = ft.TextField(label="Camera password", password=True, max_length=200, counter="",
+        self._password = ft.TextField(label=t("camera_dialog.password"), password=True, max_length=200, counter="",
                                       hint_text="unchanged" if camera.get("has_login") else "")
         rows: list[ft.Control] = []
         subtitle = self._subtitle(camera, title)
@@ -59,7 +60,7 @@ class CameraDialog(AppDialog):
             # what the camera tells about itself, folded away behind an info button next to its vendor and model
             self._details_box = ft.Container(ft.Column(details, tight=True, spacing=2), visible=False, padding=ft.Padding.only(left=4))
             rows.append(ft.Row([ft.Text(subtitle, size=12, color=ft.Colors.GREY_500, expand=True),
-                                ft.IconButton(ft.Icons.INFO_OUTLINE, icon_size=18, tooltip="Camera details",
+                                ft.IconButton(ft.Icons.INFO_OUTLINE, icon_size=18, tooltip=t("camera_dialog.details"),
                                               on_click=self._toggle_details)],
                                spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER))
             rows.append(self._details_box)
@@ -80,9 +81,9 @@ class CameraDialog(AppDialog):
             title=ft.Text(title),
             content=ft.Column(rows, tight=True, spacing=12, width=self.WIDTH, scroll=ft.ScrollMode.AUTO),
             actions=[
-                ft.TextButton("Delete", on_click=self._delete, style=ft.ButtonStyle(color=ft.Colors.RED_400)),
-                ft.TextButton("Cancel", on_click=lambda e: self._close()),
-                ft.Button("Save", on_click=self._save),
+                ft.TextButton(t("common.delete"), on_click=self._delete, style=ft.ButtonStyle(color=ft.Colors.RED_400)),
+                ft.TextButton(t("common.cancel"), on_click=lambda e: self._close()),
+                ft.Button(t("common.save"), on_click=self._save),
             ],
             actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         )
@@ -147,12 +148,12 @@ class CameraDialog(AppDialog):
         def field(label: str, value: str, hint: str) -> ft.TextField:
             return ft.TextField(label=label, value=value, helper=hint, dense=True, expand=True, max_length=8, counter="",
                                 keyboard_type=ft.KeyboardType.NUMBER)
-        self._feed_enabled = ft.Switch(label="Alert when the picture is lost", value=bool(settings[self.FEED + "enabled"]))
+        self._feed_enabled = ft.Switch(label=t("camera_dialog.alert_picture_lost"), value=bool(settings[self.FEED + "enabled"]))
         self._feed_grace = field("Escalate after (min)", f"{settings[self.FEED + 'grace_seconds'] / 60:g}", "becomes camera down")
         self._feed_black = field("Black level (0-50)", str(settings[self.FEED + "black_threshold"]), "0: only a lost stream")
         return ft.Container(
-            ft.Column([ft.Text("Feed interruption", weight=ft.FontWeight.BOLD),
-                       ft.Text("A lost stream or a black or flat colour screen is an event.", size=12, color=ft.Colors.GREY_500),
+            ft.Column([ft.Text(t("camera_dialog.feed_interruption"), weight=ft.FontWeight.BOLD),
+                       ft.Text(t("camera_dialog.feed_interruption_hint"), size=12, color=ft.Colors.GREY_500),
                        self._feed_enabled,
                        ft.Row([self._feed_grace, self._feed_black], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START)],
                       tight=True, spacing=10),
@@ -165,16 +166,16 @@ class CameraDialog(AppDialog):
                                             selected=[settings["log_mode"]], show_selected_icon=False)
         self._detectors = {name: ft.Checkbox(label=label, value=bool(settings[f"{name}_enabled"]), on_change=self._detectors_changed)
                            for name, label in self.DETECTORS.items()}
-        self._audio = ft.Switch(label="Listen for sounds, record them with the clips", value=bool(settings["audio_enabled"]), on_change=self._audio_changed)
+        self._audio = ft.Switch(label=t("camera_dialog.listen_sounds"), value=bool(settings["audio_enabled"]), on_change=self._audio_changed)
         self._sounds = {name: ft.Checkbox(label=label, value=bool(settings[f"{name}_enabled"]))
                         for name, label in self.SOUNDS.items()}
         self._detectors_changed(None)
         self._audio_changed(None)
         grey = dict(size=12, color=ft.Colors.GREY_500)
         return ft.Container(
-            ft.Column([ft.Text("Detection", weight=ft.FontWeight.BOLD),
-                       ft.Text("What its events keep:", **grey), self._log_mode,
-                       ft.Text("What it looks for:", **grey),
+            ft.Column([ft.Text(t("camera_dialog.detection"), weight=ft.FontWeight.BOLD),
+                       ft.Text(t("camera_dialog.events_keep"), **grey), self._log_mode,
+                       ft.Text(t("camera_dialog.looks_for"), **grey),
                        ft.Row(list(self._detectors.values()), wrap=True, spacing=4, run_spacing=0),
                        *([self._smoke_slider(settings)] if "smoke_threshold" in settings else []),
                        *([self._fps_slider(settings)] if "recording_fps" in settings else []),
@@ -215,12 +216,12 @@ class CameraDialog(AppDialog):
         return ft.Row([self._detect_label, self._detect], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
     def _fps_changed(self, e) -> None:
-        self._fps_label.value = f"Record {round(self._fps.value)} fps"
+        self._fps_label.value = t("camera_dialog.record_fps", fps=round(self._fps.value))
         self._refresh()
 
     def _detect_changed(self, e) -> None:
         seconds = round(self._detect.value * 2) / 2
-        self._detect_label.value = f"Detect every {seconds:g} s"
+        self._detect_label.value = t("camera_dialog.detect_every", sec=f"{seconds:g}")
         self._refresh()
 
     def recording_fps_slider(self) -> ft.Slider | None:
@@ -232,9 +233,9 @@ class CameraDialog(AppDialog):
     def _zones_card(self) -> ft.Container:
         self._fill_zones()
         return ft.Container(
-            ft.Column([ft.Row([ft.Text("Ignore zones", weight=ft.FontWeight.BOLD), ft.Container(expand=True),
-                               ft.TextButton("Add zone", icon=ft.Icons.ADD, on_click=self._add_zone_clicked)]),
-                       ft.Text("Parts of the picture a detector (or all of them) leaves alone.", size=12, color=ft.Colors.GREY_500),
+            ft.Column([ft.Row([ft.Text(t("camera_dialog.ignore_zones"), weight=ft.FontWeight.BOLD), ft.Container(expand=True),
+                               ft.TextButton(t("camera_dialog.add_zone"), icon=ft.Icons.ADD, on_click=self._add_zone_clicked)]),
+                       ft.Text(t("camera_dialog.ignore_zones_hint"), size=12, color=ft.Colors.GREY_500),
                        self._zone_list], tight=True, spacing=6),
             padding=12, border=ft.Border.all(1, self.CARD_BORDER), border_radius=8)
 
@@ -263,16 +264,16 @@ class CameraDialog(AppDialog):
             privacy = bool(zone.get("mask_snapshot"))
             rows.append(ft.Row([
                 ft.Icon(ft.Icons.VISIBILITY_OFF if privacy else ft.Icons.CROP_FREE, size=18,
-                        tooltip="blacked out in snapshots" if privacy else None),
+                        tooltip=t("camera_dialog.blacked_out") if privacy else None),
                 ft.Text(zone.get("name") or f"Zone {index + 1}", expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                 ft.Text(CameraZoneDialog.SCOPES.get(zone.get("scope", "all"), zone.get("scope", "")), size=12, color=ft.Colors.GREY_500),
-                ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Remove this zone", icon_size=18,
+                ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip=t("camera_dialog.remove_zone"), icon_size=18,
                               on_click=lambda e, i=index: self.remove_zone(i)),
             ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
-        self._zone_list.controls = rows or [ft.Text("none yet", size=12, color=ft.Colors.GREY_500)]
+        self._zone_list.controls = rows or [ft.Text(t("camera_dialog.none_yet"), size=12, color=ft.Colors.GREY_500)]
 
     def _smoke_changed(self, e) -> None:
-        self._smoke_label.value = f"Smoke from {round(self._smoke.value)}%"
+        self._smoke_label.value = t("camera_dialog.smoke_from", pct=round(self._smoke.value))
         self._refresh()
 
     def smoke_slider(self) -> ft.Slider | None:
@@ -309,10 +310,10 @@ class CameraDialog(AppDialog):
         try:
             value = float(field.value.strip().replace(",", "."))
         except ValueError:
-            field.error_text = "not a number"
+            field.error_text = t("camera_dialog.not_a_number")
             return None
         if not low <= value <= high:
-            field.error_text = f"{low:g} to {high:g}"
+            field.error_text = t("camera_dialog.range_error", low=f"{low:g}", high=f"{high:g}")
             return None
         field.error_text = None
         return value

@@ -4,6 +4,7 @@ from datetime import date, datetime, time as clock_time
 from typing import Callable
 
 import flet as ft
+from ..common.i18n import t
 
 from .camera_clip_cache import CameraClipCache
 from .camera_categories_dialog import CameraCategoriesDialog
@@ -165,7 +166,7 @@ class CameraTimeline(ft.Container):
             on_tap_down=self._track_tapped, on_horizontal_drag_update=self._track_dragged,
             mouse_cursor=ft.MouseCursor.CLICK, expand=True)
         self._events_row = ft.Row([
-            ft.Container(ft.Text("Events", size=11, color=ft.Colors.GREY_400), width=theme.scaled(self.LABEL_WIDTH),
+            ft.Container(ft.Text(t("camera_timeline.events"), size=11, color=ft.Colors.GREY_400), width=theme.scaled(self.LABEL_WIDTH),
                          padding=ft.Padding.only(left=4, right=8), alignment=ft.Alignment.CENTER_LEFT),
             self._events_strip], spacing=0)
         self._start_label = ft.Text("", size=11, color=ft.Colors.GREY_500)
@@ -181,10 +182,10 @@ class CameraTimeline(ft.Container):
         self._axis_row = ft.Row([ft.Container(width=theme.scaled(self.LABEL_WIDTH)), self._start_label, ft.Container(expand=True),
                                  self._middle_label, ft.Container(expand=True), self._end_label], spacing=0)
         self._info = ft.Text("", size=12, color=ft.Colors.GREY_500)
-        self._play_button = ft.IconButton(ft.Icons.PLAY_ARROW, tooltip="Play", on_click=lambda e: self.toggle_play())
+        self._play_button = ft.IconButton(ft.Icons.PLAY_ARROW, tooltip=t("chat.play"), on_click=lambda e: self.toggle_play())
         self._mode_buttons = ft.SegmentedButton(
-            segments=[ft.Segment(self.REAL_TIME, label="Real time", icon=ft.Icons.SCHEDULE),
-                      ft.Segment(self.EVENTS, label="Events", icon=ft.Icons.SKIP_NEXT)],
+            segments=[ft.Segment(self.REAL_TIME, label=t("camera_timeline.real_time"), icon=ft.Icons.SCHEDULE),
+                      ft.Segment(self.EVENTS, label=t("camera_timeline.events"), icon=ft.Icons.SKIP_NEXT)],
             selected=[self._mode], show_selected_icon=False, on_change=self._mode_changed)
         # a small pill "1x v" without an outline, as tall as the segmented buttons beside it: a Dropdown cannot be that low, its
         # arrow sits in an IconButton of at least 48 x 48
@@ -197,17 +198,17 @@ class CameraTimeline(ft.Container):
                 border_radius=theme.scaled(self.CONTROL_HEIGHT) / 2, ink=True),
             items=[ft.PopupMenuItem(content=f"{s}x", height=theme.scaled(40), checked=s == self._speed,
                                     on_click=lambda e, speed=s: self.set_speed(speed)) for s in self.SPEEDS],
-            tooltip="Playback speed", menu_position=ft.PopupMenuPosition.UNDER)
+            tooltip=t("camera_timeline.playback_speed"), menu_position=ft.PopupMenuPosition.UNDER)
         # "Filter": one pill that opens the Filter dialog, for which cameras' lanes, which kinds of events and which
         # importance levels show, highlighted while filtered
-        self._filter_label = ft.Text("Filter", size=14)
+        self._filter_label = ft.Text(t("camera_filter.title"), size=14)
         self._filter_icon = ft.Icon(ft.Icons.FILTER_LIST, size=18)
         self._filter_button = ft.Container(
             ft.Row([self._filter_icon, self._filter_label], spacing=4, tight=True,
                    alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             height=theme.scaled(self.CONTROL_HEIGHT), padding=ft.Padding.symmetric(horizontal=12),
             border_radius=theme.scaled(self.CONTROL_HEIGHT) / 2, ink=True, on_click=self._filter_clicked,
-            tooltip="Cameras, types of events and importance shown")
+            tooltip=t("camera_timeline.filter_tooltip"))
         self._filter_dialog: CameraFilterDialog | None = None   # #294 the one opened last
         self._list = ft.Column([], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)   # #293
         # #305 the divider under the timeline: dragged down, more lanes show, dragged up, fewer
@@ -221,25 +222,25 @@ class CameraTimeline(ft.Container):
             allow_empty_selection=True, show_selected_icon=False, on_change=self._preset_changed)
         # the From and To fields of the custom range dialog: a click opens a date picker, then a time picker; typing and
         # Enter still work
-        self._start_field = ft.TextField(label="From", width=theme.scaled(self.RANGE_FIELD_WIDTH), dense=True, on_submit=self._range_submitted,
-                                         on_click=self._pick_clicked, tooltip="Click to pick the date and time",
+        self._start_field = ft.TextField(label=t("alarms.rule.from"), width=theme.scaled(self.RANGE_FIELD_WIDTH), dense=True, on_submit=self._range_submitted,
+                                         on_click=self._pick_clicked, tooltip=t("camera_timeline.pick_datetime"),
                                          suffix_icon=ft.Icons.EDIT_CALENDAR, mouse_cursor=ft.MouseCursor.CLICK)
-        self._end_field = ft.TextField(label="To", width=theme.scaled(self.RANGE_FIELD_WIDTH), dense=True, on_submit=self._range_submitted,
-                                       on_click=self._pick_clicked, tooltip="Click to pick the date and time",
+        self._end_field = ft.TextField(label=t("alarms.rule.to"), width=theme.scaled(self.RANGE_FIELD_WIDTH), dense=True, on_submit=self._range_submitted,
+                                       on_click=self._pick_clicked, tooltip=t("camera_timeline.pick_datetime"),
                                        suffix_icon=ft.Icons.EDIT_CALENDAR, mouse_cursor=ft.MouseCursor.CLICK)
         # tight, non-scrolling controls inside one wrapping row: side by side in wide mode, wrapping cleanly when narrow
         # (never put an expanding or scrolling child inside a wrapping row: flutter cannot lay that out)
-        self._previous_button = ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip="Previous event", on_click=self._previous_clicked)
-        self._next_button = ft.IconButton(ft.Icons.SKIP_NEXT, tooltip="Next event", on_click=self._next_clicked)
+        self._previous_button = ft.IconButton(ft.Icons.SKIP_PREVIOUS, tooltip=t("camera_timeline.prev_event"), on_click=self._previous_clicked)
+        self._next_button = ft.IconButton(ft.Icons.SKIP_NEXT, tooltip=t("camera_timeline.next_event"), on_click=self._next_clicked)
         # a custom range is set in a dialog, opened by the calendar button after the presets (highlighted while one shows)
         self._custom_button = ft.IconButton(ft.Icons.DATE_RANGE, selected_icon=ft.Icons.DATE_RANGE, selected=False,
-                                            tooltip="Custom date range", on_click=self._custom_clicked)
+                                            tooltip=t("camera_timeline.custom_range"), on_click=self._custom_clicked)
         # all controls in one wrapping row: side by side in a wide window, each going on to the next line when the window
         # is too narrow (a group row of its own would be clipped there, a wrapping one would take the whole width)
         # the range moved back and forth by a tenth of its length, not past now
-        self._back_button = ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Range back by a tenth of its length",
+        self._back_button = ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip=t("camera_timeline.range_back"),
                                           on_click=self._back_clicked)
-        self._forward_button = ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Range forward by a tenth of its length",
+        self._forward_button = ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip=t("camera_timeline.range_forward"),
                                              on_click=self._forward_clicked)
         self._toolbar = toolbar = ft.Row([
             self._play_button, self._mode_buttons, self._speed_menu,
@@ -334,7 +335,7 @@ class CameraTimeline(ft.Container):
         if self._closed:
             return False
         if events is None:
-            self._show_error("the hub did not answer")
+            self._show_error(t("common.hub_no_answer"))
             return False
         self._events = sorted(events, key=lambda e: (e["started_at"], e["id"]))
         if self._current is not None:
@@ -434,11 +435,11 @@ class CameraTimeline(ft.Container):
             return
         self._fill_range_fields()
         self._range_dialog = AppDialog(fit_width=False,
-            modal=False, title=ft.Text("Custom date range"),
+            modal=False, title=ft.Text(t("camera_timeline.custom_range")),
             content=ft.Column([self._start_field, self._end_field], tight=True, spacing=16,
                               horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-            actions=[ft.TextButton("Cancel", on_click=self._range_cancelled),
-                     ft.Button("Apply", on_click=self._range_submitted)],
+            actions=[ft.TextButton(t("common.cancel"), on_click=self._range_cancelled),
+                     ft.Button(t("common.apply"), on_click=self._range_submitted)],
             actions_alignment=ft.MainAxisAlignment.END, on_dismiss=self._range_dismissed)
         if self._range_dialog is self._range_dialog_shown:
             self._range_dialog.open = True      # closed but not yet removed from the page: shown again
@@ -545,7 +546,7 @@ class CameraTimeline(ft.Container):
     async def set_range(self, since: float, until: float) -> bool:
         if until <= since:
             self._start_field.error_text = self._end_field.error_text = None
-            self._show_error("From must be before To")     # a message box, the range dialog stays open
+            self._show_error(t("camera_timeline.from_before_to"))     # a message box, the range dialog stays open
             return False
         self._since, self._until = since, until
         self._preset = None
@@ -681,7 +682,7 @@ class CameraTimeline(ft.Container):
                     return None
             events = await asyncio.to_thread(self._load_events, start, end)
             if events is None:
-                self._show_error("the hub did not answer")
+                self._show_error(t("common.hub_no_answer"))
                 return None
             if self._closed:
                 return None
@@ -708,7 +709,7 @@ class CameraTimeline(ft.Container):
         since, until = self._moved_range(self.jump_time(event), forward)
         events = await asyncio.to_thread(self._load_events, since, until)
         if events is None:
-            self._show_error("the hub did not answer")
+            self._show_error(t("common.hub_no_answer"))
             return None
         return event, events
 
@@ -940,7 +941,7 @@ class CameraTimeline(ft.Container):
                 height=lane_height, border=divider, padding=ft.Padding.only(left=4, right=8),
                 alignment=ft.Alignment.CENTER_LEFT, tooltip=camera["name"]))
         if not cameras:
-            lanes.append(ft.Container(ft.Text("no cameras selected", size=11, color=ft.Colors.GREY_500),
+            lanes.append(ft.Container(ft.Text(t("camera_timeline.no_cameras"), size=11, color=ft.Colors.GREY_500),
                                       height=lane_height, alignment=ft.Alignment.CENTER))
         strip = [self._marker(e) for c in cameras
                  for e in shown if e["camera_id"] == c["id"] and self._event_shown(e)]
@@ -1063,7 +1064,7 @@ class CameraTimeline(ft.Container):
             ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             height=theme.scaled(self.LIST_ROW_HEIGHT), padding=ft.Padding.symmetric(horizontal=8),
             border=ft.Border.only(bottom=ft.BorderSide(1, ft.Colors.GREY_800)), data=event, ink=True,
-            on_click=lambda e, ev=event: self._list_clicked(ev), tooltip="Show this event")
+            on_click=lambda e, ev=event: self._list_clicked(ev), tooltip=t("camera_timeline.show_event"))
 
     def _list_clicked(self, event: dict):
         if self._on_open_event is None:
@@ -1082,7 +1083,7 @@ class CameraTimeline(ft.Container):
     def _draw_list(self) -> None:
         events = self.list_events()
         self._list.controls = [self._list_row(e) for e in events] or [
-            ft.Container(ft.Text("no events", size=12, color=ft.Colors.GREY_500), padding=8)]
+            ft.Container(ft.Text(t("camera_timeline.no_events"), size=12, color=ft.Colors.GREY_500), padding=8)]
 
     def _fill_filter_button(self) -> None:
         """the Filter button: how many cameras, kinds and importance levels are unchecked, highlighted while any is"""

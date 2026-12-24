@@ -1,5 +1,6 @@
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from rueckgrat_client.common import get_logger
 logger = get_logger()
@@ -19,7 +20,7 @@ class PollView(ft.Column):
         self.locked = bool(poll.get("chosen"))
         if self.locked:
             self.selected = [option for option in self.options if option in poll["chosen"]]
-        self.confirm_btn = ft.Button("Confirm", on_click=self._on_confirm, style=theme.STYLES["button"]["style"])
+        self.confirm_btn = ft.Button(t("common.confirm"), on_click=self._on_confirm, style=theme.STYLES["button"]["style"])
         self._build()
 
     def _icon(self, selected: bool) -> str:
