@@ -197,7 +197,7 @@ def test_alarms_dialog_has_the_situation_settings_and_rules_tabs():
     assert [t.label for t in bar.tabs] == ["Detection Rules", "Alarm settings"]
     assert dlg._tabs.length == 2
     assert not hasattr(dlg, "_categories_tab")
-    sit = _walk(dlg._situations_tab) + [c for page in dlg._category_pages if page not in dlg._category_page_holder.controls for c in _walk(page)]
+    sit = _walk(dlg._situations_page) + [c for page in dlg._category_pages if page not in dlg._category_page_holder.controls for c in _walk(page)]
     assert any(isinstance(c, ft.Dropdown) and c.label == "Situation" for c in sit)
     assert any(isinstance(c, ft.TextField) and c.label == "Snooze (min)" for c in sit)
     assert any(isinstance(c, ft.Dropdown) and c.label == "Warning clip" for c in sit)
@@ -273,7 +273,7 @@ def test_alarm_situation_settings_have_a_tab_per_category_that_stays_selected_af
         assert sum(1 for c in inside if isinstance(c, ft.OutlinedButton) and c.content == "Browse") == 2
     # the situation and escalation controls stay above the category tabs, one Save below them
     above = dlg._situations_tab.controls[:dlg._situations_tab.controls.index(tabs)]
-    assert any(isinstance(c, ft.Dropdown) and c.label == "Situation" for c in _walk(ft.Column(above)))
+    assert any(isinstance(c, ft.TextField) and c.label == "Persistence (s)" for c in _walk(ft.Column(above)))
     assert any(isinstance(c, ft.TextField) and c.label == "Snooze (min)" for c in _walk(ft.Column(above)))
     assert not any(isinstance(c, ft.Button) and c.content == "Save situation" for c in _walk(dlg._situations_tab))
     tabs.selected_index = 2
@@ -683,3 +683,40 @@ def test_border_color_setting_saves_and_passes_to_overlay_and_custom_chooser(mon
     finally:
         CameraAlarmController.stop_test()
         monkeypatch.setattr(CameraAlarmController, "_overlay", None)
+
+
+# ---------------------------------------------------------------- the Situation selector stays above the scrolling settings
+def test_the_situation_selector_sits_above_the_scroll_area_and_the_settings_of_the_situation_in_a_framed_group():
+    dlg = CameraCategoriesDialog(SituationsHub())
+    asyncio.run(dlg.load())
+    header, divider, group = dlg._situations_page.controls
+    assert header is dlg._situation_header and divider is dlg._situation_divider and group is dlg._situation_group
+    assert dlg._situations_page.scroll is None
+    selector = header.controls[0]
+    assert isinstance(selector, ft.Row) and isinstance(selector.controls[0], ft.Dropdown)
+    assert selector.controls[0].label == "Situation"
+    assert [b.tooltip for b in selector.controls[1:]] == ["Add situation", "Rename situation", "Delete situation"]
+    # the selector is not part of what scrolls
+    assert selector not in _walk(dlg._situations_tab)
+    assert not any(isinstance(c, ft.Dropdown) and c.label == "Situation" for c in _walk(dlg._situations_tab))
+    # the framed group holds the scroll area with the settings of the selected situation
+    assert group.content is dlg._situations_tab and dlg._situations_tab.scroll == ft.ScrollMode.AUTO
+    assert group.border is not None and group.border_radius
+    inside = _walk(dlg._situations_tab)
+    assert any(isinstance(c, ft.TextField) and c.label == "Persistence (s)" for c in inside)
+    assert dlg._category_tabs in dlg._situations_tab.controls
+    assert any(isinstance(c, ft.Text) and str(c.value).startswith("Actions per category of the situation") for c in inside)
+    # the Alarm settings tab shows the page with the pinned selector, the rules tab is unchanged
+    pages = dlg._tabs.content.controls[1].controls
+    assert pages[1].content is dlg._situations_page
+    assert pages[0].content is dlg._rules_tab
+
+
+def test_without_situations_the_pinned_situation_selector_is_hidden():
+    hub = SituationsHub()
+    hub.get_camera_alarm_situations = lambda: None
+    dlg = CameraCategoriesDialog(hub)
+    asyncio.run(dlg.load())
+    assert dlg._situation_header.controls == []
+    assert not dlg._situation_header.visible and not dlg._situation_divider.visible
+    assert any(getattr(c, "value", None) == "Alarms of each category" for c in _walk(dlg._situation_group))

@@ -290,7 +290,7 @@ def test_hub_management_security_headers(tmp_path):
     app.include_router(ClusterRouter(lambda: manager, lambda request: "martin").get_router())
     client = TestClient(app)
 
-    for path in ("/dashboard", "/cluster", "/logs", "/analytics", "/debug"):
+    for path in ("/dashboard", "/cluster", "/logs", "/analytics", "/protocols", "/debug"):
         res = client.get(path)
         assert res.status_code == 200, path
         assert res.headers.get("x-content-type-options") == "nosniff"

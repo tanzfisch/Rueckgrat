@@ -14,6 +14,7 @@ from app.cluster.analytics_page import AnalyticsPage
 from app.cluster.cluster_page import ClusterPage
 from app.cluster.dashboard_page import DashboardPage
 from app.cluster.debug_page import DebugPage
+from app.cluster.protocols_page import ProtocolsPage
 from app.cluster.logs_page import LogsPage
 from app.cluster.users_page import UsersPage
 from app.utils.db import ChatDB
@@ -278,7 +279,7 @@ def test_analytics_page_in_nav_and_valid_js(client, tmp_path):
     assert "<title>" in html and "Usage Analytics" in html
     nav = re.search(r'<nav id="siteNav".*?</nav>', html, re.S).group(0)
     labels = re.findall(r">([A-Za-z]+)</a>", nav)
-    assert labels == ["Dashboard", "Cluster", "Users", "Analytics", "Logs", "Debug"]
+    assert labels == ["Dashboard", "Cluster", "Users", "Analytics", "Logs", "Protocols", "Debug"]
     assert 'href="/analytics" class="active"' in nav
     for marker in ('id="anRanges"', 'data-range="24h"', 'data-range="all"', "Model Dominance", "Per-User Usage",
                    "Heaviest Conversations", "No inferences recorded in this time range yet."):
@@ -301,7 +302,7 @@ def test_analytics_page_in_nav_and_valid_js(client, tmp_path):
 
 
 @pytest.mark.parametrize("page_class", [
-    DashboardPage, ClusterPage, LogsPage, UsersPage, AnalyticsPage, DebugPage,
+    DashboardPage, ClusterPage, LogsPage, UsersPage, AnalyticsPage, ProtocolsPage, DebugPage,
 ])
 def test_manager_pages_reveal_nav_after_load(page_class):
     # The shell keeps #siteNav, #logoutBtn and #appContent hidden until the page calls

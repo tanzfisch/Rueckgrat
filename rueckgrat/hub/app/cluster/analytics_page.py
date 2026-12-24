@@ -34,7 +34,7 @@ class AnalyticsPage:
   .an-share .bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
   .an-share .pct { min-width: 3.4rem; text-align: right; font-variant-numeric: tabular-nums; }
   .an-util { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
-  .an-util .bar { width: 70px; height: 6px; border-radius: 999px; background: #202531; overflow: hidden; }
+  .an-util .bar { width: clamp(90px, 14vw, 180px); height: 8px; border-radius: 999px; background: #202531; overflow: hidden; }
   .an-util .bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
   .an-util .pct { min-width: 2.8rem; text-align: right; font-variant-numeric: tabular-nums; }
   .an-model { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .8rem; }
@@ -58,8 +58,8 @@ class AnalyticsPage:
     <section class="an-section" id="analyticsHosts">
       <h3>Per-Host Utilization</h3>
       <table class="an-table" id="anHosts">
-        <thead><tr><th>Host</th><th class="num">Avg GPU %</th><th class="num">Avg CPU %</th><th class="num">Avg RAM %</th><th class="num">Samples</th></tr></thead>
-        <tbody><tr><td colspan="5" class="an-empty">Loading...</td></tr></tbody>
+        <thead><tr><th>Host</th><th class="num">Avg GPU %</th><th class="num">Avg CPU %</th><th class="num">Avg RAM %</th></tr></thead>
+        <tbody><tr><td colspan="4" class="an-empty">Loading...</td></tr></tbody>
       </table>
     </section>
 
@@ -169,7 +169,7 @@ function renderAnHosts(hosts) {
   anFill("anHosts", (hosts || []).map(h =>
     "<tr><td>" + escapeHtml(h.hostname || h.node_id || "") + '</td><td class="num">' + anUtil(h.avg_gpu_util_pct) +
     '</td><td class="num">' + anUtil(h.avg_cpu_util_pct) + '</td><td class="num">' + anRam(h) +
-    '</td><td class="num">' + anNum(h.samples) + "</td></tr>"), 5,
+    '</td></tr>'), 4,
     "No per-host samples in this time range yet. They are taken at the end of each inference.");
 }
 
