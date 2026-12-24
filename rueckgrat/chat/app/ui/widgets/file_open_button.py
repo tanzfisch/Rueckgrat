@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from .message_box import MessageBox
 from .audio_player import AudioPlayer, is_audio
 from .image_overlay import ImageOverlay, is_image
@@ -81,7 +82,7 @@ class FileOpenButton(ft.IconButton):
         android have no viewer for a local file: they save it"""
         data = await asyncio.to_thread(self._fetch)
         if data is None:
-            MessageBox.error(self.page, f"{self._label} could not be fetched.")
+            MessageBox.error(self.page, t("files.fetch_error", name=self._label))
             return
         try:
             if self.page.web or self.page.platform.is_mobile():
@@ -92,4 +93,4 @@ class FileOpenButton(ft.IconButton):
             await ft.UrlLauncher().launch_url(path.as_uri())
         except Exception as e:
             logger.error(f"opening {self._label} failed: {repr(e)}")
-            MessageBox.error(self.page, f"{self._label} could not be opened.")
+            MessageBox.error(self.page, t("files.open_error", name=self._label))

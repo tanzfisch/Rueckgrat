@@ -4,6 +4,7 @@ import flet as ft
 from rueckgrat_client.ui import theme
 from rueckgrat_client.ui.account_settings_page import AccountSettingsPage
 from rueckgrat_client.ui.appearance_settings_page import AppearanceSettingsPage
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui.doc_settings_page import DocSettingsPage
 from rueckgrat_client.ui.network_settings_page import NetworkSettingsPage
 from rueckgrat_client.ui.preferences_settings_page import PreferencesSettingsPage
@@ -21,20 +22,28 @@ class SettingsPage(ft.Column):
         super().__init__(expand=True, spacing=0)
         self._on_back = on_back
         header = ft.Row([
-            ft.IconButton(ft.Icons.ARROW_BACK, tooltip="Back", on_click=self._back_clicked,
+            ft.IconButton(ft.Icons.ARROW_BACK, tooltip=t("common.back"), on_click=self._back_clicked,
                           icon_size=theme.scaled(24), width=theme.scaled(40), height=theme.scaled(40),
                           style=theme.STYLES["icon_button"]["style"]),
-            ft.Text("Settings", size=20),
+            ft.Text(t("settings.title"), size=20),
         ])
         self.pages = {
             "Account": AccountSettingsPage(on_logged_out),
-            "Preferences": PreferencesSettingsPage(SurveillanceConfig()),
+            "Preferences": PreferencesSettingsPage(SurveillanceConfig(), on_language_changed=on_mode_changed),
             "Network": NetworkSettingsPage(SurveillanceConfig()),
             "Appearance": AppearanceSettingsPage(SurveillanceConfig(), on_mode_changed),
             "Credits": DocSettingsPage("CREDITS.md"),
             "Licenses": DocSettingsPage("THIRD_PARTY_LICENSES.md"),
         }
-        self._view = SettingsView(header, self.pages, tab)
+        tab_labels = {
+            "Account": t("settings.tab.account"),
+            "Preferences": t("settings.tab.preferences"),
+            "Network": t("settings.tab.network"),
+            "Appearance": t("settings.tab.appearance"),
+            "Credits": t("settings.tab.credits"),
+            "Licenses": t("settings.tab.licenses"),
+        }
+        self._view = SettingsView(header, self.pages, tab, labels=tab_labels)
         self.controls = [self._view]
 
     def _back_clicked(self, e=None):

@@ -6,6 +6,7 @@ import asyncio
 import posixpath
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from .message_box import MessageBox
 from .audio_playback import Playback
 
@@ -43,7 +44,7 @@ class AudioPlayer(ft.Container):
         self._started = False       # play() once, resume() after a pause
         self._loaded = False        # the playback has loaded: before, the controls do nothing (it plays by itself then)
         self._dragging = False      # the slider is held: positions don't move it
-        self._play_btn = ft.IconButton(icon=ft.Icons.PLAY_ARROW, icon_size=36, icon_color=theme.TEXT, tooltip="play",
+        self._play_btn = ft.IconButton(icon=ft.Icons.PLAY_ARROW, icon_size=36, icon_color=theme.TEXT, tooltip=t("audio.play"),
                                        on_click=lambda e: self._page.run_task(self.toggle))
         self._slider = ft.Slider(min=0, max=1, value=0, expand=True, on_change_start=self._drag_start,
                                  on_change_end=lambda e: self._page.run_task(self.seek, int(float(e.control.value) * 1000)))
@@ -54,16 +55,16 @@ class AudioPlayer(ft.Container):
                     ft.Icon(ft.Icons.AUDIOTRACK, color=theme.TEXT, size=18),
                     ft.Text(posixpath.basename(name), color=theme.TEXT, weight=ft.FontWeight.BOLD, size=14, expand=True,
                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip="Close",
+                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip=t("common.close"),
                                   on_click=self._close),
                 ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.Row([self._slider], spacing=0),
                 ft.Row([self._time], alignment=ft.MainAxisAlignment.END),
                 ft.Row([
-                    ft.IconButton(icon=ft.Icons.FAST_REWIND, icon_size=28, icon_color=theme.TEXT, tooltip="back 15 s",
+                    ft.IconButton(icon=ft.Icons.FAST_REWIND, icon_size=28, icon_color=theme.TEXT, tooltip=t("audio.back_15s"),
                                   on_click=lambda e: self._page.run_task(self.skip, -SKIP_MS)),
                     self._play_btn,
-                    ft.IconButton(icon=ft.Icons.FAST_FORWARD, icon_size=28, icon_color=theme.TEXT, tooltip="forward 15 s",
+                    ft.IconButton(icon=ft.Icons.FAST_FORWARD, icon_size=28, icon_color=theme.TEXT, tooltip=t("audio.forward_15s"),
                                   on_click=lambda e: self._page.run_task(self.skip, SKIP_MS)),
                 ], alignment=ft.MainAxisAlignment.CENTER, spacing=12),
             ], spacing=4, tight=True),
@@ -177,7 +178,7 @@ class AudioPlayer(ft.Container):
         playback, self._playback = self._playback, None
         if playback is not None:
             self._page.run_task(playback.release)
-        self._time.value = "can't play this file"
+        self._time.value = t("audio.cant_play")
         self._set_playing(False)
 
     def did_mount(self):
@@ -254,7 +255,7 @@ class AudioPlayer(ft.Container):
             return
         data = await asyncio.to_thread(fetch)
         if data is None:
-            MessageBox.error(page, f"{posixpath.basename(name)} could not be fetched.")
+            MessageBox.error(page, t("files.fetch_error", name=posixpath.basename(name)))
             return
         cls.close_open(page)    # one player at a time
         player = cls(page, name, data)

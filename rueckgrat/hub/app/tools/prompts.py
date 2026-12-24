@@ -423,7 +423,7 @@ A picture a program is asked to write as a file is not this.
 Not for feedback on a program, an app or a game (an axis is flipped, a color is wrong in it): that is a fix of the program, not a picture.
 
 Parameters:
-- positive_prompt (string, required): the image description
+- positive_prompt (string, required): the image description, in English even when the user writes in another language
 
 Example:
 {"tool": "generate_image", "positive_prompt": "a red bicycle in a sunny park"}

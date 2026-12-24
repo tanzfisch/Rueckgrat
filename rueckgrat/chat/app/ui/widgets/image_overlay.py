@@ -8,6 +8,7 @@ import tempfile
 import flet as ft
 
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from .message_box import MessageBox
 
 from rueckgrat_client.common import get_logger
@@ -62,8 +63,8 @@ class ImageOverlay(ft.Container):
                 content=ft.Row(
                     tight=True,
                     controls=[
-                        ft.IconButton(ft.Icons.DOWNLOAD, icon_color=theme.ON_SCRIM, tooltip="save", on_click=self._on_save),
-                        ft.IconButton(ft.Icons.SHARE, icon_color=theme.ON_SCRIM, tooltip="share", on_click=self._on_share, visible=can_share),
+                        ft.IconButton(ft.Icons.DOWNLOAD, icon_color=theme.ON_SCRIM, tooltip=t("image_overlay.save"), on_click=self._on_save),
+                        ft.IconButton(ft.Icons.SHARE, icon_color=theme.ON_SCRIM, tooltip=t("image_overlay.share"), on_click=self._on_share, visible=can_share),
                     ],
                 ),
             ),
@@ -199,7 +200,7 @@ class ImageOverlay(ft.Container):
             return
         data = await asyncio.to_thread(fetch)
         if data is None:
-            MessageBox.error(page, f"{posixpath.basename(name)} could not be fetched.")
+            MessageBox.error(page, t("files.fetch_error", name=posixpath.basename(name)))
             return
         suffix = posixpath.splitext(name.lower())[1]
         if suffix not in IMAGE_EXTENSIONS:
@@ -214,7 +215,7 @@ class ImageOverlay(ft.Container):
                 Path(path).unlink(missing_ok=True)
             except OSError:
                 pass
-            MessageBox.error(page, f"{posixpath.basename(name)} could not be shown.")
+            MessageBox.error(page, t("image_overlay.show_error", name=posixpath.basename(name)))
             return
         cls.close_open(page)
         await cls.open(page, path, temporary=True)

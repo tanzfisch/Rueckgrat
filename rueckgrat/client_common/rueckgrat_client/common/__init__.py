@@ -13,6 +13,7 @@ from .debounce import Debounce
 from .message_queue import MessageQueue
 from .websocket_client import WebSocketClient
 from .image_styles import IMAGE_STYLES, IMAGE_STYLE_OPTIONS, DEFAULT_IMAGE_STYLE, IMAGE_STYLE_ICONS
+from .i18n import I18n, t, set_language, get_language, get_configured_language, detect_system_language, supported_languages
 from .companion_settings import (
     CHATTINESS_OPTIONS, DEFAULT_CHATTINESS, QUIET_HOUR_OPTIONS, DEFAULT_QUIET_FROM, DEFAULT_QUIET_UNTIL,
     PHOTO_OPTIONS, DEFAULT_PHOTOS, REACH_WINDOW_OPTIONS, DEFAULT_REACH_WINDOW, SURVEILLANCE_EVENT_OPTIONS,
@@ -21,6 +22,13 @@ from .companion_settings import (
 
 __all__ = [
     "get_logger",
+    "I18n",
+    "t",
+    "set_language",
+    "get_language",
+    "get_configured_language",
+    "detect_system_language",
+    "supported_languages",
     "set_log_level",
     "logger_context",
     "DownloadQueue", 

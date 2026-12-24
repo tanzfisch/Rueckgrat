@@ -1,4 +1,5 @@
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 
@@ -152,11 +153,11 @@ class ConversationList(ft.ListView):
         self.page.show_dialog(
             AppDialog(fit_width=False,
                 modal=False,
-                title=ft.Text("Delete conversation"),
-                content=ft.Text("Are you sure you want to delete this conversation?"),
+                title=ft.Text(t("conversations.delete_title")),
+                content=ft.Text(t("conversations.delete_confirm")),
                 actions=[
-                    ft.TextButton("Cancel", on_click=lambda e: self.page.pop_dialog(), style=theme.STYLES["button"]["style"]),
-                    ft.TextButton("Delete", on_click=confirm, style=theme.STYLES["button"]["style"]),
+                    ft.TextButton(t("common.cancel"), on_click=lambda e: self.page.pop_dialog(), style=theme.STYLES["button"]["style"]),
+                    ft.TextButton(t("common.delete"), on_click=confirm, style=theme.STYLES["button"]["style"]),
                 ],
             )
         )
@@ -170,7 +171,7 @@ class ConversationsPage(BasePage):
         self._files_conversation_id = None  # one of the listed conversations: the hub serves the contact's files by a conversation
         self.files_btn = ft.IconButton(
             icon=ft.Icons.FOLDER_OPEN,
-            tooltip="files",
+            tooltip=t("chat.files"),
             width=40,
             height=40,
             style=theme.STYLES["icon_button"]["style"],

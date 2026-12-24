@@ -1,6 +1,7 @@
 import colorsys
 
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 
@@ -52,10 +53,10 @@ class ColorChooserDialog(AppDialog):
             self._slider_row("Brightness", self._brightness),
         ], spacing=8, tight=True)
         super().__init__(
-            title=ft.Text("Choose colour"),
+            title=ft.Text(t("common.choose_colour")),
             content=ft.Container(content, width=self.WIDTH),
-            actions=[ft.TextButton("Cancel", on_click=self._cancel_clicked),
-                     ft.TextButton("Choose", on_click=self._choose_clicked)],
+            actions=[ft.TextButton(t("common.cancel"), on_click=self._cancel_clicked),
+                     ft.TextButton(t("common.choose"), on_click=self._choose_clicked)],
             actions_alignment=ft.MainAxisAlignment.END,
             **kwargs,
         )

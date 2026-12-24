@@ -19,6 +19,7 @@ from .cluster_page import ClusterPage
 from .dashboard_page import DashboardPage
 from .hub_manager_access import HubManagerAccess
 from .hub_shell import HubShell
+from .web_i18n import WebI18n
 from .debug_page import DebugPage
 from .protocols_page import ProtocolsPage
 from .logs_page import LogsPage
@@ -1001,9 +1002,10 @@ class ClusterRouter:
             return RedirectResponse(url=target, status_code=302)
 
         @router.get("/dashboard", response_class=HTMLResponse)
-        def dashboard_ui():
+        def dashboard_ui(request: Request):
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._dashboard_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
+            lang = WebI18n.resolve_request_language(request)
+            return HTMLResponse(content=self._dashboard_page.render(cluster_name=cluster_name, lang=lang), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/api/dashboard")
         def dashboard_data(request: Request, _username: str = user_dep):
@@ -1124,29 +1126,34 @@ class ClusterRouter:
             return self._log_level_state()
 
         @router.get("/logs", response_class=HTMLResponse)
-        def logs_ui():
+        def logs_ui(request: Request):
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._logs_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
+            lang = WebI18n.resolve_request_language(request)
+            return HTMLResponse(content=self._logs_page.render(cluster_name=cluster_name, lang=lang), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/protocols", response_class=HTMLResponse)
-        def protocols_ui():
+        def protocols_ui(request: Request):
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._protocols_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
+            lang = WebI18n.resolve_request_language(request)
+            return HTMLResponse(content=self._protocols_page.render(cluster_name=cluster_name, lang=lang), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/debug", response_class=HTMLResponse)
-        def debug_ui():
+        def debug_ui(request: Request):
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._debug_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
+            lang = WebI18n.resolve_request_language(request)
+            return HTMLResponse(content=self._debug_page.render(cluster_name=cluster_name, lang=lang), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/analytics", response_class=HTMLResponse)
-        def analytics_ui():
+        def analytics_ui(request: Request):
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._analytics_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
+            lang = WebI18n.resolve_request_language(request)
+            return HTMLResponse(content=self._analytics_page.render(cluster_name=cluster_name, lang=lang), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/cluster", response_class=HTMLResponse)
-        def cluster_ui():
+        def cluster_ui(request: Request):
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
-            return HTMLResponse(content=self._page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
+            lang = WebI18n.resolve_request_language(request)
+            return HTMLResponse(content=self._page.render(cluster_name=cluster_name, lang=lang), headers=HubShell.SECURITY_HEADERS)
 
     def _register_debug_routes(self) -> None:
         """#326 the Debug Tools sub-site (/debug): the former hub management's "offline simulate", "maintenance status/run" and

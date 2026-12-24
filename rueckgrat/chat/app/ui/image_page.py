@@ -3,6 +3,7 @@ import os
 import uuid
 from pathlib import Path
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from app.ui import theme
 
 from app.ui import BasePage
@@ -49,7 +50,7 @@ class ImagePage(BasePage):
         super().__init__(navigator)
         self.details_btn = ft.IconButton(
             icon=ft.Icons.INFO_OUTLINE,
-            tooltip="image details",
+            tooltip=t("gallery.image_details"),
             width=40,
             height=40,
             style=theme.STYLES["icon_button"]["style"],
@@ -76,7 +77,7 @@ class ImagePage(BasePage):
         # a row, not the field's suffix: flet shows the suffix only while the field is focused or has text
         self.prompt_row = self._field_with_wand(self.prompt_box, self.positive_wand)
         self.negative_row = self._field_with_wand(self.negative_box, self.negative_wand)
-        self.send_btn = ft.IconButton(icon=ft.Icons.SEND, icon_size=24, tooltip="generate", on_click=self._submit.submit)
+        self.send_btn = ft.IconButton(icon=ft.Icons.SEND, icon_size=24, tooltip=t("image.generate"), on_click=self._submit.submit)
         # #271 the settings of a request, each as last chosen (kept in the config): resolution, quality, how many images, seed
         config = RueckgratConfig()
         self._resolution_options = [(r, f"{r}  {resolution_text(*size)}") for r, size in IMAGE_RESOLUTIONS.items()]
@@ -89,11 +90,11 @@ class ImagePage(BasePage):
                                        config.image_batch, "1", "images per request (a grid)", 100, self._on_batch)
         # unlocked: the hub picks a random seed. locked: the seed of the field is sent (a batch: it and the next ones)
         self.seed_lock = ft.IconButton(icon=ft.Icons.LOCK_OPEN, selected_icon=ft.Icons.LOCK, selected=config.image_seed_lock, icon_size=20,
-                                       tooltip="keep the seed (unlocked: a random one)", on_click=self._on_seed_lock)
-        self.seed_box = ft.TextField(hint_text="seed", dense=True, width=120, border=ft.NoInputBorder(),
+                                       tooltip=t("image.keep_seed"), on_click=self._on_seed_lock)
+        self.seed_box = ft.TextField(hint_text=t("image.seed"), dense=True, width=120, border=ft.NoInputBorder(),
                                      text_vertical_align=ft.VerticalAlignment.CENTER,
                                      input_filter=ft.NumbersOnlyInputFilter(), on_change=self._on_seed_change)
-        self.retry_btn = ft.IconButton(icon=ft.Icons.REPLAY, icon_size=24, tooltip="generate the image in the details again",
+        self.retry_btn = ft.IconButton(icon=ft.Icons.REPLAY, icon_size=24, tooltip=t("image.regenerate"),
                                        disabled=True, on_click=Debounce(self.retry))
         # new images only while the hub can make them (Capabilities, live), the earlier ones stay
         self.prompt_bar = Capabilities.bind(ft.Container(
@@ -115,7 +116,7 @@ class ImagePage(BasePage):
                        ]),
             ]),
         ), "image")
-        self.no_image = Capabilities.bind(ft.Text("Image generation is not available right now.", color=theme.TEXT_DIM), "image", available=False)
+        self.no_image = Capabilities.bind(ft.Text(t("image.unavailable"), color=theme.TEXT_DIM), "image", available=False)
         self.details = ImageDetailsPanel(on_close=lambda: self.details_dock.close(), on_reuse=self.use_settings)
         self.details_dock = SideDock(ft.Container(
             expand=True,
@@ -206,14 +207,14 @@ class ImagePage(BasePage):
         if not self._active or self._loading not in self.results.controls:
             return
         if images is None:
-            self._loading.content = ft.Text("⚠ could not load earlier images", color=theme.ERROR)
+            self._loading.content = ft.Text(t("image.load_earlier_error"), color=theme.ERROR)
             _update(self._loading)
             return
         try:
             rows = self._history_rows(images)
         except Exception as e:      # e.g. rows in a shape this page does not know: a warning, never the loader forever
             logger.error(f"failed to show generated images {repr(e)}")
-            self._loading.content = ft.Text("⚠ could not show earlier images", color=theme.ERROR)
+            self._loading.content = ft.Text(t("image.show_earlier_error"), color=theme.ERROR)
             _update(self._loading)
             return
         # the history goes where the loading text was, in front of what was sent or arrived meanwhile

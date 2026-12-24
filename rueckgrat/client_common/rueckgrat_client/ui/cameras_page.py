@@ -5,6 +5,7 @@ from pathlib import Path
 from collections import OrderedDict
 
 import flet as ft
+from rueckgrat_client.common.i18n import t
 
 from rueckgrat_client.common.camera.ui.camera_grid import CameraGrid
 from rueckgrat_client.common.camera.camera_stream import CameraStream
@@ -69,22 +70,22 @@ class CamerasPage(ft.Container):
         self._single: dict | None = None
         self._single_tile: CameraTile | None = None
         self._talk: TalkButton | None = None
-        self._mute = ft.IconButton(ft.Icons.VOLUME_OFF, tooltip="Listen", on_click=self._mute_clicked)
+        self._mute = ft.IconButton(ft.Icons.VOLUME_OFF, tooltip=t("cameras.listen"), on_click=self._mute_clicked)
         # #309 the optical zoom of the camera on its own, a slider from wide to tele, shown only when it has one (ONVIF PTZ zoom)
-        self._zoom_slider = ft.Slider(min=0.0, max=1.0, value=0.0, width=180, tooltip="Zoom", visible=False,
+        self._zoom_slider = ft.Slider(min=0.0, max=1.0, value=0.0, width=180, tooltip=t("cameras.zoom"), visible=False,
                                       on_change_end=self._zoom_changed)
         self._zoom_wide = ft.Icon(ft.Icons.ZOOM_OUT, size=18, visible=False)
         self._zoom_tele = ft.Icon(ft.Icons.ZOOM_IN, size=18, visible=False)
         self._info = ft.Text("")
-        self._scan = ft.Button("Scan", icon=ft.Icons.RADAR, on_click=self._scan_clicked) if self._change else None
+        self._scan = ft.Button(t("cameras.scan"), icon=ft.Icons.RADAR, on_click=self._scan_clicked) if self._change else None
         # #273 the known people and their groups (CameraPeopleDialog)
-        self._people = ft.Button("People", icon=ft.Icons.GROUPS, on_click=self._people_clicked) if manage else None
+        self._people = ft.Button(t("cameras.people"), icon=ft.Icons.GROUPS, on_click=self._people_clicked) if manage else None
         # #287 how urgent each kind of event is and which categories notify (CameraCategoriesDialog)
-        self._alarms = ft.Button("Alarms", icon=ft.Icons.NOTIFICATIONS_ACTIVE, on_click=self._alarms_clicked) if manage else None
+        self._alarms = ft.Button(t("cameras.alarms"), icon=ft.Icons.NOTIFICATIONS_ACTIVE, on_click=self._alarms_clicked) if manage else None
         self._grid = CameraGrid()
         self._body = ft.Container(self._grid, expand=True)
         # #312 which cameras show bigger in the Live and Timeline grids: a menu of the cameras, checked ones priority
-        self._priority_menu = ft.PopupMenuButton(icon=ft.Icons.DASHBOARD_CUSTOMIZE, items=[], tooltip="Priority cameras", visible=False,
+        self._priority_menu = ft.PopupMenuButton(icon=ft.Icons.DASHBOARD_CUSTOMIZE, items=[], tooltip=t("cameras.priority"), visible=False,
                                                  menu_position=ft.PopupMenuPosition.UNDER)
         self._mode = self.LIVE
         self._timeline: CameraTimeline | None = None
@@ -99,38 +100,38 @@ class CamerasPage(ft.Container):
         self._clips = CameraClipCache(Hub)
         self._boxes_showing = False
         self._boxes_button = ft.IconButton(ft.Icons.CENTER_FOCUS_WEAK, selected_icon=ft.Icons.CENTER_FOCUS_STRONG,
-                                           selected=False, tooltip="Show detection boxes", visible=False,
+                                           selected=False, tooltip=t("cameras.show_boxes"), visible=False,
                                            on_click=lambda e: self.toggle_boxes()) if manage else None
         self._refreshing = False
         self._unmounted = False
         self._modes = ft.SegmentedButton(
-            segments=[ft.Segment(self.LIVE, label="Live", icon=ft.Icons.VIDEOCAM),
-                      ft.Segment(self.TIMELINE, label="Timeline", icon=ft.Icons.TIMELINE),
-                      ft.Segment(self.LIST, label="List", icon=ft.Icons.LIST),
-                      ft.Segment(self.MAP, label="Map", icon=ft.Icons.MAP)],
+            segments=[ft.Segment(self.LIVE, label=t("cameras.tab_live"), icon=ft.Icons.VIDEOCAM),
+                      ft.Segment(self.TIMELINE, label=t("cameras.tab_timeline"), icon=ft.Icons.TIMELINE),
+                      ft.Segment(self.LIST, label=t("cameras.tab_list"), icon=ft.Icons.LIST),
+                      ft.Segment(self.MAP, label=t("cameras.tab_map"), icon=ft.Icons.MAP)],
             selected=[self.LIVE], show_selected_icon=False, on_change=self._mode_changed) if manage else None
         # manage=False: the page's own header has the reload button (CameraViewerPage), not a second one here
         # the timeline refreshes itself, so its Reload only shows in Live mode
-        self._reload = ft.IconButton(ft.Icons.REFRESH, tooltip="Reload", on_click=self._reload_clicked) if manage else None
+        self._reload = ft.IconButton(ft.Icons.REFRESH, tooltip=t("cameras.reload"), on_click=self._reload_clicked) if manage else None
         reload = [self._reload] if self._reload is not None else []
         # Scan, People and Alarms in one menu behind an icon-only button in the buttons' style (a user who may only
         # look has no Scan: COD-95)
         self._menu = None
         self._scan_item = None
         if manage:
-            items = ([ft.PopupMenuItem(content="Scan", icon=ft.Icons.RADAR, on_click=self._scan_clicked)]
+            items = ([ft.PopupMenuItem(content=t("cameras.scan"), icon=ft.Icons.RADAR, on_click=self._scan_clicked)]
                      if self._scan is not None else [])
-            items += [ft.PopupMenuItem(content="People", icon=ft.Icons.GROUPS, on_click=self._people_clicked),
-                      ft.PopupMenuItem(content="Alarms", icon=ft.Icons.NOTIFICATIONS_ACTIVE, on_click=self._alarms_clicked)]
+            items += [ft.PopupMenuItem(content=t("cameras.people"), icon=ft.Icons.GROUPS, on_click=self._people_clicked),
+                      ft.PopupMenuItem(content=t("cameras.alarms"), icon=ft.Icons.NOTIFICATIONS_ACTIVE, on_click=self._alarms_clicked)]
             if self._change:        # the surveillance settings as a json file, only for a user who may change them
-                items += [ft.PopupMenuItem(content="Export settings", icon=ft.Icons.DOWNLOAD,
+                items += [ft.PopupMenuItem(content=t("cameras.export_settings"), icon=ft.Icons.DOWNLOAD,
                                            on_click=self._export_settings_clicked),
-                          ft.PopupMenuItem(content="Import settings", icon=ft.Icons.UPLOAD,
+                          ft.PopupMenuItem(content=t("cameras.import_settings"), icon=ft.Icons.UPLOAD,
                                            on_click=self._import_settings_clicked)]
             self._scan_item = items[0] if self._scan is not None else None
             self._menu = ft.PopupMenuButton(
                 icon=ft.Icons.MENU,     # a plain icon button, like Settings on the right
-                items=items, tooltip="Scan, People and Alarms" if self._scan is not None else "People and Alarms",
+                items=items, tooltip=t("cameras.manage_tooltip") if self._scan is not None else "People and Alarms",
                 menu_position=ft.PopupMenuPosition.UNDER)
         menu = [self._menu] if self._menu is not None else []
         # the controls wrap onto another line in a narrow window instead of being clipped. the spacer pushing the
@@ -143,14 +144,14 @@ class CamerasPage(ft.Container):
         self._situation_menu = ft.PopupMenuButton(
             content=ft.Row([ft.Icon(ft.Icons.SHIELD_OUTLINED, size=18), self._situation_label], spacing=4, tight=True),
             items=[],
-            tooltip="Active alarm situation",
+            tooltip=t("cameras.active_situation"),
             visible=False,
             menu_position=ft.PopupMenuPosition.UNDER,
         ) if manage else None
         self._safe_button = ft.OutlinedButton(
-            "We're safe",
+            t("cameras.we_are_safe_short"),
             icon=ft.Icons.CHECK_CIRCLE_OUTLINE,
-            tooltip="We're safe / False alarm / Global snooze",
+            tooltip=t("alarms.we_are_safe"),
             on_click=self._safe_clicked,
         ) if manage else None
         alarm_bar = ([self._situation_menu, self._safe_button] if manage else [])
@@ -159,9 +160,9 @@ class CamerasPage(ft.Container):
                                     wrap=True, run_spacing=8, expand=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         bar = ft.Row([self._bar_controls], vertical_alignment=ft.CrossAxisAlignment.START)
         if on_settings is not None:
-            bar.controls.append(ft.IconButton(ft.Icons.SETTINGS, tooltip="Settings", on_click=self._settings_clicked))
+            bar.controls.append(ft.IconButton(ft.Icons.SETTINGS, tooltip=t("cameras.settings"), on_click=self._settings_clicked))
         elif on_logout is not None:
-            bar.controls.append(ft.IconButton(ft.Icons.LOGOUT, tooltip="Log out", on_click=self._logout_clicked))
+            bar.controls.append(ft.IconButton(ft.Icons.LOGOUT, tooltip=t("cameras.logout"), on_click=self._logout_clicked))
         self._bar = bar
         if not manage:
             # chat's cameras tool: the page's header is above, so the empty top bar takes no room (and no spacing) and
@@ -357,14 +358,14 @@ class CamerasPage(ft.Container):
     def _refresh_priority_menu(self) -> None:
         height = theme.scaled(40)
         chosen = sum(1 for camera in self._cameras if camera["id"] in self._priority)
-        items = [ft.PopupMenuItem(content=ft.Text("Priority cameras", size=12, color=ft.Colors.GREY_500),
+        items = [ft.PopupMenuItem(content=ft.Text(t("cameras.priority"), size=12, color=ft.Colors.GREY_500),
                                   height=theme.scaled(30), disabled=True)]
         for camera in self._cameras:
             camera_id = camera["id"]
             items.append(ft.PopupMenuItem(
                 content=camera.get("name", ""), height=height, checked=camera_id in self._priority,
                 on_click=lambda e, c=camera_id: self.set_priority(c, c not in self._priority)))
-        items.append(ft.PopupMenuItem(content="None", height=height, on_click=lambda e: self.clear_priority()))
+        items.append(ft.PopupMenuItem(content=t("common.none"), height=height, on_click=lambda e: self.clear_priority()))
         self._priority_menu.items = items
         self._priority_menu.icon_color = ft.Colors.LIGHT_BLUE_300 if chosen else None
         self._priority_menu.visible = self._mode in (self.LIVE, self.TIMELINE) and bool(self._cameras)
@@ -628,7 +629,7 @@ class CamerasPage(ft.Container):
         else:
             cell.set_zoomable(True)
             cell.expand = True
-            bar = ft.Row([ft.IconButton(ft.Icons.ARROW_BACK, tooltip="All cameras",
+            bar = ft.Row([ft.IconButton(ft.Icons.ARROW_BACK, tooltip=t("cameras.all_cameras"),
                                         on_click=lambda e: self._show_timeline_grid()),
                           ft.Text(cell.camera_name(), size=18)])
             rows = [self._timeline, bar, cell]
@@ -732,14 +733,14 @@ class CamerasPage(ft.Container):
                                               asyncio.to_thread(Hub.get_camera_faces))
         groups, people = groups or [], people or []
         known = {person["name"]: person for person in people}
-        name = ft.Dropdown(label="Name", editable=True, enable_filter=True, autofocus=True, text=face.get("name") or "",
+        name = ft.Dropdown(label=t("cameras.name"), editable=True, enable_filter=True, autofocus=True, text=face.get("name") or "",
                            options=[ft.DropdownOption(key=person["name"], text=person["name"])
                                     for person in sorted(people, key=lambda p: p["name"].lower())])
         new_group = CameraGroupFields(visible=not groups)
-        group = ft.Dropdown(label="Group", value=self.NO_GROUP if groups else self.NEW_GROUP, visible=bool(groups),
-                            options=[ft.DropdownOption(key=self.NO_GROUP, text="no group")] +
+        group = ft.Dropdown(label=t("cameras.group"), value=self.NO_GROUP if groups else self.NEW_GROUP, visible=bool(groups),
+                            options=[ft.DropdownOption(key=self.NO_GROUP, text=t("cameras.no_group"))] +
                                     [ft.DropdownOption(key=str(g["id"]), text=g["name"]) for g in groups] +
-                                    [ft.DropdownOption(key=self.NEW_GROUP, text="New group…")])
+                                    [ft.DropdownOption(key=self.NEW_GROUP, text=t("cameras.new_group_ellipsis"))])
         if face.get("name") and groups:              # its group as it is, so saving it again leaves it
             group.value = str(face.get("group_id") or self.NO_GROUP)
 
@@ -791,11 +792,11 @@ class CamerasPage(ft.Container):
             dialog.open = False
             self.page.update()
 
-        actions = [ft.TextButton("Cancel", on_click=cancel), ft.Button("Save", on_click=save)]
+        actions = [ft.TextButton(t("common.cancel"), on_click=cancel), ft.Button(t("common.save"), on_click=save)]
         if face.get("name"):
-            actions.insert(0, ft.TextButton("Not this person", icon=ft.Icons.PERSON_OFF, on_click=unknown,
-                                            tooltip="Nobody known: unknown again"))
-        dialog = AppDialog(fit_width=False, modal=False, title=ft.Text("Who is this?"),
+            actions.insert(0, ft.TextButton(t("cameras.not_this_person"), icon=ft.Icons.PERSON_OFF, on_click=unknown,
+                                            tooltip=t("cameras.nobody_known")))
+        dialog = AppDialog(fit_width=False, modal=False, title=ft.Text(t("cameras.who_is_this")),
                                 content=ft.Column([name, group, new_group], tight=True, width=420),
                                 actions=actions, actions_alignment=ft.MainAxisAlignment.END)
         self.page.show_dialog(dialog)
@@ -817,10 +818,10 @@ class CamerasPage(ft.Container):
             self.page.update()
 
         when = CameraEventDialog.time_text(event["started_at"])
-        dialog = AppDialog(fit_width=False, modal=False, title=ft.Text("Delete event"),
-                                content=ft.Text(f"Delete \"{event.get('message') or 'event'}\" of {when}? Its snapshot and clip go too."),
-                                actions=[ft.TextButton("Cancel", on_click=cancel),
-                                         ft.TextButton("Delete", on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
+        dialog = AppDialog(fit_width=False, modal=False, title=ft.Text(t("cameras.delete_event")),
+                                content=ft.Text(t("cameras.delete_event_confirm", kind=event.get("message") or "event", camera=when)),
+                                actions=[ft.TextButton(t("common.cancel"), on_click=cancel),
+                                         ft.TextButton(t("common.delete"), on_click=delete, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
                                 actions_alignment=ft.MainAxisAlignment.END)
         self.page.show_dialog(dialog)
 
@@ -856,12 +857,12 @@ class CamerasPage(ft.Container):
         self._talk = TalkButton(camera["id"], self._single_tile, self._show_info, on_error=self._show_error) if enabled else None
         self._show_mute()
         self._show_zoom(None)
-        controls = [ft.IconButton(ft.Icons.ARROW_BACK, tooltip="All cameras", on_click=lambda e: self._show_grid()),
+        controls = [ft.IconButton(ft.Icons.ARROW_BACK, tooltip=t("cameras.all_cameras"), on_click=lambda e: self._show_grid()),
                     ft.Text(camera.get("name", ""), size=18), ft.Container(expand=True)]
         if enabled:
             controls += [self._zoom_wide, self._zoom_slider, self._zoom_tele, self._mute, self._talk]
         if self._change:
-            controls.append(ft.IconButton(ft.Icons.EDIT, tooltip="Name and login", on_click=lambda e: self._edit(camera)))
+            controls.append(ft.IconButton(ft.Icons.EDIT, tooltip=t("cameras.name_and_login"), on_click=lambda e: self._edit(camera)))
         bar = ft.Row(controls)
         self._single_tile.expand = True
         self._body.content = ft.Column([bar, self._zoomable(self._single_tile)], expand=True)
@@ -1096,10 +1097,10 @@ class CamerasPage(ft.Container):
         import time as _time
         snoozed = max(self._snoozed_until, CameraAlarmController.snoozed_until()) > _time.time()
         if snoozed:
-            self._safe_button.text = "Snoozed (Resume)"
+            self._safe_button.text = t("cameras.snoozed_resume")
             self._safe_button.icon = ft.Icons.NOTIFICATIONS_OFF_OUTLINED
         else:
-            self._safe_button.text = "We're safe"
+            self._safe_button.text = t("cameras.we_are_safe_short")
             self._safe_button.icon = ft.Icons.CHECK_CIRCLE_OUTLINE
         self._update()
 

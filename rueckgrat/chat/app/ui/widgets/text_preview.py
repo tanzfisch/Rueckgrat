@@ -6,6 +6,7 @@ import posixpath
 import re
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from .message_box import MessageBox
 from .copy_button import CopyButton
 from .markdown_blocks import MarkdownBlocks
@@ -56,7 +57,7 @@ class TextPreview(ft.Container):
                     ft.Text(name, color=theme.TEXT, weight=ft.FontWeight.BOLD, size=14, expand=True,
                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                     CopyButton(text),     # the whole file
-                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip="Close",
+                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=20, icon_color=theme.TEXT, tooltip=t("common.close"),
                                   on_click=self._close),
                 ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 pane,
@@ -113,11 +114,11 @@ class TextPreview(ft.Container):
             return
         data = await asyncio.to_thread(fetch)
         if data is None:
-            MessageBox.error(page, f"{posixpath.basename(name)} could not be fetched.")
+            MessageBox.error(page, t("files.fetch_error", name=posixpath.basename(name)))
             return
         text = decode(data)
         if text is None:
-            MessageBox.show(page, f"{posixpath.basename(name)} is not a text file.", "No preview", "info")
+            MessageBox.show(page, t("files.not_text_file", name=posixpath.basename(name)), t("files.no_preview"), "info")
             return
         page.overlay.append(cls(name, text))
         page.update()

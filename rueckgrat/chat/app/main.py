@@ -37,6 +37,7 @@ from app.utils.config import RueckgratConfig, WindowPlacement
 from app.utils.android_installer import AndroidInstaller
 
 from rueckgrat_client.common import get_logger, set_log_level, API_MIN, API_VERSION
+from rueckgrat_client.common.i18n import set_language, t
 logger = get_logger()
 
 TOKEN_REFRESH_SECONDS = 45 * 60
@@ -248,7 +249,7 @@ class App:
 
     def _confirm_exit(self, on_result):
         """the only way out of the app: on_result(True) once the user confirmed, False if not"""
-        MessageBox.show(self.page, "Do you want to close Rueckgrat?", kind="question", ok_text="Exit", on_result=on_result)
+        MessageBox.show(self.page, t("nav.exit_message"), kind="question", ok_text=t("nav.exit_confirm"), on_result=on_result)
 
     def _on_connection_state(self, state: str):
         self.connection_banner.on_state(self.page, state)
@@ -292,7 +293,7 @@ class App:
                        f"authority, so check that its fingerprint is the one of your hub (rueckgrat-caddy.cert on the hub, "
                        f"openssl x509 -noout -fingerprint -sha256 -in rueckgrat-caddy.cert):\n\nSHA-256 {trust.fingerprint()}\n\n"
                        f"Trust it, and the app only connects to this hub while it shows this certificate.")
-            if await MessageBox.open(self.page, message, title="New hub certificate", ok_text="Trust"):
+            if await MessageBox.open(self.page, message, title=t("auth.cert_new_title"), ok_text=t("auth.cert_trust")):
                 Hub.trust_certificate()
                 if self._current_name == "login":
                     self.navigate("login")   # built while the hub was not trusted: without its users
@@ -304,13 +305,11 @@ class App:
                                                 f"the app does not connect to it.\n\ntrusted: SHA-256 {trust.pinned_fingerprint()}\n"
                                                 f"shown now: SHA-256 {trust.fingerprint()}\n\n"
                                                 f"Forget the old one only if the hub got a new certificate on purpose.",
-                                     title="Hub certificate changed", ok_text="Forget the old one"):
+                                     title=t("auth.cert_changed_title"), ok_text=t("auth.cert_forget_old")):
                 Hub.forget_certificate()
                 await self._ask_trust()
         elif state == HubTrust.INVALID:
-            MessageBox.error(self.page, f"The certificate of the hub {trust.key()} can not be used: {trust.error()}\n\n"
-                                        f"Connect with a name the certificate is made for (e.g. rueckgrat.hub) or renew it "
-                                        f"on the hub.", title="Hub certificate")
+            MessageBox.error(self.page, t("auth.cert_invalid_detail", hub=trust.key(), error=trust.error()), title=t("auth.cert_title"))
 
     async def _restore_session(self):
         """stay logged in after a restart. hub not reachable: contacts anyway, the banner shows it and the heartbeat retries"""
@@ -323,7 +322,7 @@ class App:
             return
         await Hub.logout()
         self.navigate("login")
-        MessageBox.error(self.page, "your session has expired, please log in again", title="Logged out")
+        MessageBox.error(self.page, t("auth.session_expired"), title=t("auth.logged_out"))
 
     async def _heartbeat_loop(self):
         await self._check_health()      # right away: the capabilities before the first page is used
@@ -359,17 +358,14 @@ class App:
         self._compatibility = state
         if state == Hub.LEGACY:
             logger.warning("the hub reports no api version, it is probably older than this chat")
-            self.page.show_dialog(ft.SnackBar(ft.Text("This hub does not report its version, it is probably older than "
-                                                      "this chat. Update it if something does not work.")))
+            self.page.show_dialog(ft.SnackBar(ft.Text(t("chat.legacy_hub_hint"))))
         elif Hub.is_blocked():
             logger.error(f"incompatible hub: api {Hub.hub_api()} (release {Hub.hub_version() or 'unknown'}), "
                          f"this chat speaks {API_MIN} to {API_VERSION} (release {chat_version()})")
             await Hub.close_connection()
             self.page.run_task(self._update.check, True)    # #285 the build of the hub's release, right away
-            fix = "Update the hub to this chat's release." if state == Hub.TOO_OLD else "Update the chat to the hub's release."
-            MessageBox.error(self.page, f"The hub speaks API {Hub.hub_api()} (release {Hub.hub_version() or 'unknown'}), "
-                                        f"this chat speaks API {API_MIN} to {API_VERSION} (release {chat_version()}). "
-                                        f"{fix} Login and the connection stay blocked until then.", title="Incompatible hub")
+            fix = t("chat.incompatible_hub_fix_hub") if state == Hub.TOO_OLD else t("chat.incompatible_hub_fix_chat")
+            MessageBox.error(self.page, t("chat.incompatible_hub_detail", hub_api=Hub.hub_api(), hub_ver=Hub.hub_version() or t("common.unknown"), api_min=API_MIN, api_max=API_VERSION, chat_ver=chat_version(), fix=fix), title=t("chat.incompatible_hub"))
         elif was_blocked and Hub.has_stored_session():
             await Hub.refresh_session()     # fits again: the stored session connects the websocket
 
@@ -385,7 +381,7 @@ def get_image(image_filename: str) -> str:
         image_path = Paths.get_image_path() / image_filename
         if not image_path.exists():
             Hub.download_file(f"images/{image_filename}", Paths.get_image_path(),
-                              callback=lambda: Notifier.notify("Image ready", "A new image was generated"))
+                              callback=lambda: Notifier.notify(t("chat.image_ready"), t("chat.image_generated")))
     except Exception as e:
         logger.error(f"failed to handle incomming image: {repr(e)}")
 
@@ -404,7 +400,7 @@ def on_incomming_message(msg: dict):
             if msg["chat"].get("alarm"):    # #170 a task with its alarm: rings
                 AlarmBox.show(msg["chat"].get("content", ""))
             else:
-                Notifier.notify("Reply ready", msg["chat"].get("content", ""))
+                Notifier.notify(t("chat.reply_ready"), msg["chat"].get("content", ""))
         if "camera_alert" in msg:       # #287/#310 a surveillance event alarm
             CameraAlarmController.handle_alert(msg["camera_alert"])
         if "camera_alarm_cleared" in msg:
@@ -422,6 +418,7 @@ def on_incomming_message(msg: dict):
 def main():
     config = RueckgratConfig()
     set_log_level(config.log_level)
+    set_language(config.ui_language)
 
     logger.debug(
         f"platform: {platform.system()}"

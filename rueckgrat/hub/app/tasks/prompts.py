@@ -246,6 +246,7 @@ TOOL_CLASSIFY_PROMPT = """{project}TOOL (what it does, and the criteria for when
 TEXT:
 {text}
 
+The TEXT may be written in any language. Judge what it asks for, whatever its language, against the English TOOL description and criteria.
 {judge}
 Give the verdict and a one-line reason. Respond with json like this: {{"{name}": {{"verdict": "none", "reason": "..."}}}}
 """

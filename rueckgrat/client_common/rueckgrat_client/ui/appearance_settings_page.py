@@ -2,6 +2,7 @@
 import inspect
 import flet as ft
 
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui import theme
 from rueckgrat_client.ui.settings_section import SettingsSection
 
@@ -16,21 +17,32 @@ class AppearanceSettingsPage(ft.Column):
         self._saved_dark = theme.is_dark()
         self._saved_font_scale = str(theme.font_scale)
         self.dark_switch = ft.Switch(value=self._saved_dark)
-        options = [ft.DropdownOption(key=str(scale), text=f"{name} ({round(scale * 100)}%)") for name, scale in theme.FONT_SCALES.items()]
+        scale_labels = {
+            "small": t("settings.appearance.scale_small"),
+            "normal": t("settings.appearance.scale_normal"),
+            "large": t("settings.appearance.scale_large"),
+        }
+        options = [
+            ft.DropdownOption(key=str(scale), text=f"{scale_labels.get(name, name)} ({round(scale * 100)}%)")
+            for name, scale in theme.FONT_SCALES.items()
+        ]
         if theme.font_scale not in theme.FONT_SCALES.values():
-            options.append(ft.DropdownOption(key=str(theme.font_scale), text=f"custom ({round(theme.font_scale * 100)}%)"))
-        self.font_scale_edit = ft.Dropdown(label="Text size", value=self._saved_font_scale, options=options,
+            options.append(ft.DropdownOption(
+                key=str(theme.font_scale),
+                text=f"{t('settings.appearance.scale_custom')} ({round(theme.font_scale * 100)}%)",
+            ))
+        self.font_scale_edit = ft.Dropdown(label=t("settings.appearance.text_size"), value=self._saved_font_scale, options=options,
                                            **theme.STYLES["field"])
-        self.save_button = ft.Button("Save", on_click=self.on_click_save, style=theme.STYLES["button"]["style"])
+        self.save_button = ft.Button(t("common.save"), on_click=self.on_click_save, style=theme.STYLES["button"]["style"])
         self.controls = [
             SettingsSection(
-                "Mode",
-                ft.Text("stored on this device", color=theme.TEXT_DIM, size=12),
-                ft.Row([self.dark_switch, ft.Text("Dark mode", expand=True)]),
+                t("settings.appearance.mode"),
+                ft.Text(t("settings.appearance.stored_device"), color=theme.TEXT_DIM, size=12),
+                ft.Row([self.dark_switch, ft.Text(t("settings.appearance.dark_mode"), expand=True)]),
             ),
             SettingsSection(
-                "Text size",
-                ft.Text("on top of the system's text size, stored on this device", color=theme.TEXT_DIM, size=12),
+                t("settings.appearance.text_size"),
+                ft.Text(t("settings.appearance.text_size_hint"), color=theme.TEXT_DIM, size=12),
                 self.font_scale_edit,
             ),
             self.save_button,

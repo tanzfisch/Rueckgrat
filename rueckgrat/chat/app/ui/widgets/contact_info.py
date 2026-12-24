@@ -1,6 +1,7 @@
 import flet as ft
 from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.utils import Contact, Hub
 from rueckgrat_client.common import Utils
 from app.ui.widgets.message_box import MessageBox
@@ -23,18 +24,18 @@ class ContactInfo:
     def show(cls, page: ft.Page, contact: Contact):
         profile = Utils.get_nested_value(contact.data, ["profile"], {})
         fields = [
-            _field("gender", contact.get_gender()),
-            _field("role", contact.get_role()),
-            _field("personality", contact.get_persona()),
-            _field("background", profile.get("background_hook")),
-            _field("relationship", profile.get("relationship")),
-            _field("voice", contact.get_voice_id()),
-            _field("created", str(contact.data.get("created_at") or "")[:16]),
+            _field(t("contact_info.field_gender"), contact.get_gender()),
+            _field(t("contact_info.field_role"), contact.get_role()),
+            _field(t("contact_info.field_personality"), contact.get_persona()),
+            _field(t("contact_info.field_background"), profile.get("background_hook")),
+            _field(t("contact_info.field_relationship"), profile.get("relationship")),
+            _field(t("contact_info.field_voice"), contact.get_voice_id()),
+            _field(t("contact_info.field_created"), str(contact.data.get("created_at") or "")[:16]),
         ]
 
         memories = Hub.get_contact_memories(contact.get_id())
         memory_list = ft.ListView(spacing=8, padding=ft.Padding.only(top=8))
-        memory_tab = ft.Tab(label=f"Memories ({len(memories or [])})")
+        memory_tab = ft.Tab(label=t("contact_info.tab_memories", count=len(memories or [])))
 
         def delete_memory(row: ft.Row, button: ft.IconButton, memory_id: int):
             def delete():
@@ -43,18 +44,18 @@ class ContactInfo:
                 button.update()
                 if Hub.delete_contact_memory(contact.get_id(), memory_id):
                     memory_list.controls.remove(row)
-                    memory_tab.label = f"Memories ({len(memory_list.controls)})"
+                    memory_tab.label = t("contact_info.tab_memories", count=len(memory_list.controls))
                     if not memory_list.controls:
-                        memory_list.controls.append(ft.Text("Nothing remembered yet", color=theme.TEXT_DIM))
+                        memory_list.controls.append(ft.Text(t("contact_info.no_memories"), color=theme.TEXT_DIM))
                     memory_tab.update()
                     memory_list.update()
                 else:
                     button.disabled = False
                     button.update()
-                    MessageBox.error(page, "Could not delete the memory")
+                    MessageBox.error(page, t("contact_info.delete_memory_error"))
 
-            MessageBox.confirm(page, "Are you sure you want to delete this memory?", on_confirm=delete,
-                               title="Delete memory", ok_text="Delete")
+            MessageBox.confirm(page, t("contact_info.delete_memory_confirm"), on_confirm=delete,
+                               title=t("contact_info.delete_memory_title"), ok_text=t("common.delete"))
 
         def memory_row(m: dict) -> ft.Row:
             button = ft.IconButton(icon=ft.Icons.DELETE, width=40, height=40, style=theme.STYLES["icon_button"]["style"])
@@ -69,9 +70,9 @@ class ContactInfo:
             return row
 
         if memories is None:
-            memory_list.controls = [ft.Text("Could not load memories", color=theme.TEXT_DIM)]
+            memory_list.controls = [ft.Text(t("contact_info.load_memories_error"), color=theme.TEXT_DIM)]
         elif not memories:
-            memory_list.controls = [ft.Text("Nothing remembered yet", color=theme.TEXT_DIM)]
+            memory_list.controls = [ft.Text(t("contact_info.no_memories"), color=theme.TEXT_DIM)]
         else:
             memory_list.controls = [memory_row(m) for m in memories]
 
@@ -81,7 +82,7 @@ class ContactInfo:
             content=ft.Column(
                 expand=True,
                 controls=[
-                    ft.TabBar(tabs=[ft.Tab(label="Contact"), memory_tab]),
+                    ft.TabBar(tabs=[ft.Tab(label=t("contact_info.tab_contact")), memory_tab]),
                     ft.TabBarView(
                         expand=True,
                         controls=[
@@ -98,6 +99,6 @@ class ContactInfo:
                 modal=False,
                 title=ft.Text(contact.get_name()),
                 content=ft.Container(width=400, height=480, content=content),
-                actions=[ft.TextButton("Close", on_click=lambda e: page.pop_dialog(), style=theme.STYLES["button"]["style"])],
+                actions=[ft.TextButton(t("common.close"), on_click=lambda e: page.pop_dialog(), style=theme.STYLES["button"]["style"])],
             )
         )

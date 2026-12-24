@@ -6,6 +6,7 @@ a tap shows it in ImageOverlay"""
 import struct
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.utils import Hub
 from .image_overlay import ImageOverlay
 
@@ -48,5 +49,5 @@ class MermaidDiagram(ft.Container):
         async def enlarge(e):
             await ImageOverlay.open_fetched(self.page, "diagram.png", len(png), lambda: png)
         image = ft.Container(content=ft.Image(src=png, width=self._width(png), fit=ft.BoxFit.CONTAIN),
-                             alignment=ft.Alignment.CENTER_LEFT, on_click=enlarge, tooltip="Show the diagram")
+                             alignment=ft.Alignment.CENTER_LEFT, on_click=enlarge, tooltip=t("diagram.show"))
         return self._framed(image)

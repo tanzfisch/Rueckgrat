@@ -7,6 +7,7 @@ from typing import Callable
 import flet as ft
 
 from ..common.alarm_situation import AlarmSituation
+from ..common.i18n import t
 
 
 class AlarmOverlay:
@@ -77,7 +78,7 @@ class AlarmOverlay:
         self._title_text = ft.Text(title, size=16, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
         self._detail_text = ft.Text(detail, size=13, color=ft.Colors.WHITE_70)
         safe_btn = ft.Button(
-            "We're safe / False alarm / Snooze",
+            t("alarms.we_are_safe"),
             icon=ft.Icons.CHECK_CIRCLE_OUTLINE,
             bgcolor=ft.Colors.WHITE,
             color=ft.Colors.BLACK,

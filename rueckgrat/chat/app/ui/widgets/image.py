@@ -6,6 +6,7 @@ import flet as ft
 
 from .image_overlay import ImageOverlay
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from rueckgrat_client.common import get_logger
 from app.utils import Paths
@@ -56,7 +57,7 @@ class Image(ft.Stack):
                 top=4, right=4,
                 content=ft.IconButton(
                     icon=ft.Icons.INFO_OUTLINE,
-                    tooltip="image details",
+                    tooltip=t("gallery.image_details"),
                     width=40,
                     height=40,
                     style=theme.STYLES["icon_button"]["style"],

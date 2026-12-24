@@ -2,6 +2,7 @@ import flet as ft
 
 from rueckgrat_client.ui import theme
 from rueckgrat_client.common import Debounce
+from rueckgrat_client.common.i18n import t
 
 
 class LoginView(ft.Container):
@@ -11,13 +12,13 @@ class LoginView(ft.Container):
     def __init__(self, login, message: str = "", **kwargs):
         self._login = login
         submit = Debounce(self._submit)     # #282 a fast double click or enter logs in once
-        self._name = ft.TextField(label="Name", autofocus=True, width=theme.scaled(320), on_submit=submit)
-        self._password = ft.TextField(label="Password", password=True, can_reveal_password=True, width=theme.scaled(320),
+        self._name = ft.TextField(label=t("auth.name"), autofocus=True, width=theme.scaled(320), on_submit=submit)
+        self._password = ft.TextField(label=t("auth.password"), password=True, can_reveal_password=True, width=theme.scaled(320),
                                       on_submit=submit)
         self._error = ft.Text(message, color=ft.Colors.ERROR, visible=bool(message))
         super().__init__(expand=True, alignment=ft.Alignment.CENTER, content=ft.Column(
-            [ft.Text("Rückgrat surveillance", size=22), self._name, self._password, self._error,
-             ft.Button("Login", on_click=submit)],
+            [ft.Text(t("auth.surveillance_title"), size=22), self._name, self._password, self._error,
+             ft.Button(t("auth.login"), on_click=submit)],
             tight=True, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.CENTER), **kwargs)
 
     async def _submit(self):

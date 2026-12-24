@@ -2,6 +2,7 @@
 apart) and which importance levels (the alarm category of the first alarm rule that matches an event, Unmatched when
 no rule matches) show, in three columns of checkboxes, as tall as their entries. a change shows at once, the timeline draws anew"""
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 from .camera_categories_dialog import CameraCategoriesDialog
@@ -28,9 +29,9 @@ class CameraFilterDialog(AppDialog):
         self._timeline = timeline
         self._columns = ft.Row([], spacing=16, run_spacing=12, wrap=True, vertical_alignment=ft.CrossAxisAlignment.START)
         self._content = ft.Column([self._columns], tight=True, scroll=ft.ScrollMode.AUTO)
-        super().__init__(title=ft.Text("Filter"), content=self._content,
-                         actions=[ft.TextButton("Reset all", on_click=self._reset_clicked),
-                                  ft.Button("Done", on_click=self._done_clicked)],
+        super().__init__(title=ft.Text(t("camera_filter.title")), content=self._content,
+                         actions=[ft.TextButton(t("camera_filter.reset_all"), on_click=self._reset_clicked),
+                                  ft.Button(t("common.done"), on_click=self._done_clicked)],
                          actions_alignment=ft.MainAxisAlignment.END, **kwargs)
         self.fill()
 
@@ -55,7 +56,7 @@ class CameraFilterDialog(AppDialog):
 
     def _column(self, title: str, boxes: list[ft.Checkbox], show_all, show_none) -> ft.Container:
         head = ft.Row([ft.Text(title, size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY_500, expand=True),
-                       ft.TextButton("All", on_click=show_all), ft.TextButton("None", on_click=show_none)], spacing=0)
+                       ft.TextButton(t("common.all"), on_click=show_all), ft.TextButton(t("common.none"), on_click=show_none)], spacing=0)
         # the checkboxes as tall as they are: the dialog's content scrolls as a whole when the window is too low
         return ft.Container(ft.Column([head, ft.Column(boxes, spacing=0, tight=True)], spacing=0, tight=True),
                             width=self.COLUMN_WIDTH)

@@ -1,5 +1,6 @@
 import os
 import flet as ft
+from rueckgrat_client.common.i18n import t
 
 from rueckgrat_client.common import get_logger
 logger = get_logger()
@@ -81,7 +82,7 @@ class StatusWidget(ft.Row):
             row = self.job_rows.get(job_id)
             if row is None:
                 row = ft.Row([ft.Text("", size=12), ft.ProgressBar(value=0, width=120),
-                              ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, tooltip="cancel the job",
+                              ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, tooltip=t("backroom.cancel_job_tooltip"),
                                             on_click=lambda e, job_id=job_id: self._cancel_job(e, job_id))], spacing=8,
                              data=self._conversation_id)     # #244 the conversation the row belongs to
                 self.job_rows[job_id] = row

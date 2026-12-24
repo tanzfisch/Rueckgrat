@@ -1,6 +1,7 @@
 import os
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from app.ui import BasePage
 from app.ui.widgets import Header
@@ -50,7 +51,7 @@ class WizardPage(BasePage):
         self.subtitle_text = ft.Text("", color=theme.TEXT_LABEL, visible=False)
         self.content_slot = ft.Container(expand=True)
         self.submit_btn = ft.Button("...", on_click=self.on_submit, expand=True, **theme.STYLES["button"])
-        self.cancel_btn = ft.Button("Cancel", on_click=self.on_cancel, expand=True, visible=False, **theme.STYLES["button"])
+        self.cancel_btn = ft.Button(t("common.cancel"), on_click=self.on_cancel, expand=True, visible=False, **theme.STYLES["button"])
 
         self.controls = [
             ft.Container(
