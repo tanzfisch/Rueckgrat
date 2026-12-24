@@ -1161,12 +1161,6 @@ function updateDeployElapsed() {
   });
 }
 
-function revisionText(rev) {
-  const text = String(rev || "").trim();
-  if (!text) return "-";
-  return /^rev[-_ ]/i.test(text) ? text : ("rev " + text);
-}
-
 function runtimeBadge(n) {
   const state = n.runtime_state || "";
   if (!state) return "";
@@ -1194,9 +1188,8 @@ function renderDeployStrip(n) {
   const canceled = status === "Canceled";
   const canceling = status === "Canceling\u2026";
   const canCancel = !failed && !canceled && !canceling;
-  const target = d.target_revision || n.desired_revision || "";
   let message = d.message || "";
-  if (status === "Pending") message = "Waiting for the node to pick up " + (n.desired_revision || "the new revision");
+  if (status === "Pending") message = "Waiting for the node to pick up the update";
   if (status === "Queued" && !message) message = "Queued for deployment";
   if (canceled && !message) message = "Canceled by user";
   if (canceling && !message) message = "Cancel requested\u2026";
@@ -1218,9 +1211,8 @@ function renderDeployStrip(n) {
   return (
     '<div class="' + cls + '">' +
       '<div class="deploy-head">' +
-        (target ? '<span class="muted">' + escapeHtml(target) + '</span>' : '') +
         (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
-        (message ? '<span class="muted">' + ((target || started) ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
+        (message ? '<span class="muted">' + (started ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
         (canCancel ? '<button type="button" class="secondary deploy-cancel-btn" data-cancel-node="' + nid + '">Cancel</button>' : '') +
       '</div>' +
       deployBarHtml(d, failed || canceled) +
@@ -1274,7 +1266,6 @@ function renderNodes(nodes, validBackends) {
     const dotClass = n.online ? "dot-ok" : "dot-offline";
     const statusText = n.online ? "Online" : "Offline";
     const deployStatus = n.deploy_status || (n.synced ? "Synced" : "Pending");
-    const syncText = deployStatus === "Pending" ? ("Pending " + (n.desired_revision || "")) : deployStatus;
     const backendOpts = validBackends.map(b =>
       '<option value="' + escapeHtml(b) + '" ' + (effectiveGpu === b ? "selected" : "") + '>' + escapeHtml(b) + '</option>'
     ).join("");
@@ -1288,7 +1279,7 @@ function renderNodes(nodes, validBackends) {
             ' <span class="muted">(' + escapeHtml(n.mode) + (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") + ')</span>' +
           '</div>' +
           '<div class="node-head-actions" style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">' +
-            '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span><span class="muted"> &middot; ' + escapeHtml(syncText) + ' &middot; ' + escapeHtml(revisionText(n.applied_revision)) + '</span>' + runtimeBadge(n) +
+            '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span><span class="muted"> &middot; ' + escapeHtml(deployStatus) + '</span>' + runtimeBadge(n) +
             '<button type="button" class="secondary" style="padding:.2rem .55rem;font-size:.8rem" data-update-node="' + nid + '">Update agent</button>' +
             '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" data-remove-node="' + nid + '">Remove node</button>' +
           '</div>' +
@@ -1494,7 +1485,7 @@ async function doSaveNodeOverrides(nodeId) {
     });
     dirtyNodes.delete(nodeId);
     if (node) Object.assign(node, updated);
-    setNodeSaveMsg(nodeId, "Saved \u2014 deploying " + (updated.desired_revision || "next revision"), "ok");
+    setNodeSaveMsg(nodeId, "Saved \u2014 deploying", "ok");
     await loadState();
     return true;
   } catch (err) {
@@ -1522,7 +1513,7 @@ async function toggleCompose(nodeId) {
   pre.classList.remove("hidden");
   try {
     const data = await apiFetch("/api/cluster/nodes/" + encodeURIComponent(nodeId) + "/compose");
-    pre.textContent = "# revision: " + data.revision + "\n# source: " + data.source_url + "\n\n" + data.compose_yml + "\n# .env\n" + data.env_file;
+    pre.textContent = "# source: " + data.source_url + "\n\n" + data.compose_yml + "\n# .env\n" + data.env_file;
   } catch (err) {
     pre.textContent = "Error: " + err.message;
   }

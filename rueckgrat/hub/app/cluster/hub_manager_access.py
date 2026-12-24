@@ -29,7 +29,7 @@ class HubManagerAccess:
         "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
         "::1/128", "fc00::/7", "fe80::/10",
     ))
-    _PAGES = ("/", "/dashboard", "/cluster", "/logs", "/users", "/analytics", "/debug", "/hub-logo.png", "/hub-favicon.png")
+    _PAGES = ("/", "/dashboard", "/cluster", "/logs", "/users", "/analytics", "/protocols", "/debug", "/hub-logo.png", "/hub-favicon.png")
     # called by rueckgrat-agent, not by Hub Management
     _AGENT_PATHS = ("/api/cluster/heartbeat",)
     _AGENT_PREFIXES = ("/api/cluster/local-source/",)

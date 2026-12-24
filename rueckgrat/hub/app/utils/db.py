@@ -4173,7 +4173,7 @@ class ChatDB:
             cursor = conn.execute("SELECT id, username, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, created_at FROM users ORDER BY id")
             return [dict(row) for row in cursor.fetchall()]
 
-    def hub_stats(self, active_minutes: int = 10) -> dict:
+    def hub_stats(self, active_minutes: int = 24 * 60) -> dict:
         """counts for Hub Management: running agent jobs, users, users active in the last active_minutes.
         active = wrote a message, logged in or refreshed their login in that time (an open app that only reads is not seen)"""
         since = datetime.now(timezone.utc) - timedelta(minutes=active_minutes)
@@ -4189,7 +4189,17 @@ class ChatDB:
                 ) OR EXISTS (
                     SELECT 1 FROM refresh_tokens t WHERE t.user_id = u.id AND (t.created_at >= ? OR t.last_used_at >= ?)
                 )""", (since_message, since_token, since_token)).fetchone()[0]
-        return {"running_agent_jobs": agents, "users": users, f"active_last_{active_minutes}min": active}
+        return {"running_agent_jobs": agents, "users": users, "active_users": active}
+
+    def cameras_online(self) -> int:
+        """#273 the cameras that are streaming now: enabled, their streams resolved (status ok) and no feed interruption
+        or camera down event that goes on (ended_at IS NULL, also when it is suppressed)"""
+        with self.get_connection() as conn:
+            return conn.execute("""
+                SELECT COUNT(*) FROM cameras c WHERE c.enabled = 1 AND c.status = 'ok' AND NOT EXISTS (
+                    SELECT 1 FROM camera_events e WHERE e.camera_id = c.id AND e.ended_at IS NULL
+                    AND e.kind IN ('feed_interrupted', 'camera_down')
+                )""").fetchone()[0]
 
     def create_user_with_invite(self, username: str, passwd: str, token: str, email: str | None = None) -> tuple[int | None, str | None]:
         """
@@ -4736,6 +4746,16 @@ class ChatDB:
         except Exception as e:
             logger.error(f"failed recording per-host inference usage: {e}")
             return 0
+
+    def get_inference_usage_since(self, since: str) -> list[dict]:
+        """the logged LLM inferences finished at or after since (UTC text in USAGE_TIME_FORMAT), oldest first:
+        created_at, model, llm, completion_tokens, latency_ms and tokens_per_sec of each, for the Dashboard's
+        24 hour LLM telemetry"""
+        with self.get_connection() as conn:
+            rows = conn.execute("""
+                SELECT created_at, model, llm, completion_tokens, latency_ms, tokens_per_sec
+                FROM inference_usage WHERE created_at >= ? ORDER BY created_at, id""", (since,)).fetchall()
+        return [dict(r) for r in rows]
 
     @classmethod
     def usage_range_start(cls, range_key: str) -> str | None:
