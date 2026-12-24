@@ -314,7 +314,8 @@ The hub is managed in the browser on the Hub Management pages. Sign in with an a
 - **Cluster** (`/cluster`): nodes, services, [Project NOMAD](#offline-with-project-nomad) and the cluster settings
 - **Logs** (`/logs`): the combined logs of all nodes, and the log level of the hub and its nodes
 - **Users** (`/users`): create users, reset passwords, set permissions and admin access, and manage signup invites
-- **Debug** (`/debug`): offline simulation, maintenance status and run now, and the agent protocols
+- **Protocols** (`/protocols`): the agent protocols (decision traces of the agent jobs and the task and companion passes)
+- **Debug** (`/debug`): offline simulation, maintenance status and run now
 
 **Note: A new invite token is shown only once, copy it immediately.**
 

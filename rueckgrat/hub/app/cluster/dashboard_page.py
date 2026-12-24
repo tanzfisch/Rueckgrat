@@ -59,6 +59,13 @@ class DashboardPage:
   .gpu-live-val { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .gpu-live-note { grid-column: 1 / -1; font-size: .78rem; }
   .llm-live-head { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
+  .llm-live-chart { margin-top: 1rem; }
+  .llm-live-chart-title { font-size: .78rem; margin-bottom: .3rem; }
+  .llm-live-chart svg { display: block; width: 100%; height: 130px; }
+  .llm-live-chart .bar { fill: var(--accent); }
+  .llm-live-chart .bar:hover { fill: var(--accent-hover); }
+  .llm-live-chart .axis { stroke: var(--border); stroke-width: 1; }
+  .llm-live-chart text { fill: var(--muted); font-size: 10px; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
   .section-head h2 { margin-bottom: .9rem; }
   .updates-card { transition: border-color .15s ease, background-color .15s ease; }
@@ -134,7 +141,6 @@ class DashboardPage:
       <h2>Capabilities</h2>
       <div id="capStrip" class="cap-strip"><span class="muted">Loading...</span></div>
       <div id="dashSimulatedOffline" class="hidden" style="margin-top:.6rem"><span class="cap" style="color:#fbbf24;border-color:#6b4f12" title="Debug Tools: Offline Simulation"><span class="status-dot dot-warn"></span>Simulated offline is on: the hub acts as if there were no internet</span></div>
-      <div id="dashNomad" class="muted" style="margin-top:.6rem;font-size:.9rem"></div>
     </section>
 
     <section id="dashNodes">
@@ -156,7 +162,7 @@ class DashboardPage:
     </section>
 
     <section id="dashActivity">
-      <h2>Hub Activity &amp; Maintenance</h2>
+      <h2>Activity</h2>
       <div id="dashActivityGrid" class="activity-grid"><p class="muted">Loading activity...</p></div>
     </section>
 """
@@ -171,8 +177,8 @@ const CAPABILITY_LABELS = {
   decision: "Decision",
   embedding: "Embedding",
   internet: "Internet",
-  library: "Library",
-  offline_map: "Offline map",
+  library: "NOMAD Library",
+  offline_map: "NOMAD Map",
 };
 
 const MODEL_SLOT_LABELS = {
@@ -190,12 +196,6 @@ function fmtGb(v) { return (Number(v) || 0).toFixed(1); }
 
 function liveNumber(v) {
   return (typeof v === "number" && isFinite(v) && v >= 0) ? v : null;
-}
-
-function dashRevisionText(rev) {
-  const text = String(rev || "").trim();
-  if (!text) return "-";
-  return /^rev[-_ ]/i.test(text) ? text : ("rev " + text);
 }
 
 function dashNodeRoles(n) {
@@ -228,8 +228,7 @@ function deployBadge(n) {
   else if (status === "Failed") cls = "pill err";
   else if (status === "Canceled") cls = "pill";
   else cls = "pill pending";
-  const text = status === "Pending" && n.desired_revision ? ("Pending " + n.desired_revision) : status;
-  return '<span class="' + cls + '">' + escapeHtml(text) + '</span>';
+  return '<span class="' + cls + '">' + escapeHtml(status) + '</span>';
 }
 
 function runtimeBadge(n) {
@@ -281,9 +280,8 @@ function renderDashDeployStrip(n) {
   const failed = status === "Failed";
   const canceled = status === "Canceled";
   const canceling = status === "Canceling\u2026";
-  const target = d.target_revision || n.desired_revision || "";
   let message = d.message || "";
-  if (status === "Pending") message = "Waiting for the node to pick up " + (n.desired_revision || "the new revision");
+  if (status === "Pending") message = "Waiting for the node to pick up the update";
   if (status === "Queued" && !message) message = "Queued for deployment";
   if (canceled && !message) message = "Canceled by user";
   if (canceling && !message) message = "Cancel requested\u2026";
@@ -305,9 +303,8 @@ function renderDashDeployStrip(n) {
   return (
     '<div class="' + cls + '">' +
       '<div class="deploy-head">' +
-        (target ? '<span class="muted">' + escapeHtml(target) + '</span>' : '') +
         (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
-        (message ? '<span class="muted">' + ((target || started) ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
+        (message ? '<span class="muted">' + (started ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
       '</div>' +
       deployBarHtml(d, failed || canceled) +
       logHtml +
@@ -637,35 +634,6 @@ function renderDashSummary(data) {
     statCard("Deploy Status", '<span style="font-size:1rem">' + deployValue + '</span>', '<a href="/cluster">Details in Cluster</a>');
 }
 
-function renderDashNomad(nomad, hub) {
-  const el = document.getElementById("dashNomad");
-  if (!el) return;
-  nomad = nomad || {};
-  const caps = (hub && hub.capabilities) || {};
-  const url = nomad.hub_url || nomad.url || "";
-  if (!nomad.enabled && !url) {
-    el.innerHTML = 'NOMAD (Offline Knowledge): <span class="muted">not configured</span> &middot; <a class="manage-link" href="/cluster">Set up in Cluster</a>';
-    return;
-  }
-  const parts = [];
-  if (url) {
-    parts.push('<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + escapeHtml(url) + '</a>');
-  }
-  if (nomad.enabled && !nomad.url) parts.push('<span style="color:#eab308">no address</span>');
-  if (nomad.library !== null && nomad.library !== undefined) {
-    parts.push("library " + (caps.library ? "available" : "not available"));
-    parts.push("offline map " + (caps.offline_map ? "available" : "not available"));
-  }
-  if (nomad.kiwix_url) {
-    parts.push('<a href="' + escapeHtml(nomad.kiwix_url) + '" target="_blank" rel="noopener">Kiwix library</a>');
-  }
-  if (nomad.meilisearch_port && nomad.meilisearch_port !== 8600) parts.push("Meilisearch port " + escapeHtml(String(nomad.meilisearch_port)));
-  if (nomad.url && nomad.hub_url && nomad.hub_url.replace(/\/$/, "") !== nomad.url) {
-    parts.push('<span style="color:#eab308">hub currently uses ' + escapeHtml(nomad.hub_url) + (nomad.hub_source ? " (" + escapeHtml(nomad.hub_source) + ")" : "") + '</span>');
-  }
-  el.innerHTML = "NOMAD (Offline Knowledge): " + (parts.join(" &middot; ") || '<span class="muted">configured</span>');
-}
-
 function renderDashCapabilities(hub) {
   const caps = (hub && hub.capabilities) || {};
   const expected = new Set((hub && hub.expected) || []);
@@ -759,6 +727,49 @@ function renderDashLive(n, telemetry) {
   return '<div class="gpu-live">' + rows.join("") + stale + '</div>';
 }
 
+function dashLlmSeen(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d)) return "-";
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString()
+    : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function renderDashLlmChart(series) {
+  const buckets = Array.isArray(series) ? series : [];
+  if (!buckets.length) return "";
+  const W = 720, H = 130, left = 30, right = 6, top = 8, bottom = 20;
+  const plotW = W - left - right, plotH = H - top - bottom;
+  const calls = buckets.map(b => Number(b.calls) || 0);
+  const maxCalls = Math.max(1, ...calls);
+  const slot = plotW / buckets.length;
+  const barW = Math.max(2, slot * 0.7);
+  let svg = '<line class="axis" x1="' + left + '" y1="' + (top + plotH) + '" x2="' + (W - right) + '" y2="' + (top + plotH) + '"></line>';
+  svg += '<text x="' + (left - 5) + '" y="' + (top + 8) + '" text-anchor="end">' + maxCalls + '</text>';
+  svg += '<text x="' + (left - 5) + '" y="' + (top + plotH) + '" text-anchor="end">0</text>';
+  buckets.forEach((b, i) => {
+    const h = calls[i] / maxCalls * plotH;
+    const x = left + i * slot + (slot - barW) / 2;
+    const start = b.start ? new Date(b.start) : null;
+    const label = start && !isNaN(start) ? start.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const tokens = Number(b.completion_tokens) || 0;
+    svg += '<rect class="bar" x="' + x.toFixed(1) + '" y="' + (top + plotH - h).toFixed(1) + '" width="' + barW.toFixed(1) +
+      '" height="' + h.toFixed(1) + '"><title>' + escapeHtml(label) + ': ' + calls[i] + (calls[i] === 1 ? ' call' : ' calls') +
+      ', ' + tokens.toLocaleString() + ' completion tokens</title></rect>';
+    if (i % 6 === 0 && start && !isNaN(start)) {
+      svg += '<text x="' + (left + i * slot + slot / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' +
+        escapeHtml(start.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })) + '</text>';
+    }
+  });
+  const total = calls.reduce((a, c) => a + c, 0);
+  return (
+    '<div class="llm-live-chart">' +
+      '<div class="llm-live-chart-title muted">LLM calls per hour &middot; last 24 hours &middot; ' + total + (total === 1 ? ' call' : ' calls') + '</div>' +
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="LLM calls per hour over the last 24 hours">' + svg + '</svg>' +
+    '</div>'
+  );
+}
+
 function renderDashLlmTelemetry(t) {
   const el = document.getElementById("dashLlmLive");
   if (!el) return;
@@ -773,25 +784,26 @@ function renderDashLlmTelemetry(t) {
   );
   const models = Array.isArray(t.models) ? t.models : [];
   if (!models.length) {
-    html += '<p class="muted">No LLM inferences recorded yet. Tokens per second appear here after the first reply.</p>';
+    html += '<p class="muted">No LLM inferences in the last 24 hours. Tokens per second appear here after the first reply.</p>';
   } else {
-    html += '<table class="svc-table"><thead><tr><th>Model</th><th>Tokens/s (last)</th><th>Tokens/s (avg)</th><th>Calls</th><th>In flight</th><th>Last seen</th></tr></thead><tbody>' +
+    html += '<table class="svc-table"><thead><tr><th>Model</th><th>Machine</th><th>Tokens/s (last)</th><th>Tokens/s (avg)</th><th>Calls</th><th>In flight</th><th>Last seen</th></tr></thead><tbody>' +
       models.map(m => {
-        const seen = m.last_seen ? new Date(m.last_seen) : null;
         return (
           '<tr>' +
             '<td>' + escapeHtml(m.model || "unknown") + '</td>' +
+            '<td>' + (m.host ? escapeHtml(m.host) : '<span class="muted">&mdash;</span>') + '</td>' +
             '<td>' + (Number(m.tokens_per_sec) || 0).toFixed(1) + '</td>' +
             '<td>' + (Number(m.avg_tokens_per_sec) || 0).toFixed(1) + '</td>' +
             '<td>' + (Number(m.samples) || 0) + '</td>' +
             '<td>' + (Number(m.in_flight) || 0) + '</td>' +
-            '<td class="muted">' + (seen && !isNaN(seen) ? escapeHtml(seen.toLocaleTimeString()) : "-") + '</td>' +
+            '<td class="muted">' + escapeHtml(dashLlmSeen(m.last_seen)) + '</td>' +
           '</tr>'
         );
       }).join("") +
       '</tbody></table>' +
-      '<div class="stat-sub">Average over the last ' + Math.round((Number(t.window_seconds) || 300) / 60) + ' minutes.</div>';
+      '<div class="stat-sub">Average over the last ' + Math.round((Number(t.window_seconds) || 86400) / 3600) + ' hours.</div>';
   }
+  html += renderDashLlmChart(t.series);
   el.innerHTML = html;
 }
 
@@ -822,7 +834,6 @@ function renderDashNodes(nodes, gpuTelemetry) {
           '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? "Online" : "Offline") + '</span> &middot; ' + escapeHtml(n.mode || "") +
           (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") +
           (n.agent_update_pending ? ' &middot; <span style="color:#fbbf24">update to ' + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ' queued</span>' : "") +
-          ' &middot; ' + escapeHtml(dashRevisionText(n.applied_revision)) +
         '</div>' +
         renderDashDeployStrip(n) +
         '<div class="role-pills">' + renderDashRolePills(roles) + '</div>' +
@@ -886,9 +897,9 @@ function renderDashActivity(stats) {
     (mem.without_vector ? " · " + mem.without_vector + " without vector" : "");
   el.innerHTML =
     activityItem("Users", stats.users || 0) +
-    activityItem("Active users", stats.active_last_10min || 0, "last 10 min") +
+    activityItem("Active users", stats.active_users || 0, "last 24h") +
     activityItem("Running agent jobs", stats.running_agent_jobs || 0) +
-    activityItem("Cameras", stats.cameras || 0) +
+    activityItem("Cameras", (stats.cameras_online || 0) + ' <span class="muted" style="font-size:.9rem">/ ' + (stats.cameras || 0) + '</span>', "online") +
     activityItem("Memory summaries", memValue, memSub);
 }
 
@@ -902,7 +913,6 @@ function renderDashboard(data) {
   renderDashCapabilities(data.hub || {});
   const simulated = document.getElementById("dashSimulatedOffline");
   if (simulated) simulated.classList.toggle("hidden", !data.simulate_offline);
-  renderDashNomad(data.nomad || {}, data.hub || {});
   renderDashNodes(data.nodes || [], data.gpu_telemetry || []);
   renderDashLlmTelemetry(data.llm_telemetry);
   renderDashServices(data.services || [], data.models || {});

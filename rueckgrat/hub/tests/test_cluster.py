@@ -1035,7 +1035,7 @@ def test_hub_manager_log_views_have_copy_buttons_and_deploy_log_stays_until_sync
         assert "trackDeployLogToggles(" in html
     assert 'data-copy-log="compose_' in cluster
     assert 'id="logCopy"' in client.get("/logs").text
-    assert "dbg-text-wrap" in client.get("/debug").text
+    assert "dbg-text-wrap" in client.get("/protocols").text
 
 
 def test_planner_model_choices_and_dynamic_role_estimates():
@@ -1590,7 +1590,7 @@ def test_dashboard_api_requires_auth_and_returns_overview(client, db, fake_agent
     assert services["tts"]["node_id"] == "worker-gpu-1"
     assert services["llama"]["models"][0]["slot"] == "llama"
     assert services["tts"]["models"][0]["id"] == data["models"]["tts"]
-    for key in ("users", "active_last_10min", "running_agent_jobs", "cameras", "memory"):
+    for key in ("users", "active_users", "running_agent_jobs", "cameras", "cameras_online", "memory"):
         assert key in data["stats"]
 
 
@@ -1632,8 +1632,92 @@ def test_dashboard_api_reads_hub_state_and_db_stats(manager, db):
     assert data["hub"]["capabilities"]["llm"] is True
     assert "tts" in data["hub"]["expected"]
     assert data["stats"]["available"] is True
-    assert data["stats"]["users"] == db.hub_stats(active_minutes=10)["users"]
+    assert data["stats"]["users"] == db.hub_stats()["users"]
     assert data["stats"]["cameras"] == len(db.get_cameras())
+
+
+def _dashboard_app(manager, db, cameras=None):
+    app = FastAPI()
+    db.create_user("martin", "hash", is_admin=True)
+
+    def fake_user(request: Request) -> str:
+        if request.headers.get("authorization") != "Bearer admin-jwt":
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        return "martin"
+
+    app.state.db = db
+    if cameras is not None:
+        app.state.cameras = cameras
+    app.include_router(ClusterRouter(lambda: manager, fake_user, hub_version="9.9.9").get_router())
+    return TestClient(app)
+
+
+def _dashboard_stats(client):
+    return client.get("/api/dashboard", headers={"Authorization": "Bearer admin-jwt"}).json()["stats"]
+
+
+def test_dashboard_active_users_count_the_last_24_hours(manager, db):
+    from datetime import timedelta
+    now = datetime.now(timezone.utc)
+    ids = {}
+    for name in ("recent_message", "day_old_login", "old_message", "idle"):
+        db.create_user(name, "hash")
+        ids[name] = db.get_user_id(name)
+    contact = db.create_contact(ids["recent_message"], "aiko")
+    recent = db.create_conversation(ids["recent_message"], contact)
+    contact = db.create_contact(ids["old_message"], "aiko")
+    old = db.create_conversation(ids["old_message"], contact)
+    recent_message = db.add_message(recent, "user", "hi", "recent_message")
+    old_message = db.add_message(old, "user", "hi", "old_message")
+    db.add_refresh_token(ids["day_old_login"], "token-day-old", 30)
+    stamp = lambda t: t.strftime("%Y-%m-%d %H:%M:%S")
+    with db.get_connection() as conn:
+        conn.execute("UPDATE messages SET timestamp = ? WHERE id = ?", (stamp(now - timedelta(hours=2)), recent_message))
+        conn.execute("UPDATE messages SET timestamp = ? WHERE id = ?", (stamp(now - timedelta(hours=30)), old_message))
+        # logged in 20 hours ago: outside 10 minutes, inside 24 hours
+        conn.execute("UPDATE refresh_tokens SET created_at = ? WHERE user_id = ?",
+                     ((now - timedelta(hours=20)).isoformat(timespec="seconds"), ids["day_old_login"]))
+        conn.commit()
+
+    assert db.hub_stats()["active_users"] == 2
+    assert db.hub_stats(active_minutes=10)["active_users"] == 0
+    stats = _dashboard_stats(_dashboard_app(manager, db))
+    assert stats["active_users"] == 2
+    assert "active_last_10min" not in stats
+
+
+def test_dashboard_cameras_count_online_of_total(manager, db):
+    user = db.create_user("ann", "hash")
+    cams = db.save_cameras(user, [{"uid": f"host:10.0.0.{i}", "host": f"10.0.0.{i}"} for i in range(1, 6)])
+    ok, interrupted, down, needs_login, disabled = cams
+    for camera in (ok, interrupted, down, disabled):
+        db.set_camera_streams(camera, [{"kind": "main", "url": "rtsp://x"}], "ok")
+    db.set_camera_streams(needs_login, [], "needs login")
+    db.update_camera(disabled, enabled=False)
+    db.save_camera_event(interrupted, user, {"uid": "f1", "kind": "feed_interrupted", "started_at": 1.0, "ended_at": None}, "", "", "", [])
+    db.save_camera_event(down, user, {"uid": "f2", "kind": "camera_down", "started_at": 1.0, "ended_at": None}, "", "", "", [])
+    # an interruption that ended does not count against the camera
+    db.save_camera_event(ok, user, {"uid": "f3", "kind": "feed_interrupted", "started_at": 1.0, "ended_at": 2.0}, "", "", "", [])
+
+    assert db.cameras_online() == 1
+    stats = _dashboard_stats(_dashboard_app(manager, db))
+    assert (stats["cameras_online"], stats["cameras"]) == (1, 5)
+
+    class RelayDown:
+        def available(self):
+            return False
+
+    stats = _dashboard_stats(_dashboard_app(manager, db, RelayDown()))
+    assert (stats["cameras_online"], stats["cameras"]) == (0, 5)
+
+
+def test_dashboard_activity_section_is_renamed_and_shows_the_new_windows(client):
+    html = client.get("/dashboard").text
+    assert "<h2>Activity</h2>" in html
+    assert "Hub Activity" not in html
+    assert 'activityItem("Active users", stats.active_users || 0, "last 24h")' in html
+    assert "last 10 min" not in html
+    assert 'activityItem("Cameras", (stats.cameras_online || 0)' in html and ', "online") +' in html
 
 
 def test_stack_renderer_hub_renders_caddy_and_caddyfile_without_agent_port_collision():
@@ -2303,8 +2387,14 @@ def test_nomad_setup_and_dashboard_ui_render(client, db):
     assert "advNomadUrl" not in cluster_html and "advNomadMeiliPort" not in cluster_html
     assert "Meilisearch port on the NOMAD host" not in cluster_html
     dash_html = client.get("/dashboard").text
-    assert 'id="dashNomad"' in dash_html
-    assert "renderDashNomad(data.nomad" in dash_html
+    # the Dashboard Capabilities section shows only the status lights, without the extra NOMAD line
+    assert 'id="dashNomad"' not in dash_html
+    assert "renderDashNomad" not in dash_html
+    assert 'id="capStrip"' in dash_html
+    assert 'library: "NOMAD Library",' in dash_html
+    assert 'offline_map: "NOMAD Map",' in dash_html
+    assert 'library: "Library",' not in dash_html
+    assert 'offline_map: "Offline map",' not in dash_html
     assert client.get("/api/dashboard").status_code == 401
     assert client.get("/api/dashboard", headers=headers).json()["nomad"]["enabled"] is False
 
@@ -3746,9 +3836,11 @@ def test_debug_ui_route_nav_and_js_syntax(client, tmp_path):
     assert res.status_code == 200
     html = res.text
     for needle in ('href="/debug"', 'id="offlineToggle"', "/api/cluster/debug/offline-simulate", 'id="maintJobs"',
-                   'id="maintRun"', "/api/cluster/debug/maintenance", 'id="protoTable"', 'id="protoToolsTable"',
-                   "/api/cluster/debug/protocols", "Recent Protocols", "Tool Stats"):
+                   'id="maintRun"', "/api/cluster/debug/maintenance"):
         assert needle in html
+    # the protocols moved to their own Protocols sub-site
+    for needle in ('id="protoTable"', 'id="protoToolsTable"', "/api/cluster/debug/protocols", 'id="debugProtocols"'):
+        assert needle not in html
     assert 'href="/debug" class="active"' in html
     for page in ("/dashboard", "/logs", "/cluster"):
         assert 'href="/debug"' in client.get(page).text
@@ -3765,6 +3857,40 @@ def test_debug_ui_route_nav_and_js_syntax(client, tmp_path):
                     capture_output=True, text=True, timeout=20,
                 )
                 assert "SyntaxError" not in check.stderr, check.stderr
+
+
+def test_protocols_ui_route_nav_order_and_js_syntax(client, tmp_path):
+    import re
+    import shutil
+    import subprocess
+
+    res = client.get("/protocols")
+    assert res.status_code == 200
+    html = res.text
+    for needle in ('href="/protocols"', 'id="debugProtocols"', 'id="protoTable"', 'id="protoToolsTable"',
+                   "/api/cluster/debug/protocols", "Recent Protocols", "Tool Stats"):
+        assert needle in html
+    assert 'href="/protocols" class="active"' in html
+    assert 'id="offlineToggle"' not in html and 'id="maintJobs"' not in html
+    # Protocols is its own top-level nav item between Logs and Debug
+    nav = re.search(r'<nav id="siteNav".*?</nav>', html, re.S).group(0)
+    hrefs = re.findall(r'href="([^"]+)"', nav)
+    assert hrefs.index("/logs") + 1 == hrefs.index("/protocols") == hrefs.index("/debug") - 1, hrefs
+    for page in ("/dashboard", "/logs", "/cluster", "/debug"):
+        assert 'href="/protocols"' in client.get(page).text
+    gjs = shutil.which("gjs")
+    if gjs:
+        for page in ("/protocols", "/debug"):
+            for i, script in enumerate(re.findall(r"<script>(.*?)<\/script>", client.get(page).text, re.S)):
+                path = tmp_path / f"protocols_{page.strip('/')}_{i}.js"
+                path.write_text(script)
+                check = subprocess.run(
+                    [gjs, "-c", "new Function(new TextDecoder().decode(imports.gi.GLib.file_get_contents('"
+                         + str(path) + "')[1]));"],
+                    capture_output=True, text=True, timeout=20,
+                )
+                assert "SyntaxError" not in check.stderr, check.stderr
+
 
 
 def test_stack_renderer_torch_rocm_index_for_rdna4_and_older():

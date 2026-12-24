@@ -18,7 +18,7 @@ from app.utils.db import ChatDB
 ADMIN = {"Authorization": "Bearer admin-jwt"}
 HTML = {"Accept": "text/html,application/xhtml+xml"}
 DENIED = "Hub Management is restricted to the local network."
-PAGES = ("/", "/dashboard", "/cluster", "/logs", "/users", "/analytics", "/debug")
+PAGES = ("/", "/dashboard", "/cluster", "/logs", "/users", "/analytics", "/protocols", "/debug")
 APIS = ("/api/dashboard", "/api/cluster/nodes", "/api/cluster/users", "/api/cluster/setup-status",
         "/api/cluster/analytics", "/api/cluster/settings/export")
 

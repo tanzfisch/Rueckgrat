@@ -35,6 +35,7 @@ class HubShell:
         ("users", "/users", "Users"),
         ("analytics", "/analytics", "Analytics"),
         ("logs", "/logs", "Logs"),
+        ("protocols", "/protocols", "Protocols"),
         ("debug", "/debug", "Debug"),
     )
 

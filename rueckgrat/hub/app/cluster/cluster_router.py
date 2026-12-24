@@ -20,6 +20,7 @@ from .dashboard_page import DashboardPage
 from .hub_manager_access import HubManagerAccess
 from .hub_shell import HubShell
 from .debug_page import DebugPage
+from .protocols_page import ProtocolsPage
 from .logs_page import LogsPage
 from .node_readiness import NodeReadiness
 from .stack_renderer import StackRenderer
@@ -190,6 +191,7 @@ class ClusterRouter:
         self._dashboard_page = dashboard_page or DashboardPage()
         self._logs_page = LogsPage()
         self._debug_page = DebugPage()
+        self._protocols_page = ProtocolsPage()
         self._analytics_page = AnalyticsPage()
         from app.maintenance.manual_maintenance_run import ManualMaintenanceRun
         self._manual_maintenance = ManualMaintenanceRun()
@@ -309,16 +311,19 @@ class ClusterRouter:
     @staticmethod
     def _hub_stats(request: Request) -> dict:
         """Users, activity, jobs, cameras and memory summary counts from app.state.db (absent in lightweight test apps)."""
-        stats: dict = {"available": False, "users": 0, "active_last_10min": 0, "running_agent_jobs": 0, "cameras": 0, "memory": {}}
+        stats: dict = {"available": False, "users": 0, "active_users": 0, "running_agent_jobs": 0, "cameras": 0, "cameras_online": 0, "memory": {}}
         db = getattr(request.app.state, "db", None)
         if db is None:
             return stats
         try:
-            hub_stats = db.hub_stats(active_minutes=10) or {}
+            hub_stats = db.hub_stats() or {}      # active users: the last 24 hours
             stats["users"] = int(hub_stats.get("users") or 0)
-            stats["active_last_10min"] = int(hub_stats.get("active_last_10min") or 0)
+            stats["active_users"] = int(hub_stats.get("active_users") or 0)
             stats["running_agent_jobs"] = int(hub_stats.get("running_agent_jobs") or 0)
             stats["cameras"] = len(db.get_cameras() or [])
+            cameras = getattr(request.app.state, "cameras", None)
+            # without the camera relay node no camera streams
+            stats["cameras_online"] = int(db.cameras_online() or 0) if cameras is None or cameras.available() else 0
             memory = db.summary_status() or {}
             stats["memory"] = {k: memory.get(k) for k in ("conversations", "summarized", "missing", "stale", "without_vector", "last_update")}
             stats["available"] = True
@@ -649,11 +654,33 @@ class ClusterRouter:
                 raise HTTPException(status_code=404, detail="Invite not found")
             return {"ok": True}
 
-    @staticmethod
-    def _llm_telemetry() -> dict:
-        """live LLM queue depth and tokens per second per model of the hub"""
+    # llm slot -> the cluster role of the node that runs it
+    _LLM_SLOT_ROLES = {"llm": "llama", "instruct_llm": "instruct_llama"}
+
+    @classmethod
+    def _llm_hosts(cls, nodes: list[dict]) -> dict[str, str]:
+        """llm slot -> hostname of the node running it (the hub when no node has the role)"""
+        hosts: dict[str, str] = {}
+        hub = next((n for n in nodes if n.get("mode") == "hub"), None)
+        for slot, role in cls._LLM_SLOT_ROLES.items():
+            node = next((n for n in nodes if role in (n.get("roles") or [])), hub)
+            if node is not None:
+                hosts[slot] = str(node.get("hostname") or node.get("node_id") or "")
+        return hosts
+
+    def _llm_telemetry(self, request: Request, nodes: list[dict]) -> dict:
+        """live LLM queue depth, and the tokens per second per model (clean name and machine) and the hourly
+        calls of the last 24 hours, from the inferences usage analytics logged in the hub's ChatDB"""
         from app.utils.llm_telemetry import get_llm_telemetry
-        return get_llm_telemetry().snapshot()
+        telemetry = get_llm_telemetry()
+        db = getattr(request.app.state, "db", None)
+        if db is None:
+            return telemetry.snapshot()
+        try:
+            rows = db.get_inference_usage_since(db.usage_range_start("24h"))
+        except Exception:
+            return telemetry.snapshot()
+        return telemetry.history_snapshot(rows, self._llm_hosts(nodes))
 
     def _register_routes(self) -> None:
         router = self._router
@@ -1020,7 +1047,7 @@ class ClusterRouter:
                 "nomad": self._nomad_status(request, settings.get("nomad") or {}),
                 "simulate_offline": self._simulate_offline(),
                 "gpu_telemetry": manager.get_gpu_telemetry(),
-                "llm_telemetry": self._llm_telemetry(),
+                "llm_telemetry": self._llm_telemetry(request, nodes),
                 "updates": self._updates().get_cached(),
             }
 
@@ -1100,6 +1127,11 @@ class ClusterRouter:
         def logs_ui():
             cluster_name = self._get_manager().get_settings().get("cluster_name", "")
             return HTMLResponse(content=self._logs_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
+
+        @router.get("/protocols", response_class=HTMLResponse)
+        def protocols_ui():
+            cluster_name = self._get_manager().get_settings().get("cluster_name", "")
+            return HTMLResponse(content=self._protocols_page.render(cluster_name=cluster_name), headers=HubShell.SECURITY_HEADERS)
 
         @router.get("/debug", response_class=HTMLResponse)
         def debug_ui():

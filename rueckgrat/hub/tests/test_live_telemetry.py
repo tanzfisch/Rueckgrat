@@ -96,6 +96,94 @@ def test_llm_telemetry_listeners_and_threads():
     assert t.get_queue_depth() == 0
 
 
+# ---- Dashboard: model names, machines and the last 24 hours ----
+
+QWEN_SHARD = ("/models/llm/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S/IQ3_S/"
+              "Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf")
+QWEN_INSTRUCT = "/models/llm/Qwen3-4B-Instruct-2507-Q4_K_M/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+
+
+def test_model_display_name_from_paths_and_names():
+    name = LlmTelemetry.model_display_name
+    assert name(QWEN_SHARD) == "Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S"
+    assert name(QWEN_INSTRUCT) == "Qwen3-4B-Instruct-2507-Q4_K_M"
+    assert name("qwen-test") == "qwen-test"
+    assert name("Some-Model-00002-of-00003.gguf") == "Some-Model"
+    assert name("/other/place/Other-Model-00001-of-00002.gguf") == "Other-Model"
+    assert name("") == "unknown"
+
+
+def _iso(seconds_ago):
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).isoformat(timespec="seconds")
+
+
+def test_history_snapshot_24_hours_per_model_host_and_series():
+    t = LlmTelemetry()
+    rows = [
+        {"created_at": _iso(25 * 3600), "model": QWEN_SHARD, "llm": "llm", "completion_tokens": 100, "latency_ms": 1000},
+        {"created_at": _iso(20 * 3600), "model": QWEN_SHARD, "llm": "llm", "completion_tokens": 50, "latency_ms": 2000},
+        {"created_at": _iso(3 * 3600), "model": QWEN_SHARD, "llm": "llm", "completion_tokens": 90, "latency_ms": 3000},
+        {"created_at": _iso(2 * 3600), "model": QWEN_INSTRUCT, "llm": "instruct_llm", "completion_tokens": 40,
+         "latency_ms": 1000},
+    ]
+    hosts = {"llm": "rueckgrat.chatterbox", "instruct_llm": "devbox"}
+    snap = t.history_snapshot(rows, hosts)
+    assert snap["window_seconds"] == 86400
+    models = {m["model"]: m for m in snap["models"]}
+    assert set(models) == {"Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S", "Qwen3-4B-Instruct-2507-Q4_K_M"}
+    big = models["Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S"]
+    assert big["host"] == "rueckgrat.chatterbox"
+    assert big["samples"] == 2                      # the call 25 hours ago is outside the window
+    assert big["tokens_per_sec"] == 30.0            # the latest call
+    assert big["avg_tokens_per_sec"] == pytest.approx(140 / 5, abs=0.01)
+    assert models["Qwen3-4B-Instruct-2507-Q4_K_M"]["host"] == "devbox"
+    assert snap["models"][0]["model"] == "Qwen3-4B-Instruct-2507-Q4_K_M"   # most recently seen first
+    series = snap["series"]
+    assert len(series) == 24
+    assert sum(b["calls"] for b in series) == 3
+    assert sum(b["completion_tokens"] for b in series) == 180
+    assert series[3]["calls"] == 1                  # about 20 hours ago: 4 hours after the window start
+
+    # in-flight requests of a slot are counted on that slot's model
+    t.enter("llm")
+    snap = t.history_snapshot(rows, hosts)
+    assert {m["llm"]: m["in_flight"] for m in snap["models"]} == {"llm": 1, "instruct_llm": 0}
+    assert snap["queue_depth"] == 1
+    t.exit("llm")
+
+    empty = t.history_snapshot([], hosts)
+    assert empty["models"] == [] and len(empty["series"]) == 24 and sum(b["calls"] for b in empty["series"]) == 0
+
+
+def test_dashboard_api_llm_telemetry_from_logged_inferences(db, manager, client):
+    db.record_inference_usage(model=QWEN_SHARD, prompt_tokens=10, completion_tokens=60, latency_ms=2000,
+                              created_at=_iso(6 * 3600), llm="llm")
+    db.record_inference_usage(model=QWEN_INSTRUCT, prompt_tokens=10, completion_tokens=20, latency_ms=1000,
+                              created_at=_iso(3600), llm="instruct_llm")
+    db.record_inference_usage(model=QWEN_SHARD, prompt_tokens=10, completion_tokens=60, latency_ms=2000,
+                              created_at=_iso(30 * 3600), llm="llm")
+    _add_node(db, "gpu-box", {})
+    with db.get_connection() as conn:
+        conn.execute("UPDATE cluster_nodes SET roles_json = ? WHERE node_id = 'gpu-box'", (json.dumps(["llama"]),))
+        conn.commit()
+    client.app.state.db = db
+    with db.get_connection() as conn:
+        conn.execute("DELETE FROM users")
+        conn.execute("INSERT INTO users (username, password, is_admin) VALUES ('martin', 'x', 1)")
+        conn.commit()
+    data = client.get("/api/dashboard", headers={"authorization": "Bearer admin-jwt"}).json()
+    telemetry = data["llm_telemetry"]
+    assert telemetry["window_seconds"] == 86400
+    assert len(telemetry["series"]) == 24
+    assert sum(b["calls"] for b in telemetry["series"]) == 2
+    by_model = {m["model"]: m for m in telemetry["models"]}
+    assert by_model["Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S"]["host"] == "gpu-box"
+    assert by_model["Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S"]["samples"] == 1
+    assert "Qwen3-4B-Instruct-2507-Q4_K_M" in by_model
+    assert db.get_inference_usage_since(db.usage_range_start("24h"))[0]["llm"] == "llm"
+
+
 # ---- wiring into Infrastructure.chat ----
 
 class _Resp:
@@ -267,7 +355,13 @@ def test_cluster_page_keeps_planned_budget_bars_and_valid_js(client, tmp_path):
     html = client.get("/cluster").text
     assert 'class="usage-row"' in html
     assert "' &middot; rev ' + escapeHtml(n.applied_revision" not in html
-    assert "revisionText(n.applied_revision)" in html
+    # node revisions (rev-N) are no longer shown in the Cluster UI
+    assert "revisionText(" not in html
+    assert "revisionText(n.applied_revision)" not in html
+    assert '"Pending " +' not in html
+    assert "target_revision" not in html
+    assert '"# revision: "' not in html
+    assert '"Waiting for the node to pick up the update"' in html
     gjs = shutil.which("gjs")
     if gjs:
         for i, script in enumerate(re.findall(r"<script>(.*?)<\/script>", html, re.S)):
@@ -296,8 +390,19 @@ def test_dashboard_page_has_live_telemetry_and_valid_js(client, tmp_path):
     assert ".gpu-live-row { display: contents; }" in html
     # no duplicate "rev rev-10"
     assert "' &middot; rev ' + escapeHtml(n.applied_revision" not in html
-    assert "dashRevisionText(n.applied_revision)" in html
+    # node revisions (rev-N) are no longer shown in the Dashboard UI
+    assert "dashRevisionText(" not in html
+    assert "dashRevisionText(n.applied_revision)" not in html
+    assert '"Pending " +' not in html
+    assert "target_revision" not in html
+    assert '"Waiting for the node to pick up the update"' in html
     assert "document.hidden" in html
+    # model name and machine, the last 24 hours and the hourly chart
+    assert "<th>Model</th><th>Machine</th>" in html
+    assert "renderDashLlmChart(t.series)" in html
+    assert "LLM calls per hour" in html
+    assert "Average over the last ' + Math.round((Number(t.window_seconds) || 86400) / 3600) + ' hours." in html
+    assert "minutes.</div>" not in html
     assert "Save" not in html.split("<script>")[-1] or True
     gjs = shutil.which("gjs")
     if gjs:

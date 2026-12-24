@@ -54,13 +54,24 @@ class CameraCategoriesDialog(AppDialog):
         # as one area, so a small window can reach all of it
         self._situations_tab = self._tab_column()
         self._rules_tab = self._tab_column()
+        # the Situation selector (dropdown, add, rename, delete) stays above the scroll area: it picks the situation
+        # whose settings scroll below it, inside a framed group
+        self._situation_header = ft.Column(spacing=0, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        self._situation_divider = ft.Divider()
+        self._situation_group = ft.Container(
+            self._situations_tab, expand=True, padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT), border_radius=10,
+            bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.ON_SURFACE))
+        self._situations_page = ft.Column(
+            [self._situation_header, self._situation_divider, self._situation_group], spacing=6, expand=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self._tabs = ft.Tabs(
             length=2, selected_index=0, expand=True,
             content=ft.Column(expand=True, controls=[
                 ft.TabBar(tabs=[ft.Tab(label="Detection Rules"), ft.Tab(label="Alarm settings")]),
                 ft.TabBarView(expand=True, controls=[
                     ft.Container(self._rules_tab, padding=ft.Padding.only(top=8)),
-                    ft.Container(self._situations_tab, padding=ft.Padding.only(top=16)),   # room for the Situation label above its border
+                    ft.Container(self._situations_page, padding=ft.Padding.only(top=16)),   # room for the Situation label above its border
                 ]),
             ]),
         )
@@ -135,8 +146,10 @@ class CameraCategoriesDialog(AppDialog):
             self._category_tab_index = self._category_tabs.selected_index
         self._category_tabs = None
         rules = self._rule_controls(grey)
+        header = []
         if self._situations:
             situations, categories = self._situation_controls(grey)
+            header, situations = situations[:1], situations[1:]      # the Situation selector sits above the scroll area
             situations = situations + [ft.Divider()] + categories
             categories = []
         else:
@@ -144,10 +157,12 @@ class CameraCategoriesDialog(AppDialog):
             situations = [ft.Text("The hub has no alarm situations", **grey)]
             categories = [ft.Text("Alarms of each category", **grey)] + \
                 [self._category_row(category) for category in self._categories["categories"]]
+        self._situation_header.controls = header
+        self._situation_header.visible = self._situation_divider.visible = bool(header)
         self._rules_tab.controls = rules
         # without alarm situations (an older hub) the fallback notify switches of each category stay reachable here
         self._situations_tab.controls = situations + ([ft.Divider()] + categories if not self._situations else [])
-        self._list.controls = rules + categories + situations
+        self._list.controls = rules + categories + header + situations
         self.fit_window()                # the height of the window it is shown in, and shown anew
 
     @staticmethod
