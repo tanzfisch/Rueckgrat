@@ -1,8 +1,8 @@
 Changelog
 =========
 
-0.51.9
-------
+0.51.10
+-------
 
 - Client run scripts set up their own .venv: rueckgrat/surveillance/run.sh and rueckgrat/chat/run.sh now change into their own folder, create .venv if it is missing (or has no pip) and install the requirements, so ./run.sh sets up and starts the client in one go without the removed install.sh. Surveillance installs requirements.txt, chat requirements_desktop.txt, as the old install.sh did; both bring the shared client_common (-e ../client_common). A stamp file .venv/.requirements.sha256 remembers the installed requirements and client_common/pyproject.toml, so an up-to-date .venv starts right away and the requirements are only installed again when one of them changed. On Debian/Ubuntu without the python3-venv package (no ensurepip), the scripts create the venv without pip and fetch pip from bootstrap.pypa.io. Both create the logs folder ../../logs before starting and pass on any extra arguments
 - Surveillance Alarms dialog: in the Alarm settings tab, the Situation selector (dropdown with the add, rename and delete buttons) now stays pinned above the scroll area instead of scrolling away with the settings. Below it, a divider and a subtly framed group hold the settings of the selected situation (the timing parameters and the Actions per category section), so it is clear that the situation is chosen at the top and what happens in it is edited below. Without alarm situations (an older hub) the selector is hidden
@@ -12,6 +12,10 @@ Changelog
 - Dashboard Live LLM Telemetry: the model table now shows the clean model name (e.g. Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S) instead of the model file path, plus a Machine column naming the node that runs the model. The per-model tokens/sec, calls and averages now cover the last 24 hours instead of the last 5 minutes and come from the logged usage analytics, so they survive a Hub restart and show the recent history right away. Below the table, an hourly bar chart shows the LLM calls of the last 24 hours, with the calls and completion tokens of each hour in the hover tooltip
 - Analytics Per-Host Utilization: removed the Samples column, and the GPU, CPU and RAM percentage bars are wider (up to 180 px, scaling down on narrow screens) to use the freed space
 - Node revisions hidden in the Hub UI: the Dashboard and Cluster node cards no longer show the deployment revision (rev-N). The status reads Pending instead of Pending rev-N, the deploy progress strip no longer starts with the revision (e.g. Waiting for the node to pick up the update instead of rev-8 · Waiting for the node to pick up rev-9), the Cluster save message reads Saved — deploying, and the Preview Compose header no longer lists the revision. Revisions are still tracked internally and exchanged with the agents as before
+
+0.51.9
+------
+
 - Agent self-update restart: rueckgrat-agent now restarts itself with systemctl restart --no-block after replacing the binary. Before, a blocking systemctl restart caused systemd to SIGTERM the agent and its child systemctl mid-command, so every node logged a false Self-update failed: Binary replaced but systemctl restart failed error even though the update succeeded
 - Hub UI test suite: updated the stale details[data-deploy-log] selector check in test_cluster.py to match the rendered <details data-deploy-log= element, and guarded gjs syntax checks in test_hub_manager_access.py, test_local_source_deploy.py, test_node_readiness.py and test_usage_analytics.py consistently with the other Hub UI tests so the full suite passes inside the Hub container when gjs is not installed
 
