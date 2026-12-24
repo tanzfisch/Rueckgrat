@@ -349,7 +349,7 @@ If you like to contribute please check out [DEVELOPMENT.md](DEVELOPMENT.md).
 | Can I use Rückgrat for commercial projects? | No. |
 | A model is missing | Install it with the [registry manager](#models), e.g. `docker exec -it rueckgrat_node python -m app.registry_manager install [model_name]`. |
 
-# Special thanks to
+# Special thanks to 
 
 ✨ **Gebrielle** 🎉
 
