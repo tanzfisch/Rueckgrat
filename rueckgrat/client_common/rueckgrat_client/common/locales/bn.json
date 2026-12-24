@@ -595,5 +595,13 @@
   "profile.save_profile": "প্রোফাইল সংরক্ষণ করুন",
   "profile.companion_off_title": "সঙ্গী বন্ধ",
   "profile.companion_off_ok": "বন্ধ করুন",
-  "profile.companion_off_confirm": "সঙ্গী বন্ধ করলে এর {count}টি খোলা কাজ মুছে যাবে:\n{tasks}"
+  "profile.companion_off_confirm": "সঙ্গী বন্ধ করলে এর {count}টি খোলা কাজ মুছে যাবে:\n{tasks}",
+  "settings.preferences.github_token": "GitHub এজেন্ট টোকেন",
+  "settings.preferences.github_token_hint": "নির্দিষ্ট এজেন্ট GitHub অ্যাকাউন্টের টোকেন, Hub সার্ভারে সংরক্ষিত থাকে (কখনো স্যান্ডবক্সে দেওয়া হয় না)। প্রকৃত সীমা হিসেবে GitHub-এ master এবং develop শাখায় ব্রাঞ্চ প্রোটেকশন চালু করুন।",
+  "settings.preferences.github_token_label": "ব্যক্তিগত অ্যাক্সেস টোকেন",
+  "settings.preferences.github_token_placeholder": "টোকেন পেস্ট করে সংরক্ষণ করতে Enter চাপুন",
+  "settings.preferences.github_token_configured": "Hub-এ GitHub টোকেন কনফিগার করা আছে",
+  "settings.preferences.github_token_none": "কোনো GitHub টোকেন কনফিগার করা নেই",
+  "settings.preferences.github_token_clear": "টোকেন মুছুন",
+  "settings.preferences.github_token_not_saved": "GitHub টোকেন সংরক্ষিত হয়নি"
 }

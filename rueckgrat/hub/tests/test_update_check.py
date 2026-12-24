@@ -320,7 +320,7 @@ def test_dashboard_always_shows_agent_status(tmp_path):
     assert 'id="dashAgentStatus"' in html
     scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
     source = "\n".join(scripts)
-    start = source.index("function dashAgentVersion(")
+    start = source.index("function dashNodeError(")
     end = source.index("function renderDashSourceStatus(")
     funcs = source[start:end]
     gjs = shutil.which("gjs")
@@ -424,7 +424,7 @@ def test_dashboard_surfaces_source_update_error(tmp_path):
     html = DashboardPage().render(cluster_name="production")
     scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
     source = "\n".join(scripts)
-    start = source.index("function dashAgentVersion(")
+    start = source.index("function dashNodeError(")
     end = source.index("async function checkDashUpdates(")
     funcs = source[start:end]
     gjs = shutil.which("gjs")
@@ -470,7 +470,7 @@ def test_dashboard_unified_updates_card_states(tmp_path):
         assert f'id="{elem_id}"' in html
     scripts = re.findall(r"<script>(.*?)<\/script>", html, re.S)
     source = "\n".join(scripts)
-    start = source.index("function dashAgentVersion(")
+    start = source.index("function dashNodeError(")
     end = source.index("async function checkDashUpdates(")
     funcs = source[start:end]
     gjs = shutil.which("gjs")

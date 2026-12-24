@@ -314,6 +314,15 @@ let dashUpdatesChecking = false;
 let dashDeployRunning = false;
 let dashAgentUpdating = false;
 
+function dashNodeError(n) {
+  const err = String(n.last_error || "");
+  if (!err || !n.last_error_at) return escapeHtml(err);
+  const d = new Date(n.last_error_at);
+  if (isNaN(d)) return escapeHtml(err);
+  return escapeHtml(err) + ' <span class="muted">(' +
+    escapeHtml(tr("common.error_at", { time: d.toLocaleString(RG_LANG) })) + ')</span>';
+}
+
 function dashAgentVersion(v) {
   v = String(v || "").trim();
   return v ? ("v" + v.replace(/^v/, "")) : "an unknown version";
@@ -390,7 +399,7 @@ function renderDashAgentStatus(data, ag) {
     dot = "dot-err";
     agHasError = true;
     text += ' <span style="color:var(--err)">&middot; ' +
-      failed.map(n => name(n) + ": " + escapeHtml(n.last_error)).join("; ") + "</span>";
+      failed.map(n => name(n) + ": " + dashNodeError(n)).join("; ") + "</span>";
   }
   if (el) el.innerHTML = '<span class="status-dot ' + dot + '"></span>' + text;
   if (btn) {
@@ -826,7 +835,7 @@ function renderDashNodes(nodes, gpuTelemetry) {
         '<div class="role-pills">' + renderDashRolePills(roles) + '</div>' +
         '<div class="meta-line">' + fmtDashContainers(n.containers) + '</div>' +
         renderDashLive(n, gpuTelemetry) +
-        (n.last_error ? '<div class="msg err">' + escapeHtml(n.last_error) + '</div>' : '') +
+        (n.last_error ? '<div class="msg err">' + dashNodeError(n) + '</div>' : '') +
         '<div style="margin-top:.4rem"><a class="manage-link" href="/cluster">Manage in Cluster</a></div>' +
       '</div>'
     );

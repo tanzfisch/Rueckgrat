@@ -3240,7 +3240,8 @@ def test_agent_update_resolves_github_release_per_arch(client, manager, fake_age
         "download_url": "https://github.com/tanzfisch/Rueckgrat/releases/download/v0.52.0/rueckgrat-agent-linux-x86_64",
         "sha256": digests["x86_64"],
     }
-    # delivered once
+    # stays queued while the node still runs the old version and reports no failed attempt
+    # (see test_agent_update_is_retried_after_transient_download_failure for failures)
     assert "agent_update" not in _hb(client, token)
 
     # aarch64 node, specific tag
@@ -4120,3 +4121,85 @@ def test_cluster_setup_selection_autosaves_across_reload(client, db, manager):
     assert listed["active_role_assignments"].get("embedding") == "hub-amd"
     assert listed["active_role_assignments"].get("llama") == "worker-tts"
     assert "tts" not in listed["active_role_assignments"]
+
+
+def _hb_err(client, token, version="0.51.10", last_error=""):
+    return client.post(
+        "/api/cluster/heartbeat",
+        headers={"Authorization": "Bearer " + token},
+        json={"node_id": "worker-gpu-1", "agent_version": version, "applied_revision": "", "last_error": last_error},
+    ).json()
+
+
+def _node_row(manager):
+    return next(n for n in manager.list_nodes() if n["node_id"] == "worker-gpu-1")
+
+
+ERR_403 = "Self-update failed: Failed to download agent update (HTTP 403)"
+
+
+def test_agent_update_is_retried_after_transient_download_failure(client, manager, fake_agent, monkeypatch):
+    _fake_github(monkeypatch, [])
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    token = fake_agent.pair_calls[0][2]["auth_token"]
+    headers = {"Authorization": "Bearer admin-jwt"}
+    _hb_err(client, token)
+
+    assert client.post("/api/cluster/agents/update", headers=headers, json={}).status_code == 200
+    assert _hb_err(client, token)["agent_update"]["version"] == "0.52.0"
+    # GitHub's asset storage intermittently answers 403: the queued update is handed out again
+    for _ in range(3):
+        body = _hb_err(client, token, last_error=ERR_403)
+        assert body["agent_update"]["version"] == "0.52.0"
+        assert manager.get_pending_agent_update_versions() == {"worker-gpu-1": "0.52.0"}
+    assert _node_row(manager)["last_error"] == ERR_403
+    assert _node_row(manager)["last_error_at"]
+    # network errors are retried too
+    assert "agent_update" in _hb_err(client, token, last_error="Self-update failed: Failed to download agent update (Connection)")
+    # once the node runs the target version the queued update is gone
+    assert "agent_update" not in _hb_err(client, token, version="0.52.0")
+    assert manager.get_pending_agent_update_versions() == {}
+
+
+def test_agent_update_stops_retrying_permanent_failure(client, manager, fake_agent, monkeypatch):
+    _fake_github(monkeypatch, [])
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    token = fake_agent.pair_calls[0][2]["auth_token"]
+    headers = {"Authorization": "Bearer admin-jwt"}
+    _hb_err(client, token)
+    assert client.post("/api/cluster/agents/update", headers=headers, json={}).status_code == 200
+    assert "agent_update" in _hb_err(client, token)
+    body = _hb_err(client, token, last_error="Self-update failed: Failed to download agent update (HTTP 404)")
+    assert "agent_update" not in body
+    assert manager.get_pending_agent_update_versions() == {}
+    assert _node_row(manager)["last_error"].endswith("(HTTP 404)")
+
+
+def test_requeued_agent_update_clears_previous_self_update_error(client, manager, fake_agent, monkeypatch):
+    _fake_github(monkeypatch, [])
+    manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
+    token = fake_agent.pair_calls[0][2]["auth_token"]
+    headers = {"Authorization": "Bearer admin-jwt"}
+    _hb_err(client, token, last_error=ERR_403)
+    row = _node_row(manager)
+    assert row["last_error"] == ERR_403 and row["last_error_at"]
+    first_at = row["last_error_at"]
+    _hb_err(client, token, last_error=ERR_403)
+    assert _node_row(manager)["last_error_at"] == first_at
+
+    # queueing clears the old failure right away
+    assert client.post("/api/cluster/agents/update", headers=headers, json={}).status_code == 200
+    assert _node_row(manager)["last_error"] == ""
+    assert _node_row(manager)["last_error_at"] == ""
+    # the heartbeat that picks up the new update still reports the old failure: it stays hidden
+    body = _hb_err(client, token, last_error=ERR_403)
+    assert body["agent_update"]["version"] == "0.52.0"
+    assert _node_row(manager)["last_error"] == ""
+    # the next heartbeat reports the outcome of the new attempt
+    assert "agent_update" in _hb_err(client, token, last_error=ERR_403)
+    assert _node_row(manager)["last_error"] == ERR_403
+    assert _node_row(manager)["last_error_at"]
+    # a later success clears the error
+    _hb_err(client, token, version="0.52.0")
+    assert _node_row(manager)["last_error"] == ""
+    assert _node_row(manager)["last_error_at"] == ""

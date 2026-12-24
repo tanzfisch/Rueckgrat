@@ -38,6 +38,7 @@
   "common.system": "Système",
   "common.load_failed": "Impossible de charger : {err}",
   "common.save_failed": "Impossible d'enregistrer : {err}",
+  "common.error_at": "à {time}",
   "dash.updates": "Mises à jour",
   "dash.check_updates": "Vérifier les mises à jour",
   "dash.stack_label": "Pile (Hub et nœuds)",

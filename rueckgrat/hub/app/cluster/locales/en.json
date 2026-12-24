@@ -38,6 +38,7 @@
   "common.system": "System",
   "common.load_failed": "Could not load: {err}",
   "common.save_failed": "Could not save: {err}",
+  "common.error_at": "at {time}",
   "dash.updates": "Updates",
   "dash.check_updates": "Check for updates",
   "dash.stack_label": "Stack (Hub & Nodes)",

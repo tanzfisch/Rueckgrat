@@ -211,7 +211,10 @@ SelfUpdater::Result SelfUpdater::downloadAndApply(const UpdateDirective& directi
 
             if (status != 200) {
                 lastError = "Failed to download agent update (HTTP " + std::to_string(status) + ")";
-                retryable = (status >= 500 || status == 429);
+                // GitHub's release asset storage intermittently answers 403 (AuthenticationFailed) or
+                // 618 (jwt:expired) for a freshly signed redirect; the next attempt starts again from the
+                // original URL and gets a new redirect, so these are retried like server errors.
+                retryable = (status >= 500 || status == 429 || status == 403 || status == 618);
                 break;
             }
 

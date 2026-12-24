@@ -1851,6 +1851,71 @@ class Hub:
             return "could not reach the hub"
 
     @classmethod
+    def has_github_token(cls) -> bool:
+        """#335 whether the current user has a server-side agent GitHub token configured on the Hub"""
+        try:
+            response = requests.get(
+                f"{cls.url}/users/me/github_token",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return bool(response.json().get("has_github_token"))
+            logger.error(f"get github token status - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.error(f"failed to has_github_token {repr(e)}")
+        return False
+
+    @classmethod
+    def set_github_token(cls, token: str) -> str | None:
+        """#335 stores the user's dedicated agent GitHub token on the Hub. returns None on success, else error text"""
+        cleaned = (token or "").strip()
+        if not cleaned:
+            return "github token must not be empty"
+        try:
+            response = requests.put(
+                f"{cls.url}/users/me/github_token",
+                json={"token": cleaned},
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return None
+            logger.error(f"set github token - {response.status_code} {response.reason}")
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            return detail if isinstance(detail, str) else f"saving the GitHub token failed ({response.status_code})"
+        except Exception as e:
+            logger.error(f"failed to set_github_token {repr(e)}")
+            return "could not reach the hub"
+
+    @classmethod
+    def clear_github_token(cls) -> str | None:
+        """#335 removes the user's stored agent GitHub token from the Hub. returns None on success, else error text"""
+        try:
+            response = requests.delete(
+                f"{cls.url}/users/me/github_token",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return None
+            logger.error(f"clear github token - {response.status_code} {response.reason}")
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            return detail if isinstance(detail, str) else f"removing the GitHub token failed ({response.status_code})"
+        except Exception as e:
+            logger.error(f"failed to clear_github_token {repr(e)}")
+            return "could not reach the hub"
+
+    @classmethod
     def get_location(cls) -> dict:
         """#265 {"location": str, "source": "setting"|"device"|"", "device_location": str} for local web searches"""
         empty = {"location": "", "source": "", "device_location": ""}

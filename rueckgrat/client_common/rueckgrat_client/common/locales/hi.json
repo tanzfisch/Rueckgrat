@@ -595,5 +595,13 @@
   "profile.save_profile": "प्रोफ़ाइल सहेजें",
   "profile.companion_off_title": "साथी बंद",
   "profile.companion_off_ok": "बंद करें",
-  "profile.companion_off_confirm": "साथी को बंद करने से इसके {count} खुले कार्य हट जाएंगे:\n{tasks}"
+  "profile.companion_off_confirm": "साथी को बंद करने से इसके {count} खुले कार्य हट जाएंगे:\n{tasks}",
+  "settings.preferences.github_token": "GitHub एजेंट टोकन",
+  "settings.preferences.github_token_hint": "समर्पित एजेंट GitHub खाते का टोकन, Hub सर्वर पर सुरक्षित रूप से संग्रहीत (सैंडबॉक्स में कभी नहीं डाला जाता)। वास्तविक सुरक्षा सीमा के लिए GitHub पर master और develop के लिए ब्रांच प्रोटेक्शन सक्षम करें।",
+  "settings.preferences.github_token_label": "पर्सनल एक्सेस टोकन",
+  "settings.preferences.github_token_placeholder": "टोकन पेस्ट करें और सहेजने के लिए Enter दबाएँ",
+  "settings.preferences.github_token_configured": "Hub पर GitHub टोकन कॉन्फ़िगर किया गया है",
+  "settings.preferences.github_token_none": "कोई GitHub टोकन कॉन्फ़िगर नहीं है",
+  "settings.preferences.github_token_clear": "टोकन हटाएँ",
+  "settings.preferences.github_token_not_saved": "GitHub टोकन सहेजा नहीं गया"
 }

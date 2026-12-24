@@ -595,5 +595,13 @@
   "profile.save_profile": "Profil speichern",
   "profile.companion_off_title": "Begleiter aus",
   "profile.companion_off_ok": "Ausschalten",
-  "profile.companion_off_confirm": "Wenn der Begleiter ausgeschaltet wird, werden {count} offene Aufgabe(n) gelöscht:\n{tasks}"
+  "profile.companion_off_confirm": "Wenn der Begleiter ausgeschaltet wird, werden {count} offene Aufgabe(n) gelöscht:\n{tasks}",
+  "settings.preferences.github_token": "GitHub-Agent-Token",
+  "settings.preferences.github_token_hint": "Token für ein eigenes Agent-GitHub-Konto, serverseitig auf dem Hub gespeichert (wird nie in die Sandbox injiziert). Aktiviere GitHub-Branch-Schutz für master und develop als eigentliche Grenze.",
+  "settings.preferences.github_token_label": "Persönlicher Zugriffstoken",
+  "settings.preferences.github_token_placeholder": "Token einfügen und mit Enter speichern",
+  "settings.preferences.github_token_configured": "GitHub-Token auf dem Hub hinterlegt",
+  "settings.preferences.github_token_none": "Kein GitHub-Token hinterlegt",
+  "settings.preferences.github_token_clear": "Token entfernen",
+  "settings.preferences.github_token_not_saved": "GitHub-Token nicht gespeichert"
 }
