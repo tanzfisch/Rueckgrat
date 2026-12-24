@@ -595,5 +595,13 @@
   "profile.save_profile": "Enregistrer le profil",
   "profile.companion_off_title": "Désactiver le compagnon",
   "profile.companion_off_ok": "Désactiver",
-  "profile.companion_off_confirm": "Désactiver le compagnon supprime ses {count} tâche(s) ouverte(s) :\n{tasks}"
+  "profile.companion_off_confirm": "Désactiver le compagnon supprime ses {count} tâche(s) ouverte(s) :\n{tasks}",
+  "settings.preferences.github_token": "Jeton GitHub de l'agent",
+  "settings.preferences.github_token_hint": "Jeton d'un compte GitHub dédié à l'agent, stocké côté serveur sur le Hub (jamais injecté dans le bac à sable). Activez la protection des branches master et develop sur GitHub comme véritable limite.",
+  "settings.preferences.github_token_label": "Jeton d'accès personnel",
+  "settings.preferences.github_token_placeholder": "Collez le jeton et appuyez sur Entrée pour enregistrer",
+  "settings.preferences.github_token_configured": "Jeton GitHub configuré sur le Hub",
+  "settings.preferences.github_token_none": "Aucun jeton GitHub configuré",
+  "settings.preferences.github_token_clear": "supprimer le jeton",
+  "settings.preferences.github_token_not_saved": "Jeton GitHub non enregistré"
 }

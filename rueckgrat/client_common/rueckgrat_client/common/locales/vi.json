@@ -595,5 +595,13 @@
   "profile.save_profile": "Lưu hồ sơ",
   "profile.companion_off_title": "Tắt bạn đồng hành",
   "profile.companion_off_ok": "Tắt",
-  "profile.companion_off_confirm": "Tắt chế độ bạn đồng hành sẽ xóa {count} tác vụ đang mở:\n{tasks}"
+  "profile.companion_off_confirm": "Tắt chế độ bạn đồng hành sẽ xóa {count} tác vụ đang mở:\n{tasks}",
+  "settings.preferences.github_token": "Token GitHub cho tác nhân",
+  "settings.preferences.github_token_hint": "Token cho tài khoản GitHub riêng của tác nhân, lưu phía máy chủ trên Hub (không bao giờ đưa vào sandbox). Bật bảo vệ nhánh GitHub cho master và develop làm ranh giới thực sự.",
+  "settings.preferences.github_token_label": "Token truy cập cá nhân",
+  "settings.preferences.github_token_placeholder": "Dán token và nhấn Enter để lưu",
+  "settings.preferences.github_token_configured": "Đã cấu hình token GitHub trên Hub",
+  "settings.preferences.github_token_none": "Chưa cấu hình token GitHub",
+  "settings.preferences.github_token_clear": "xóa token",
+  "settings.preferences.github_token_not_saved": "Không lưu được token GitHub"
 }

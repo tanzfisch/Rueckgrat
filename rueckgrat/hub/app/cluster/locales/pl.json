@@ -38,6 +38,7 @@
   "common.system": "System",
   "common.load_failed": "Nie można wczytać: {err}",
   "common.save_failed": "Nie można zapisać: {err}",
+  "common.error_at": "o {time}",
   "dash.updates": "Aktualizacje",
   "dash.check_updates": "Sprawdź aktualizacje",
   "dash.stack_label": "Stos (Hub i węzły)",

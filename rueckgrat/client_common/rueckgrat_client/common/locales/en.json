@@ -595,5 +595,13 @@
   "profile.save_profile": "Save Profile",
   "profile.companion_off_title": "Companion off",
   "profile.companion_off_ok": "Switch off",
-  "profile.companion_off_confirm": "Switching the companion off deletes its {count} open task(s):\n{tasks}"
+  "profile.companion_off_confirm": "Switching the companion off deletes its {count} open task(s):\n{tasks}",
+  "settings.preferences.github_token": "GitHub agent token",
+  "settings.preferences.github_token_hint": "Token for a dedicated agent GitHub account, stored server-side on the Hub (never injected into the sandbox). Enable GitHub branch protection on master and develop as the real boundary.",
+  "settings.preferences.github_token_label": "Personal access token",
+  "settings.preferences.github_token_placeholder": "Paste token and press Enter to save",
+  "settings.preferences.github_token_configured": "GitHub token configured on the Hub",
+  "settings.preferences.github_token_none": "No GitHub token configured",
+  "settings.preferences.github_token_clear": "remove token",
+  "settings.preferences.github_token_not_saved": "GitHub token not saved"
 }

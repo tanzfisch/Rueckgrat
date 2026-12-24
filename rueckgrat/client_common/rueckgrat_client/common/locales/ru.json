@@ -595,5 +595,13 @@
   "profile.save_profile": "Сохранить профиль",
   "profile.companion_off_title": "Отключить компаньона",
   "profile.companion_off_ok": "Отключить",
-  "profile.companion_off_confirm": "Отключение компаньона удалит его открытые задачи ({count}):\n{tasks}"
+  "profile.companion_off_confirm": "Отключение компаньона удалит его открытые задачи ({count}):\n{tasks}",
+  "settings.preferences.github_token": "Токен GitHub для агента",
+  "settings.preferences.github_token_hint": "Токен отдельной учётной записи GitHub для агента, хранится на сервере Hub (никогда не передаётся в песочницу). Включите защиту веток master и develop на GitHub в качестве реального ограничения.",
+  "settings.preferences.github_token_label": "Личный токен доступа",
+  "settings.preferences.github_token_placeholder": "Вставьте токен и нажмите Enter для сохранения",
+  "settings.preferences.github_token_configured": "Токен GitHub настроен на Hub",
+  "settings.preferences.github_token_none": "Токен GitHub не настроен",
+  "settings.preferences.github_token_clear": "удалить токен",
+  "settings.preferences.github_token_not_saved": "Токен GitHub не сохранён"
 }

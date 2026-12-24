@@ -38,6 +38,7 @@
   "common.system": "Sistema",
   "common.load_failed": "Não foi possível carregar: {err}",
   "common.save_failed": "Não foi possível guardar: {err}",
+  "common.error_at": "às {time}",
   "dash.updates": "Atualizações",
   "dash.check_updates": "Verificar atualizações",
   "dash.stack_label": "Pilha (Hub e nós)",

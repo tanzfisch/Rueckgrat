@@ -595,5 +595,13 @@
   "profile.save_profile": "Zapisz profil",
   "profile.companion_off_title": "Wyłącz towarzysza",
   "profile.companion_off_ok": "Wyłącz",
-  "profile.companion_off_confirm": "Wyłączenie towarzysza spowoduje usunięcie {count} otwartych zadań:\n{tasks}"
+  "profile.companion_off_confirm": "Wyłączenie towarzysza spowoduje usunięcie {count} otwartych zadań:\n{tasks}",
+  "settings.preferences.github_token": "Token GitHub agenta",
+  "settings.preferences.github_token_hint": "Token dedykowanego konta GitHub agenta, przechowywany po stronie serwera na Hubie (nigdy nie trafia do piaskownicy). Włącz ochronę gałęzi master i develop na GitHubie jako właściwą granicę.",
+  "settings.preferences.github_token_label": "Osobisty token dostępu",
+  "settings.preferences.github_token_placeholder": "Wklej token i naciśnij Enter, aby zapisać",
+  "settings.preferences.github_token_configured": "Token GitHub skonfigurowany na Hubie",
+  "settings.preferences.github_token_none": "Brak skonfigurowanego tokenu GitHub",
+  "settings.preferences.github_token_clear": "usuń token",
+  "settings.preferences.github_token_not_saved": "Nie zapisano tokenu GitHub"
 }

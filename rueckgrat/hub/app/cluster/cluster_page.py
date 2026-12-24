@@ -1291,7 +1291,10 @@ function renderNodes(nodes, validBackends) {
             ? '<br>Models dir: <code>' + escapeHtml(ns.host_models_dir || "/var/lib/Rueckgrat/models") + '</code>' +
               (ns.host_models_dir ? ' <span class="muted">(custom)</span>' : '')
             : '') +
-          (n.last_error ? '<br><span style="color:var(--err)">Last error: ' + escapeHtml(n.last_error) + '</span>' : '') +
+          (n.last_error ? '<br><span style="color:var(--err)">Last error: ' + escapeHtml(n.last_error) +
+            (n.last_error_at && !isNaN(new Date(n.last_error_at))
+              ? ' <span class="muted">(' + escapeHtml(tr("common.error_at", { time: new Date(n.last_error_at).toLocaleString(RG_LANG) })) + ')</span>'
+              : '') + '</span>' : '') +
         '</div>' +
         renderDeployStrip(n) +
         '<div class="role-pills" id="pills_' + nid + '"></div>' +

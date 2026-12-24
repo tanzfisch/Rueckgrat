@@ -38,6 +38,7 @@
   "common.system": "系统",
   "common.load_failed": "无法加载：{err}",
   "common.save_failed": "无法保存：{err}",
+  "common.error_at": "于 {time}",
   "dash.updates": "更新",
   "dash.check_updates": "检查更新",
   "dash.stack_label": "服务栈（Hub 与节点）",

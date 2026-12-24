@@ -38,6 +38,7 @@
   "common.system": "সিস্টেম",
   "common.load_failed": "লোড করা যায়নি: {err}",
   "common.save_failed": "সংরক্ষণ করা যায়নি: {err}",
+  "common.error_at": "{time}-এ",
   "dash.updates": "আপডেট",
   "dash.check_updates": "আপডেট পরীক্ষা করুন",
   "dash.stack_label": "স্ট্যাক (Hub ও নোড)",

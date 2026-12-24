@@ -111,5 +111,65 @@ int main() {
         srvThread.join();
     }
 
+
+    // Transient 403 / 618 from the release asset storage (GitHub redirect to an unusable signed URL) is retried
+    // from the original URL; a permanent 404 is not.
+    {
+        httplib::Server srv;
+        const std::string payload = "downloaded-binary-v4";
+        int flakyHits = 0;
+        int missingHits = 0;
+        srv.Get("/flaky", [](const httplib::Request&, httplib::Response& res) {
+            res.set_redirect("/asset/flaky", 302);
+        });
+        srv.Get("/asset/flaky", [&payload, &flakyHits](const httplib::Request&, httplib::Response& res) {
+            ++flakyHits;
+            if (flakyHits == 1) {
+                res.status = 403;
+                res.set_content("<Error><Code>AuthenticationFailed</Code></Error>", "application/xml");
+            } else if (flakyHits == 2) {
+                res.status = 618;
+                res.set_content("jwt:expired", "text/plain");
+            } else {
+                res.set_content(payload, "application/octet-stream");
+            }
+        });
+        srv.Get("/gone", [&missingHits](const httplib::Request&, httplib::Response& res) {
+            ++missingHits;
+            res.status = 404;
+        });
+        const int port = srv.bind_to_any_port("127.0.0.1");
+        EXPECT_TRUE(port > 0);
+        std::thread srvThread([&srv]() { srv.listen_after_bind(); });
+        while (!srv.is_running()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+
+        const auto payloadFile = tmp.path() / "expected-v4";
+        {
+            std::ofstream out(payloadFile, std::ios::binary);
+            out << payload;
+        }
+        const std::string v4Hash = SelfUpdater::computeFileSha256(payloadFile);
+        const std::string baseUrl = "http://127.0.0.1:" + std::to_string(port);
+
+        const auto goneRes = updater.downloadAndApply(
+            {"0.52.0", baseUrl + "/gone", v4Hash}, "0.51.10", false);
+        EXPECT_TRUE(!goneRes.ok);
+        EXPECT_EQ(missingHits, 1);
+
+        const auto flakyRes = updater.downloadAndApply(
+            {"0.52.0", baseUrl + "/flaky", v4Hash}, "0.51.10", false);
+        EXPECT_TRUE(flakyRes.ok);
+        EXPECT_TRUE(flakyRes.updated);
+        EXPECT_EQ(flakyHits, 3);
+        std::ifstream v4In(targetBin, std::ios::binary);
+        std::string v4Content((std::istreambuf_iterator<char>(v4In)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(v4Content, payload);
+
+        srv.stop();
+        srvThread.join();
+    }
+
     return g_failures == 0 ? 0 : 1;
 }

@@ -713,6 +713,40 @@ def set_email(request: EmailRequest, username: str = Depends(get_current_user)):
             raise HTTPException(status_code=500, detail="failed to save email")
         return {"status": "ok"}
 
+class GitHubTokenRequest(BaseModel):
+    token: str
+
+@app.get("/users/me/github_token")
+def get_github_token_status(username: str = Depends(get_current_user)):
+    """#335 whether the user has an agent GitHub token stored on the Hub (never returns the token itself)"""
+    user_id = app.state.db.get_user_id(username)
+    if user_id is None:
+        raise HTTPException(status_code=401)
+    return {"has_github_token": app.state.db.has_user_github_token(user_id)}
+
+@app.put("/users/me/github_token")
+def set_github_token(request: GitHubTokenRequest, username: str = Depends(get_current_user)):
+    """#335 stores the user's dedicated agent GitHub token server-side on the Hub"""
+    user_id = app.state.db.get_user_id(username)
+    if user_id is None:
+        raise HTTPException(status_code=401)
+    cleaned = (request.token or "").strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="github token must not be empty")
+    if len(cleaned) > 512 or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise HTTPException(status_code=400, detail="invalid github token format")
+    app.state.db.set_user_github_token(user_id, cleaned)
+    return {"status": "ok", "has_github_token": True}
+
+@app.delete("/users/me/github_token")
+def clear_github_token(username: str = Depends(get_current_user)):
+    """#335 removes the user's stored agent GitHub token from the Hub"""
+    user_id = app.state.db.get_user_id(username)
+    if user_id is None:
+        raise HTTPException(status_code=401)
+    app.state.db.set_user_github_token(user_id, None)
+    return {"status": "ok", "has_github_token": False}
+
 ########### system handling
 @app.get("/health")
 def health():
