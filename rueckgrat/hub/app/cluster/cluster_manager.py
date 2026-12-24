@@ -566,7 +566,7 @@ class ClusterManager:
             isinstance(incoming.get("cloudflare_tunnel_token"), str)
             and incoming["cloudflare_tunnel_token"].strip()
         ):
-            next_cf_token = incoming["cloudflare_tunnel_token"].strip()
+            next_cf_token = self._renderer.extract_cloudflare_tunnel_token(incoming["cloudflare_tunnel_token"])
 
         for key, default_val in StackRenderer.CLUSTER_ADVANCED_DEFAULTS.items():
             if key not in incoming:
