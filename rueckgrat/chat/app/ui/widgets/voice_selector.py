@@ -2,6 +2,7 @@ import io
 import wave
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from app.ui.widgets.bubbles import OneLineBubble
 from app.ui.widgets.message_box import MessageBox
@@ -20,9 +21,9 @@ class VoiceSelector(ft.Column):
     # only present when editing a contact that already has a voice, its value is the stored hub uuid
     CURRENT_VOICE_KEY = "__current_voice__"
 
-    def __init__(self, voices: list = None, on_play_sample=None, no_voice_text: str = "default voice"):
+    def __init__(self, voices: list = None, on_play_sample=None, no_voice_text: str | None = None):
         super().__init__(spacing=8)
-        self._no_voice_text = no_voice_text     # the entry for no voice of its own, e.g. "use contact's voice"
+        self._no_voice_text = no_voice_text if no_voice_text is not None else t("voice.default")     # the entry for no voice of its own, e.g. "use contact's voice"
         self.voice_file_name = None
         self.voice_file_path = None
         self.voice_file_bytes = None
@@ -42,9 +43,9 @@ class VoiceSelector(ft.Column):
             menu_height=400,
         )
 
-        self.voice_upload_btn = OneLineBubble("upload voice (wav)", on_clicked=lambda text, data: self.page.run_task(self.on_pick_voice), height=48, expand=True)
+        self.voice_upload_btn = OneLineBubble(t("voice.upload_wav"), on_clicked=lambda text, data: self.page.run_task(self.on_pick_voice), height=48, expand=True)
         self.voice_name_text = ft.Text("", color=theme.TEXT_LABEL, visible=False)
-        self.voice_clear_btn = ft.IconButton(icon=ft.Icons.CLOSE, tooltip="Remove voice", on_click=self.on_clear_voice, visible=False)
+        self.voice_clear_btn = ft.IconButton(icon=ft.Icons.CLOSE, tooltip=t("voice.remove"), on_click=self.on_clear_voice, visible=False)
         # only shown while "upload own voice" is selected
         self.voice_upload_row = ft.Row([self.voice_upload_btn, self.voice_name_text, self.voice_clear_btn], spacing=8, visible=False)
         self.controls = [ft.Row([self.voice_select]), self.voice_upload_row]
@@ -62,7 +63,7 @@ class VoiceSelector(ft.Column):
             options.append(ft.DropdownOption(key=self.CURRENT_VOICE_KEY, text=current_text))
         for voice in self.predefined_voices:
             options.append(ft.DropdownOption(key=voice["id"], text=self._voice_text(voice), trailing_icon=self._sample_button(voice["id"])))
-        options.append(ft.DropdownOption(key=self.UPLOAD_VOICE_KEY, text="upload own voice (wav)…"))
+        options.append(ft.DropdownOption(key=self.UPLOAD_VOICE_KEY, text=t("voice.upload_own")))
         return options
 
     def _sample_button(self, predefined_id: str) -> ft.IconButton | None:
@@ -71,7 +72,7 @@ class VoiceSelector(ft.Column):
         # the button takes the tap, so the option is not selected and the menu stays open
         return ft.IconButton(
             icon=ft.Icons.PLAY_ARROW,
-            tooltip="Play sample",
+            tooltip=t("voice.play_sample"),
             on_click=lambda e: self.on_play_sample(predefined_id),
         )
 
@@ -143,7 +144,7 @@ class VoiceSelector(ft.Column):
         error = self._validate_wav(data) if data else "could not read file"
         if error:
             logger.warning(f"rejected voice file {file.name}: {error}")
-            MessageBox.error(self.page, f"File \"{file.name}\" can not be used as voice. Error: {error}", title="Invalid voice file")
+            MessageBox.error(self.page, t("voice.invalid_detail", name=file.name, error=error), title=t("voice.invalid_title"))
             return
 
         self.voice_file_name = file.name

@@ -43,46 +43,46 @@ class AnalyticsPage:
 
     _CONTENT = r"""    <section id="analyticsHead">
       <div class="an-head">
-        <h2>Usage Analytics</h2><span class="an-state" id="anState"></span>
-        <div class="an-ranges" id="anRanges" role="group" aria-label="Time range">
+        <h2>{{i18n:analytics.title}}</h2><span class="an-state" id="anState"></span>
+        <div class="an-ranges" id="anRanges" role="group" aria-label="{{i18n:analytics.time_range}}">
           <button type="button" data-range="24h">24h</button>
           <button type="button" data-range="7d" class="active">7d</button>
           <button type="button" data-range="30d">30d</button>
-          <button type="button" data-range="all">All</button>
+          <button type="button" data-range="all">{{i18n:common.all}}</button>
         </div>
       </div>
-      <p class="an-hint">Every LLM inference of the hub: which models dominate, which users use the most, and the heaviest conversations.</p>
+      <p class="an-hint">{{i18n:analytics.hint}}</p>
       <div class="an-kpis" id="anKpis"></div>
     </section>
 
     <section class="an-section" id="analyticsHosts">
-      <h3>Per-Host Utilization</h3>
+      <h3>{{i18n:analytics.per_host}}</h3>
       <table class="an-table" id="anHosts">
-        <thead><tr><th>Host</th><th class="num">Avg GPU %</th><th class="num">Avg CPU %</th><th class="num">Avg RAM %</th></tr></thead>
+        <thead><tr><th>{{i18n:analytics.col_host}}</th><th class="num">{{i18n:analytics.col_avg_gpu}}</th><th class="num">{{i18n:analytics.col_avg_cpu}}</th><th class="num">{{i18n:analytics.col_avg_ram}}</th></tr></thead>
         <tbody><tr><td colspan="4" class="an-empty">Loading...</td></tr></tbody>
       </table>
     </section>
 
     <section class="an-section" id="analyticsModels">
-      <h3>Model Dominance</h3>
+      <h3>{{i18n:analytics.model_dominance}}</h3>
       <table class="an-table" id="anModels">
-        <thead><tr><th>Model</th><th>Token share</th><th class="num">Calls</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">Total tokens</th><th class="num">Avg latency</th><th class="num">Avg tokens/s</th><th class="num">Avg GPU %</th></tr></thead>
+        <thead><tr><th>{{i18n:analytics.col_model}}</th><th>{{i18n:analytics.col_token_share}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:analytics.col_prompt}}</th><th class="num">{{i18n:analytics.col_completion}}</th><th class="num">{{i18n:analytics.col_total_tokens}}</th><th class="num">{{i18n:analytics.col_avg_latency}}</th><th class="num">{{i18n:analytics.col_avg_tps}}</th><th class="num">{{i18n:analytics.col_avg_gpu}}</th></tr></thead>
         <tbody><tr><td colspan="9" class="an-empty">Loading...</td></tr></tbody>
       </table>
     </section>
 
     <section class="an-section" id="analyticsUsers">
-      <h3>Per-User Usage</h3>
+      <h3>{{i18n:analytics.per_user}}</h3>
       <table class="an-table" id="anUsers">
-        <thead><tr><th>User</th><th class="num">Calls</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">Total tokens</th><th class="num">Avg latency</th><th class="num">Avg tokens/s</th><th>Top model</th><th>Last active</th></tr></thead>
+        <thead><tr><th>{{i18n:analytics.col_user}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:analytics.col_prompt}}</th><th class="num">{{i18n:analytics.col_completion}}</th><th class="num">{{i18n:analytics.col_total_tokens}}</th><th class="num">{{i18n:analytics.col_avg_latency}}</th><th class="num">{{i18n:analytics.col_avg_tps}}</th><th>{{i18n:analytics.col_top_model}}</th><th>{{i18n:analytics.col_last_active}}</th></tr></thead>
         <tbody><tr><td colspan="9" class="an-empty">Loading...</td></tr></tbody>
       </table>
     </section>
 
     <section class="an-section" id="analyticsConversations">
-      <h3>Heaviest Conversations</h3>
+      <h3>{{i18n:analytics.heaviest_convs}}</h3>
       <table class="an-table" id="anConversations">
-        <thead><tr><th>Conversation</th><th>User</th><th class="num">Calls</th><th class="num">Total tokens</th><th class="num">Avg latency</th><th class="num">Avg GPU %</th><th>Top model</th><th>Last active</th></tr></thead>
+        <thead><tr><th>{{i18n:analytics.col_conversation}}</th><th>{{i18n:analytics.col_user}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:analytics.col_total_tokens}}</th><th class="num">{{i18n:analytics.col_avg_latency}}</th><th class="num">{{i18n:analytics.col_avg_gpu}}</th><th>{{i18n:analytics.col_top_model}}</th><th>{{i18n:analytics.col_last_active}}</th></tr></thead>
         <tbody><tr><td colspan="8" class="an-empty">Loading...</td></tr></tbody>
       </table>
     </section>
@@ -91,7 +91,7 @@ class AnalyticsPage:
     _SCRIPT = r"""
 let anRange = "7d";
 let anRequest = 0;
-const AN_EMPTY = "No inferences recorded in this time range yet.";
+const AN_EMPTY = tr("analytics.empty");
 
 function anNum(v) {
   if (v === null || v === undefined) return "\u2013";
@@ -120,12 +120,12 @@ function anModel(m) {
 
 function anUser(row) {
   if (row.username) return escapeHtml(row.username);
-  if (row.user_id !== null && row.user_id !== undefined) return '<span class="an-muted">user #' + escapeHtml(row.user_id) + " (deleted)</span>";
-  return '<span class="an-muted">System</span>';
+  if (row.user_id !== null && row.user_id !== undefined) return '<span class="an-muted">' + escapeHtml(tr("analytics.user_deleted", { id: row.user_id })) + "</span>";
+  return '<span class="an-muted">' + escapeHtml(tr("common.system")) + "</span>";
 }
 
 function anConversation(row) {
-  if (row.conversation_id === null || row.conversation_id === undefined) return '<span class="an-muted">Background / system</span>';
+  if (row.conversation_id === null || row.conversation_id === undefined) return '<span class="an-muted">' + escapeHtml(tr("analytics.bg_system")) + "</span>";
   const title = row.title && row.title !== "..." ? row.title : "";
   const id = '<span class="an-muted">#' + escapeHtml(row.conversation_id) + "</span>";
   return title ? escapeHtml(title) + " " + id : "Conversation " + id;
@@ -134,10 +134,10 @@ function anConversation(row) {
 function renderAnKpis(s) {
   s = s || {};
   const cards = [
-    ["Total Tokens", anNum(s.total_tokens), anNum(s.prompt_tokens) + " prompt \u00b7 " + anNum(s.completion_tokens) + " completion"],
-    ["Inference Calls", anNum(s.calls), ""],
-    ["Avg Latency", anLatency(s.avg_latency_ms), "per call"],
-    ["Avg Tokens/s", anFixed(s.avg_tokens_per_sec, 1), "completion tokens"],
+    [tr("analytics.kpi_total_tokens"), anNum(s.total_tokens), anNum(s.prompt_tokens) + " prompt \u00b7 " + anNum(s.completion_tokens) + " completion"],
+    [tr("analytics.kpi_calls"), anNum(s.calls), ""],
+    [tr("analytics.kpi_avg_latency"), anLatency(s.avg_latency_ms), tr("analytics.kpi_per_call")],
+    [tr("analytics.kpi_avg_tps"), anFixed(s.avg_tokens_per_sec, 1), tr("analytics.kpi_completion_tokens")],
   ];
   document.getElementById("anKpis").innerHTML = cards.map(c =>
     '<div class="an-kpi"><div class="label">' + c[0] + '</div><div class="value">' + c[1] + "</div>" +
@@ -170,7 +170,7 @@ function renderAnHosts(hosts) {
     "<tr><td>" + escapeHtml(h.hostname || h.node_id || "") + '</td><td class="num">' + anUtil(h.avg_gpu_util_pct) +
     '</td><td class="num">' + anUtil(h.avg_cpu_util_pct) + '</td><td class="num">' + anRam(h) +
     '</td></tr>'), 4,
-    "No per-host samples in this time range yet. They are taken at the end of each inference.");
+    tr("analytics.empty_hosts"));
 }
 
 function renderAnModels(models) {
@@ -203,7 +203,7 @@ async function loadAnalytics() {
   const state = document.getElementById("anState");
   const request = ++anRequest;
   state.className = "an-state";
-  state.textContent = "Loading...";
+  state.textContent = tr("common.loading");
   try {
     const data = await apiFetch("/api/cluster/analytics?range=" + encodeURIComponent(anRange));
     showApp();
@@ -235,11 +235,13 @@ window.onHubLogin = () => { loadAnalytics(); };
     def __init__(self, shell: HubShell | None = None) -> None:
         self._shell = shell or HubShell()
 
-    def render(self, cluster_name: str = "") -> str:
+    def render(self, cluster_name: str = "", lang: str = "en") -> str:
         return self._shell.render(
             active="analytics",
             title="Analytics",
+            title_key="nav.analytics",
             cluster_name=cluster_name,
+            lang=lang,
             content=self._CONTENT,
             styles=self._STYLES,
             script=self._SCRIPT,

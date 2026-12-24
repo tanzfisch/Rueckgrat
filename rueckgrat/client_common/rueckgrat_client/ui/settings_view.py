@@ -3,6 +3,7 @@ import inspect
 import flet as ft
 
 from rueckgrat_client.common import get_logger
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui import theme
 from rueckgrat_client.ui.app_dialog import AppDialog
 from rueckgrat_client.ui.row_selector import RowSelector
@@ -14,14 +15,15 @@ class SettingsView(ft.Container):
     """header (the app's own, with its back button) above a column of section buttons and the chosen section's page.
     pages: section name -> its page, in the order of the buttons"""
 
-    def __init__(self, header: ft.Control, pages: dict, tab: str | None = None, **kwargs):
+    def __init__(self, header: ft.Control, pages: dict, tab: str | None = None,
+                 labels: dict[str, str] | None = None, **kwargs):
         """tab: the section shown first, None: the first one. set before the view is on the page, so it is not updated"""
         self._pages = pages
         tabs = list(pages)
         initial_tab = tab if tab in pages else tabs[0]
         self._current_tab = initial_tab
         self._content_slot = ft.Container(content=pages[initial_tab], expand=True)
-        self._page_selector = RowSelector(tabs, True, 1)
+        self._page_selector = RowSelector(tabs, True, 1, labels=labels)
         self._page_selector.on_selection_changed = self._page_changed
         self._page_selector.select(initial_tab)
         super().__init__(
@@ -133,12 +135,12 @@ class SettingsView(ft.Container):
         return AppDialog(
             fit_width=False,
             modal=False,
-            title=ft.Text("Unsaved changes"),
-            content=ft.Text("You have unsaved changes on this page. Save them before leaving?", no_wrap=False),
+            title=ft.Text(t("settings.unsaved.title")),
+            content=ft.Text(t("settings.unsaved.message"), no_wrap=False),
             actions=[
-                ft.TextButton("Cancel", on_click=on_cancel, style=theme.STYLES["button"]["style"]),
-                ft.TextButton("Discard", on_click=on_discard, style=theme.STYLES["button"]["style"]),
-                ft.TextButton("Save", on_click=on_save, style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.cancel"), on_click=on_cancel, style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.discard"), on_click=on_discard, style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.save"), on_click=on_save, style=theme.STYLES["button"]["style"]),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )

@@ -1599,7 +1599,7 @@
     }
   },
   "laya": {
-    "description": "Convai Innovations Laya decision model (ModernBERT-large + decision head, 421M, English, 512 tokens): typed choice / score / yes-no answers over a text in one forward pass, no text generation",
+    "description": "Convai Innovations Laya decision model (ModernBERT-large + decision head, 421M, English, 512 tokens, plus its multilingual checkpoint in multilingual/: mmBERT-base, 322M, 100+ languages): typed choice / score / yes-no answers over a text in one forward pass, no text generation",
     "type": "decision",
     "compatibility": ["laya"],
     "comment": "not tested. loaded offline from install_path with the laya pip package (requirements_decision.txt), sources pinned to the repo revision. the base checkpoint is weak zero-shot and over-confident, fine-tune and fit thresholds on own data",
@@ -1608,14 +1608,19 @@
       { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/model.safetensors", "path": "" },
       { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/encoder/config.json", "path": "encoder" },
       { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/tokenizer/tokenizer.json", "path": "tokenizer" },
-      { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/tokenizer/tokenizer_config.json", "path": "tokenizer" }
+      { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/tokenizer/tokenizer_config.json", "path": "tokenizer" },
+      { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/multilingual/rl_agent_config.json", "path": "multilingual" },
+      { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/multilingual/model.safetensors", "path": "multilingual" },
+      { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/multilingual/encoder/config.json", "path": "multilingual/encoder" },
+      { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/multilingual/tokenizer/tokenizer.json", "path": "multilingual/tokenizer" },
+      { "source": "https://huggingface.co/convaiinnovations/laya/resolve/7b928d828b7b0e022f929d9bd2e44165aa270148/multilingual/tokenizer/tokenizer_config.json", "path": "multilingual/tokenizer" }
     ],
     "install_path": "decision/laya",
     "resources": {
-      "file_size_bytes": 846195574,
-      "disk_gb": 0.8,
-      "vram_gb": 1.0,
-      "ram_gb": 1.2,
+      "file_size_bytes": 1524397210,
+      "disk_gb": 1.5,
+      "vram_gb": 2.0,
+      "ram_gb": 2.2,
       "estimated": true
     }
   },

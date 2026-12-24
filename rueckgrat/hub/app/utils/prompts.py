@@ -161,7 +161,8 @@ Use the following json format for the output and nothing else
   "negative_prompt": ""
 }}
 
-- positive_prompt: be specific but also add detail when helpfull. add quality and lighting information
+- positive_prompt: be specific but also add detail when helpful. add quality and lighting information
+- write both prompts in English, also when the input is in another language
 - negative_prompt: exclude what not to expect in the image
             """
 # the wand in the negative prompt field when it already has text: improve that negative prompt, the positive prompt is the context

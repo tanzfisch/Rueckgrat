@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.i18n import t
 
 from .color_chooser_dialog import ColorChooserDialog
 
@@ -20,13 +21,13 @@ class CameraGroupFields(ft.Row):
         group = group or {}
         self._on_change = on_change
         self._color_value = group.get("color") or self.DEFAULT_COLOR
-        self._name = ft.TextField(label="Group", value=group.get("name", ""), max_length=100, counter="", expand=3,
+        self._name = ft.TextField(label=t("cameras.group"), value=group.get("name", ""), max_length=100, counter="", expand=3,
                                   dense=True, on_submit=self._changed, on_blur=self._changed)
-        self._log_mode = ft.Dropdown(label="Keeps", value=group.get("log_mode") or "images", expand=2, dense=True,
+        self._log_mode = ft.Dropdown(label=t("camera_group.keeps"), value=group.get("log_mode") or "images", expand=2, dense=True,
                                      tooltip="; ".join(f"{text}: {self.LOG_MODES[key]}" for key, text in self.LOG_MODE_TEXTS.items()),
                                      options=[ft.DropdownOption(key=key, text=text) for key, text in self.LOG_MODE_TEXTS.items()],
                                      on_select=self._changed)
-        self._color = ft.Dropdown(label="Colour", expand=2, dense=True, on_select=self._color_selected)
+        self._color = ft.Dropdown(label=t("alarms.colour"), expand=2, dense=True, on_select=self._color_selected)
         self._fill_colors()
         self._saved = self.values()
         # one row at every width: the fields share it (expand), they never wrap under each other
@@ -41,7 +42,7 @@ class CameraGroupFields(ft.Row):
         self._color.options = [
             ft.DropdownOption(key=key, text=text, leading_icon=ft.Icon(ft.Icons.CIRCLE, color=key))
             for key, text in colors.items()
-        ] + [ft.DropdownOption(key=self.CUSTOM_COLOR, text="Custom ...", leading_icon=ft.Icon(ft.Icons.COLORIZE))]
+        ] + [ft.DropdownOption(key=self.CUSTOM_COLOR, text=t("common.custom_ellipsis"), leading_icon=ft.Icon(ft.Icons.COLORIZE))]
 
     def values(self) -> dict:
         """{name (stripped), log_mode, color}"""

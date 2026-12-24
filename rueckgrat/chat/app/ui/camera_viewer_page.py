@@ -1,5 +1,6 @@
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from app.ui import BasePage
 from app.utils import Hub
@@ -18,7 +19,7 @@ class CameraViewerPage(BasePage):
         self._allowed = Hub.camera_access()
         self._reload_btn = ft.IconButton(
             icon=ft.Icons.REFRESH,
-            tooltip="reload",
+            tooltip=t("cameras.reload"),
             width=theme.scaled(40),
             height=theme.scaled(40),
             style=theme.STYLES["icon_button"]["style"],
@@ -35,7 +36,7 @@ class CameraViewerPage(BasePage):
         self._header.on_go_back = self.on_go_back
         shown = self._cameras if self._allowed else ft.Container(
             expand=True, alignment=ft.Alignment.CENTER,
-            content=ft.Text("Your account has no access to the cameras.", color=theme.TEXT_DIM))
+            content=ft.Text(t("cameras.no_access"), color=theme.TEXT_DIM))
         # #249 the tools on the left of a very wide window
         self._side_menu = SideMenu(ft.Container(
             expand=True,

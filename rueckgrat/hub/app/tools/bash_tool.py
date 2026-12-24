@@ -78,12 +78,33 @@ class BashTool(Tool):
         re.IGNORECASE,
     )
 
+    # #233 the same in other languages: write / create a script or program (German verbs often stand at the end:
+    # "ein Skript schreiben"), and run / execute it. a prefix match takes the verb forms (schreib, écris, напиши)
+    WRITE_SCRIPT_OTHER = re.compile(
+        r"\b(?:schreib|erstell|erzeug|mach|napisz|stwórz|utwórz|zrób|écris|écrire|crée|créer|fais|faire|"
+        r"escribe|escribir|crea|haz|escreva|escrever|crie|faça|viết|tạo)\w*\b.{0,120}\b(?:skript|skrypt|script|programm|programa|"
+        r"programme|program|chương trình|kịch bản)\w*\b"
+        r"|\b(?:skript|skrypt|script|programm|programa|programme|program)\w*\b.{0,60}\b(?:schreib|erstell|napisz|écris|escribe|escreva)\w*\b"
+        r"|(?:写|编写|创建)[^。！？]{0,40}(?:脚本|程序)|(?:脚本|程序)[^。！？]{0,20}(?:写|编写)"
+        r"|\b(?:напиши|напишите|написать|создай|создайте|создать)\w*\b.{0,120}\b(?:скрипт|программ)\w*\b",
+        re.IGNORECASE | re.DOTALL)
+    RUN_IT_OTHER = re.compile(
+        r"\b(?:führ\w*\s+(?:es|ihn|das|dieses)\s+aus|ausführ\w*|starte\s+(?:es|ihn)|"
+        r"uruchom\w*|wykonaj\w*|exécute\w*|lance\w*|ejecuta\w*|ejecúta\w*|executa\w*|execute-o|"
+        r"chạy\s+(?:nó|chương trình|tập lệnh)|запусти\w*|выполни\w*)\b"
+        r"|(?:运行|执行)(?:它|一下|这个脚本|该脚本)?",
+        re.IGNORECASE)
+
     @classmethod
     def text_score(cls, prompt: str) -> float:
         """recommended: the message asks to write or create a script or program and also to run it. never mandatory:
         spawn_job may still be the better fit for a larger project"""
         text = prompt or ""
-        return cls.thresholds[0] if cls.WRITE_SCRIPT.search(text) and cls.RUN_IT.search(text) else 0.0
+        if cls.WRITE_SCRIPT.search(text) and cls.RUN_IT.search(text):
+            return cls.thresholds[0]
+        if cls.WRITE_SCRIPT_OTHER.search(text) and cls.RUN_IT_OTHER.search(text):
+            return cls.thresholds[0]
+        return 0.0
 
     # a plain listing: "ls -la", "ls .", "ls <workdir>", "cd <workdir> && ls -la", nothing chained, piped or substituted
     LISTING = re.compile(r"(?:cd\s+(?P<folder>[\w./~-]+)\s*&&\s*)?ls(?:\s+-[a-zA-Z]+)*(?:\s+(?P<path>[\w./~-]+))?")

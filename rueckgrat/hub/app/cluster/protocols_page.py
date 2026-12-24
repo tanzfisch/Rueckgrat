@@ -9,33 +9,33 @@ class ProtocolsPage:
     ("protocol list", "protocol show" and "protocol tools"), moved out of the Debug sub-site."""
 
     _CONTENT = r"""    <section id="debugProtocols">
-      <div class="dbg-head"><h2>Protocols</h2><span class="dbg-state" id="protoState"></span></div>
-      <p class="dbg-hint">The decision traces of the agent jobs and the task and companion passes of about the last day.</p>
+      <div class="dbg-head"><h2>{{i18n:protocols.title}}</h2><span class="dbg-state" id="protoState"></span></div>
+      <p class="dbg-hint">{{i18n:protocols.hint}}</p>
       <div class="tabs dbg-tabs">
-        <button type="button" class="active" id="protoTabRecent">Recent Protocols</button>
-        <button type="button" id="protoTabTools">Tool Stats</button>
-        <button type="button" class="secondary" id="protoRefresh" style="margin-left:auto">Refresh</button>
+        <button type="button" class="active" id="protoTabRecent">{{i18n:protocols.recent}}</button>
+        <button type="button" id="protoTabTools">{{i18n:protocols.tool_stats}}</button>
+        <button type="button" class="secondary" id="protoRefresh" style="margin-left:auto">{{i18n:common.refresh}}</button>
       </div>
       <div id="protoRecent">
         <div class="dbg-filters">
-          <label class="field">Show
+          <label class="field">{{i18n:protocols.show}}
             <select id="protoLimit">
-              <option value="20">20 newest</option>
-              <option value="50" selected>50 newest</option>
-              <option value="100">100 newest</option>
-              <option value="200">200 newest</option>
+              <option value="20">{{i18n:protocols.newest_20}}</option>
+              <option value="50" selected>{{i18n:protocols.newest_50}}</option>
+              <option value="100">{{i18n:protocols.newest_100}}</option>
+              <option value="200">{{i18n:protocols.newest_200}}</option>
             </select>
           </label>
         </div>
         <table class="dbg-table" id="protoTable">
-          <thead><tr><th>ID</th><th>Created (UTC)</th><th>Kind</th><th>Status</th><th>Duration</th><th class="num">Lines</th><th class="num">Tools</th><th class="num">Failed</th><th>Name</th></tr></thead>
+          <thead><tr><th>ID</th><th>{{i18n:protocols.col_created}}</th><th>{{i18n:protocols.col_kind}}</th><th>{{i18n:protocols.col_status}}</th><th>{{i18n:protocols.col_duration}}</th><th class="num">{{i18n:protocols.col_lines}}</th><th class="num">{{i18n:protocols.col_tools}}</th><th class="num">{{i18n:protocols.col_failed}}</th><th>{{i18n:protocols.col_name}}</th></tr></thead>
           <tbody><tr><td colspan="9" class="dbg-empty">Loading...</td></tr></tbody>
         </table>
         <div class="dbg-detail hidden" id="protoDetail"></div>
       </div>
       <div id="protoTools" class="hidden">
         <table class="dbg-table" id="protoToolsTable">
-          <thead><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">Fail %</th><th class="num">Avg ms</th><th class="num">Max ms</th><th>Last error</th></tr></thead>
+          <thead><tr><th>{{i18n:protocols.col_tool}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:protocols.col_failed}}</th><th class="num">{{i18n:protocols.col_fail_pct}}</th><th class="num">{{i18n:protocols.col_avg_ms}}</th><th class="num">{{i18n:protocols.col_max_ms}}</th><th>{{i18n:protocols.col_last_error}}</th></tr></thead>
           <tbody><tr><td colspan="7" class="dbg-empty">Loading...</td></tr></tbody>
         </table>
       </div>
@@ -69,7 +69,7 @@ async function loadProtocols() {
       "<td>" + dbgStatusBadge(r.status) + "</td><td>" + escapeHtml(dbgDuration(dbgSeconds(r.created_at, r.finished_at))) + "</td>" +
       '<td class="num">' + dbgDash(r.lines) + '</td><td class="num">' + dbgDash(r.tool_calls) + '</td><td class="num"' +
       (r.failed_calls ? ' style="color:#f87171"' : "") + ">" + dbgDash(r.failed_calls) + "</td><td>" + escapeHtml(dbgDash(r.name)) + "</td></tr>"
-    ).join("") : '<tr><td colspan="9" class="dbg-empty">No protocols</td></tr>';
+    ).join("") : '<tr><td colspan="9" class="dbg-empty">' + escapeHtml(tr("protocols.empty")) + "</td></tr>";
   } catch (err) {
     if (err.message !== "Unauthorized") body.innerHTML = '<tr><td colspan="9" class="dbg-empty">Could not load: ' + escapeHtml(err.message) + "</td></tr>";
   }
@@ -241,11 +241,13 @@ window.onHubLogin = () => { loadProtocols(); };
     def __init__(self, shell: HubShell | None = None) -> None:
         self._shell = shell or HubShell()
 
-    def render(self, cluster_name: str = "") -> str:
+    def render(self, cluster_name: str = "", lang: str = "en") -> str:
         return self._shell.render(
             active="protocols",
             title="Protocols",
+            title_key="nav.protocols",
             cluster_name=cluster_name,
+            lang=lang,
             content=self._CONTENT,
             styles=DebugPage._STYLES,
             script=self._SCRIPT,

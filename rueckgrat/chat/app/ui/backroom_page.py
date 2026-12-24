@@ -1,6 +1,7 @@
 import asyncio
 
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
 
@@ -38,7 +39,7 @@ class BackroomPage(BasePage):
         self._header.on_go_back = self.on_go_back
         self._jobs_status = ft.Text("", color=theme.TEXT_DIM)
         self._jobs_view = ft.Column(spacing=8)
-        self._status = ft.Text("loading...", color=theme.TEXT_DIM)
+        self._status = ft.Text(t("common.loading"), color=theme.TEXT_DIM)
         self._tasks_view = ft.Column(spacing=8)
         self._list_view = ft.ListView(expand=True, spacing=8, controls=[
             self._section("Jobs"), self._jobs_status, self._jobs_view,
@@ -132,10 +133,10 @@ class BackroomPage(BasePage):
     def confirm_cancel(self, job: dict):
         def cancel():
             if not Hub.cancel_job(job["job_id"]):
-                MessageBox.error(self.page, "No connection to the hub, the job runs on.", title="Job not cancelled")
+                MessageBox.error(self.page, t("backroom.no_connection"), title=t("backroom.job_not_cancelled"))
 
-        MessageBox.confirm(self.page, f"Cancel the job \"{job.get('name')}\" of {job.get('contact_name') or 'the contact'}?", cancel,
-                           title="Cancel job", ok_text="Cancel job")
+        MessageBox.confirm(self.page, t("backroom.cancel_job_of", name=job.get("name"), contact=job.get("contact_name") or t("contact_info.tab_contact")), cancel,
+                           title=t("chat.cancel_job"), ok_text=t("chat.cancel_job"))
 
     def load_tasks(self):
         tasks, limits = Hub.get_tasks()
@@ -144,12 +145,12 @@ class BackroomPage(BasePage):
         add.height = 40
         add.on_click = lambda e: self.open_editor(None)
         if tasks is None:
-            self._status.value = "the tasks could not be loaded"
+            self._status.value = t("backroom.tasks_load_error")
             tasks = []
         else:
             limit = f" of {limits['max_tasks']}" if limits.get("max_tasks") else ""
-            self._status.value = f"{len(tasks)}{limit} open tasks" if tasks else \
-                "no open tasks. ask a contact to remind you of something, or add one here"
+            self._status.value = t("backroom.open_tasks", count=len(tasks), limit=limit) if tasks else \
+                t("backroom.no_open_tasks")
         self._task_buttons = {}
         self._tasks_view.controls = [add] + [self._task_card(task) for task in tasks]
         _update(self._status)
@@ -173,15 +174,15 @@ class BackroomPage(BasePage):
                         expand=True,
                     ),
                     self._task_protocol_button(task),
-                    ft.IconButton(icon=ft.Icons.EDIT, tooltip="change", on_click=lambda e, t=task: self.open_editor(t)),
-                    ft.IconButton(icon=ft.Icons.DELETE, tooltip="cancel the task", on_click=lambda e, t=task: self.confirm_delete(t)),
+                    ft.IconButton(icon=ft.Icons.EDIT, tooltip=t("backroom.change"), on_click=lambda e, t=task: self.open_editor(t)),
+                    ft.IconButton(icon=ft.Icons.DELETE, tooltip=t("backroom.cancel_task"), on_click=lambda e, t=task: self.confirm_delete(t)),
                 ],
                 vertical_alignment=ft.CrossAxisAlignment.START,
             ),
         )
 
     def _task_protocol_button(self, task: dict) -> ft.IconButton:
-        button = ft.IconButton(icon=ft.Icons.RECEIPT_LONG, tooltip="protocol of its last run", disabled=Backroom.latest_for_source(task["id"]) is None,
+        button = ft.IconButton(icon=ft.Icons.RECEIPT_LONG, tooltip=t("backroom.last_protocol"), disabled=Backroom.latest_for_source(task["id"]) is None,
                                on_click=lambda e, t=task: self.open_task_protocol(t))
         self._task_buttons[task["id"]] = button
         return button
@@ -190,11 +191,11 @@ class BackroomPage(BasePage):
         def delete():
             error = Hub.delete_task(task["id"])
             if error:
-                MessageBox.error(self.page, error, title="Task not cancelled")
+                MessageBox.error(self.page, error, title=t("backroom.task_not_cancelled"))
             self.load_tasks()
 
-        MessageBox.confirm(self.page, f"Delete the task \"{task['task']}\" of {task['contact_name']}?", delete,
-                           title="Delete task", ok_text="Delete")
+        MessageBox.confirm(self.page, t("backroom.delete_task_of", task=task["task"], contact=task["contact_name"]), delete,
+                           title=t("backroom.delete_task"), ok_text=t("common.delete"))
 
     def open_editor(self, task: dict | None):
         """the dialog for a new task (task None) or a change"""
@@ -203,25 +204,25 @@ class BackroomPage(BasePage):
         if task and task["repeat_text"] not in repeats:
             repeats.append(task["repeat_text"])
         contact = ft.Dropdown(
-            label="Contact",
+            label=t("backroom.contact"),
             value=str(task["contact_id"]) if task else (str(self._contacts[0]["id"]) if len(self._contacts) == 1 else None),
             options=[ft.DropdownOption(key=str(c["id"]), text=c.get("name") or f"#{c['id']}") for c in self._contacts],
             disabled=task is not None,
             width=EDITOR_WIDTH,
             **theme.STYLES["field"],
         )
-        text = ft.TextField(label="Task", value=task["task"] if task else "", multiline=True, min_lines=2, max_lines=5,
-                            hint_text="remind me to call mum", **theme.STYLES["field"])
-        when = ft.TextField(label="When", value=task["when"] if task else "", hint_text=WHEN_HINT, **theme.STYLES["field"])
-        repeat = ft.Dropdown(label="Repeat", value=task["repeat_text"] if task else "once",
+        text = ft.TextField(label=t("backroom.task"), value=task["task"] if task else "", multiline=True, min_lines=2, max_lines=5,
+                            hint_text=t("backroom.task_hint"), **theme.STYLES["field"])
+        when = ft.TextField(label=t("backroom.when"), value=task["when"] if task else "", hint_text=WHEN_HINT, **theme.STYLES["field"])
+        repeat = ft.Dropdown(label=t("backroom.repeat"), value=task["repeat_text"] if task else "once",
                              options=[ft.DropdownOption(key=r, text=r) for r in repeats], width=EDITOR_WIDTH, **theme.STYLES["field"])
-        alarm = ft.Switch(label="Alarm (rings the app)", value=bool(task and task["alarm"]), active_color=theme.ACCENT)
+        alarm = ft.Switch(label=t("backroom.alarm_switch"), value=bool(task and task["alarm"]), active_color=theme.ACCENT)
         error = ft.Text("", color=theme.ERROR, visible=False, no_wrap=False)
 
         def save(e):
             if task is None:
                 if not contact.value:
-                    saved, problem = None, "pick a contact"
+                    saved, problem = None, t("backroom.pick_contact")
                 else:
                     saved, problem = Hub.create_task(int(contact.value), text.value or "", when.value or "", repeat.value or "once", bool(alarm.value))
             else:
@@ -236,16 +237,16 @@ class BackroomPage(BasePage):
             page.pop_dialog()
             self.load_tasks()
             if saved.get("companion_switched_on"):
-                MessageBox.show(page, f"Companion mode of {saved['contact_name']} was switched on: tasks only run for companions.",
-                                title="Companion on")
+                MessageBox.show(page, t("backroom.companion_switched_on", contact=saved["contact_name"]),
+                                title=t("backroom.companion_on"))
 
         page.show_dialog(AppDialog(fit_width=False,
             modal=False,
-            title=ft.Text("New task" if task is None else f"Task #{task['id']}"),
+            title=ft.Text(t("backroom.new_task") if task is None else t("backroom.task_number", id=task["id"])),
             content=ft.Column([contact, text, when, repeat, alarm, error], tight=True, spacing=12, width=EDITOR_WIDTH,
                               horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             actions=[
-                ft.TextButton("Cancel", on_click=lambda e: page.pop_dialog(), style=theme.STYLES["button"]["style"]),
-                ft.TextButton("Save", on_click=save, style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.cancel"), on_click=lambda e: page.pop_dialog(), style=theme.STYLES["button"]["style"]),
+                ft.TextButton(t("common.save"), on_click=save, style=theme.STYLES["button"]["style"]),
             ],
         ))

@@ -104,29 +104,29 @@ class DashboardPage:
 
     <section id="dashUpdates" class="updates-card">
       <div class="updates-head">
-        <h2 id="dashUpdatesTitle"><span id="dashUpdatesDot" class="status-dot dot-off"></span><span id="dashUpdatesTitleText">Updates</span></h2>
+        <h2 id="dashUpdatesTitle"><span id="dashUpdatesDot" class="status-dot dot-off"></span><span id="dashUpdatesTitleText">{{i18n:dash.updates}}</span></h2>
         <div class="updates-meta">
           <span id="dashUpdatesChecked" class="muted"></span>
-          <button type="button" id="dashCheckUpdates" class="secondary" onclick="checkDashUpdates()">Check for updates</button>
+          <button type="button" id="dashCheckUpdates" class="secondary" onclick="checkDashUpdates()">{{i18n:dash.check_updates}}</button>
         </div>
       </div>
       <div class="updates-rows">
         <div class="update-row">
           <div class="update-row-info">
-            <div class="update-row-label">Stack (Hub &amp; Nodes)</div>
-            <div id="dashSourceStatus" class="update-row-status"><span class="muted">Loading update status...</span></div>
+            <div class="update-row-label">{{i18n:dash.stack_label}}</div>
+            <div id="dashSourceStatus" class="update-row-status"><span class="muted">{{i18n:dash.loading_update_status}}</span></div>
           </div>
           <div class="update-row-actions">
-            <button type="button" id="dashDeployBtn" class="hidden" onclick="deployDashUpdates()">Apply &amp; Deploy</button>
+            <button type="button" id="dashDeployBtn" class="hidden" onclick="deployDashUpdates()">{{i18n:dash.apply_deploy}}</button>
           </div>
         </div>
         <div class="update-row">
           <div class="update-row-info">
-            <div class="update-row-label">Node Agents (<code>rueckgrat-agent</code>)</div>
-            <div id="dashAgentStatus" class="update-row-status"><span class="muted">Loading agent status...</span></div>
+            <div class="update-row-label">{{i18n:dash.node_agents}} (<code>rueckgrat-agent</code>)</div>
+            <div id="dashAgentStatus" class="update-row-status"><span class="muted">{{i18n:dash.loading_agent_status}}</span></div>
           </div>
           <div class="update-row-actions">
-            <button type="button" id="dashUpdateAgentsBtn" class="hidden" onclick="updateDashAgents()">Update all agents</button>
+            <button type="button" id="dashUpdateAgentsBtn" class="hidden" onclick="updateDashAgents()">{{i18n:dash.update_all_agents}}</button>
           </div>
         </div>
       </div>
@@ -134,36 +134,31 @@ class DashboardPage:
     </section>
 
     <div id="dashSummary" class="stat-grid">
-      <div class="stat-card"><div class="stat-label">Hub Status</div><div class="stat-value muted">Loading...</div></div>
+      <div class="stat-card"><div class="stat-label">{{i18n:dash.hub_status}}</div><div class="stat-value muted">{{i18n:common.loading}}</div></div>
     </div>
 
     <section id="dashCapabilities">
-      <h2>Capabilities</h2>
-      <div id="capStrip" class="cap-strip"><span class="muted">Loading...</span></div>
-      <div id="dashSimulatedOffline" class="hidden" style="margin-top:.6rem"><span class="cap" style="color:#fbbf24;border-color:#6b4f12" title="Debug Tools: Offline Simulation"><span class="status-dot dot-warn"></span>Simulated offline is on: the hub acts as if there were no internet</span></div>
+      <h2>{{i18n:dash.capabilities}}</h2>
+      <div id="capStrip" class="cap-strip"><span class="muted">{{i18n:common.loading}}</span></div>
+      <div id="dashSimulatedOffline" class="hidden" style="margin-top:.6rem"><span class="cap" style="color:#fbbf24;border-color:#6b4f12" title="Debug Tools: Offline Simulation"><span class="status-dot dot-warn"></span>{{i18n:dash.sim_offline_banner}}</span></div>
     </section>
 
     <section id="dashNodes">
       <div class="section-head">
-        <h2>Paired Nodes</h2>
-        <a class="manage-link" href="/cluster">Manage in Cluster</a>
+        <h2>{{i18n:dash.paired_nodes}}</h2>
+        <a class="manage-link" href="/cluster">{{i18n:dash.manage_in_cluster}}</a>
       </div>
-      <div id="dashNodeGrid" class="dash-node-grid"><p class="muted">Loading nodes...</p></div>
+      <div id="dashNodeGrid" class="dash-node-grid"><p class="muted">{{i18n:dash.loading_nodes}}</p></div>
     </section>
 
     <section id="dashLlmTelemetry">
-      <h2>Live LLM Telemetry</h2>
-      <div id="dashLlmLive"><p class="muted">Loading LLM telemetry...</p></div>
-    </section>
-
-    <section id="dashServices">
-      <h2>Active Services &amp; Models</h2>
-      <div id="dashServiceTable"><p class="muted">Loading services...</p></div>
+      <h2>{{i18n:dash.live_llm_telemetry}}</h2>
+      <div id="dashLlmLive"><p class="muted">{{i18n:dash.loading_llm}}</p></div>
     </section>
 
     <section id="dashActivity">
-      <h2>Activity</h2>
-      <div id="dashActivityGrid" class="activity-grid"><p class="muted">Loading activity...</p></div>
+      <h2>{{i18n:dash.activity}}</h2>
+      <div id="dashActivityGrid" class="activity-grid"><p class="muted">{{i18n:dash.loading_activity}}</p></div>
     </section>
 """
 
@@ -179,14 +174,6 @@ const CAPABILITY_LABELS = {
   internet: "Internet",
   library: "NOMAD Library",
   offline_map: "NOMAD Map",
-};
-
-const MODEL_SLOT_LABELS = {
-  llama: "Primary LLM",
-  instruct_llama: "Instruct",
-  tts: "TTS",
-  image_sfw: "Image SFW",
-  image_nsfw: "Image NSFW",
 };
 
 let dashData = null;
@@ -851,30 +838,6 @@ function renderDashNodes(nodes, gpuTelemetry) {
   updateDeployElapsed();
 }
 
-function renderDashServices(services, models) {
-  const el = document.getElementById("dashServiceTable");
-  const rows = (services || []).map(s => {
-    const modelText = (s.models || []).length
-      ? s.models.map(m => '<span class="muted">' + escapeHtml(MODEL_SLOT_LABELS[m.slot] || m.slot) + ':</span> ' + escapeHtml(m.id || "-")).join("<br>")
-      : '<span class="muted">&mdash;</span>';
-    const host = s.node_id
-      ? '<span class="status-dot ' + (s.node_online ? "dot-ok" : "dot-offline") + '"></span>' + escapeHtml(s.hostname || s.node_id)
-      : '<span class="muted">not assigned</span>';
-    return (
-      '<tr>' +
-        '<td><span class="role-dot" style="background:' + roleColor(s.role) + '"></span>' + escapeHtml(s.label || s.role) + '</td>' +
-        '<td>' + host + '</td>' +
-        '<td>' + modelText + '</td>' +
-      '</tr>'
-    );
-  }).join("");
-  if (!rows) {
-    el.innerHTML = '<p class="muted">No services enabled yet. <a class="manage-link" href="/cluster">Set up services in Cluster</a>.</p>';
-    return;
-  }
-  el.innerHTML = '<table class="svc-table"><thead><tr><th>Service</th><th>Node</th><th>Model</th></tr></thead><tbody>' + rows + '</tbody></table>';
-}
-
 function activityItem(label, value, sub) {
   return (
     '<div class="activity-item">' +
@@ -915,7 +878,6 @@ function renderDashboard(data) {
   if (simulated) simulated.classList.toggle("hidden", !data.simulate_offline);
   renderDashNodes(data.nodes || [], data.gpu_telemetry || []);
   renderDashLlmTelemetry(data.llm_telemetry);
-  renderDashServices(data.services || [], data.models || {});
   renderDashActivity(data.stats || {});
 }
 
@@ -948,11 +910,13 @@ setInterval(updateDeployElapsed, 1000);
     def __init__(self, shell: HubShell | None = None) -> None:
         self._shell = shell or HubShell()
 
-    def render(self, cluster_name: str = "") -> str:
+    def render(self, cluster_name: str = "", lang: str = "en") -> str:
         return self._shell.render(
             active="dashboard",
             title="Dashboard",
+            title_key="nav.dashboard",
             cluster_name=cluster_name,
+            lang=lang,
             content=self._CONTENT,
             styles=self._STYLES,
             script=self._SCRIPT,

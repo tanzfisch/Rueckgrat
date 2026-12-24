@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import html
+import json
+
+from .web_i18n import COOKIE_NAME, WebI18n
 
 
 class HubShell:
@@ -475,22 +478,24 @@ class HubShell:
     border-radius: 7px;
   }
   .site-nav a:hover { color: var(--text); background: #202531; }
-  .site-nav a.active { color: var(--text); background: #1d2636; box-shadow: inset 0 -2px 0 var(--accent); }"""
+  .site-nav a.active { color: var(--text); background: #1d2636; box-shadow: inset 0 -2px 0 var(--accent); }
+  .header-actions { display: flex; align-items: center; gap: .6rem; }
+  .lang-select { padding: .35rem .55rem; font-size: .85rem; }"""
 
     _LOGIN = r"""  <section id="loginBox" class="hidden">
-    <h2 id="loginTitle">Sign in to Hub</h2>
-    <p id="loginSubtitle" class="muted">Use your R&uuml;ckgrat Hub account to open Hub Management.</p>
+    <h2 id="loginTitle">{{i18n:auth.sign_in_title}}</h2>
+    <p id="loginSubtitle" class="muted">{{i18n:auth.sign_in_subtitle}}</p>
     <form id="loginForm" class="grid" style="grid-template-columns:1fr">
-      <label class="field">Username
+      <label class="field">{{i18n:auth.username}}
         <input id="loginUser" autocomplete="username" required>
       </label>
-      <label class="field">Password
+      <label class="field">{{i18n:auth.password}}
         <input id="loginPass" type="password" autocomplete="current-password" required>
       </label>
       <div class="row">
-        <button id="loginSubmitBtn" type="submit">Sign in</button>
-        <button id="signupBtn" type="button" class="secondary hidden">Create account</button>
-        <button id="setupAdminBtn" type="button" class="hidden">Create admin account</button>
+        <button id="loginSubmitBtn" type="submit">{{i18n:auth.sign_in}}</button>
+        <button id="signupBtn" type="button" class="secondary hidden">{{i18n:auth.create_account}}</button>
+        <button id="setupAdminBtn" type="button" class="hidden">{{i18n:auth.create_admin_account}}</button>
       </div>
     </form>
     <div id="loginMsg" class="msg"></div>
@@ -523,7 +528,7 @@ async function apiFetch(url, opts) {
     showLogin();
     const msg = document.getElementById("loginMsg");
     msg.className = "msg err";
-    msg.textContent = "Admin access required. Sign in with an admin account.";
+    msg.textContent = tr("auth.admin_required");
     throw new Error("Unauthorized");
   }
   if (!res.ok) throw new Error(data.detail || data.error || ("HTTP " + res.status));
@@ -544,10 +549,10 @@ function showLogin() {
 let adminSetupNeeded = false;
 function showLoginMode(status) {
   adminSetupNeeded = Boolean(status.needs_admin);
-  document.getElementById("loginTitle").textContent = adminSetupNeeded ? "Create admin account" : "Sign in to Hub";
+  document.getElementById("loginTitle").textContent = adminSetupNeeded ? tr("auth.setup_admin_title") : tr("auth.sign_in_title");
   document.getElementById("loginSubtitle").textContent = adminSetupNeeded
-    ? "This first account gets all permissions and manages the Hub."
-    : "Use your Rückgrat Hub account to open Hub Management.";
+    ? tr("auth.setup_admin_subtitle")
+    : tr("auth.sign_in_subtitle");
   document.getElementById("loginSubmitBtn").classList.toggle("hidden", adminSetupNeeded);
   document.getElementById("setupAdminBtn").classList.toggle("hidden", !adminSetupNeeded);
   document.getElementById("signupBtn").classList.toggle("hidden", adminSetupNeeded || status.signup_mode !== "open");
@@ -584,7 +589,7 @@ document.getElementById("loginForm").addEventListener("submit", async e => {
   if (adminSetupNeeded) { document.getElementById("setupAdminBtn").click(); return; }
   const msg = document.getElementById("loginMsg");
   msg.className = "msg";
-  msg.textContent = "Signing in...";
+  msg.textContent = tr("auth.signing_in");
   try {
     const res = await fetch("/login", {
       method: "POST",
@@ -594,7 +599,7 @@ document.getElementById("loginForm").addEventListener("submit", async e => {
         user_passwd: document.getElementById("loginPass").value,
       }),
     });
-    if (!res.ok) throw new Error("Invalid username or password");
+    if (!res.ok) throw new Error(tr("auth.invalid_credentials"));
     const data = await res.json();
     setToken(data.access_token);
     msg.textContent = "";
@@ -610,7 +615,7 @@ document.getElementById("signupBtn").addEventListener("click", async () => {
   msg.className = "msg";
   const user_name = document.getElementById("loginUser").value.trim();
   const user_passwd = document.getElementById("loginPass").value;
-  if (!user_name || !user_passwd) { msg.className = "msg err"; msg.textContent = "Enter username and password first."; return; }
+  if (!user_name || !user_passwd) { msg.className = "msg err"; msg.textContent = tr("auth.enter_credentials"); return; }
   try {
     const res = await fetch("/users", {
       method: "POST",
@@ -619,10 +624,10 @@ document.getElementById("signupBtn").addEventListener("click", async () => {
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
-      throw new Error(d.detail || "Signup failed");
+      throw new Error(d.detail || tr("auth.signup_failed"));
     }
     msg.className = "msg ok";
-    msg.textContent = "Account created. Click Sign in.";
+    msg.textContent = tr("auth.account_created");
   } catch (err) {
     msg.className = "msg err";
     msg.textContent = err.message;
@@ -634,8 +639,8 @@ document.getElementById("setupAdminBtn").addEventListener("click", async () => {
   msg.className = "msg";
   const user_name = document.getElementById("loginUser").value.trim();
   const user_passwd = document.getElementById("loginPass").value;
-  if (!user_name || !user_passwd) { msg.className = "msg err"; msg.textContent = "Enter username and password first."; return; }
-  msg.textContent = "Creating admin account...";
+  if (!user_name || !user_passwd) { msg.className = "msg err"; msg.textContent = tr("auth.enter_credentials"); return; }
+  msg.textContent = tr("auth.creating_admin");
   try {
     const res = await fetch("/api/cluster/setup-admin", {
       method: "POST",
@@ -645,7 +650,7 @@ document.getElementById("setupAdminBtn").addEventListener("click", async () => {
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
       if (res.status === 409) showLogin();
-      throw new Error(d.detail || "Could not create the admin account");
+      throw new Error(d.detail || tr("auth.create_admin_failed"));
     }
     const login = await fetch("/login", {
       method: "POST",
@@ -664,6 +669,13 @@ document.getElementById("setupAdminBtn").addEventListener("click", async () => {
 });
 
 document.getElementById("logoutBtn").addEventListener("click", () => { setToken(""); showLogin(); });
+const _langSel = document.getElementById("langSelect");
+if (_langSel) {
+  _langSel.addEventListener("change", () => {
+    document.cookie = "rg_lang=" + encodeURIComponent(_langSel.value) + "; path=/; max-age=31536000; SameSite=Lax";
+    window.location.reload();
+  });
+}
 
 // Copy buttons for log views: navigator.clipboard needs a secure context, plain http on the LAN falls back to execCommand
 async function copyToClipboard(text) {
@@ -694,7 +706,7 @@ document.addEventListener("click", async e => {
   const target = id ? document.getElementById(id) : (box && box.querySelector("pre"));
   const ok = target ? await copyToClipboard(target.textContent) : false;
   if (!btn.dataset.copyLabel) btn.dataset.copyLabel = btn.textContent;
-  btn.textContent = ok ? "Copied" : "Copy failed";
+  btn.textContent = ok ? tr("common.copied") : "Copy failed";
   clearTimeout(btn._copyTimer);
   btn._copyTimer = setTimeout(() => { btn.textContent = btn.dataset.copyLabel; }, 1200);
 }, true);
@@ -733,41 +745,69 @@ function trackDeployLogToggles(containerId) {
         content: str = "",
         styles: str = "",
         script: str = "",
+        lang: str = "en",
+        title_key: str | None = None,
     ) -> str:
+        i18n = WebI18n(lang)
+        active_lang = i18n.get_language()
         safe_name = html.escape(cluster_name or "")
         title_suffix = f" ({safe_name})" if safe_name else ""
         header_cluster = f"&middot; {safe_name}" if safe_name else ""
+        page_title = i18n.translate(title_key) if title_key else title
         nav = "\n".join(
-            '    <a href="' + href + '"' + (' class="active" aria-current="page"' if key == active else "") + ">" + label + "</a>"
-            for key, href, label in self.SUBSITES
+            '    <a href="' + href + '"' + (' class="active" aria-current="page"' if key == active else "") + ">"
+            + html.escape(i18n.translate("nav." + key)) + "</a>"
+            for key, href, _label in self.SUBSITES
+        )
+        lang_options = "\n".join(
+            '      <option value="' + code + '"' + (" selected" if code == active_lang else "") + ">"
+            + html.escape(native) + "</option>"
+            for code, native in WebI18n.supported_languages()
+        )
+        i18n_script = (
+            "const RG_LANG = " + json.dumps(active_lang) + ";\n"
+            "const RG_I18N = " + i18n.to_js_json() + ";\n"
+            "function tr(key, vars) {\n"
+            "  let s = (RG_I18N && Object.prototype.hasOwnProperty.call(RG_I18N, key)) ? RG_I18N[key] : key;\n"
+            "  if (vars) {\n"
+            "    for (const k of Object.keys(vars)) {\n"
+            '      s = s.replaceAll("{" + k + "}", String(vars[k]));\n'
+            "    }\n"
+            "  }\n"
+            "  return s;\n"
+            "}\n"
         )
         return (
             "<!doctype html>\n"
-            '<html lang="en">\n'
+            '<html lang="' + active_lang + '">\n'
             "<head>\n"
             '<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-            "<title>R&uuml;ckgrat &middot; " + html.escape(title) + title_suffix + "</title>\n"
-            "<link rel=\"icon\" type=\"image/png\" href=\"/hub-favicon.png\">\n"
+            "<title>R&uuml;ckgrat &middot; " + html.escape(page_title) + title_suffix + "</title>\n"
+            '<link rel="icon" type="image/png" href="/hub-favicon.png">\n'
             "<style>\n" + self._CSS + "\n" + styles + "</style>\n"
             "</head>\n"
             "<body>\n"
             "<header>\n"
             '  <div class="brand">\n'
             '    <h1><img class="brand-logo" src="/hub-logo.png" alt="R">ückgrat <span id="headerCluster" class="muted" style="font-weight:400">' + header_cluster + "</span></h1>\n"
-            '  <nav id="siteNav" class="site-nav hidden" aria-label="Hub Management">\n' + nav + "\n  </nav>\n"
+            '  <nav id="siteNav" class="site-nav hidden" aria-label="' + html.escape(i18n.translate("nav.hub_management")) + '">\n' + nav + "\n  </nav>\n"
             "  </div>\n"
-            '  <button id="logoutBtn" class="secondary hidden" type="button">Sign out</button>\n'
+            '  <div class="header-actions">\n'
+            '    <select id="langSelect" class="lang-select" aria-label="' + html.escape(i18n.translate("nav.language")) + '">\n' + lang_options + "\n    </select>\n"
+            '    <button id="logoutBtn" class="secondary hidden" type="button">' + html.escape(i18n.translate("nav.sign_out")) + "</button>\n"
+            "  </div>\n"
             "</header>\n"
             "\n"
             "<main>\n"
-            + self._LOGIN + "\n"
+            + i18n.render_template(self._LOGIN) + "\n"
             '  <div id="appContent" class="hidden">\n'
-            + content + "\n"
+            + i18n.render_template(content) + "\n"
             "  </div>\n"
             "</main>\n"
             "\n"
             "<script>\n"
+            + i18n_script + "\n"
             + self._AUTH_SCRIPT + "\n"
             + script + "\n"
             "\n"

@@ -508,6 +508,15 @@ class RueckgratConfig:
         self._set("chat", "software_video_rendering", "true" if value else "false")
 
     @property
+    def ui_language(self) -> str:
+        """#233 UI language code ('auto' or a supported language code), this device only"""
+        return (self._get("chat", "ui_language", "auto") or "auto").strip() or "auto"
+
+    @ui_language.setter
+    def ui_language(self, value: str):
+        self._set("chat", "ui_language", (value or "auto").strip() or "auto")
+
+    @property
     def theme(self) -> str:
         """"dark" (default) or "light", this device only"""
         return self._get("chat", "theme", "dark")

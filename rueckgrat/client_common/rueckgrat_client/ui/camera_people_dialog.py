@@ -1,6 +1,7 @@
 import asyncio
 
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 from .camera_group_fields import CameraGroupFields
@@ -30,7 +31,7 @@ class CameraPeopleDialog(AppDialog):
         self._faces: list[dict] = []
         self._rows: list[ft.Control] = []
         self._new_group = CameraGroupFields(expand=True)
-        add = ft.TextButton("Add group", icon=ft.Icons.GROUP_ADD, tooltip="New group", on_click=self._add_clicked)
+        add = ft.TextButton(t("camera_people.add_group"), icon=ft.Icons.GROUP_ADD, tooltip=t("camera_people.new_group"), on_click=self._add_clicked)
         # one row: the new group's fields and Add group, where the group cards have their delete button
         self._add = self._card([ft.Row([self._new_group, add], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)])
         self._list = ft.Column(spacing=self.CARD_SPACING, scroll=ft.ScrollMode.AUTO,
@@ -40,8 +41,8 @@ class CameraPeopleDialog(AppDialog):
                                                spacing=self.CARD_SPACING, tight=True,
                                                horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                                      width=self.WIDTH)
-        super().__init__(title=ft.Text("People"), content=self._content,
-                         actions=[ft.TextButton("Close", on_click=self._close_clicked)],
+        super().__init__(title=ft.Text(t("cameras.people")), content=self._content,
+                         actions=[ft.TextButton(t("common.close"), on_click=self._close_clicked)],
                          actions_alignment=ft.MainAxisAlignment.END, **kwargs)
 
     def groups(self) -> list[dict]:
@@ -80,7 +81,7 @@ class CameraPeopleDialog(AppDialog):
                                              asyncio.to_thread(self._hub.get_camera_faces))
         self._groups, self._faces = groups or [], faces or []
         if groups is None or faces is None:
-            AppDialog.show_error(self, "the hub did not answer")
+            AppDialog.show_error(self, t("common.hub_no_answer"))
         self._rows = [row for group in self._groups + [None] for row in self._group_rows(group)]
         self._list.controls = [self._card(self._group_rows(group)) for group in self._groups + [None]]
         # the list's part of the height: its cards, or what is left under the new group when they are more
@@ -100,7 +101,7 @@ class CameraPeopleDialog(AppDialog):
         group_id = group["id"] if group else None
         if group is None:
             head = ft.Row([ft.Icon(ft.Icons.CIRCLE, color=self.NO_GROUP_COLOR, size=14),
-                           ft.Text("No group: everything kept, red on the timeline", weight=ft.FontWeight.BOLD)])
+                           ft.Text(t("camera_people.no_group_desc"), weight=ft.FontWeight.BOLD)])
         else:
             async def changed(values, group=group):
                 await self._run(self._hub.update_camera_face_group, group["id"], **values)
@@ -111,7 +112,7 @@ class CameraPeopleDialog(AppDialog):
             if self._read_only:
                 fields.disabled = True
             head = ft.Row([fields] if self._read_only else
-                          [fields, ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Delete the group (its people stay)", on_click=delete)],
+                          [fields, ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip=t("camera_people.delete_group_tooltip"), on_click=delete)],
                           spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         return [head] + [self._person_row(face) for face in self._faces if face.get("group_id") == group_id]
 
@@ -126,11 +127,11 @@ class CameraPeopleDialog(AppDialog):
             dialog.open = False
             self.page.update()
 
-        dialog = AppDialog(title=ft.Text("Delete group"),
+        dialog = AppDialog(title=ft.Text(t("camera_people.delete_group_title")),
                            content=ft.Text(f'Delete the group "{group["name"]}"? Its people stay, without a group.',
                                            no_wrap=False),
-                           actions=[ft.TextButton("Cancel", on_click=cancel),
-                                    ft.TextButton("Delete", on_click=delete,
+                           actions=[ft.TextButton(t("common.cancel"), on_click=cancel),
+                                    ft.TextButton(t("common.delete"), on_click=delete,
                                                   style=ft.ButtonStyle(color=ft.Colors.RED_400))],
                            actions_alignment=ft.MainAxisAlignment.END)
         self.page.show_dialog(dialog)
@@ -138,7 +139,7 @@ class CameraPeopleDialog(AppDialog):
     def _person_row(self, face: dict) -> ft.Row:
         name = ft.TextField(value=face["name"], max_length=100, counter="", expand=1, dense=True)
         group = ft.Dropdown(value=str(face.get("group_id") or self.NO_GROUP), expand=1, dense=True,
-                            options=[ft.DropdownOption(key=self.NO_GROUP, text="no group")] +
+                            options=[ft.DropdownOption(key=self.NO_GROUP, text=t("cameras.no_group"))] +
                                     [ft.DropdownOption(key=str(g["id"]), text=g["name"]) for g in self._groups])
 
         async def renamed(e):
@@ -155,7 +156,7 @@ class CameraPeopleDialog(AppDialog):
         if self._read_only:
             name.read_only = group.disabled = True
         return ft.Row([ft.Container(width=24), name, group] + ([] if self._read_only else
-                       [ft.IconButton(ft.Icons.PERSON_REMOVE, tooltip="Forget this person", on_click=forget)]),
+                       [ft.IconButton(ft.Icons.PERSON_REMOVE, tooltip=t("camera_people.forget_person"), on_click=forget)]),
                       spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
     async def _add_clicked(self, e) -> None:
@@ -168,7 +169,7 @@ class CameraPeopleDialog(AppDialog):
         done = await asyncio.to_thread(call, *args, **kwargs)
         await self.load()
         if not done:
-            AppDialog.show_error(self, "the hub refused it (a name taken?)")
+            AppDialog.show_error(self, t("camera_people.name_taken_error"))
         elif self._on_changed is not None:
             await self._on_changed()
         return done

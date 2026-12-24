@@ -1,5 +1,6 @@
 import flet as ft
 
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui import theme
 
 
@@ -9,11 +10,11 @@ class HubAddressView(ft.Container):
 
     def __init__(self, host: str, port: str, on_save, **kwargs):
         self._on_save = on_save
-        self._host = ft.TextField(label="Hub host or IP address", value=host, autofocus=True, width=theme.scaled(320))
-        self._port = ft.TextField(label="Hub port", value=port, width=theme.scaled(320), on_submit=self._save)
+        self._host = ft.TextField(label=t("auth.hub_host_label"), value=host, autofocus=True, width=theme.scaled(320))
+        self._port = ft.TextField(label=t("auth.hub_port_label"), value=port, width=theme.scaled(320), on_submit=self._save)
         super().__init__(expand=True, alignment=ft.Alignment.CENTER, content=ft.Column(
-            [ft.Text("Rückgrat surveillance", size=22), ft.Text("Where is your Rückgrat hub?"), self._host, self._port,
-             ft.Button("Continue", on_click=self._save)],
+            [ft.Text(t("auth.surveillance_title"), size=22), ft.Text(t("auth.hub_prompt")), self._host, self._port,
+             ft.Button(t("common.continue"), on_click=self._save)],
             tight=True, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.CENTER), **kwargs)
 
     async def _save(self, e):

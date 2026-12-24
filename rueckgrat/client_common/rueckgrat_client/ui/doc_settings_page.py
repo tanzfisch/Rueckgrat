@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import flet as ft
+from ..common.i18n import t
 
 from rueckgrat_client.ui import theme
 from rueckgrat_client.common import Utils
@@ -19,7 +20,7 @@ class DocSettingsPage(ft.Column):
         super().__init__(expand=True, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         text = self._read_doc(file_name)
         if not text:
-            self.controls = [ft.Text(f"{file_name} not found", color=theme.TEXT_DIM, size=12)]
+            self.controls = [ft.Text(t("common.file_not_found", file=file_name), color=theme.TEXT_DIM, size=12)]
             return
         self.controls = [
             ft.Markdown(

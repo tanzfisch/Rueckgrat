@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from app.ui import theme
 
 from app.ui import BasePage
@@ -59,7 +60,7 @@ class TranslateHalf(ft.Container):
         self.history = ft.ListView(expand=True, spacing=10, padding=0, auto_scroll=True)
         enter_sends = RueckgratConfig().enter_sends   # same user setting as the chat, else ctrl+enter sends
         self.input_box = ft.TextField(
-            hint_text="Type here...",
+            hint_text=t("chat.type_here"),
             multiline=True,
             shift_enter=enter_sends,
             on_submit=(lambda e: owner.send(self)) if enter_sends else None,
@@ -170,7 +171,7 @@ class TranslatePage(BasePage):
             Text_To_Speech.kill_current_speech()
         if "stt" in lost and self._mic_half:
             self.page.run_task(self._stop_mic)
-            MessageBox.error(self.page, "Speech recognition is not available right now, the mic is off. Typing still works.", title="Mic off")
+            MessageBox.error(self.page, t("translate.mic_unavailable"), title=t("chat.mic_off"))
 
     def other(self, half: TranslateHalf) -> TranslateHalf:
         return self.lower if half is self.upper else self.upper
@@ -278,8 +279,8 @@ class TranslatePage(BasePage):
             return
         if kind == "error":     # the hub can't transcribe (speech recognition down)
             await self._stop_mic()
-            MessageBox.error(self.page, f"{(payload.get('text') or 'speech recognition failed').capitalize()}, the mic is off. Typing still works.",
-                             title="Mic off")
+            MessageBox.error(self.page, t("translate.mic_off_reason", reason=(payload.get("text") or "speech recognition failed").capitalize()),
+                             title=t("chat.mic_off"))
             return
         text = (payload.get("text") or "").strip()
         if not text:

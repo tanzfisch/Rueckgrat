@@ -1,6 +1,7 @@
 import flet as ft
 from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.utils import Contact, Hub, Paths, Capabilities, Backroom
 
 # the app level views, in the order of the tools grid: (route, icon, label, the capabilities it needs to be offered)
@@ -101,7 +102,7 @@ class Header(ft.Row):
     def _tools_menu(self) -> ft.IconButton:
         return ft.IconButton(
             icon=ft.Icons.APPS,
-            tooltip="tools",
+            tooltip=t("common.tools"),
             width=theme.scaled(40),
             height=theme.scaled(40),
             style=theme.STYLES["icon_button"]["style"],
@@ -154,10 +155,21 @@ class Header(ft.Row):
             ),
         ))
 
+    _TOOL_KEYS = {
+        "translate": "nav.translate",
+        "contacts": "nav.characters",
+        "image": "nav.image_generation",
+        "gallery": "nav.gallery",
+        "transcribe": "nav.transcribe",
+        "backroom": "nav.backroom",
+        "cameras": "nav.cameras",
+    }
+
     @classmethod
     def offered_tools(cls) -> list[tuple[str, str, str]]:
         """(route, icon, label) of each tool the hub can serve (Capabilities) and the user may use, in TOOLS order"""
-        return [(route, icon, label) for route, icon, label, needs in TOOLS
+        return [(route, icon, t(cls._TOOL_KEYS[route]) if route in cls._TOOL_KEYS else label)
+                for route, icon, label, needs in TOOLS
                 if Capabilities.has(*needs) and (route != CAMERAS or Hub.camera_access())]
 
     @classmethod

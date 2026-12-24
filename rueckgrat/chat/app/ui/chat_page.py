@@ -2,6 +2,7 @@ import asyncio
 import random
 import re
 import flet as ft
+from rueckgrat_client.common.i18n import t
 from app.ui import theme
 
 from app.ui import BasePage
@@ -44,7 +45,7 @@ class ChatPage(BasePage):
 
         self.files_btn = ft.IconButton(
             icon=ft.Icons.FOLDER_OPEN,
-            tooltip="files",
+            tooltip=t("chat.files"),
             width=40,
             height=40,
             style=theme.STYLES["icon_button"]["style"],
@@ -59,7 +60,7 @@ class ChatPage(BasePage):
 
         self._submit = SubmitKeys(self.send_message)   # enter or ctrl+enter sends (user setting), shared with the image page
         self.input_box = ft.TextField(
-            hint_text="Type here...",
+            hint_text=t("chat.type_here"),
             multiline=True,
             min_lines=1,
             max_lines=8,
@@ -292,8 +293,8 @@ class ChatPage(BasePage):
     def _confirm_cancel_job(self, job_id: str) -> bool:
         """#152 the cancel button of a job's row: asks first. False: the row's button stays (the job_update removes the row)"""
         job = Backroom.job(job_id) or {}
-        MessageBox.confirm(self.page, f"Cancel the job \"{job.get('name') or 'background job'}\"?", lambda: Hub.cancel_job(job_id),
-                           title="Cancel job", ok_text="Cancel job")
+        MessageBox.confirm(self.page, t("chat.cancel_job_confirm", name=job.get("name") or "background job"), lambda: Hub.cancel_job(job_id),
+                           title=t("chat.cancel_job"), ok_text=t("chat.cancel_job"))
         return False
 
     def _on_jobs(self, job_id):
@@ -314,7 +315,7 @@ class ChatPage(BasePage):
             return False
         self._protocol_buttons.add(message_id)
         bubble.action_row.add_button(ft.IconButton(
-            icon=ft.Icons.RECEIPT_LONG, icon_size=16, tooltip="open protocol",
+            icon=ft.Icons.RECEIPT_LONG, icon_size=16, tooltip=t("chat.open_protocol"),
             on_click=lambda e, job_id=job["job_id"]: show_protocol(self.page, Backroom.job(job_id) or job),
         ))
         return True
@@ -329,7 +330,7 @@ class ChatPage(BasePage):
         if "stt" in lost and self.mic_btn.selected:
             self.on_mic_toggle()
             if self.page:
-                MessageBox.error(self.page, "Speech recognition is not available right now, the mic is off.", title="Mic off")
+                MessageBox.error(self.page, t("chat.mic_unavailable"), title=t("chat.mic_off"))
 
     def on_mic_toggle(self, e=None):
         self.mic_btn.selected = not self.mic_btn.selected
@@ -405,7 +406,7 @@ class ChatPage(BasePage):
         if kind == "error":     # the hub can't transcribe (speech recognition down): the mic goes off and says why
             if self.mic_btn.selected:
                 self.on_mic_toggle()
-                MessageBox.error(self.page, f"{(payload.get('text') or 'speech recognition failed').capitalize()}, the mic is off.", title="Mic off")
+                MessageBox.error(self.page, t("chat.mic_off_reason", reason=(payload.get("text") or "speech recognition failed").capitalize()), title=t("chat.mic_off"))
             return
         text = (payload.get("text") or "").strip()
         if not text:
@@ -437,10 +438,10 @@ class ChatPage(BasePage):
                 self._bubbles[message_id] = bubble
             if role == "assistant":
                 bubble.action_row.add_button(Capabilities.bind(ft.IconButton(
-                    icon=ft.Icons.PLAY_ARROW, icon_size=16, tooltip="Play",
+                    icon=ft.Icons.PLAY_ARROW, icon_size=16, tooltip=t("chat.play"),
                     on_click=lambda e, b=bubble: self._on_play(e.control, b),
                 ), "tts"))
-                bubble.action_row.add_button(CopyButton(bubble.copy_text, tooltip="Copy reply"))
+                bubble.action_row.add_button(CopyButton(bubble.copy_text, tooltip=t("chat.copy_reply")))
             if sources:
                 bubble.action_row.set_sources(sources)
             report_of = Backroom.for_report(message_id) if role == "assistant" else None

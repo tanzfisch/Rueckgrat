@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 
@@ -28,12 +29,11 @@ class CameraSettingsImportDialog(AppDialog):
 
         lines = [ft.Text(f"Import {file_name}?" if file_name else "Import this file?", no_wrap=False),
                  ft.Text(self.summary(data), no_wrap=False),
-                 ft.Text("Cameras, groups of people and categories in the file are added or updated, cameras and groups "
-                         "not in it stay. The alarm rules are replaced by the ones in the file.", no_wrap=False,
+                 ft.Text(t("camera_transfer.import_desc"), no_wrap=False,
                          size=12, color=ft.Colors.GREY_500)]
-        super().__init__(title=ft.Text("Import settings"), content=ft.Column(lines, spacing=8, tight=True),
-                         actions=[ft.TextButton("Cancel", on_click=cancel),
-                                  ft.FilledButton("Import", on_click=do_import)],
+        super().__init__(title=ft.Text(t("cameras.import_settings")), content=ft.Column(lines, spacing=8, tight=True),
+                         actions=[ft.TextButton(t("common.cancel"), on_click=cancel),
+                                  ft.FilledButton(t("camera_transfer.import_btn"), on_click=do_import)],
                          actions_alignment=ft.MainAxisAlignment.END, **kwargs)
 
     @staticmethod

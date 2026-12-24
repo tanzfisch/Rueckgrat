@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.i18n import t
 
 from rueckgrat_client.ui import theme
 
@@ -36,9 +37,9 @@ class CameraEventCell(ft.Container):
         self._caption = ft.Text(self.NOTHING, size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY_500, max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS)
         self._details = ft.Text("", size=11, color=ft.Colors.GREY_500, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-        self._name_button = ft.IconButton(ft.Icons.PERSON_ADD, tooltip="Who is this?", icon_size=theme.scaled(18), visible=False,
+        self._name_button = ft.IconButton(ft.Icons.PERSON_ADD, tooltip=t("cameras.who_is_this"), icon_size=theme.scaled(18), visible=False,
                                           on_click=self._name_clicked)
-        self._delete_button = ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Delete this event", icon_size=theme.scaled(18),
+        self._delete_button = ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip=t("cameras.delete_this_event"), icon_size=theme.scaled(18),
                                             visible=False, on_click=self._delete_clicked)
         super().__init__(content=ft.Column([
             self._picture,

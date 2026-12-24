@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 from .camera_categories_dialog import CameraCategoriesDialog
@@ -47,9 +48,9 @@ class CameraAlarmRuleDialog(AppDialog):
             for cid, name in camera_items
         }
 
-        self._start = ft.TextField(label="From", hint_text="HH:MM", value=rule.get("time_start") or "", width=110,
+        self._start = ft.TextField(label=t("alarms.rule.from"), hint_text="HH:MM", value=rule.get("time_start") or "", width=110,
                                    dense=True, max_length=5)
-        self._end = ft.TextField(label="To", hint_text="HH:MM", value=rule.get("time_end") or "", width=110,
+        self._end = ft.TextField(label=t("alarms.rule.to"), hint_text="HH:MM", value=rule.get("time_end") or "", width=110,
                                  dense=True, max_length=5)
         days = set(rule.get("days") or self.DAYS)          # all weekdays Mon-Sun checked by default
         self._days = {day: ft.Checkbox(label=text, value=day in days) for day, text in self.DAYS.items()}
@@ -61,36 +62,36 @@ class CameraAlarmRuleDialog(AppDialog):
         if color == CameraAlarmRules.CATEGORY:
             color = self.INHERIT
         self._color_value = color
-        self._color = ft.Dropdown(label="Colour", dense=True, expand=True, on_select=self._color_selected)
+        self._color = ft.Dropdown(label=t("alarms.colour"), dense=True, expand=True, on_select=self._color_selected)
         self._fill_colors()
-        self._enabled = ft.Switch(label="Enabled", value=bool(rule.get("enabled", True)))
+        self._enabled = ft.Switch(label=t("alarms.enabled"), value=bool(rule.get("enabled", True)))
         grey = dict(size=12, color=ft.Colors.GREY_500)
         what_box = self._checkbox_grid(list(self._kinds.values()), max_height=150)
         where_controls: list[ft.Control] = [
-            ft.Row([ft.Text("Where (empty: any camera)", **grey, expand=True),
-                    ft.TextButton("Any", on_click=self._clear_cameras)],
+            ft.Row([ft.Text(t("alarms.rule.where"), **grey, expand=True),
+                    ft.TextButton(t("common.any"), on_click=self._clear_cameras)],
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ]
         if self._cameras:
             where_controls.append(self._checkbox_grid(list(self._cameras.values()), max_height=110))
         else:
-            where_controls.append(ft.Text("No cameras configured (applies to any camera)", italic=True, **grey))
+            where_controls.append(ft.Text(t("alarms.rule.no_cameras"), italic=True, **grey))
         content = ft.Column([
-            ft.Row([ft.Text("What (empty: any event)", **grey, expand=True),
-                    ft.TextButton("Any", on_click=self._clear_kinds)],
+            ft.Row([ft.Text(t("alarms.rule.what"), **grey, expand=True),
+                    ft.TextButton(t("common.any"), on_click=self._clear_kinds)],
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             what_box,
             self._group,
             *where_controls,
-            ft.Text("When (empty time: always, a time from later to earlier goes over midnight)", **grey),
+            ft.Text(t("alarms.rule.when"), **grey),
             ft.Row([self._start, self._end], spacing=8),
             ft.Row(list(self._days.values()), wrap=True, spacing=0, run_spacing=0),
             ft.Divider(), self._category, self._color, self._enabled,
         ], spacing=8, tight=True, scroll=ft.ScrollMode.AUTO)
         content = ft.Container(content, width=self.WIDTH, padding=ft.Padding.only(top=8))
         super().__init__(title=ft.Text("Change rule" if rule else "Add rule"), content=content,
-                         actions=[ft.TextButton("Cancel", on_click=self._cancel_clicked),
-                                  ft.TextButton("Save", on_click=self._save_clicked)],
+                         actions=[ft.TextButton(t("common.cancel"), on_click=self._cancel_clicked),
+                                  ft.TextButton(t("common.save"), on_click=self._save_clicked)],
                          actions_alignment=ft.MainAxisAlignment.END, **kwargs)
 
     @staticmethod
@@ -159,11 +160,11 @@ class CameraAlarmRuleDialog(AppDialog):
             palette[chosen] = chosen
         self._color.value = chosen
         self._color.leading_icon = ft.Icon(ft.Icons.CIRCLE, color=self._swatch(chosen))
-        self._color.options = [ft.DropdownOption(key=self.INHERIT, text="Category colour",
+        self._color.options = [ft.DropdownOption(key=self.INHERIT, text=t("alarms.rule.category_colour"),
                                                  leading_icon=ft.Icon(ft.Icons.CIRCLE, color=self._swatch(self.INHERIT))),
-                               ft.DropdownOption(key=CameraAlarmRules.GROUP, text="Group colour",
+                               ft.DropdownOption(key=CameraAlarmRules.GROUP, text=t("alarms.rule.group_colour"),
                                                  leading_icon=ft.Icon(ft.Icons.GROUP))] +             [ft.DropdownOption(key=key, text=text, leading_icon=ft.Icon(ft.Icons.CIRCLE, color=key))
-             for key, text in palette.items()] +             [ft.DropdownOption(key=CameraCategoriesDialog.CUSTOM_COLOR, text="Custom ...",
+             for key, text in palette.items()] +             [ft.DropdownOption(key=CameraCategoriesDialog.CUSTOM_COLOR, text=t("common.custom_ellipsis"),
                                leading_icon=ft.Icon(ft.Icons.COLORIZE))]
 
     def _swatch(self, color: str) -> str:
@@ -246,7 +247,7 @@ class CameraAlarmRuleDialog(AppDialog):
         rule = self.rule()
         if rule is None:
             for field in (self._start, self._end):
-                field.error_text = "both as HH:MM, or neither"
+                field.error_text = t("alarms.rule.time_error")
             self._refresh_control(self._start)
             self._refresh_control(self._end)
             return

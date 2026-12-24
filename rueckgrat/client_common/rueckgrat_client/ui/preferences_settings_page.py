@@ -1,6 +1,15 @@
 """#286 the Preferences of chat and the surveillance app: the timezone, the video rendering and the updates"""
+import inspect
 import flet as ft
 
+from rueckgrat_client.common.i18n import (
+    AUTO_LANGUAGE,
+    I18n,
+    detect_system_language,
+    set_language,
+    supported_languages,
+    t,
+)
 from rueckgrat_client.ui import theme
 from rueckgrat_client.ui.message_box import MessageBox
 from rueckgrat_client.ui.settings_section import SettingsSection
@@ -25,17 +34,36 @@ class PreferencesSettingsPage(ft.Column):
         timezones = timezones if timezone in timezones or not timezone else [timezone, *timezones]
         return [ft.DropdownOption(key=tz, text=tz) for tz in timezones]
 
-    def __init__(self, config, extra_sections: list | None = None):
-        """config: the app's settings (auto_update). extra_sections: the app's own sections between Timezone and Updates,
-        e.g. chat's voice of audio files and chat input"""
+    @staticmethod
+    def language_options() -> list:
+        detected = I18n.native_name(detect_system_language())
+        options = [ft.DropdownOption(key=AUTO_LANGUAGE, text=t("settings.language.auto", language=detected))]
+        for code, native_name in supported_languages():
+            options.append(ft.DropdownOption(key=code, text=native_name))
+        return options
+
+    def __init__(self, config, extra_sections: list | None = None, on_language_changed=None):
+        """config: the app's settings (auto_update, ui_language). extra_sections: the app's own sections between
+        Timezone and Updates, e.g. chat's voice of audio files and chat input.
+        on_language_changed: called immediately after language changes so the UI rebuilds in the new language"""
         # scrolls, so small screens can reach every section. STRETCH gives fields and buttons the same width
         super().__init__(expand=True, spacing=theme.scaled(28), scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self._config = config
+        self._on_language_changed = on_language_changed
+        # #233 UI language saves automatically on change (no Save button) and applies immediately
+        current_lang = getattr(config, "ui_language", AUTO_LANGUAGE) or AUTO_LANGUAGE
+        self.language_edit = ft.Dropdown(
+            label=t("settings.language.label"),
+            value=current_lang,
+            options=self.language_options(),
+            on_select=self._on_language_selected,
+            **theme.STYLES["field"],
+        )
         # the companions of all contacts plan their day and keep quiet hours in it
         timezone = Hub.get_timezone() or ""   # "" if the hub can't be reached, then nothing is selected
         self._saved_timezone = timezone
         self._use_device_timezone = False
-        self.timezone_edit = ft.Dropdown(label="Timezone", value=timezone or None,
+        self.timezone_edit = ft.Dropdown(label=t("settings.preferences.timezone"), value=timezone or None,
                                          options=self.timezone_options(timezone),
                                          on_select=self._on_timezone_selected, **theme.STYLES["field"])
         # the video rendering of this device: software rendering for machines whose GPU or driver shows the camera
@@ -45,26 +73,42 @@ class PreferencesSettingsPage(ft.Column):
         # #285 the app updates itself from the GitHub release of its hub, this device only
         self._saved_auto_update = bool(config.auto_update)
         self.auto_update_switch = ft.Switch(value=self._saved_auto_update)
-        self.save_button = ft.Button("Save", on_click=self.on_click_save, style=theme.STYLES["button"]["style"])
+        self.save_button = ft.Button(t("common.save"), on_click=self.on_click_save, style=theme.STYLES["button"]["style"])
         self.controls = [
             SettingsSection(
-                "Timezone",
+                t("settings.language.section"),
+                ft.Text(t("settings.language.hint"), color=theme.TEXT_DIM, size=12),
+                self.language_edit,
+            ),
+            SettingsSection(
+                t("settings.preferences.timezone"),
                 self.timezone_edit,
-                ft.Button("use device timezone", on_click=self.on_click_device_timezone, style=theme.STYLES["button"]["style"]),
+                ft.Button(t("settings.preferences.use_device_timezone"), on_click=self.on_click_device_timezone, style=theme.STYLES["button"]["style"]),
             ),
             *(extra_sections or []),
             SettingsSection(
-                "Video",
-                ft.Row([self.software_video_switch, ft.Text("Software video rendering", expand=True)]),
-                ft.Text("draws the camera streams with the CPU instead of the GPU, if they stay black or flicker on this "
-                        "machine", color=theme.TEXT_DIM, size=12),
+                t("settings.preferences.video"),
+                ft.Row([self.software_video_switch, ft.Text(t("settings.preferences.software_video"), expand=True)]),
+                ft.Text(t("settings.preferences.software_video_hint"), color=theme.TEXT_DIM, size=12),
             ),
             SettingsSection(
-                "Updates",
-                ft.Row([self.auto_update_switch, ft.Text("Update the app when a new build for the hub's release is there", expand=True)]),
+                t("settings.preferences.updates"),
+                ft.Row([self.auto_update_switch, ft.Text(t("settings.preferences.auto_update"), expand=True)]),
             ),
             self.save_button,
         ]
+
+    def _on_language_selected(self, e=None):
+        """persists and applies the chosen UI language immediately without requiring a Save button"""
+        chosen = (self.language_edit.value or AUTO_LANGUAGE).strip() or AUTO_LANGUAGE
+        self._config.ui_language = chosen
+        set_language(chosen)
+        if self._on_language_changed:
+            params = inspect.signature(self._on_language_changed).parameters
+            if params:
+                self._on_language_changed("Preferences")
+            else:
+                self._on_language_changed()
 
     def _current_page(self):
         try:
@@ -108,7 +152,7 @@ class PreferencesSettingsPage(ft.Column):
         if self._use_device_timezone:
             error = Hub.clear_timezone()
             if error:
-                MessageBox.error(page, error, title="Timezone not changed")
+                MessageBox.error(page, error, title=t("settings.preferences.timezone_not_changed"))
                 return False
             timezone = Hub.get_timezone() or ""
             self._saved_timezone = timezone
@@ -120,11 +164,11 @@ class PreferencesSettingsPage(ft.Column):
             changed = True
         elif (self.timezone_edit.value or "") != self._saved_timezone:
             if not self.timezone_edit.value:
-                MessageBox.error(page, "please choose a timezone", title="Timezone not saved")
+                MessageBox.error(page, t("settings.preferences.timezone_choose"), title=t("settings.preferences.timezone_not_saved"))
                 return False
             error = Hub.set_timezone(self.timezone_edit.value)
             if error:
-                MessageBox.error(page, error, title="Timezone not saved")
+                MessageBox.error(page, error, title=t("settings.preferences.timezone_not_saved"))
                 return False
             self._saved_timezone = self.timezone_edit.value
             changed = True
@@ -147,7 +191,7 @@ class PreferencesSettingsPage(ft.Column):
             changed = True
 
         if changed:
-            MessageBox.show(page, "your preferences have been saved", title="Preferences saved")
+            MessageBox.show(page, t("settings.preferences.saved_message"), title=t("settings.preferences.saved_title"))
         return True
 
     def on_click_save(self, e=None):

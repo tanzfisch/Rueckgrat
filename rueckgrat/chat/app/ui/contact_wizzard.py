@@ -1,6 +1,7 @@
 import random
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 
 from app.utils import Hub, Capabilities
 from app.audio import Text_To_Speech
@@ -98,7 +99,7 @@ class ContactWizardForm(ft.Column):
         self.gender.select("male")
 
         self.backstory = ft.TextField(
-            hint_text="Who are they? Include looks like hair colour, eyes, build, plus personality and how they relate you ...",
+            hint_text=t("wizard.contact.backstory_hint"),
             multiline=True,
             min_lines=10,
             max_lines=20,
@@ -116,7 +117,7 @@ class ContactWizardForm(ft.Column):
             options=[
                 ft.DropdownOption(
                     key=style,
-                    text=f"{style.replace('_', ' ')}: {description}",
+                    text=t(f"style.{style}"),
                     leading_icon=ft.Image(
                         src=IMAGE_STYLE_ICONS[style], width=40, height=40, fit=ft.BoxFit.COVER, border_radius=4,
                         error_content=ft.Container(width=32, height=32),  # missing file: keep the space, show nothing
@@ -131,21 +132,21 @@ class ContactWizardForm(ft.Column):
         )
 
         self.controls = [
-            wizard_row("Name", self.name_input),
-            wizard_row("Gender", self.gender),
-            Capabilities.bind(wizard_row("Voice", self.voice_selector), "tts"),     # only while the hub can speak
-            wizard_row("Backstory", self.backstory),
-            wizard_row("Style", self.image_style),
-            wizard_row(label = "Companion", 
-                       control = self.companion_switch,
-                       description = "Plans its own day and may write first."),
+            wizard_row(t("wizard.contact.name"), self.name_input),
+            wizard_row(t("wizard.contact.gender"), self.gender),
+            Capabilities.bind(wizard_row(t("wizard.contact.voice"), self.voice_selector), "tts"),     # only while the hub can speak
+            wizard_row(t("wizard.contact.backstory"), self.backstory),
+            wizard_row(t("wizard.contact.style"), self.image_style),
+            wizard_row(label=t("wizard.contact.companion"),
+                       control=self.companion_switch,
+                       description=t("wizard.contact.companion_desc")),
         ]
         if Hub.nsfw_allowed:
             self.controls.append(
                 wizard_row(
-                    label = "NSFW", 
-                    control = self.nsfw_switch, 
-                    description = "18+ experience"
+                    label=t("wizard.contact.nsfw"),
+                    control=self.nsfw_switch,
+                    description=t("wizard.contact.nsfw_desc"),
                 ))
 
     def get_voice(self):
@@ -189,9 +190,9 @@ class ProgressPage(ft.Column):
                         content=ft.Column(
                             [
                                 ft.Image(src=f"{ASSETS_DIR}/icons/loading.gif", width=56, height=56, fit=ft.BoxFit.CONTAIN),
-                                ft.Text("Creating character", size=20, weight=ft.FontWeight.W_500),
+                                ft.Text(t("wizard.contact.creating"), size=20, weight=ft.FontWeight.W_500),
                                 ft.Text(
-                                    "This may take a moment",
+                                    t("wizard.contact.creating_hint"),
                                     size=13,
                                     color=theme.TEXT_VARIANT,
                                 ),
@@ -220,7 +221,7 @@ class ContactWizard(WizardPage):
 
         if not Hub.generate({"generate_profile": generate_profile}):
             return
-        self._show(ProgressPage(), title="Creating your contact…")
+        self._show(ProgressPage(), title=t("wizard.contact.creating_title"))
 
     def _store_voice(self, gender: str) -> str | None:
         """stores the selected voice on the hub (blocking), returns its uuid or None"""
@@ -236,7 +237,7 @@ class ContactWizard(WizardPage):
     def on_enter(self, **kwargs):
         self.form = ContactWizardForm()
         Hub.register_incomming_message(self.on_incomming_message)
-        self._show(self.form, "Create", "Create a new contact", "Describe roughly who they are, the rest is generated. Later you can fine tune the character by editing it.")
+        self._show(self.form, t("auth.create"), t("wizard.contact.title"), t("wizard.contact.subtitle"))
 
     def did_mount(self):
         # Escape leaves the form like the header's back button (the page's keys, as the chat page's ctrl+enter)

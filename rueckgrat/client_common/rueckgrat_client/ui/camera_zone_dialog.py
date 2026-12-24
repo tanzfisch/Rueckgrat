@@ -2,6 +2,7 @@ import asyncio
 from typing import Callable
 
 import flet as ft
+from ..common.i18n import t
 
 from .app_dialog import AppDialog
 from rueckgrat_client.common.camera.ui.camera_boxes import CameraBoxes
@@ -28,7 +29,7 @@ class CameraZoneDialog(AppDialog):
         self._box: list[float] | None = None
         self._width, self._height = float(self.WIDTH), round(self.WIDTH * self.DEFAULT_RATIO)
         self._picture = ft.Image(src=b"", fit=ft.BoxFit.FILL, visible=False, left=0, top=0, right=0, bottom=0)
-        self._hint = ft.Text("drag across the picture to mark the zone", color=ft.Colors.WHITE_70, size=12)
+        self._hint = ft.Text(t("camera_zone.drag_hint"), color=ft.Colors.WHITE_70, size=12)
         self._selection = ft.Container(border=ft.Border.all(2, self.ZONE_COLOR), visible=False,
                                        bgcolor=ft.Colors.with_opacity(0.25, self.ZONE_COLOR))
         self._area = ft.Container(ft.Stack([ft.Container(bgcolor=ft.Colors.BLACK, left=0, top=0, right=0, bottom=0),
@@ -36,17 +37,17 @@ class CameraZoneDialog(AppDialog):
                                   width=self._width, height=self._height, border_radius=4, clip_behavior=ft.ClipBehavior.HARD_EDGE)
         self._drawing = ft.GestureDetector(content=self._area, on_pan_start=self._drag_started, on_pan_update=self._dragged,
                                            mouse_cursor=ft.MouseCursor.PRECISE)
-        self._name = ft.TextField(label="Name (optional)", hint_text="Fireplace, neighbour, road ...", max_length=60,
+        self._name = ft.TextField(label=t("camera_zone.name_label"), hint_text=t("camera_zone.name_hint"), max_length=60,
                                   counter="", dense=True)
-        self._scope = ft.Dropdown(label="Ignore", value="all", dense=True, width=180, on_select=self._scope_changed,
+        self._scope = ft.Dropdown(label=t("camera_zone.ignore"), value="all", dense=True, width=180, on_select=self._scope_changed,
                                   options=[ft.DropdownOption(key=key, text=text) for key, text in self.SCOPES.items()])
-        self._privacy = ft.Checkbox(label="Black it out in snapshots (privacy)", value=False)
-        self._add = ft.Button("Add", on_click=self._add_clicked, disabled=True)
+        self._privacy = ft.Checkbox(label=t("camera_zone.privacy"), value=False)
+        self._add = ft.Button(t("common.add"), on_click=self._add_clicked, disabled=True)
         super().__init__(
-            modal=False, title=ft.Text("New ignore zone"),
+            modal=False, title=ft.Text(t("camera_zone.title")),
             content=ft.Column([self._drawing, self._name, ft.Row([self._scope, self._privacy], wrap=True, spacing=12)],
                               tight=True, spacing=12, width=self.WIDTH),
-            actions=[ft.TextButton("Cancel", on_click=lambda e: self._close()), self._add],
+            actions=[ft.TextButton(t("common.cancel"), on_click=lambda e: self._close()), self._add],
             actions_alignment=ft.MainAxisAlignment.END, **kwargs)
 
     def did_mount(self):

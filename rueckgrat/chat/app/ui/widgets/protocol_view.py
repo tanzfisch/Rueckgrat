@@ -3,6 +3,7 @@ from datetime import datetime
 import flet as ft
 from rueckgrat_client.ui.app_dialog import AppDialog
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.utils import Hub
 
 from rueckgrat_client.common import get_logger
@@ -47,7 +48,7 @@ class ProtocolView(ft.Column):
         self._outputs: dict[str, ft.Text] = {}     # ref -> the text that shows it once fetched
         self._watching = False
         self._plan = ft.Text("", size=12, color=theme.TEXT_DIM, no_wrap=False, visible=False)
-        self._status = ft.Text("loading...", size=12, color=theme.TEXT_DIM)
+        self._status = ft.Text(t("common.loading"), size=12, color=theme.TEXT_DIM)
         self._lines = ft.ListView(expand=True, spacing=2, auto_scroll=True)
         super().__init__(controls=[self._plan, self._status, self._lines], expand=True, spacing=6)
 
@@ -92,10 +93,10 @@ class ProtocolView(ft.Column):
                 error = message["protocol_error"]
                 text = self._outputs.get(error.get("ref")) if error.get("ref") else None
                 if text is not None:
-                    text.value = "not found"
+                    text.value = t("common.not_found")
                     _update(text)
                 else:
-                    self._status.value = "this protocol is not there (any more)"
+                    self._status.value = t("protocol.missing")
                     _update(self._status)
         except Exception as e:
             logger.error(f"protocol view: message not shown {repr(e)}")
@@ -146,7 +147,7 @@ class ProtocolView(ft.Column):
 
     def _output(self, field: str, ref: str) -> ft.Control:
         """a long text: a button, its text is fetched from the hub when it is opened"""
-        text = ft.Text("loading...", size=12, italic=True, no_wrap=False, selectable=True, visible=False)
+        text = ft.Text(t("common.loading"), size=12, italic=True, no_wrap=False, selectable=True, visible=False)
         self._outputs[ref] = text
 
         def toggle(e):
@@ -173,7 +174,7 @@ def show_protocol(page: ft.Page, job: dict):
         modal=False,
         title=ft.Text(job.get("name") or "protocol", no_wrap=False),
         content=ft.Container(view, width=DIALOG_WIDTH, height=DIALOG_HEIGHT),
-        actions=[ft.TextButton("Close", on_click=close, style=theme.STYLES["button"]["style"])],
+        actions=[ft.TextButton(t("common.close"), on_click=close, style=theme.STYLES["button"]["style"])],
         on_dismiss=lambda e: view.stop(),
     )
     page.show_dialog(dialog)

@@ -1,4 +1,5 @@
 import flet as ft
+from rueckgrat_client.common.i18n import t
 
 from .message_box import MessageBox
 from app.utils import Alarm, Notifier
@@ -27,7 +28,7 @@ class AlarmBox:
             return
 
         async def show_box():
-            MessageBox.show(cls._page, text, title=title, kind="info", ok_text="Stop", on_result=lambda ok: Alarm.stop())
+            MessageBox.show(cls._page, text, title=title, kind="info", ok_text=t("common.stop"), on_result=lambda ok: Alarm.stop())
 
         try:
             cls._page.run_task(show_box)

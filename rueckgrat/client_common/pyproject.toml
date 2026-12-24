@@ -18,4 +18,4 @@ include = ["rueckgrat_client*"]
 
 # #298 the bundled Noto Color Emoji and its OFL license, next to ui/theme.py which registers the font
 [tool.setuptools.package-data]
-rueckgrat_client = ["ui/fonts/*"]
+rueckgrat_client = ["ui/fonts/*", "common/locales/*.json"]

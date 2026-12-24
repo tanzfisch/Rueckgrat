@@ -1,6 +1,7 @@
 """#286 the Network settings of chat and the surveillance app: the hub's host and port, its pinned certificate"""
 import flet as ft
 
+from rueckgrat_client.common.i18n import t
 from rueckgrat_client.ui import theme
 from rueckgrat_client.ui.copy_button import CopyButton
 from rueckgrat_client.ui.message_box import MessageBox
@@ -19,15 +20,15 @@ class NetworkSettingsPage(ft.Column):
         self._saved_host = self.config.host or ""
         self._saved_port = self.config.port or ""
 
-        self.host_input = ft.TextField(label="Host", value=self._saved_host, **theme.STYLES["field"])
-        self.port_input = ft.TextField(label="Port", value=self._saved_port, **theme.STYLES["field"])
+        self.host_input = ft.TextField(label=t("settings.network.host"), value=self._saved_host, **theme.STYLES["field"])
+        self.port_input = ft.TextField(label=t("settings.network.port"), value=self._saved_port, **theme.STYLES["field"])
         self._certificate_section = self._certificate()
-        self.save_button = ft.Button("Save", on_click=self._ok, style=theme.STYLES["button"]["style"])
+        self.save_button = ft.Button(t("common.save"), on_click=self._ok, style=theme.STYLES["button"]["style"])
 
         self.controls = [
             SettingsSection(
-                "Hub connection",
-                ft.Text("host name or IP address and port of your Rueckgrat hub", color=theme.TEXT_DIM, size=12),
+                t("settings.network.hub_connection"),
+                ft.Text(t("settings.network.hub_connection_hint"), color=theme.TEXT_DIM, size=12),
                 self.host_input,
                 self.port_input,
             ),
@@ -49,18 +50,23 @@ class NetworkSettingsPage(ft.Column):
         if not fingerprint:
             return []
         return [SettingsSection(
-            "Hub certificate",
-            ft.Text(f"the app trusts only this certificate for {trust.key()}, other hubs keep their own",
+            t("settings.network.certificate"),
+            ft.Text(t("settings.network.certificate_hint", hub=trust.key()),
                     color=theme.TEXT_DIM, size=12, no_wrap=False),
             ft.Row([ft.Text(f"SHA-256 {fingerprint}", size=12, no_wrap=False, selectable=True, expand=True),
                     CopyButton(fingerprint)], vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ft.Button("Forget certificate", on_click=self._forget_certificate, style=theme.STYLES["button"]["style"]),
+            ft.Button(t("settings.network.forget_certificate"), on_click=self._forget_certificate, style=theme.STYLES["button"]["style"]),
         )]
 
     def _forget_certificate(self, e=None):
-        message = (f"Forget the certificate of {Hub.hub_trust().key()}? Only do this when the hub got a new certificate. "
-                   f"The app asks again to trust the certificate the hub shows next.")
-        MessageBox.confirm(self.page, message, self._forgotten, title="Forget certificate", ok_text="Forget")
+        message = t("settings.network.forget_confirm_message", hub=Hub.hub_trust().key())
+        MessageBox.confirm(
+            self.page,
+            message,
+            self._forgotten,
+            title=t("settings.network.forget_certificate"),
+            ok_text=t("settings.network.forget_confirm_ok"),
+        )
 
     def _forgotten(self):
         Hub.forget_certificate()

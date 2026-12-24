@@ -4,6 +4,7 @@ from rueckgrat_client.ui.app_dialog import AppDialog
 
 from rueckgrat_client.ui import theme
 from rueckgrat_client.common import get_logger
+from rueckgrat_client.common.i18n import t
 
 logger = get_logger()
 
@@ -19,7 +20,7 @@ class MessageBox:
     }
 
     @classmethod
-    def _build(cls, page: ft.Page, message: str, title: str | None, kind: str, on_result=None, ok_text: str = "Ok") -> ft.AlertDialog:
+    def _build(cls, page: ft.Page, message: str, title: str | None, kind: str, on_result=None, ok_text: str | None = None) -> ft.AlertDialog:
         def close(result: bool):
             page.pop_dialog()
             if on_result:
@@ -27,8 +28,8 @@ class MessageBox:
 
         actions = []
         if kind == "question":
-            actions.append(ft.TextButton("Cancel", on_click=lambda e: close(False), style=theme.STYLES["button"]["style"]))
-        actions.append(ft.TextButton(ok_text, on_click=lambda e: close(True), style=theme.STYLES["button"]["style"]))
+            actions.append(ft.TextButton(t("common.cancel"), on_click=lambda e: close(False), style=theme.STYLES["button"]["style"]))
+        actions.append(ft.TextButton(ok_text or t("common.ok"), on_click=lambda e: close(True), style=theme.STYLES["button"]["style"]))
 
         icon, color = cls.ICONS.get(kind, (None, None))
         color = color and getattr(theme, color)

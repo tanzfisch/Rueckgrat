@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 
 import flet as ft
+from ..common.i18n import t
 import flet.canvas as cv
 
 from .app_dialog import AppDialog
@@ -53,10 +54,10 @@ class CameraMap(ft.Column):
         self._file_picker: ft.FilePicker | None = None
 
         self._hint = ft.Text("", size=12, color=ft.Colors.GREY_400)
-        self._edit_button = ft.Button("Edit", icon=ft.Icons.EDIT, on_click=self._toggle_edit) if self._can_manage else None
-        self._upload_button = ft.Button("Upload image", icon=ft.Icons.UPLOAD_FILE, on_click=self._pick_image) if self._can_manage else None
+        self._edit_button = ft.Button(t("common.edit"), icon=ft.Icons.EDIT, on_click=self._toggle_edit) if self._can_manage else None
+        self._upload_button = ft.Button(t("camera_map.upload_image"), icon=ft.Icons.UPLOAD_FILE, on_click=self._pick_image) if self._can_manage else None
         self._remove_image_button = ft.IconButton(
-            ft.Icons.DELETE_OUTLINE, tooltip="Remove map image", visible=False, on_click=self._remove_image_clicked
+            ft.Icons.DELETE_OUTLINE, tooltip=t("camera_map.remove_image"), visible=False, on_click=self._remove_image_clicked
         ) if self._can_manage else None
 
         toolbar_controls: list[ft.Control] = []
@@ -87,7 +88,7 @@ class CameraMap(ft.Column):
                     size=15, color=ft.Colors.GREY_400),
         ]
         if self._can_manage:
-            empty_controls.append(ft.Button("Upload map image", icon=ft.Icons.UPLOAD_FILE, on_click=self._pick_image))
+            empty_controls.append(ft.Button(t("camera_map.upload_map_image"), icon=ft.Icons.UPLOAD_FILE, on_click=self._pick_image))
         self._empty_view = ft.Container(
             content=ft.Column(empty_controls, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                               alignment=ft.MainAxisAlignment.CENTER, spacing=12),
@@ -111,13 +112,13 @@ class CameraMap(ft.Column):
         self._range_text = ft.Text("16%", size=12, width=38)
         self._range_slider = ft.Slider(min=self.MIN_RANGE, max=self.MAX_RANGE, divisions=97, value=self.DEFAULT_RANGE_SHARE,
                                        width=150, on_change=self._range_changing, on_change_end=self._slider_committed)
-        self._unplace_button = ft.TextButton("Remove from map", icon=ft.Icons.LOCATION_OFF, on_click=self._unplace_clicked)
+        self._unplace_button = ft.TextButton(t("camera_map.remove_from_map"), icon=ft.Icons.LOCATION_OFF, on_click=self._unplace_clicked)
         self._place_hint = ft.Text("", size=12, color=ft.Colors.GREY_400)
         self._camera_chips = ft.Row([], wrap=True, spacing=6, run_spacing=6)
         self._placed_controls = ft.Row([
-            ft.Text("Orientation", size=12), self._angle_slider, self._angle_text,
-            ft.Text("FOV", size=12), self._fov_slider, self._fov_text,
-            ft.Text("Range", size=12), self._range_slider, self._range_text,
+            ft.Text(t("camera_map.orientation"), size=12), self._angle_slider, self._angle_text,
+            ft.Text(t("camera_map.fov"), size=12), self._fov_slider, self._fov_text,
+            ft.Text(t("camera_map.range"), size=12), self._range_slider, self._range_text,
             self._unplace_button,
         ], wrap=True, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, visible=False)
         self._edit_panel = ft.Container(
@@ -501,10 +502,10 @@ class CameraMap(ft.Column):
                 pass
 
         dialog = AppDialog(
-            title=ft.Text("Remove map image"),
-            content=ft.Text("Remove the surveillance map background image?", no_wrap=False),
-            actions=[ft.TextButton("Cancel", on_click=cancel),
-                     ft.TextButton("Remove", on_click=confirm, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
+            title=ft.Text(t("camera_map.remove_image")),
+            content=ft.Text(t("camera_map.remove_image_confirm"), no_wrap=False),
+            actions=[ft.TextButton(t("common.cancel"), on_click=cancel),
+                     ft.TextButton(t("common.remove"), on_click=confirm, style=ft.ButtonStyle(color=ft.Colors.RED_400))],
             actions_alignment=ft.MainAxisAlignment.END,
         )
         page.show_dialog(dialog)
@@ -627,7 +628,7 @@ class CameraMap(ft.Column):
         if not has_img:
             self._hint.value = ""
         elif self._editing:
-            self._hint.value = "Select a camera below, click the map to place it, or drag to move"
+            self._hint.value = t("camera_map.hint_edit")
         else:
             self._hint.value = "Click a camera to open its stream" if any(self._is_placed(c) for c in self._cameras) else ""
 
@@ -649,11 +650,11 @@ class CameraMap(ft.Column):
             self._camera_chips.controls = chips
             selected_cam = self._camera_by_id(self._selected_id)
             if selected_cam is None:
-                self._place_hint.value = "Select a camera to place or adjust"
+                self._place_hint.value = t("camera_map.hint_select")
                 self._place_hint.visible = True
                 self._placed_controls.visible = False
             elif not self._is_placed(selected_cam):
-                self._place_hint.value = f"Click anywhere on the map to place {selected_cam.get('name', 'camera')}"
+                self._place_hint.value = t("camera_map.hint_place", name=selected_cam.get('name', 'camera'))
                 self._place_hint.visible = True
                 self._placed_controls.visible = False
             else:

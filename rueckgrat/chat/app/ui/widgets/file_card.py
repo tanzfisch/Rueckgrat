@@ -4,6 +4,7 @@ import io
 import zipfile
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.utils import Hub
 from .file_open_button import FileOpenButton
 
@@ -48,7 +49,7 @@ class FileCard(ft.Container):
             ft.Icon(ft.Icons.DESCRIPTION_OUTLINED, color=theme.TEXT, size=18),
             info,
             self._open_button,
-            ft.IconButton(icon=ft.Icons.DOWNLOAD, icon_color=theme.TEXT, icon_size=18, tooltip=f"Save {save_name}",
+            ft.IconButton(icon=ft.Icons.DOWNLOAD, icon_color=theme.TEXT, icon_size=18, tooltip=t("files.save_item", name=save_name),
                           on_click=lambda e: self.page.run_task(self._save, save_name)),
         ], spacing=6, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         # short names keep their natural width, only a long name gets a fixed width so the ellipsis can work
@@ -99,8 +100,8 @@ class FileCards(ft.Row):
         self.zip_card = ft.Container(
             content=ft.Row([
                 ft.Icon(ft.Icons.FOLDER_ZIP_OUTLINED, color=theme.TEXT, size=18),
-                ft.Text("All files", color=theme.TEXT, weight=ft.FontWeight.BOLD, size=13),
-                ft.IconButton(icon=ft.Icons.DOWNLOAD, icon_color=theme.TEXT, icon_size=18, tooltip="Save all files as zip",
+                ft.Text(t("files.all_files"), color=theme.TEXT, weight=ft.FontWeight.BOLD, size=13),
+                ft.IconButton(icon=ft.Icons.DOWNLOAD, icon_color=theme.TEXT, icon_size=18, tooltip=t("files.save_all_zip"),
                               on_click=lambda e: self.page.run_task(self._save_zip)),
             ], spacing=6, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             border=ft.Border.all(1, theme.CODE_BORDER), border_radius=theme.RADIUS // 2,

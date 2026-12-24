@@ -1,5 +1,6 @@
 import flet as ft
 from app.ui import theme
+from rueckgrat_client.common.i18n import t
 from app.utils import Backroom, duration_text
 
 KIND_TEXT = {"job": "agent job", "task": "task", "companion": "companion"}
@@ -28,8 +29,8 @@ class BackroomJobCard(ft.Container):
         self._details = ft.Text("", size=12, color=theme.TEXT_DIM, no_wrap=False)
         self._progress = ft.ProgressBar(value=0, color=theme.ACCENT)
         self._timing = ft.Text("", size=12, color=theme.TEXT_DIM, no_wrap=False)
-        self._protocol_btn = ft.IconButton(icon=ft.Icons.RECEIPT_LONG, tooltip="open protocol", on_click=lambda e: self._on_protocol(self._job))
-        self._cancel_btn = ft.IconButton(icon=ft.Icons.STOP_CIRCLE_OUTLINED, tooltip="cancel the job", on_click=lambda e: self._on_cancel(self._job))
+        self._protocol_btn = ft.IconButton(icon=ft.Icons.RECEIPT_LONG, tooltip=t("chat.open_protocol"), on_click=lambda e: self._on_protocol(self._job))
+        self._cancel_btn = ft.IconButton(icon=ft.Icons.STOP_CIRCLE_OUTLINED, tooltip=t("backroom.cancel_job_tooltip"), on_click=lambda e: self._on_cancel(self._job))
         super().__init__(
             bgcolor=theme.SURFACE_3,
             border_radius=theme.RADIUS,

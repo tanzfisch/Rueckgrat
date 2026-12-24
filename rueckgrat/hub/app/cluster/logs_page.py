@@ -60,7 +60,7 @@ class LogsPage:
 
     _CONTENT = r"""    <section id="logsSection">
       <div class="log-verbosity">
-        <label class="field">Hub &amp; Nodes Log Level
+        <label class="field">{{i18n:logs.log_level_label}}
           <select id="hubLogLevel" disabled>
             <option value="debug">Debug</option>
             <option value="info">Info</option>
@@ -69,48 +69,48 @@ class LogsPage:
             <option value="critical">Critical</option>
           </select>
         </label>
-        <span class="hint">How much the hub and its nodes write to their logs. Saves on change, no restart needed.</span>
+        <span class="hint">{{i18n:logs.log_level_hint}}</span>
         <span class="state" id="hubLogLevelState"></span>
       </div>
       <div class="log-filters">
-        <label class="field">Node
-          <select id="logNode"><option value="">All online nodes</option></select>
+        <label class="field">{{i18n:logs.node}}
+          <select id="logNode"><option value="">{{i18n:logs.all_online_nodes}}</option></select>
         </label>
-        <label class="field">Service
-          <select id="logService"><option value="">All services</option></select>
+        <label class="field">{{i18n:logs.service}}
+          <select id="logService"><option value="">{{i18n:logs.all_services}}</option></select>
         </label>
-        <label class="field">Filter displayed lines
+        <label class="field">{{i18n:logs.filter_lines}}
           <select id="logLevel">
-            <option value="">All</option>
+            <option value="">{{i18n:common.all}}</option>
             <option value="error">Error</option>
             <option value="warn+">Warn+</option>
             <option value="info+">Info+</option>
             <option value="debug">Debug</option>
           </select>
         </label>
-        <label class="field">Time range
+        <label class="field">{{i18n:analytics.time_range}}
           <select id="logSince">
-            <option value="15m">Last 15 minutes</option>
-            <option value="1h" selected>Last hour</option>
-            <option value="6h">Last 6 hours</option>
-            <option value="24h">Last 24 hours</option>
+            <option value="15m">{{i18n:logs.since_15m}}</option>
+            <option value="1h" selected>{{i18n:logs.since_1h}}</option>
+            <option value="6h">{{i18n:logs.since_6h}}</option>
+            <option value="24h">{{i18n:logs.since_24h}}</option>
           </select>
         </label>
-        <label class="field search">Search
-          <input id="logSearch" type="search" autocomplete="off" placeholder="Filter text...">
+        <label class="field search">{{i18n:logs.search}}
+          <input id="logSearch" type="search" autocomplete="off" placeholder="{{i18n:logs.search_placeholder}}">
         </label>
-        <label class="check"><input type="checkbox" id="logIncludeAgent" checked> Include agent</label>
-        <label class="check"><input type="checkbox" id="logLive" checked> Live</label>
-        <button type="button" class="secondary" id="logRefresh">Refresh</button>
-        <button type="button" class="secondary" id="logDownload">Download</button>
-        <button type="button" class="secondary" id="logCopy">Copy</button>
+        <label class="check"><input type="checkbox" id="logIncludeAgent" checked> {{i18n:logs.include_agent}}</label>
+        <label class="check"><input type="checkbox" id="logLive" checked> {{i18n:logs.live}}</label>
+        <button type="button" class="secondary" id="logRefresh">{{i18n:common.refresh}}</button>
+        <button type="button" class="secondary" id="logDownload">{{i18n:common.download}}</button>
+        <button type="button" class="secondary" id="logCopy">{{i18n:common.copy}}</button>
       </div>
       <div id="logBanner" class="log-banner hidden"></div>
       <div class="log-meta">
-        <span id="logCount">Loading logs...</span>
+        <span id="logCount">{{i18n:logs.loading}}</span>
         <span id="logState"></span>
       </div>
-      <div id="logView" class="log-view"><div class="log-empty">Loading logs...</div></div>
+      <div id="logView" class="log-view"><div class="log-empty">{{i18n:logs.loading}}</div></div>
     </section>
 """
 
@@ -299,7 +299,7 @@ async function loadHubLogLevel() {
     if ([...select.options].some(o => o.value === data.level)) select.value = data.level;
     select.disabled = false;
   } catch (err) {
-    if (err.message !== "Unauthorized") showHubLogLevelState("Could not load the log level: " + err.message, true);
+    if (err.message !== "Unauthorized") showHubLogLevelState(tr("logs.level_load_failed", { err: err.message }), true);
   }
 }
 
@@ -309,9 +309,9 @@ async function saveHubLogLevel() {
   try {
     const data = await apiFetch("/api/cluster/log-level", { method: "PUT", body: JSON.stringify({ level: select.value }) });
     select.value = data.level;
-    showHubLogLevelState("Saved \u2014 hub and nodes pick this up within seconds", false);
+    showHubLogLevelState(tr("logs.level_saved"), false);
   } catch (err) {
-    if (err.message !== "Unauthorized") showHubLogLevelState("Could not save the log level: " + err.message, true);
+    if (err.message !== "Unauthorized") showHubLogLevelState(tr("logs.level_save_failed", { err: err.message }), true);
     loadHubLogLevel();
   } finally {
     select.disabled = false;
@@ -326,11 +326,13 @@ window.onHubLogin = () => { loadLogs(); scheduleLiveLogs(); loadHubLogLevel(); }
     def __init__(self, shell: HubShell | None = None) -> None:
         self._shell = shell or HubShell()
 
-    def render(self, cluster_name: str = "") -> str:
+    def render(self, cluster_name: str = "", lang: str = "en") -> str:
         return self._shell.render(
             active="logs",
             title="Logs",
+            title_key="nav.logs",
             cluster_name=cluster_name,
+            lang=lang,
             content=self._CONTENT,
             styles=self._STYLES,
             script=self._SCRIPT,

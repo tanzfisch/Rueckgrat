@@ -7,72 +7,72 @@ class ClusterPage:
     """Renders the Hub Cluster / Nodes management sub-site inside the shared Hub Management shell."""
 
     _CONTENT = r"""    <div class="tabs" role="tablist">
-      <button id="tabNodesBtn" class="active" type="button" role="tab" onclick="showTab('nodes')">Nodes</button>
-      <button id="tabAdvancedBtn" type="button" role="tab" onclick="showTab('advanced')">Advanced</button>
+      <button id="tabNodesBtn" class="active" type="button" role="tab" onclick="showTab('nodes')">{{i18n:cluster.tab_nodes}}</button>
+      <button id="tabAdvancedBtn" type="button" role="tab" onclick="showTab('advanced')">{{i18n:cluster.tab_advanced}}</button>
     </div>
 
     <div id="tabAdvanced" class="hidden">
     <section>
-      <h2>Cluster Settings</h2>
+      <h2>{{i18n:cluster.settings_title}}</h2>
       <form id="settingsForm">
         <div class="grid">
-          <label class="field">Default Source URL or checkout path
+          <label class="field">{{i18n:cluster.source_url}}
             <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz">
           </label>
-          <label class="field">Local source node
+          <label class="field">{{i18n:cluster.local_source_node}}
             <select id="setLocalSourceNodeId"></select>
           </label>
-          <label class="field">Local source directory (optional)
+          <label class="field">{{i18n:cluster.local_source_dir}}
             <div class="row" style="gap:.4rem;align-items:center">
               <input id="setLocalSourceDir" placeholder="/path/to/Rueckgrat" style="flex:1">
-              <button id="clearLocalSourceBtn" type="button" class="secondary hidden" onclick="clearLocalSourceDir()">Clear</button>
+              <button id="clearLocalSourceBtn" type="button" class="secondary hidden" onclick="clearLocalSourceDir()">{{i18n:common.clear}}</button>
             </div>
           </label>
         </div>
         <div id="localSourceBadge" class="msg ok hidden" style="margin-top:.5rem"></div>
-        <h2 style="margin-top:1.1rem">Agent self-update</h2>
+        <h2 style="margin-top:1.1rem">{{i18n:cluster.agent_self_update}}</h2>
         <div class="row" style="margin-top:.6rem;gap:.6rem;align-items:center">
-          <span class="muted">Agents install the latest R&uuml;ckgrat release from GitHub (binary and SHA-256 picked per node architecture).</span>
-          <button id="updateAllAgentsBtn" type="button" class="secondary" onclick="updateAgents()">Update all agents</button>
+          <span class="muted">{{i18n:cluster.agent_self_update_hint}}</span>
+          <button id="updateAllAgentsBtn" type="button" class="secondary" onclick="updateAgents()">{{i18n:dash.update_all_agents}}</button>
           <span id="agentUpdateMsg" class="msg" style="margin:0"></span>
         </div>
         <details class="adv-group">
-          <summary>Hub &amp; Access</summary>
+          <summary>{{i18n:cluster.group_hub_access}}</summary>
           <div class="adv-grid adv-grid-access">
-            <label class="field">Signup mode
+            <label class="field">{{i18n:cluster.signup_mode}}
               <select id="advSignupMode">
                 <option value="open">open</option>
                 <option value="invite">invite</option>
               </select>
             </label>
-            <label class="field">Hub port
+            <label class="field">{{i18n:cluster.hub_port}}
               <input id="advHubPort" type="number" min="1" max="65535" placeholder="14223">
             </label>
-            <label class="field">Expose API docs (HUB_DOCS)
+            <label class="field">{{i18n:cluster.hub_docs}}
               <select id="advHubDocs">
                 <option value="false">false</option>
                 <option value="true">true</option>
               </select>
             </label>
-            <label class="field field-span2">Local web fetch allowlist (HUB_FETCH_ALLOW)
+            <label class="field field-span2">{{i18n:cluster.fetch_allow}}
               <input id="advHubFetchAllow" placeholder="Public only when blank (e.g. 192.168.2.0/24, private)" title="Blank: the hub may fetch public websites only; local/LAN, loopback and link-local targets are blocked. Comma-separated IPs or CIDRs (e.g. 192.168.2.0/24, 127.0.0.1), exact host names (e.g. nas.local), or private (all private/LAN ranges) open those local targets.">
             </label>
-            <label class="field">Hugging Face token (HF_TOKEN)
+            <label class="field">{{i18n:cluster.hf_token}}
               <input id="advHfToken" type="password" autocomplete="new-password" placeholder="Optional gated model token">
             </label>
           </div>
           <div class="adv-check">
             <label class="adv-check-row" for="advAllowInternetHubManager">
               <input id="advAllowInternetHubManager" type="checkbox">
-              <span>Allow Hub Management from the internet</span>
+              <span>{{i18n:cluster.allow_internet_hub_mgr}}</span>
               <span id="internetHubManagerMsg" class="msg autosave-msg" style="margin:0"></span>
             </label>
-            <span class="muted adv-check-help">Off by default (LAN only). Turn on only if you intentionally want to reach Hub Management through your tunnel or public hostname.</span>
+            <span class="muted adv-check-help">{{i18n:cluster.allow_internet_hub_mgr_help}}</span>
           </div>
         </details>
 
         <details class="adv-group">
-          <summary>HTTPS / Caddy</summary>
+          <summary>{{i18n:cluster.group_https}}</summary>
           <div class="adv-grid">
             <label class="field">Caddy HTTPS proxy
               <select id="advCaddyEnabled">
@@ -99,7 +99,7 @@ class ClusterPage:
         </details>
 
         <details class="adv-group">
-          <summary>Maintenance &amp; Tasks</summary>
+          <summary>{{i18n:cluster.group_maint_tasks}}</summary>
           <div class="adv-grid">
             <label class="field">Maintenance start (HH:MM)
               <input id="advMaintStart" placeholder="02:00">
@@ -126,7 +126,7 @@ class ClusterPage:
         </details>
 
         <details class="adv-group">
-          <summary>File Sharing</summary>
+          <summary>{{i18n:cluster.group_file_sharing}}</summary>
           <div class="adv-grid">
             <label class="field">File share kind
               <select id="advFileShare">
@@ -145,7 +145,7 @@ class ClusterPage:
         </details>
 
         <details class="adv-group">
-          <summary>Jobs</summary>
+          <summary>{{i18n:cluster.group_jobs}}</summary>
           <div class="adv-grid">
             <label class="field">Job worker max calls
               <input id="advJobCalls" type="number" min="1" placeholder="1000">
@@ -163,7 +163,7 @@ class ClusterPage:
         </details>
 
         <details class="adv-group">
-          <summary>Sandbox</summary>
+          <summary>{{i18n:cluster.group_sandbox}}</summary>
           <div class="adv-grid">
             <label class="field">Sandbox runtime
               <input id="advSandboxRuntime" placeholder="runsc">
@@ -178,7 +178,7 @@ class ClusterPage:
         </details>
 
         <details class="adv-group">
-          <summary>Project Indexing</summary>
+          <summary>{{i18n:cluster.group_indexing}}</summary>
           <div class="adv-grid">
             <label class="field">Max indexed file size (KB)
               <input id="advIndexMaxKb" type="number" min="1" placeholder="256" title="Project files larger than this are skipped when the project index is built (HUB_INDEX_MAX_KB).">
@@ -187,7 +187,7 @@ class ClusterPage:
         </details>
 
         <details class="adv-group">
-          <summary>Cameras</summary>
+          <summary>{{i18n:cluster.group_cameras}}</summary>
           <div class="adv-grid">
             <label class="field">Camera event retention (days)
               <input id="advCamEventDays" type="number" min="1" placeholder="14">
@@ -213,33 +213,33 @@ class ClusterPage:
 
     <div id="tabNodes">
     <section>
-      <h2>Add / Discovered Nodes</h2>
+      <h2>{{i18n:cluster.add_nodes_title}}</h2>
       <form id="probeForm" class="row" style="margin-bottom:.9rem">
-        <input id="probeUrl" style="flex:1;min-width:240px" placeholder="Add host by IP:port (e.g. 192.168.2.177:8443)" required>
-        <button type="submit" class="secondary">Probe host</button>
-        <button type="button" id="searchExistingBtn" class="secondary">Search for existing nodes</button>
+        <input id="probeUrl" style="flex:1;min-width:240px" placeholder="{{i18n:cluster.probe_placeholder}}" required>
+        <button type="submit" class="secondary">{{i18n:cluster.probe_host}}</button>
+        <button type="button" id="searchExistingBtn" class="secondary">{{i18n:cluster.search_existing}}</button>
       </form>
       <div id="probeResult"></div>
-      <div id="peersList"><p class="muted">No unpaired LAN nodes discovered yet.</p></div>
+      <div id="peersList"><p class="muted">{{i18n:cluster.no_unpaired}}</p></div>
       <div id="existingPeersList"></div>
       <div id="pairMsg" class="msg"></div>
     </section>
 
     <section id="setupSection">
-      <h2>Cluster Setup</h2>
-      <p class="muted setup-intro">Choose what R&uuml;ckgrat should do and tick the individual services underneath. Use Auto-suggest to place each service on a node that has room for it, or pick the node yourself on the right.</p>
+      <h2>{{i18n:cluster.setup_title}}</h2>
+      <p class="muted setup-intro">{{i18n:cluster.setup_intro}}</p>
       <div class="row" style="gap:.5rem;align-items:flex-end;margin-bottom:.9rem">
-        <label class="field">Cluster name
+        <label class="field">{{i18n:cluster.cluster_name}}
           <input id="setClusterName" placeholder="production">
         </label>
         <span id="clusterNameMsg" class="msg autosave-msg" style="margin:0"></span>
       </div>
-      <div id="setupFeatures"><p class="muted">Loading features...</p></div>
+      <div id="setupFeatures"><p class="muted">{{i18n:cluster.loading_features}}</p></div>
       <div id="setupNomad" class="nomad-setup" style="margin-top:.9rem;padding:.7rem .9rem;border:1px solid var(--border, #334155);border-radius:8px">
         <div class="row" style="gap:.5rem;align-items:center">
           <input type="checkbox" id="nomadEnabled" style="width:auto">
-          <label for="nomadEnabled" style="font-weight:600">NOMAD (Offline Knowledge)</label>
-          <span class="muted" style="font-size:.85rem">Project NOMAD is installed separately; R&uuml;ckgrat only connects to it (offline library &amp; map without internet).</span>
+          <label for="nomadEnabled" style="font-weight:600">{{i18n:cluster.nomad_title}}</label>
+          <span class="muted" style="font-size:.85rem">{{i18n:cluster.nomad_desc}}</span>
         </div>
         <div id="nomadFields" class="nomad-fields hidden">
           <label class="field nomad-url-field">NOMAD host / URL
@@ -254,24 +254,24 @@ class ClusterPage:
       <div id="setupCloudflare" class="nomad-setup" style="margin-top:.9rem;padding:.7rem .9rem;border:1px solid var(--border, #334155);border-radius:8px">
         <div class="row" style="gap:.5rem;align-items:center">
           <input type="checkbox" id="advCfEnabled" style="width:auto">
-          <label for="advCfEnabled" style="font-weight:600">Cloudflare Tunnel</label>
-          <span class="muted" style="font-size:.85rem">Reach the Hub from the internet through a Cloudflare tunnel (cloudflared), without opening ports on the router.</span>
+          <label for="advCfEnabled" style="font-weight:600">{{i18n:cluster.cloudflare_title}}</label>
+          <span class="muted" style="font-size:.85rem">{{i18n:cluster.cloudflare_desc}}</span>
         </div>
         <div id="cfFields" class="nomad-fields hidden">
-          <label class="field cf-host-field">Public hostname
+          <label class="field cf-host-field">{{i18n:cluster.public_hostname}}
             <input id="advCfHostname" placeholder="Optional, e.g. hub.example.com">
           </label>
-          <label class="field cf-addr-field">Run on node
+          <label class="field cf-addr-field">{{i18n:cluster.run_on_node}}
             <select id="advCfNodeId"><option value="">Hub</option></select>
           </label>
-          <label class="field cf-token-field">Tunnel token
+          <label class="field cf-token-field">{{i18n:cluster.tunnel_token}}
             <input id="advCfToken" type="password" autocomplete="new-password" placeholder="Optional Cloudflare tunnel token">
           </label>
         </div>
       </div>
       <div class="row" style="margin-top:.9rem">
-        <button id="setupSuggestBtn" type="button" class="secondary">Auto-suggest</button>
-        <button id="setupApplyBtn" type="button">Apply &amp; Deploy</button>
+        <button id="setupSuggestBtn" type="button" class="secondary">{{i18n:cluster.auto_suggest}}</button>
+        <button id="setupApplyBtn" type="button">{{i18n:dash.apply_deploy}}</button>
         <span id="setupMsg" class="msg" style="margin:0"></span>
       </div>
       <div id="hfTokenNotice" class="msg hidden" style="margin-top:.6rem;color:#eab308"></div>
@@ -279,19 +279,19 @@ class ClusterPage:
 
     <section>
       <div class="node-head" style="margin-bottom:.8rem">
-        <h2 style="margin:0">Paired Nodes</h2>
-        <button id="refreshBtn" type="button" class="secondary">Refresh</button>
+        <h2 style="margin:0">{{i18n:dash.paired_nodes}}</h2>
+        <button id="refreshBtn" type="button" class="secondary">{{i18n:common.refresh}}</button>
       </div>
-      <div id="nodesList"><p class="muted">Loading nodes...</p></div>
+      <div id="nodesList"><p class="muted">{{i18n:dash.loading_nodes}}</p></div>
     </section>
 
     <section id="backupSection">
-      <h2>Backup &amp; Restore</h2>
-      <p class="muted">Export the cluster settings, selected models, NOMAD and per-node settings as a JSON file, or import such a file. Importing saves the settings on the Hub without deploying; review them and click Apply &amp; Deploy to push them to the nodes.</p>
+      <h2>{{i18n:cluster.backup_title}}</h2>
+      <p class="muted">{{i18n:cluster.backup_desc}}</p>
       <div class="row" style="gap:.6rem;align-items:center">
-        <button id="exportSettingsBtn" type="button" class="secondary">Export settings</button>
-        <label class="row" style="gap:.4rem;margin:0"><input id="exportIncludeSecrets" type="checkbox" style="width:auto"> Include secrets (HF token, Cloudflare tunnel token)</label>
-        <button id="importSettingsBtn" type="button" class="secondary">Import settings</button>
+        <button id="exportSettingsBtn" type="button" class="secondary">{{i18n:cluster.export_settings}}</button>
+        <label class="row" style="gap:.4rem;margin:0"><input id="exportIncludeSecrets" type="checkbox" style="width:auto"> {{i18n:cluster.include_secrets}}</label>
+        <button id="importSettingsBtn" type="button" class="secondary">{{i18n:cluster.import_settings}}</button>
         <input id="importSettingsFile" type="file" accept=".json,application/json" class="hidden">
       </div>
       <div id="backupMsg" class="msg"></div>
@@ -2174,12 +2174,14 @@ setInterval(updateDeployElapsed, 1000);
   a.peer-url:hover { color: var(--text); }
 """
 
-    def render(self, cluster_name: str = "") -> str:
+    def render(self, cluster_name: str = "", lang: str = "en") -> str:
         return self._shell.render(
             active="cluster",
             styles=self._STYLES,
             title="Cluster",
+            title_key="nav.cluster",
             cluster_name=cluster_name,
+            lang=lang,
             content=self._CONTENT,
             script=self._SCRIPT,
         )
