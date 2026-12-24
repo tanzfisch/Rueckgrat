@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import urllib.request
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from .agent_client import AgentClient, AgentClientError
 from .stack_renderer import StackRenderer
@@ -54,6 +55,10 @@ class ClusterManager:
     DEPLOY_LOG_TAIL_LINES = 25
     DEPLOY_LOG_TAIL_CHARS = 4096
     DEPLOY_ERROR_CHARS = 4000
+    # Deploy runs and agent self-update failures kept per node for the Deploy source of the Logs page.
+    DEPLOY_LOG_RUNS_PER_NODE = 20
+    DEPLOY_LOG_SERVICE = "deploy"
+    AGENT_UPDATE_LOG_SERVICE = "agent-update"
 
     LLAMA_TUNING_INT_KEYS = ("max_context", "gpu_layers", "n_parallel")
     LLAMA_TUNING_FLOAT_KEYS = ("temp",)
@@ -114,6 +119,9 @@ class ClusterManager:
         self._local_source_archives: dict[str, tuple[float, Path, str]] = {}
         self._active_local_source_token: str = ""
         self._active_local_source_fallback_hub_url: str = ""
+        # #337 GitHub branches for the source branch pickers: (fetched_at_monotonic, branch names)
+        self._github_branches_cache: tuple[float, list[str]] | None = None
+        self._github_branches_lock = threading.Lock()
         self._init_tables()
         self._ensure_default_settings()
         self._bootstrap_local_hub_node()
@@ -157,6 +165,22 @@ class ClusterManager:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN pending_deploy INTEGER NOT NULL DEFAULT 0")
             if "last_error_at" not in columns:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN last_error_at TEXT NOT NULL DEFAULT ''")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS cluster_node_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    node_id TEXT NOT NULL,
+                    service TEXT NOT NULL,
+                    run_key TEXT NOT NULL,
+                    started_at TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT '',
+                    state TEXT NOT NULL DEFAULT '',
+                    target TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL DEFAULT '',
+                    log_text TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    UNIQUE (node_id, service, run_key)
+                )
+            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS cluster_settings (
                     key TEXT PRIMARY KEY,
@@ -1568,6 +1592,11 @@ class ClusterManager:
             row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
             conn.commit()
 
+        if deploy is not None:
+            self._record_deploy_run(node_id, deploy, prev_deploy)
+        if last_error.startswith(self.SELF_UPDATE_ERROR_PREFIX) and last_error != prev_error:
+            self._record_agent_update_failure(node_id, last_error, last_error_at or now_iso)
+
         discovered_peers = payload.get("discovered_peers")
         if isinstance(discovered_peers, list):
             self._ingest_discovered_peers(discovered_peers)
@@ -1602,6 +1631,59 @@ class ClusterManager:
                 response["agent_update"] = pending_update
 
         return response
+
+    # ---- #337 GitHub branches for the source branch pickers ------------------------------------
+
+    GITHUB_BRANCHES_URL = "https://api.github.com/repos/tanzfisch/Rueckgrat/branches"
+    GITHUB_BRANCHES_CACHE_SECONDS = 300.0
+    GITHUB_BRANCHES_MAX_PAGES = 20
+    SOURCE_BRANCH_ARCHIVE_PREFIX = "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/"
+
+    @classmethod
+    def source_branch_archive_url(cls, branch: str) -> str:
+        """Source tarball URL of a branch, each path segment percent-encoded (e.g. feature/#335 -> feature/%23335)."""
+        encoded = "/".join(quote(segment, safe="") for segment in branch.split("/"))
+        return f"{cls.SOURCE_BRANCH_ARCHIVE_PREFIX}{encoded}.tar.gz"
+
+    def list_github_branches(self, offline: bool = False) -> dict:
+        """Branches of tanzfisch/Rueckgrat for the Cluster page's branch pickers, cached for a few minutes.
+        Returns {"available": bool, "branches": [{"name", "source_url"}]}; available is False (and the list empty)
+        while simulated offline or when GitHub cannot be reached, so the text fields stay the way to set a source."""
+        if offline:
+            return {"available": False, "branches": []}
+        with self._github_branches_lock:
+            cached = self._github_branches_cache
+            if cached is None or time.monotonic() - cached[0] >= self.GITHUB_BRANCHES_CACHE_SECONDS:
+                try:
+                    names = self._fetch_github_branches()
+                except (urllib.error.URLError, OSError, ValueError) as exc:
+                    logging.getLogger(__name__).warning(f"Could not list the GitHub branches for the source picker: {exc}")
+                    return {"available": False, "branches": []}
+                cached = (time.monotonic(), names)
+                self._github_branches_cache = cached
+            names = list(cached[1])
+        return {
+            "available": True,
+            "branches": [{"name": name, "source_url": self.source_branch_archive_url(name)} for name in names],
+        }
+
+    def _fetch_github_branches(self) -> list[str]:
+        """All branch names from the public GitHub API, page by page (100 per page)."""
+        names: list[str] = []
+        for page in range(1, self.GITHUB_BRANCHES_MAX_PAGES + 1):
+            url = f"{self.GITHUB_BRANCHES_URL}?per_page=100&page={page}"
+            request = urllib.request.Request(
+                url, headers={"User-Agent": "rueckgrat-hub", "Accept": "application/vnd.github+json"}
+            )
+            with urllib.request.urlopen(request, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                link = resp.headers.get("Link") or ""
+            if not isinstance(data, list):
+                raise ValueError("unexpected GitHub branches response")
+            names.extend(str(item["name"]) for item in data if isinstance(item, dict) and item.get("name"))
+            if 'rel="next"' not in link:
+                break
+        return sorted(dict.fromkeys(names), key=str.lower)
 
     # ---- agent self-update from GitHub Releases ----------------------------------------------
 
@@ -1765,6 +1847,9 @@ class ClusterManager:
                 directive = {"version": version, "download_url": url, "sha256": sha256}
             else:
                 directive = self.resolve_agent_release(self._node_agent_arch(node), tag, cache)
+            if self._runs_agent_version_or_newer(str(node.get("agent_version") or ""), str(directive.get("version") or "")):
+                # Already on the target version (or newer): nothing to update on this node.
+                continue
             pending[node["node_id"]] = directive
             queued.append({
                 "node_id": node["node_id"],
@@ -1784,6 +1869,18 @@ class ClusterManager:
                     )
                 conn.commit()
         return {"ok": True, "nodes": queued}
+
+    @staticmethod
+    def _runs_agent_version_or_newer(current: str, target: str) -> bool:
+        """Whether a node reporting `current` already runs `target` or a newer release."""
+        from .update_checker import UpdateChecker
+
+        cur = UpdateChecker.parse_semver(current)
+        tgt = UpdateChecker.parse_semver(target)
+        if cur is not None and tgt is not None:
+            return cur >= tgt
+        strip = lambda v: v.strip()[1:] if v.strip().startswith("v") else v.strip()
+        return bool(strip(target)) and strip(current) == strip(target)
 
     def _take_pending_agent_update(self, node_id: str, agent_version: str, last_error: str = "") -> dict | None:
         """Hands the queued self-update to the node. After a failed attempt it stays queued (and is handed out
@@ -2068,6 +2165,7 @@ class ClusterManager:
                 (cancel_num, json.dumps(next_deploy), node_id),
             )
             conn.commit()
+        self._record_deploy_run(node_id, next_deploy, deploy)
         return self.get_node(node_id)
 
     def remove_node(self, node_id: str) -> bool:
@@ -2075,6 +2173,7 @@ class ClusterManager:
         cf_node = self._cloudflare_node_id(self._parse_json_dict(self._raw_settings_map().get("advanced_json")), nodes)
         with self._db.get_connection() as conn:
             cursor = conn.execute("DELETE FROM cluster_nodes WHERE node_id = ?", (node_id,))
+            conn.execute("DELETE FROM cluster_node_logs WHERE node_id = ?", (node_id,))
             conn.commit()
             removed = cursor.rowcount == 1
         if removed and cf_node == node_id:
@@ -2359,6 +2458,121 @@ class ClusterManager:
             "agent_version": row["agent_version"],
             "created_at": row["created_at"],
         }
+
+    # ---- deploy logs and agent self-update failures for the Logs page ----------------------------
+
+    def _record_deploy_run(self, node_id: str, deploy: dict, prev_deploy: dict) -> None:
+        """Keeps the deploy run a node reports in cluster_node_logs, one row per run (identified by its
+        started_at), updated while the run progresses. A run without log output, message or error is not kept."""
+        state = str(deploy.get("state") or "idle")
+        lines = [str(line) for line in (deploy.get("log_tail") or [])]
+        message = str(deploy.get("message") or "")
+        error = str(deploy.get("error") or "")
+        if state == "idle" or not (lines or error or (message and state != "queued")):
+            return
+        try:
+            started = int(deploy.get("started_at") or 0)
+        except (TypeError, ValueError):
+            started = 0
+        target = str(deploy.get("target_revision") or "")
+        run_key = str(started) if started > 0 else "rev:" + target
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        started_iso = (
+            datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="seconds") if started > 0 else now_iso
+        )
+        with self._db.get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM cluster_node_logs WHERE node_id = ? AND service = ? AND run_key = ?",
+                (node_id, self.DEPLOY_LOG_SERVICE, run_key),
+            ).fetchone()
+            if existing is None and started <= 0 and state == str(prev_deploy.get("state") or ""):
+                return
+            conn.execute(
+                '''
+                INSERT INTO cluster_node_logs
+                    (node_id, service, run_key, started_at, updated_at, state, target, message, log_text, error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (node_id, service, run_key) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    state = excluded.state,
+                    target = excluded.target,
+                    message = excluded.message,
+                    log_text = excluded.log_text,
+                    error = excluded.error
+                ''',
+                (node_id, self.DEPLOY_LOG_SERVICE, run_key, started_iso, now_iso, state, target, message,
+                 "\n".join(lines), error),
+            )
+            self._trim_node_logs(conn, node_id, self.DEPLOY_LOG_SERVICE)
+            conn.commit()
+
+    def _record_agent_update_failure(self, node_id: str, last_error: str, at_iso: str) -> None:
+        """Keeps a newly reported agent self-update failure in cluster_node_logs for the Logs page."""
+        with self._db.get_connection() as conn:
+            conn.execute(
+                '''
+                INSERT OR IGNORE INTO cluster_node_logs
+                    (node_id, service, run_key, started_at, updated_at, state, error)
+                VALUES (?, ?, ?, ?, ?, 'failed', ?)
+                ''',
+                (node_id, self.AGENT_UPDATE_LOG_SERVICE, at_iso + "|" + last_error, at_iso, at_iso, last_error),
+            )
+            self._trim_node_logs(conn, node_id, self.AGENT_UPDATE_LOG_SERVICE)
+            conn.commit()
+
+    def _trim_node_logs(self, conn, node_id: str, service: str) -> None:
+        conn.execute(
+            '''
+            DELETE FROM cluster_node_logs WHERE node_id = ? AND service = ? AND id NOT IN (
+                SELECT id FROM cluster_node_logs WHERE node_id = ? AND service = ? ORDER BY id DESC LIMIT ?
+            )
+            ''',
+            (node_id, service, node_id, service, self.DEPLOY_LOG_RUNS_PER_NODE),
+        )
+
+    def list_node_log_entries(self) -> list[dict]:
+        """Log entries of the deploy runs and agent self-update failures the Hub recorded for its paired nodes,
+        for the Deploy source of the Logs page. Each run gives a header line, its deploy log lines (all stamped with the run's start)
+        and, when it failed, an error line; each self-update failure gives one error line."""
+        with self._db.get_connection() as conn:
+            rows = conn.execute(
+                '''
+                SELECT l.*, n.hostname FROM cluster_node_logs l
+                JOIN cluster_nodes n ON n.node_id = l.node_id
+                ORDER BY l.id
+                '''
+            ).fetchall()
+        entries: list[dict] = []
+        for row in rows:
+            name = row["hostname"] or row["node_id"]
+
+            def add(ts: str, level: str, line: str) -> None:
+                entries.append({
+                    "ts": ts,
+                    "node_id": row["node_id"],
+                    "node": name,
+                    "service": row["service"],
+                    "level": level,
+                    "line": line,
+                })
+
+            if row["service"] == self.AGENT_UPDATE_LOG_SERVICE:
+                add(row["started_at"], "error", str(row["error"]))
+                continue
+            state = str(row["state"])
+            head = "Deploy " + state + (" (" + row["target"] + ")" if row["target"] else "")
+            if row["message"]:
+                head += ": " + row["message"]
+            add(row["started_at"], "error" if state == "failed" else "info", head)
+            for line in str(row["log_text"] or "").splitlines():
+                add(row["started_at"], "info", line)
+            error = str(row["error"] or "")
+            if error:
+                known = set(str(row["log_text"] or "").splitlines())
+                for line in error.splitlines():
+                    if line and line not in known:
+                        add(row["started_at"], "error", line)
+        return entries
 
     def _normalize_deploy(self, raw) -> dict | None:
         if not isinstance(raw, dict):

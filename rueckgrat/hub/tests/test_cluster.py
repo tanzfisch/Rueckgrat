@@ -1001,7 +1001,7 @@ def test_heartbeat_model_download_progress_fields(client, manager, fake_agent):
 
 
 def test_cluster_ui_renders_determinate_download_progress_bar(client):
-    for path, renderer in (("/cluster", "renderDeployStrip"), ("/dashboard", "renderDashDeployStrip")):
+    for path, renderer in (("/cluster", "renderNodeStackLine(n, true)"), ("/dashboard", "renderNodeStackLine(n, false)")):
         html = client.get(path).text
         assert "function deployBarHtml(d, finished)" in html
         assert "deployBarHtml(d, failed || canceled)" in html
@@ -1013,13 +1013,12 @@ def test_cluster_ui_renders_determinate_download_progress_bar(client):
 def test_cluster_ui_renders_deploy_progress_strip(client):
     ui = client.get("/cluster")
     assert ui.status_code == 200
-    assert "function renderDeployStrip(" in ui.text
-    assert '<details data-deploy-log="' in ui.text
+    assert "function renderNodeStackLine(n, withCancel)" in ui.text
+    assert "renderNodeStackLine(n, true)" in ui.text
     assert "deploy_status" in ui.text
-    assert "Deploy log" in ui.text
 
 
-def test_hub_manager_log_views_have_copy_buttons_and_deploy_log_stays_until_synced(client):
+def test_hub_manager_node_cards_split_agent_and_stack_and_deploy_logs_moved_to_logs(client):
     cluster = client.get("/cluster").text
     dashboard = client.get("/dashboard").text
     # shared copy helper with a fallback for plain http on the LAN
@@ -1027,12 +1026,23 @@ def test_hub_manager_log_views_have_copy_buttons_and_deploy_log_stays_until_sync
     assert 'document.execCommand("copy")' in cluster
     assert 'button[data-copy-log]' in cluster
     for html in (cluster, dashboard):
-        assert 'class="secondary copy-log-btn" data-copy-log>Copy</button></summary>' in html
-        # the deploy log is no longer dropped once Synced; it stays collapsed unless the user opened it
-        assert 'if (status === "Synced") return "";' not in html
-        assert "deployLogIsOpen(n.node_id, synced)" in html
+        # separate Agent and Stack lines, each with its own status dot
+        assert "renderNodeAgentLine(n)" in html
+        assert "renderNodeStackLine(n, " in html
+        assert "function nodeStatusLineHtml(labelKey, dot, bodyHtml, extraHtml)" in html
+        # the inline deploy log and its Copy button left the cards; failures link to the Deploy source in Logs
+        assert 'data-deploy-log="' not in html
+        assert "Deploy log" not in html
+        assert "deployLogIsOpen" not in html
+        assert "trackDeployLogToggles(" not in html
+        assert 'nodeLogHref(nodeId, service)' in html
+        assert 'nodeViewLogHtml(n.node_id, "deploy")' in html
+        assert 'nodeViewLogHtml(n.node_id, "agent-update")' in html
+        # the Pending / Ready chips in the card corner are gone, runtime state moved to the Stack line
+        assert "runtimeBadge(n)" not in html
+        assert "deployBadge(n)" not in html
+        assert "fmtNodeContainers(n.containers)" in html
         assert "hasSelectionInside(" in html
-        assert "trackDeployLogToggles(" in html
     assert 'data-copy-log="compose_' in cluster
     assert 'id="logCopy"' in client.get("/logs").text
     assert "dbg-text-wrap" in client.get("/protocols").text
@@ -3510,7 +3520,8 @@ def test_cluster_logs_merge_filter_and_unreachable_nodes(client, db, fake_agent)
     assert [e["node"] for e in data["entries"]] == ["gpu-box", "hub-box", "gpu-box", "hub-box", "hub-box"]
     assert data["warnings"] == [{"node_id": "old-1", "node": "old-box", "message": "Agent needs update for logs"}]
     assert {n["node_id"] for n in data["nodes"]} == {"hub-1", "worker-1", "old-1", "off-1"}
-    assert data["services"] == ["agent", "caddy", "hub", "llama", "node"]
+    # the Hub's own Deploy source services are always offered
+    assert data["services"] == ["agent", "agent-update", "caddy", "deploy", "hub", "llama", "node"]
     # offline nodes are not queried unless selected; default since is 1h
     assert all("off-1" not in c[0] for c in calls)
     assert all(c[1] == "tok-" + c[0].split("//")[1].split(":")[0] and c[2] == "1h" for c in calls)

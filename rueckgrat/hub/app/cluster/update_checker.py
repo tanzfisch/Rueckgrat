@@ -197,9 +197,19 @@ class UpdateChecker:
             logger.info(f"Update check could not learn the latest agent release: {exc!r}")
             result["status"] = "error"
             return result
-        latest = self.parse_semver(tag)
         result["latest_agent_version"] = tag[1:] if tag.startswith("v") else tag
+        return self._compare_agents(result)
+
+    def _compare_agents(self, result: dict) -> dict:
+        """Sets outdated_nodes and status of an agents check result from the versions the nodes report now,
+        so a cached GitHub result never lists a node as outdated after it updated."""
+        result = dict(result)
+        if result.get("status") in ("error", "offline"):
+            return result
+        latest = self.parse_semver(result.get("latest_agent_version", ""))
         if latest is None:
+            result["outdated_nodes"] = []
+            result["status"] = "unknown"
             return result
         outdated = []
         compared = 0
@@ -219,6 +229,8 @@ class UpdateChecker:
             result["status"] = "update_available"
         elif compared:
             result["status"] = "up_to_date"
+        else:
+            result["status"] = "unknown"
         return result
 
     # ---- cache -----------------------------------------------------------------------------
@@ -306,4 +318,5 @@ class UpdateChecker:
             }
         cached["checking"] = refreshing and not fresh
         cached["offline"] = False
+        cached["agents"] = self._compare_agents(cached.get("agents") or {})
         return cached

@@ -361,7 +361,7 @@ def test_cluster_page_keeps_planned_budget_bars_and_valid_js(client, tmp_path):
     assert '"Pending " +' not in html
     assert "target_revision" not in html
     assert '"# revision: "' not in html
-    assert '"Waiting for the node to pick up the update"' in html
+    assert 'tr("nodes.stack_pending_hint")' in html
     gjs = shutil.which("gjs")
     if gjs:
         for i, script in enumerate(re.findall(r"<script>(.*?)<\/script>", html, re.S)):
@@ -395,7 +395,7 @@ def test_dashboard_page_has_live_telemetry_and_valid_js(client, tmp_path):
     assert "dashRevisionText(n.applied_revision)" not in html
     assert '"Pending " +' not in html
     assert "target_revision" not in html
-    assert '"Waiting for the node to pick up the update"' in html
+    assert 'tr("nodes.stack_pending_hint")' in html
     assert "document.hidden" in html
     # model name and machine, the last 24 hours and the hourly chart
     assert "<th>Model</th><th>Machine</th>" in html

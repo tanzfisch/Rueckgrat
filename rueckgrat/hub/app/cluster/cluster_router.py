@@ -703,6 +703,9 @@ class ClusterRouter:
         def list_cluster_nodes(request: Request, include_existing: bool = False, _username: str = user_dep):
             manager = self._get_manager()
             nodes = NodeReadiness(getattr(request.app.state, "infrastructure", None)).add_to(manager.list_nodes())
+            pending_agent_updates = manager.get_pending_agent_update_versions()
+            for node in nodes:
+                node["agent_update_pending"] = pending_agent_updates.get(node["node_id"], "")
             settings = manager.get_settings()
             selected_models = settings.get("models") or self._planner.get_default_models()
             payload = {
@@ -941,6 +944,11 @@ class ClusterRouter:
                 )
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
+
+        @router.get("/api/cluster/source-branches")
+        def list_source_branches(_username: str = user_dep):
+            """#337 branches of tanzfisch/Rueckgrat with their source tarball URLs, for the Cluster page's branch pickers"""
+            return self._get_manager().list_github_branches(offline=self._simulate_offline())
 
         @router.get("/api/cluster/settings/export")
         def export_cluster_settings(include_secrets: bool = False, _username: str = user_dep):
