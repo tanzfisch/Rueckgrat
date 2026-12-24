@@ -55,9 +55,11 @@ int main() {
     const auto calls = runner.getInvocations();
     EXPECT_EQ(calls.size(), 1u);
     if (!calls.empty()) {
+        EXPECT_EQ(calls[0].size(), 4u);
         EXPECT_EQ(calls[0][0], "systemctl");
         EXPECT_EQ(calls[0][1], "restart");
-        EXPECT_EQ(calls[0][2], "rueckgrat-agent");
+        EXPECT_EQ(calls[0][2], "--no-block");
+        EXPECT_EQ(calls[0][3], "rueckgrat-agent");
     }
 
     // HTTP redirect + download + SHA-256 verification + detailed HTTP error reporting

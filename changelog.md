@@ -1,9 +1,16 @@
 Changelog
 =========
 
+0.51.9
+------
+
+- Agent self-update restart: rueckgrat-agent now restarts itself with systemctl restart --no-block after replacing the binary. Before, a blocking systemctl restart caused systemd to SIGTERM the agent and its child systemctl mid-command, so every node logged a false Self-update failed: Binary replaced but systemctl restart failed error even though the update succeeded
+- Hub UI test suite: updated the stale details[data-deploy-log] selector check in test_cluster.py to match the rendered <details data-deploy-log= element, and guarded gjs syntax checks in test_hub_manager_access.py, test_local_source_deploy.py, test_node_readiness.py and test_usage_analytics.py consistently with the other Hub UI tests so the full suite passes inside the Hub container when gjs is not installed
+
 0.51.8
 ------
 
+- Cloudflare tunnel token from a pasted install command: when the Tunnel token field in Cluster Setup gets a whole Cloudflare install command instead of the token (e.g. "cloudflared.exe service install eyJ...", "sudo cloudflared service install eyJ..." or "docker run ... --token eyJ...", also quoted or with surrounding whitespace), the Hub now keeps only the token itself, found with a regex for the base64 JSON token starting with eyJ. The token is cleaned when it is saved and again when a node's stack is rendered, so a command already stored earlier is also written to the cloudflared .env as the plain token. Before, such a value made rueckgrat_cloudflared exit with "Provided Tunnel token is not valid" and restart in a loop, and a node running only cloudflared stayed Initialising. Values without an eyJ... token are kept as entered
 - Real progress bar for model downloads: rueckgrat-agent now learns each model file's size from a HEAD request and from the response headers of the download itself (curl -D, following Hugging Face redirects to the CDN and reading Content-Range for resumed downloads). While models download, the deploy progress reports progress_bytes, progress_total_bytes, progress_pct and progress_speed_bps (across all model files when every size is known, otherwise for the current file), and the message reads e.g. "Downloading Qwen... (1/8): 9.0 / 24.5 GB (37%) · 18.4 MB/s · ~14m left". The Cluster and Dashboard node cards and the agent's Hub setup page show a determinate bar at that percentage instead of the sliding animation, and keep the sliding animation when no total is known (image builds, older agents). The download status now names the file being downloaded, so consecutive shards of one model can be told apart: the file name replaces the model id when it already contains it, otherwise the model id and file name are both shown, e.g. "Downloading Qwen3.8-...-00002-of-00002.gguf (2/8): ..." or "Downloading public-model weights.bin (3/3): ...". Fixed the overall progress across all model files, which left later files still to download out of the total, so the percentage could reach 100% before the last file and then drop back.
 
 0.51.7

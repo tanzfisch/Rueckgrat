@@ -116,7 +116,7 @@ SelfUpdater::Result SelfUpdater::applyLocalCandidate(const std::filesystem::path
     }
 
     if (triggerRestart) {
-        const auto restartRes = m_runner.run({"systemctl", "restart", m_serviceName});
+        const auto restartRes = m_runner.run({"systemctl", "restart", "--no-block", m_serviceName});
         if (restartRes.exitCode != 0) {
             return {false, true, "Binary replaced but systemctl restart failed: " + restartRes.output};
         }
