@@ -276,6 +276,7 @@ class ChatDB:
             tts_voice TEXT DEFAULT NULL,
             location TEXT DEFAULT NULL,
             device_location TEXT DEFAULT NULL,
+            github_token TEXT DEFAULT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )""")
 
@@ -712,8 +713,10 @@ class ChatDB:
                   ("camera_alarm_rules", "camera_ids", "TEXT NOT NULL DEFAULT '[]'")]
         added += [("cameras", column, f"{kind} NOT NULL DEFAULT {default}") for column, (kind, default) in self.CAMERA_SETTINGS.items()]
         # #265 per-user websearch location: manual override and phone GPS locality
+        # #335 per-user agent GitHub token (server-side only, never returned by API or injected into sandbox)
         added += [("user_settings", "location", "TEXT DEFAULT NULL"),
-                  ("user_settings", "device_location", "TEXT DEFAULT NULL")]
+                  ("user_settings", "device_location", "TEXT DEFAULT NULL"),
+                  ("user_settings", "github_token", "TEXT DEFAULT NULL")]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
                 cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
@@ -4334,6 +4337,28 @@ class ChatDB:
                 INSERT INTO user_settings (user_id, tts_voice) VALUES (?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET tts_voice = excluded.tts_voice
             """, (user_id, voice or None))
+            conn.commit()
+            return cursor.rowcount == 1
+
+    def get_user_github_token(self, user_id: int) -> str | None:
+        """#335 server-side GitHub token for the user's dedicated agent account, None if not configured.
+        never return this value from any HTTP endpoint or inject it into SandboxContainer"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT github_token FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+            return row["github_token"] if row and row["github_token"] else None
+
+    def has_user_github_token(self, user_id: int) -> bool:
+        """#335 whether the user has a server-side agent GitHub token configured"""
+        return self.get_user_github_token(user_id) is not None
+
+    def set_user_github_token(self, user_id: int, token: str | None) -> bool:
+        """#335 stores or clears (None/blank) the user's server-side agent GitHub token"""
+        cleaned = (token or "").strip() or None
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO user_settings (user_id, github_token) VALUES (?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET github_token = excluded.github_token
+            """, (user_id, cleaned))
             conn.commit()
             return cursor.rowcount == 1
 

@@ -38,6 +38,7 @@
   "common.system": "Hệ thống",
   "common.load_failed": "Không thể tải: {err}",
   "common.save_failed": "Không thể lưu: {err}",
+  "common.error_at": "lúc {time}",
   "dash.updates": "Cập nhật",
   "dash.check_updates": "Kiểm tra cập nhật",
   "dash.stack_label": "Stack (Hub & Nút)",

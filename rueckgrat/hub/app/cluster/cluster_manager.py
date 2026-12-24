@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import ssl
 import subprocess
@@ -154,6 +155,8 @@ class ClusterManager:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN canceled_revision INTEGER NOT NULL DEFAULT 0")
             if "pending_deploy" not in columns:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN pending_deploy INTEGER NOT NULL DEFAULT 0")
+            if "last_error_at" not in columns:
+                conn.execute("ALTER TABLE cluster_nodes ADD COLUMN last_error_at TEXT NOT NULL DEFAULT ''")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS cluster_settings (
                     key TEXT PRIMARY KEY,
@@ -1474,13 +1477,33 @@ class ClusterManager:
         deploy = self._normalize_deploy(payload.get("deploy"))
         hostname = str(payload.get("hostname") or hardware.get("hostname") or "")
 
+        # A self-update error reported before a newly queued update was handed to the node belongs to the
+        # previous attempt; drop it until the node reports the outcome of the new attempt.
+        if self._is_stale_self_update_error(node_id, last_error, agent_version):
+            last_error = ""
+        prev_error = ""
+        prev_error_at = ""
+        last_error_at = ""
+
         detected_backend = self._detect_gpu_backend(hardware)
         with self._db.get_connection() as conn:
             prev = conn.execute(
-                "SELECT gpu_backend, hardware_json, agent_url, desired_revision, canceled_revision, deploy_json "
-                "FROM cluster_nodes WHERE node_id = ?",
+                "SELECT gpu_backend, hardware_json, agent_url, desired_revision, canceled_revision, deploy_json, "
+                "last_error, last_error_at FROM cluster_nodes WHERE node_id = ?",
                 (node_id,),
             ).fetchone()
+            if prev is not None:
+                prev_error = str(prev["last_error"] or "")
+                prev_error_at = str(prev["last_error_at"] or "") if "last_error_at" in prev.keys() else ""
+            if not last_error:
+                last_error_at = ""
+            elif last_error == prev_error and prev_error_at:
+                last_error_at = prev_error_at
+            elif last_error == prev_error:
+                # Error stored before error times were recorded: keep its time unknown.
+                last_error_at = ""
+            else:
+                last_error_at = now_iso
             prev_hw = self._parse_json_dict(prev["hardware_json"]) if prev is not None else {}
             prev_had_gpus = bool(prev_hw.get("gpus"))
             next_backend = prev["gpu_backend"] if prev is not None else "cpu"
@@ -1518,6 +1541,7 @@ class ClusterManager:
                     containers_json = ?,
                     last_seen_at = ?,
                     last_error = ?,
+                    last_error_at = ?,
                     gpu_backend = ?,
                     deploy_json = CASE WHEN ? THEN ? ELSE deploy_json END,
                     agent_url = ?,
@@ -1531,6 +1555,7 @@ class ClusterManager:
                     json.dumps(containers),
                     now_iso,
                     last_error,
+                    last_error_at,
                     next_backend,
                     1 if deploy is not None else 0,
                     json.dumps(deploy or {}),
@@ -1572,7 +1597,7 @@ class ClusterManager:
                 "sha256": update_cfg["sha256"],
             }
         else:
-            pending_update = self._take_pending_agent_update(node_id, agent_version)
+            pending_update = self._take_pending_agent_update(node_id, agent_version, last_error)
             if pending_update is not None:
                 response["agent_update"] = pending_update
 
@@ -1582,6 +1607,7 @@ class ClusterManager:
 
     AGENT_RELEASES_URL = "https://github.com/tanzfisch/Rueckgrat/releases"
     AGENT_UPDATE_PENDING_KEY = "agent_update_pending"
+    SELF_UPDATE_ERROR_PREFIX = "Self-update failed:"
     AGENT_RELEASE_CACHE_SECONDS = 600.0
 
     @staticmethod
@@ -1747,24 +1773,75 @@ class ClusterManager:
                 **directive,
             })
         self._store_pending_agent_updates(pending)
+        if queued:
+            # A new update supersedes the previous attempt's self-update error.
+            with self._db.get_connection() as conn:
+                for node in queued:
+                    conn.execute(
+                        "UPDATE cluster_nodes SET last_error = '', last_error_at = '' "
+                        "WHERE node_id = ? AND last_error LIKE ?",
+                        (node["node_id"], self.SELF_UPDATE_ERROR_PREFIX + "%"),
+                    )
+                conn.commit()
         return {"ok": True, "nodes": queued}
 
-    def _take_pending_agent_update(self, node_id: str, agent_version: str) -> dict | None:
+    def _take_pending_agent_update(self, node_id: str, agent_version: str, last_error: str = "") -> dict | None:
+        """Hands the queued self-update to the node. After a failed attempt it stays queued (and is handed out
+        again on later heartbeats) until the node runs the target version, so a transient download failure such
+        as an intermittent HTTP 403 from GitHub's release asset storage is retried on the next heartbeat. It is
+        dropped when the node runs the target version, when an attempt failed for a reason that retrying
+        cannot fix (e.g. HTTP 404 or a checksum mismatch), or when an attempt left no error but did not change
+        the version."""
         pending = self._pending_agent_updates()
-        directive = pending.pop(node_id, None)
+        directive = pending.get(node_id)
         if directive is None:
             return None
-        self._store_pending_agent_updates(pending)
         if not isinstance(directive, dict):
+            pending.pop(node_id, None)
+            self._store_pending_agent_updates(pending)
             return None
         version = str(directive.get("version") or "")
-        if not version or not directive.get("download_url") or version == agent_version:
+        done = not version or not directive.get("download_url") or version == agent_version
+        if not done and directive.get("delivered"):
+            if last_error.startswith(self.SELF_UPDATE_ERROR_PREFIX):
+                done = not self._is_retryable_self_update_error(last_error)
+            elif not last_error:
+                # The attempt neither failed nor changed the version (e.g. the node already runs this binary).
+                done = True
+        if done:
+            pending.pop(node_id, None)
+            self._store_pending_agent_updates(pending)
             return None
+        if not directive.get("delivered"):
+            # From now on the node's reported self-update error belongs to this update.
+            directive["delivered"] = True
+            pending[node_id] = directive
+            self._store_pending_agent_updates(pending)
         return {
             "version": version,
             "download_url": str(directive.get("download_url") or ""),
             "sha256": str(directive.get("sha256") or ""),
         }
+
+    @staticmethod
+    def _is_retryable_self_update_error(last_error: str) -> bool:
+        """Whether another attempt of the same agent self-update can succeed: download failures except HTTP
+        4xx client errors other than 403 (asset storage refuses a signed URL), 408 and 429."""
+        match = re.search(r"Failed to download agent update \(HTTP (\d+)\)", last_error)
+        if match:
+            status = int(match.group(1))
+            return status >= 500 or status in (403, 408, 429, 618)
+        return "Failed to download agent update" in last_error
+
+    def _is_stale_self_update_error(self, node_id: str, last_error: str, agent_version: str) -> bool:
+        """True when the node reports a self-update failure from before its queued update was handed out."""
+        if not last_error.startswith(self.SELF_UPDATE_ERROR_PREFIX):
+            return False
+        directive = self._pending_agent_updates().get(node_id)
+        if not isinstance(directive, dict) or directive.get("delivered"):
+            return False
+        version = str(directive.get("version") or "")
+        return bool(version) and version != agent_version
 
     def probe_node(self, agent_url: str) -> dict:
         try:
@@ -2278,6 +2355,7 @@ class ClusterManager:
             "last_seen_at": last_seen_at,
             "online": online,
             "last_error": row["last_error"],
+            "last_error_at": (row["last_error_at"] or "") if "last_error_at" in row.keys() else "",
             "agent_version": row["agent_version"],
             "created_at": row["created_at"],
         }

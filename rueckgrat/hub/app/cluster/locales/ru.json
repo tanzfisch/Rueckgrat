@@ -38,6 +38,7 @@
   "common.system": "Система",
   "common.load_failed": "Не удалось загрузить: {err}",
   "common.save_failed": "Не удалось сохранить: {err}",
+  "common.error_at": "в {time}",
   "dash.updates": "Обновления",
   "dash.check_updates": "Проверить обновления",
   "dash.stack_label": "Стек (Hub и узлы)",

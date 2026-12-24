@@ -260,6 +260,92 @@ class LocationPreference(ft.Column):
             MessageBox.show(page, text, title=t("settings.preferences.location_phone_title"))
 
 
+class GitHubTokenPreference(ft.Column):
+    """#335 per-user dedicated agent GitHub token: stored server-side on the Hub, never fetched back or shown.
+    auto-saves on blur or Enter with no Save button"""
+
+    def __init__(self):
+        super().__init__(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        self._has_token = Hub.has_github_token()
+        self._status = ft.Text(self._status_text(self._has_token), color=theme.TEXT_DIM, size=12)
+        self._token_edit = ft.TextField(
+            label=t("settings.preferences.github_token_label"),
+            hint_text=t("settings.preferences.github_token_placeholder"),
+            value="",
+            password=True,
+            can_reveal_password=True,
+            on_submit=self._on_token_commit,
+            on_blur=self._on_token_commit,
+            **theme.STYLES["field"],
+        )
+        self._clear_button = ft.Button(
+            t("settings.preferences.github_token_clear"),
+            on_click=self.on_click_clear,
+            visible=self._has_token,
+            style=theme.STYLES["button"]["style"],
+        )
+        self.controls = SettingsSection(
+            t("settings.preferences.github_token"),
+            ft.Text(t("settings.preferences.github_token_hint"), color=theme.TEXT_DIM, size=12),
+            self._status,
+            self._token_edit,
+            self._clear_button,
+        ).controls
+
+    @staticmethod
+    def _status_text(has_token: bool) -> str:
+        return t("settings.preferences.github_token_configured") if has_token else t("settings.preferences.github_token_none")
+
+    def _current_page(self):
+        try:
+            return self.page
+        except RuntimeError:
+            return None
+
+    def _refresh_view(self) -> None:
+        self._status.value = self._status_text(self._has_token)
+        self._clear_button.visible = self._has_token
+        if self._current_page() is not None:
+            self.update()
+
+    def _on_token_commit(self, e=None) -> bool:
+        return self.save()
+
+    def has_unsaved_changes(self) -> bool:
+        return bool((self._token_edit.value or "").strip())
+
+    def discard_changes(self) -> None:
+        self._token_edit.value = ""
+        self._refresh_view()
+
+    def save(self) -> bool:
+        value = (self._token_edit.value or "").strip()
+        if not value:
+            return True
+        page = self._current_page()
+        error = Hub.set_github_token(value)
+        if error:
+            if page is not None:
+                MessageBox.error(page, error, title=t("settings.preferences.github_token_not_saved"))
+            return False
+        self._token_edit.value = ""
+        self._has_token = True
+        self._refresh_view()
+        return True
+
+    def on_click_clear(self, e=None) -> bool:
+        page = self._current_page()
+        error = Hub.clear_github_token()
+        if error:
+            if page is not None:
+                MessageBox.error(page, error, title=t("settings.preferences.github_token_not_saved"))
+            return False
+        self._token_edit.value = ""
+        self._has_token = False
+        self._refresh_view()
+        return True
+
+
 class ChatPreferencesSettingsPage(PreferencesSettingsPage):
     """the shared Preferences (language, timezone, updates) with chat's own: websearch location, the voice of made audio
     files (on the hub) and the chat input (this device)"""
@@ -270,10 +356,13 @@ class ChatPreferencesSettingsPage(PreferencesSettingsPage):
         self.enter_sends_switch = ft.Switch(value=self._saved_enter_sends)
         # #265 localizes web searches only (manual override on all platforms, phone GPS on Android)
         self._location = LocationPreference()
+        # #335 per-user dedicated agent GitHub token stored server-side on the Hub (auto-saves on blur/submit)
+        self._github_token = GitHubTokenPreference()
         # the voice audio files are made with (text_to_speech on the hub), none: each contact's own. offered like a contact's voice
         self._tts_voice = TtsVoicePreference()
         super().__init__(config, [
             self._location,
+            self._github_token,
             Capabilities.bind(self._tts_voice, "tts"),     # only while the hub can speak
             SettingsSection(
                 t("settings.preferences.chat"),
@@ -287,12 +376,14 @@ class ChatPreferencesSettingsPage(PreferencesSettingsPage):
         return (
             super().has_unsaved_changes()
             or self._location.has_unsaved_changes()
+            or self._github_token.has_unsaved_changes()
             or self._tts_voice.has_unsaved_changes()
             or bool(self.enter_sends_switch.value) != self._saved_enter_sends
         )
 
     def discard_changes(self) -> None:
         self._location.discard_changes()
+        self._github_token.discard_changes()
         self._tts_voice.discard_changes()
         self.enter_sends_switch.value = self._saved_enter_sends
         super().discard_changes()
@@ -301,6 +392,10 @@ class ChatPreferencesSettingsPage(PreferencesSettingsPage):
         changed = False
         if self._location.has_unsaved_changes():
             if not self._location.save():
+                return False, False
+            changed = True
+        if self._github_token.has_unsaved_changes():
+            if not self._github_token.save():
                 return False, False
             changed = True
         if self._tts_voice.has_unsaved_changes():

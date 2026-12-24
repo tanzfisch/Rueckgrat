@@ -247,6 +247,27 @@ RESET_SANDBOX_DONE_PARTS = {
     "all": "the sandbox system is reset to the clean image and the files in {files} are back to the last backup",
 }
 
+# ---------------------------------------------------------------- git_push (#335)
+
+GIT_PUSH_DESCRIPTION = "pushes a local git feature branch in your sandbox to GitHub through the Hub"
+
+GIT_PUSH_PROMPT = """
+GIT_PUSH:
+Pushes local git commits from a repository in your sandbox files ({files}) to GitHub through the Hub, using the user's server-side agent GitHub token.
+- Commit locally with bash first (git checkout -b feature/..., git add, git commit), then call git_push.
+- Pushing to master or develop is blocked, and force pushes are not allowed. Use a feature branch. (GitHub branch protection rules on master and develop enforce the real boundary.)
+- Only HTTPS GitHub remotes (https://github.com/<owner>/<repo>.git) are supported.
+
+Parameters:
+- project (string, required): the repository folder name under {projects} (e.g. "my_app") or its full path under {files} (e.g. "{projects}/my_app")
+- branch (string, optional): the branch to push (defaults to the repository's currently checked-out branch)
+- remote (string, optional): the git remote name (defaults to "origin")
+
+Examples:
+{{"tool": "git_push", "project": "my_app"}}
+{{"tool": "git_push", "project": "{projects}/my_app", "branch": "feature/fix_login"}}
+"""
+
 # ---------------------------------------------------------------- read_file, edit_file (only an agent job's worker, Worker)
 
 READ_FILE_DESCRIPTION = "reads a text file of your sandbox files with line numbers, a part of a long one"

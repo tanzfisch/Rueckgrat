@@ -30,6 +30,7 @@ from .project_tool import ProjectTool
 from .write_file_tool import WriteFileTool
 from .share_file_tool import ShareFileTool
 from .reset_sandbox_tool import ResetSandboxTool
+from .git_push_tool import GitPushTool
 from .find_tools_tool import FindToolsTool
 from .task_tool import TaskTool
 from .text_to_speech_tool import TextToSpeechTool
@@ -46,7 +47,7 @@ class ToolRegistry:
         "date_calc",
         ("search_memory", "find_tools", "websearch", "fetch_url", "weather", "price_finder"),
         "convert",
-        ("calculate", "reset_sandbox", "bash", "project", "read_file", "edit_file", "share_file"),    # share_file in bash's round: it runs after the calls that make the files
+        ("calculate", "reset_sandbox", "bash", "project", "read_file", "edit_file", "git_push", "share_file"),    # share_file in bash's round: it runs after the calls that make the files
         ("show_map", "poll", "write_file", "generate_image", "take_photo", "remember"),
         ("text_to_speech", "make_pdf"),   # after write_file and bash: they speak or print the files those wrote
         "join_files",       # after text_to_speech: it joins the audio files it made
@@ -111,6 +112,7 @@ class ToolRegistry:
         self._register_tool(WriteFileTool)
         self._register_tool(ShareFileTool)
         self._register_tool(ResetSandboxTool)
+        self._register_tool(GitPushTool)
         self._register_tool(FindToolsTool)
         self._register_tool(TaskTool)
         self._register_tool(TextToSpeechTool)

@@ -38,6 +38,7 @@
   "common.system": "System",
   "common.load_failed": "Konnte nicht geladen werden: {err}",
   "common.save_failed": "Konnte nicht gespeichert werden: {err}",
+  "common.error_at": "um {time}",
   "dash.updates": "Aktualisierungen",
   "dash.check_updates": "Nach Updates suchen",
   "dash.stack_label": "Stack (Hub & Knoten)",

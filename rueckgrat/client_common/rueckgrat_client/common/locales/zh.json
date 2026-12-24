@@ -595,5 +595,13 @@
   "profile.save_profile": "保存资料",
   "profile.companion_off_title": "关闭伴侣模式",
   "profile.companion_off_ok": "关闭",
-  "profile.companion_off_confirm": "关闭伴侣模式将删除其 {count} 个待办任务：\n{tasks}"
+  "profile.companion_off_confirm": "关闭伴侣模式将删除其 {count} 个待办任务：\n{tasks}",
+  "settings.preferences.github_token": "GitHub 代理令牌",
+  "settings.preferences.github_token_hint": "用于专用代理 GitHub 账号的令牌，仅保存在 Hub 服务器端（绝不注入沙盒）。请在 GitHub 上为 master 和 develop 启用分支保护作为真正边界。",
+  "settings.preferences.github_token_label": "个人访问令牌",
+  "settings.preferences.github_token_placeholder": "粘贴令牌后按回车即可自动保存",
+  "settings.preferences.github_token_configured": "已在 Hub 上配置 GitHub 令牌",
+  "settings.preferences.github_token_none": "未配置 GitHub 令牌",
+  "settings.preferences.github_token_clear": "移除令牌",
+  "settings.preferences.github_token_not_saved": "GitHub 令牌未保存"
 }

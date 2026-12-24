@@ -22,6 +22,7 @@ from .project_tool import ProjectTool
 from .write_file_tool import WriteFileTool
 from .share_file_tool import ShareFileTool
 from .reset_sandbox_tool import ResetSandboxTool
+from .git_push_tool import GitPushTool
 from .task_tool import TaskTool
 from .text_to_speech_tool import TextToSpeechTool
 from .join_files_tool import JoinFilesTool
@@ -52,6 +53,7 @@ __all__ = [
     "WriteFileTool",
     "ShareFileTool",
     "ResetSandboxTool",
+    "GitPushTool",
     "TaskTool",
     "TextToSpeechTool",
     "JoinFilesTool",
