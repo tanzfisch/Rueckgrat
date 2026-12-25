@@ -398,10 +398,11 @@ def test_dashboard_page_has_live_telemetry_and_valid_js(client, tmp_path):
     assert 'tr("nodes.stack_pending_hint")' in html
     assert "document.hidden" in html
     # model name and machine, the last 24 hours and the hourly chart
-    assert "<th>Model</th><th>Machine</th>" in html
+    assert 'escapeHtml(tr("dash.llm_col_model"))' in html
+    assert 'escapeHtml(tr("dash.llm_col_machine"))' in html
     assert "renderDashLlmChart(t.series)" in html
-    assert "LLM calls per hour" in html
-    assert "Average over the last ' + Math.round((Number(t.window_seconds) || 86400) / 3600) + ' hours." in html
+    assert "dash.llm_chart_title" in html
+    assert "dash.llm_average_note" in html
     assert "minutes.</div>" not in html
     assert "Save" not in html.split("<script>")[-1] or True
     gjs = shutil.which("gjs")

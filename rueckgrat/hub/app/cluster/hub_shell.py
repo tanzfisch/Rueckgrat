@@ -55,10 +55,26 @@ class HubShell:
     --warn: #f59e0b;
     --err: #ef4444;
   }
+  /* unicode-range keeps these fonts from being downloaded until Devanagari or Bengali text is shown */
+  @font-face {
+    font-family: "Noto Sans Devanagari";
+    src: url("/hub-fonts/NotoSansDevanagari-Regular.ttf") format("truetype");
+    font-weight: 400 700;
+    font-display: swap;
+    unicode-range: U+0900-097F, U+1CD0-1CFF, U+200C-200D, U+20B9, U+25CC, U+A830-A83F;
+  }
+  @font-face {
+    font-family: "Noto Sans Bengali";
+    src: url("/hub-fonts/NotoSansBengali-Regular.ttf") format("truetype");
+    font-weight: 400 700;
+    font-display: swap;
+    unicode-range: U+0951-0952, U+0964-0965, U+0980-09FE, U+200C-200D, U+20B9, U+25CC;
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    /* #233 bundled Indic fonts (see @font-face below) so Hindi and Bengali render without system fonts */
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif;
     background: var(--bg);
     color: var(--text);
     line-height: 1.45;
@@ -500,6 +516,56 @@ class HubShell:
 function getToken() { return sessionStorage.getItem(TOKEN_KEY) || ""; }
 function setToken(t) { if (t) sessionStorage.setItem(TOKEN_KEY, t); else sessionStorage.removeItem(TOKEN_KEY); }
 
+// Error details come from the Hub API in English; translate the known ones, keep the rest as sent.
+function translateApiDetail(detail) {
+  const text = String(detail || "");
+  const fixed = {
+    "Admin access required": "auth.admin_required",
+    "Username already exists": "api.username_exists",
+    "username already exists": "api.username_exists",
+    "Password must not be empty": "api.password_empty",
+    "Username must not be empty": "api.username_empty",
+    "User not found": "api.user_not_found",
+    "No permission given": "api.no_permission",
+    "Invite not found": "api.invite_not_found",
+    "You cannot remove your own admin access": "users.cannot_remove_own_admin",
+    "You cannot delete your own account": "users.cannot_delete_self",
+    "User database not available": "api.user_db_unavailable",
+    "The last user cannot be deleted": "users.cannot_delete_last",
+    "The last admin cannot lose admin access": "users.last_admin_lock",
+    "The last admin cannot be deleted": "api.last_admin_delete",
+    "The admin account already exists. Please sign in.": "api.admin_exists",
+    "Settings file is not valid JSON": "api.settings_not_json",
+    "Settings file must be a JSON object": "api.settings_not_object",
+    "Protocol not found": "api.protocol_not_found",
+    "Node not found": "api.node_not_found",
+    "Max uses must be at least 1": "users.max_uses_invalid",
+    "Days must not be negative": "api.days_negative",
+    "Failed to set the password": "api.password_set_failed",
+    "Failed to create the invite": "api.invite_create_failed",
+    "A maintenance run is already going": "api.maintenance_running",
+    "Too many login attempts. Please try again later.": "api.too_many_logins",
+    "pairing_code is required": "api.pairing_code_required",
+    "Enter the NOMAD host or URL": "cluster.nomad_enter_address",
+    "nomad_url must be a host or http(s) URL": "api.nomad_url_invalid",
+    "Could not determine the latest Rückgrat release on GitHub": "api.latest_release_unknown",
+    "Hub URL could not be determined; the Hub node has not reported its LAN IP yet": "api.hub_url_unknown",
+    "No Hub node is paired in the cluster to pack local source": "api.no_hub_node"
+  };
+  if (fixed[text]) return tr(fixed[text]);
+  let m = text.match(/^Unknown node: (.+)$/);
+  if (m) return tr("api.unknown_node", { node: m[1] });
+  m = text.match(/^Could not reach GitHub Releases: (.+)$/);
+  if (m) return tr("api.github_unreachable", { err: m[1] });
+  m = text.match(/^Agent is already in mode '(.+)'$/);
+  if (m) return tr("api.agent_already_mode", { mode: m[1] });
+  m = text.match(/^(.+) must be between 1 and 65535$/);
+  if (m) return tr("api.port_range", { name: m[1] });
+  m = text.match(/^(.+) must be true or false$/);
+  if (m) return tr("api.must_be_bool", { name: m[1] });
+  return text;
+}
+
 async function apiFetch(url, opts) {
   opts = opts || {};
   const headers = Object.assign({ "Accept": "application/json" }, opts.headers || {});
@@ -524,7 +590,7 @@ async function apiFetch(url, opts) {
     msg.textContent = tr("auth.admin_required");
     throw new Error("Unauthorized");
   }
-  if (!res.ok) throw new Error(data.detail || data.error || ("HTTP " + res.status));
+  if (!res.ok) throw new Error(translateApiDetail(data.detail || data.error || ("HTTP " + res.status)));
   return data;
 }
 
@@ -617,7 +683,7 @@ document.getElementById("signupBtn").addEventListener("click", async () => {
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
-      throw new Error(d.detail || tr("auth.signup_failed"));
+      throw new Error(d.detail ? translateApiDetail(d.detail) : tr("auth.signup_failed"));
     }
     msg.className = "msg ok";
     msg.textContent = tr("auth.account_created");
@@ -643,14 +709,14 @@ document.getElementById("setupAdminBtn").addEventListener("click", async () => {
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
       if (res.status === 409) showLogin();
-      throw new Error(d.detail || tr("auth.create_admin_failed"));
+      throw new Error(d.detail ? translateApiDetail(d.detail) : tr("auth.create_admin_failed"));
     }
     const login = await fetch("/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ user_name: user_name, user_passwd: user_passwd }),
     });
-    if (!login.ok) throw new Error("Admin account created. Please sign in.");
+    if (!login.ok) throw new Error(tr("auth.account_created"));
     setToken((await login.json()).access_token);
     document.getElementById("loginPass").value = "";
     msg.textContent = "";
@@ -699,7 +765,7 @@ document.addEventListener("click", async e => {
   const target = id ? document.getElementById(id) : (box && box.querySelector("pre"));
   const ok = target ? await copyToClipboard(target.textContent) : false;
   if (!btn.dataset.copyLabel) btn.dataset.copyLabel = btn.textContent;
-  btn.textContent = ok ? tr("common.copied") : "Copy failed";
+  btn.textContent = ok ? tr("common.copied") : tr("common.copy_failed");
   clearTimeout(btn._copyTimer);
   btn._copyTimer = setTimeout(() => { btn.textContent = btn.dataset.copyLabel; }, 1200);
 }, true);
@@ -753,23 +819,56 @@ function renderNodeAgentLine(n) {
   const parts = [];
   const version = nodeAgentVersion(n.agent_version);
   parts.push(version ? escapeHtml(version) : '<span class="muted">' + escapeHtml(tr("nodes.agent_version_unknown")) + '</span>');
-  const failed = isSelfUpdateError(n);
   const pending = String(n.agent_update_pending || "");
+  // Still queued after a transient failure (e.g. HTTP 403): being retried, not failed.
+  const retrying = !!pending && !!n.agent_update_retrying;
+  const failed = isSelfUpdateError(n) && !pending;
   let dot = n.online ? "dot-ok" : "dot-off";
   if (failed) {
     dot = "dot-err";
-    const reason = String(n.last_error).slice(SELF_UPDATE_ERROR_PREFIX.length).trim();
-    parts.push('<span class="txt-err">' + escapeHtml(tr("nodes.agent_failed")) + (reason ? ": " + escapeHtml(reason) : "") +
-      '</span>' + nodeErrorTimeHtml(n.last_error_at));
+    parts.push('<span class="txt-err">' + escapeHtml(tr("nodes.agent_failed")) + '</span>' + nodeErrorTimeHtml(n.last_error_at));
   }
   if (pending) {
-    if (!failed) dot = "dot-warn";
-    parts.push('<span class="txt-warn">' + escapeHtml(tr("nodes.agent_update_queued", { version: nodeAgentVersion(pending) })) + '</span>');
+    dot = "dot-warn";
+    if (n.agent_update_waiting) {
+      parts.push('<span class="txt-warn">' + escapeHtml(tr("nodes.agent_update_waiting_binary", { version: nodeAgentVersion(pending) })) + '</span>');
+    } else {
+      parts.push('<span class="txt-warn">' + escapeHtml(tr("nodes.agent_update_queued", { version: nodeAgentVersion(pending) })) + '</span>');
+      if (retrying) parts.push('<span class="txt-warn">' + escapeHtml(tr("nodes.agent_retrying")) + '</span>');
+    }
   }
   let tail = "";
-  if (failed) tail = nodeViewLogHtml(n.node_id, "agent-update");
+  if (failed || retrying) tail = nodeViewLogHtml(n.node_id, "agent-update");
   else if (!pending) parts.push('<span class="muted">' + escapeHtml(tr("nodes.agent_no_update")) + '</span>');
   return nodeStatusLineHtml("nodes.agent", dot, parts.join(' <span class="muted">&middot;</span> ') + tail);
+}
+
+// Deploy progress messages come from the agent in English; translate the known ones, keep the rest as sent.
+function translateDeployMessage(message) {
+  const fixed = {
+    "Canceled by user": "nodes.msg_canceled_by_user",
+    "Queued for deployment": "nodes.msg_queued",
+    "Preparing stack files...": "nodes.msg_preparing",
+    "Deployment finished": "nodes.msg_finished",
+    "Deployment failed, rolled back to previous stack": "nodes.msg_failed_rolled_back",
+    "Deployment failed": "nodes.msg_failed",
+    "Starting containers...": "nodes.msg_starting",
+    "Downloading source tarball...": "nodes.msg_downloading_source",
+    "Building and starting containers...": "nodes.msg_building",
+    "Extracting source tarball...": "nodes.msg_extracting",
+    "Cancel requested\u2026": "nodes.msg_cancel_requested"
+  };
+  if (fixed[message]) return tr(fixed[message]);
+  let m = message.match(/^Downloading source tarball\.\.\. (.*)$/);
+  if (m) return tr("nodes.msg_downloading_source") + " " + m[1];
+  m = message.match(/^Downloading (.+?)( \(\d+\/\d+\))?: already present$/);
+  if (m) return tr("nodes.msg_model_present", { model: m[1] + (m[2] || "") });
+  m = message.match(/^Downloading (.+?)( \(\d+\/\d+\))?(?:: (.*)?)?(\.\.\.)?$/);
+  if (m && /^Downloading /.test(message)) {
+    const model = m[1] + (m[2] || "");
+    return m[3] ? tr("nodes.msg_model_progress", { model: model, progress: m[3] }) : tr("nodes.msg_model_downloading", { model: model });
+  }
+  return message;
 }
 
 function nodeStackPhase(status) {
@@ -839,7 +938,7 @@ function renderNodeStackLine(n, withCancel) {
   const runtime = { stopped: "nodes.runtime_stopped", initialising: "nodes.runtime_initialising", ready: "nodes.runtime_ready" };
   if (synced && runtime[n.runtime_state]) parts.push(escapeHtml(tr(runtime[n.runtime_state])));
 
-  let message = d.message || "";
+  let message = translateDeployMessage(d.message || "");
   if (status === "Pending") message = tr("nodes.stack_pending_hint");
   if (status === "Queued" && !message) message = tr("nodes.stack_queued_hint");
   if (canceled && !message) message = tr("nodes.stack_canceled_hint");

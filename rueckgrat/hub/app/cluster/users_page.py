@@ -118,9 +118,9 @@ class UsersPage:
         <table class="users-table">
           <thead>
             <tr>
-              <th>ID</th>
+              <th>{{i18n:users.col_id}}</th>
               <th>{{i18n:users.col_user}}</th>
-              <th>NSFW</th>
+              <th>{{i18n:users.col_nsfw}}</th>
               <th>{{i18n:users.perm_cameras}}</th>
               <th>{{i18n:users.col_surveillance}}</th>
               <th>{{i18n:users.col_manage}}</th>
@@ -177,12 +177,12 @@ class UsersPage:
         <table class="users-table">
           <thead>
             <tr>
-              <th>ID</th>
+              <th>{{i18n:users.col_id}}</th>
               <th>{{i18n:users.col_email}}</th>
               <th>{{i18n:users.col_uses}}</th>
               <th>{{i18n:users.col_expires}}</th>
               <th>{{i18n:protocols.col_status}}</th>
-              <th>NSFW</th>
+              <th>{{i18n:users.col_nsfw}}</th>
               <th>{{i18n:users.perm_cameras}}</th>
               <th>{{i18n:users.col_surveillance}}</th>
               <th>{{i18n:users.col_manage}}</th>
@@ -217,22 +217,22 @@ function renderUsersSummary(users) {
   const managers = users.filter(u => u.surveillance_manage_allowed).length;
   const nsfw = users.filter(u => u.nsfw_allowed).length;
   document.getElementById("usersSummary").innerHTML =
-    statCard("Total users", users.length) +
-    statCard("Camera access", cameras) +
-    statCard("Surveillance managers", managers) +
-    statCard("NSFW allowed", nsfw);
+    statCard(tr("users.total_users"), users.length) +
+    statCard(tr("users.camera_access"), cameras) +
+    statCard(tr("users.surveillance_managers"), managers) +
+    statCard(tr("users.nsfw_allowed"), nsfw);
 }
 
 function permCell(u, key, label, locked) {
   return '<td class="perm"><input type="checkbox" data-perm="' + key + '" data-id="' + u.id + '"' +
-    (u[key] ? " checked" : "") + (locked ? ' disabled title="' + locked + '"' : "") +
-    ' aria-label="' + label + ' for ' + escapeHtml(u.username) + '"></td>';
+    (u[key] ? " checked" : "") + (locked ? ' disabled title="' + escapeHtml(locked) + '"' : "") +
+    ' aria-label="' + escapeHtml(tr("users.perm_for_user", { perm: label, user: u.username })) + '"></td>';
 }
 
 function adminLock(u) {
   if (!u.is_admin) return "";
-  if (u.is_self) return "You cannot remove your own admin access";
-  return u.admin_count <= 1 ? "The last admin cannot lose admin access" : "";
+  if (u.is_self) return tr("users.cannot_remove_own_admin");
+  return u.admin_count <= 1 ? tr("users.last_admin_lock") : "";
 }
 
 function renderUsers(data) {
@@ -241,32 +241,32 @@ function renderUsers(data) {
   renderUsersSummary(users);
   const body = document.getElementById("usersBody");
   if (!users.length) {
-    body.innerHTML = '<tr><td colspan="9" class="muted">No users</td></tr>';
+    body.innerHTML = '<tr><td colspan="9" class="muted">' + escapeHtml(tr("users.no_users")) + '</td></tr>';
     return;
   }
   const last = users.length <= 1;
   body.innerHTML = users.map(u => {
-    const deleteTitle = u.is_self ? "You cannot delete your own account" : (last ? "The last user cannot be deleted" : "Delete this user and all of their data");
+    const deleteTitle = u.is_self ? tr("users.cannot_delete_self") : (last ? tr("users.cannot_delete_last") : tr("users.delete_user_title"));
     let row = '<tr data-user="' + u.id + '">' +
       '<td class="muted">' + u.id + '</td>' +
-      '<td>' + escapeHtml(u.username) + (u.is_self ? '<span class="you-tag">(you)</span>' : '') + '</td>' +
-      permCell(u, "nsfw_allowed", "NSFW content") +
-      permCell(u, "cameras_allowed", "Cameras") +
-      permCell(u, "surveillance_allowed", "Surveillance tool") +
-      permCell(u, "surveillance_manage_allowed", "Manage surveillance") +
-      permCell(u, "is_admin", "Admin (Hub Management)", adminLock(u)) +
+      '<td>' + escapeHtml(u.username) + (u.is_self ? '<span class="you-tag">' + escapeHtml(tr("users.you")) + '</span>' : '') + '</td>' +
+      permCell(u, "nsfw_allowed", tr("users.perm_nsfw")) +
+      permCell(u, "cameras_allowed", tr("users.perm_cameras")) +
+      permCell(u, "surveillance_allowed", tr("users.perm_surveillance")) +
+      permCell(u, "surveillance_manage_allowed", tr("users.perm_manage")) +
+      permCell(u, "is_admin", tr("users.perm_admin"), adminLock(u)) +
       '<td class="muted">' + escapeHtml(String(u.created_at || "").slice(0, 16).replace("T", " ")) + '</td>' +
       '<td class="actions">' +
-        '<button type="button" class="secondary" data-action="password" data-id="' + u.id + '">Reset password</button>' +
+        '<button type="button" class="secondary" data-action="password" data-id="' + u.id + '">' + escapeHtml(tr("users.reset_password")) + '</button>' +
         '<button type="button" class="danger" data-action="delete" data-id="' + u.id + '"' +
-          ((u.is_self || last) ? ' disabled' : '') + ' title="' + deleteTitle + '">Delete</button>' +
+          ((u.is_self || last) ? ' disabled' : '') + ' title="' + escapeHtml(deleteTitle) + '">' + escapeHtml(tr("common.delete")) + '</button>' +
       '</td></tr>';
     if (passwordRowFor === u.id) {
       row += '<tr class="pw-row"><td colspan="9"><form data-pw-form="' + u.id + '">' +
-        '<label class="field">New password for ' + escapeHtml(u.username) +
+        '<label class="field">' + escapeHtml(tr("users.new_password_for", { user: u.username })) +
         '<input type="password" autocomplete="new-password" required></label>' +
-        '<button type="submit">Set password</button>' +
-        '<button type="button" class="secondary" data-action="cancel-password">Cancel</button>' +
+        '<button type="submit">' + escapeHtml(tr("users.set_password")) + '</button>' +
+        '<button type="button" class="secondary" data-action="cancel-password">' + escapeHtml(tr("common.cancel")) + '</button>' +
         '</form></td></tr>';
     }
     return row;
@@ -281,7 +281,7 @@ async function loadUsers() {
     showApp();
     renderUsers(data);
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not load users: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.load_failed", { err: err.message }), "err");
   }
 }
 
@@ -293,7 +293,7 @@ document.getElementById("createUserForm").addEventListener("submit", async (ev) 
   ev.preventDefault();
   const username = document.getElementById("newUsername").value.trim();
   const password = document.getElementById("newPassword").value;
-  if (!username || !password) { showUsersMsg("Enter a username and a password.", "err"); return; }
+  if (!username || !password) { showUsersMsg(tr("users.enter_username_password"), "err"); return; }
   try {
     await apiFetch("/api/cluster/users", {
       method: "POST",
@@ -308,10 +308,10 @@ document.getElementById("createUserForm").addEventListener("submit", async (ev) 
       }),
     });
     document.getElementById("createUserForm").reset();
-    showUsersMsg("Created user " + username + ".", "ok");
+    showUsersMsg(tr("users.created_user", { user: username }), "ok");
     await loadUsers();
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not create user: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.create_failed", { err: err.message }), "err");
   }
 });
 
@@ -324,9 +324,9 @@ document.getElementById("usersBody").addEventListener("change", async (ev) => {
   change[box.dataset.perm] = box.checked;
   try {
     await apiFetch("/api/cluster/users/" + id + "/permissions", { method: "PUT", body: JSON.stringify(change) });
-    showUsersMsg("Updated permissions of " + (user ? user.username : "user") + ".", "ok");
+    showUsersMsg(tr("users.permissions_updated", { user: user ? user.username : tr("users.user_fallback") }), "ok");
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not change permissions: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.permissions_failed", { err: err.message }), "err");
   }
   await loadUsers();
 });
@@ -346,12 +346,12 @@ document.getElementById("usersBody").addEventListener("click", async (ev) => {
     passwordRowFor = (passwordRowFor === id) ? null : id;
     renderUsers(usersData);
   } else if (action === "delete" && user) {
-    if (!confirm("Delete user " + user.username + "? Their contacts, conversations and other data are deleted too.")) return;
+    if (!confirm(tr("users.confirm_delete", { user: user.username }))) return;
     try {
       await apiFetch("/api/cluster/users/" + id, { method: "DELETE" });
-      showUsersMsg("Deleted user " + user.username + ".", "ok");
+      showUsersMsg(tr("users.deleted_user", { user: user.username }), "ok");
     } catch (err) {
-      if (err.message !== "Unauthorized") showUsersMsg("Could not delete user: " + err.message, "err");
+      if (err.message !== "Unauthorized") showUsersMsg(tr("users.delete_failed", { err: err.message }), "err");
     }
     await loadUsers();
   }
@@ -364,24 +364,24 @@ document.getElementById("usersBody").addEventListener("submit", async (ev) => {
   const id = Number(form.dataset.pwForm);
   const user = findUser(id);
   const password = form.querySelector("input").value;
-  if (!password) { showUsersMsg("Enter a new password.", "err"); return; }
+  if (!password) { showUsersMsg(tr("users.enter_new_password"), "err"); return; }
   try {
     await apiFetch("/api/cluster/users/" + id + "/password", { method: "POST", body: JSON.stringify({ password: password }) });
     passwordRowFor = null;
-    showUsersMsg("Password of " + (user ? user.username : "user") + " reset.", "ok");
+    showUsersMsg(tr("users.password_reset", { user: user ? user.username : tr("users.user_fallback") }), "ok");
     await loadUsers();
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not reset password: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.password_reset_failed", { err: err.message }), "err");
   }
 });
 
 // #326 Invites: the former hub management tool's invite create / list / modify / remove
 let invitesData = null;
 const INVITE_PERMS = [
-  ["allow_nsfw", "NSFW content"],
-  ["allow_cameras", "Cameras"],
-  ["allow_surveillance", "Surveillance tool"],
-  ["allow_surveillance_manage", "Manage surveillance"],
+  ["allow_nsfw", tr("users.perm_nsfw")],
+  ["allow_cameras", tr("users.perm_cameras")],
+  ["allow_surveillance", tr("users.perm_surveillance")],
+  ["allow_surveillance_manage", tr("users.perm_manage")],
 ];
 
 function utcText(value) {
@@ -390,7 +390,12 @@ function utcText(value) {
 
 function invitePermCell(inv, key, label) {
   return '<td class="perm"><input type="checkbox" data-invite-perm="' + key + '" data-id="' + inv.id + '"' +
-    (inv[key] ? " checked" : "") + ' aria-label="' + label + ' for invite ' + inv.id + '"></td>';
+    (inv[key] ? " checked" : "") + ' aria-label="' + escapeHtml(tr("users.perm_for_invite", { perm: label, id: inv.id })) + '"></td>';
+}
+
+function inviteStatusText(status) {
+  const keys = { open: "users.invite_open", expired: "users.invite_expired", used: "users.invite_used" };
+  return keys[status] ? tr(keys[status]) : status;
 }
 
 function renderInvites(data) {
@@ -398,20 +403,20 @@ function renderInvites(data) {
   const invites = data.invites || [];
   const body = document.getElementById("invitesBody");
   if (!invites.length) {
-    body.innerHTML = '<tr><td colspan="11" class="muted">No invites</td></tr>';
+    body.innerHTML = '<tr><td colspan="11" class="muted">' + escapeHtml(tr("users.no_invites")) + '</td></tr>';
     return;
   }
   body.innerHTML = invites.map(inv => {
     const status = String(inv.status || "");
     return '<tr data-invite="' + inv.id + '">' +
       '<td class="muted">' + inv.id + '</td>' +
-      '<td>' + (inv.email ? escapeHtml(inv.email) : '<span class="muted">Any</span>') + '</td>' +
+      '<td>' + (inv.email ? escapeHtml(inv.email) : '<span class="muted">' + escapeHtml(tr("users.any_email")) + '</span>') + '</td>' +
       '<td>' + inv.uses + '/' + inv.max_uses + '</td>' +
-      '<td class="muted">' + (inv.expires_at ? utcText(inv.expires_at) : "never") + '</td>' +
-      '<td><span class="badge ' + escapeHtml(status) + '">' + escapeHtml(status) + '</span></td>' +
+      '<td class="muted">' + (inv.expires_at ? utcText(inv.expires_at) : escapeHtml(tr("users.never"))) + '</td>' +
+      '<td><span class="badge ' + escapeHtml(status) + '">' + escapeHtml(inviteStatusText(status)) + '</span></td>' +
       INVITE_PERMS.map(([key, label]) => invitePermCell(inv, key, label)).join("") +
       '<td class="muted">' + utcText(inv.created_at) + '</td>' +
-      '<td class="actions"><button type="button" class="danger" data-invite-action="remove" data-id="' + inv.id + '">Remove</button></td>' +
+      '<td class="actions"><button type="button" class="danger" data-invite-action="remove" data-id="' + inv.id + '">' + escapeHtml(tr("users.remove")) + '</button></td>' +
       '</tr>';
   }).join("");
 }
@@ -420,7 +425,7 @@ async function loadInvites() {
   try {
     renderInvites(await apiFetch("/api/cluster/invites"));
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not load invites: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.invites_load_failed", { err: err.message }), "err");
   }
 }
 
@@ -434,8 +439,8 @@ document.getElementById("createInviteForm").addEventListener("submit", async (ev
   const usesText = document.getElementById("inviteMaxUses").value.trim();
   const days = daysText === "" ? 7 : Number(daysText);
   const maxUses = usesText === "" ? 1 : Number(usesText);
-  if (!(days >= 0)) { showUsersMsg("Days must be 0 (never) or more.", "err"); return; }
-  if (!(maxUses >= 1)) { showUsersMsg("Max uses must be at least 1.", "err"); return; }
+  if (!(days >= 0)) { showUsersMsg(tr("users.days_invalid"), "err"); return; }
+  if (!(maxUses >= 1)) { showUsersMsg(tr("users.max_uses_invalid"), "err"); return; }
   try {
     const inv = await apiFetch("/api/cluster/invites", {
       method: "POST",
@@ -454,10 +459,10 @@ document.getElementById("createInviteForm").addEventListener("submit", async (ev
     document.getElementById("inviteToken").textContent = inv.token || "";
     document.getElementById("inviteSignupUrl").textContent = inv.signup_url || "";
     document.getElementById("inviteTokenBox").classList.remove("hidden");
-    showUsersMsg("Created invite #" + inv.id + ".", "ok");
+    showUsersMsg(tr("users.invite_created", { id: inv.id }), "ok");
     await loadInvites();
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not create invite: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.invite_create_failed", { err: err.message }), "err");
   }
 });
 
@@ -465,7 +470,7 @@ document.getElementById("copyInviteToken").addEventListener("click", async () =>
   const token = document.getElementById("inviteToken").textContent;
   try {
     await navigator.clipboard.writeText(token);
-    showUsersMsg("Copied the invite token.", "ok");
+    showUsersMsg(tr("users.invite_token_copied"), "ok");
   } catch (_) {
     // no clipboard access (e.g. plain http): select the token so it can be copied by hand
     const range = document.createRange();
@@ -473,7 +478,7 @@ document.getElementById("copyInviteToken").addEventListener("click", async () =>
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    showUsersMsg("The token is selected, copy it with Ctrl+C.", "ok");
+    showUsersMsg(tr("users.invite_token_selected"), "ok");
   }
 });
 
@@ -485,9 +490,9 @@ document.getElementById("invitesBody").addEventListener("change", async (ev) => 
   change[box.dataset.invitePerm] = box.checked;
   try {
     await apiFetch("/api/cluster/invites/" + id + "/permissions", { method: "PUT", body: JSON.stringify(change) });
-    showUsersMsg("Updated permissions of invite #" + id + ".", "ok");
+    showUsersMsg(tr("users.invite_permissions_updated", { id: id }), "ok");
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not change invite permissions: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.invite_permissions_failed", { err: err.message }), "err");
   }
   await loadInvites();
 });
@@ -497,12 +502,12 @@ document.getElementById("invitesBody").addEventListener("click", async (ev) => {
   if (!btn) return;
   const id = Number(btn.dataset.id);
   const inv = findInvite(id);
-  if (!confirm("Remove invite #" + id + (inv && inv.email ? " for " + inv.email : "") + "? It can no longer be used to sign up.")) return;
+  if (!confirm(inv && inv.email ? tr("users.confirm_remove_invite_for", { id: id, email: inv.email }) : tr("users.confirm_remove_invite", { id: id }))) return;
   try {
     await apiFetch("/api/cluster/invites/" + id, { method: "DELETE" });
-    showUsersMsg("Removed invite #" + id + ".", "ok");
+    showUsersMsg(tr("users.invite_removed", { id: id }), "ok");
   } catch (err) {
-    if (err.message !== "Unauthorized") showUsersMsg("Could not remove invite: " + err.message, "err");
+    if (err.message !== "Unauthorized") showUsersMsg(tr("users.invite_remove_failed", { err: err.message }), "err");
   }
   await loadInvites();
 });

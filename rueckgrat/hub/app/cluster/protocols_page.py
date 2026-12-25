@@ -29,14 +29,14 @@ class ProtocolsPage:
         </div>
         <table class="dbg-table" id="protoTable">
           <thead><tr><th>ID</th><th>{{i18n:protocols.col_created}}</th><th>{{i18n:protocols.col_kind}}</th><th>{{i18n:protocols.col_status}}</th><th>{{i18n:protocols.col_duration}}</th><th class="num">{{i18n:protocols.col_lines}}</th><th class="num">{{i18n:protocols.col_tools}}</th><th class="num">{{i18n:protocols.col_failed}}</th><th>{{i18n:protocols.col_name}}</th></tr></thead>
-          <tbody><tr><td colspan="9" class="dbg-empty">Loading...</td></tr></tbody>
+          <tbody><tr><td colspan="9" class="dbg-empty">{{i18n:common.loading}}</td></tr></tbody>
         </table>
         <div class="dbg-detail hidden" id="protoDetail"></div>
       </div>
       <div id="protoTools" class="hidden">
         <table class="dbg-table" id="protoToolsTable">
           <thead><tr><th>{{i18n:protocols.col_tool}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:protocols.col_failed}}</th><th class="num">{{i18n:protocols.col_fail_pct}}</th><th class="num">{{i18n:protocols.col_avg_ms}}</th><th class="num">{{i18n:protocols.col_max_ms}}</th><th>{{i18n:protocols.col_last_error}}</th></tr></thead>
-          <tbody><tr><td colspan="7" class="dbg-empty">Loading...</td></tr></tbody>
+          <tbody><tr><td colspan="7" class="dbg-empty">{{i18n:common.loading}}</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -71,7 +71,7 @@ async function loadProtocols() {
       (r.failed_calls ? ' style="color:#f87171"' : "") + ">" + dbgDash(r.failed_calls) + "</td><td>" + escapeHtml(dbgDash(r.name)) + "</td></tr>"
     ).join("") : '<tr><td colspan="9" class="dbg-empty">' + escapeHtml(tr("protocols.empty")) + "</td></tr>";
   } catch (err) {
-    if (err.message !== "Unauthorized") body.innerHTML = '<tr><td colspan="9" class="dbg-empty">Could not load: ' + escapeHtml(err.message) + "</td></tr>";
+    if (err.message !== "Unauthorized") body.innerHTML = '<tr><td colspan="9" class="dbg-empty">' + escapeHtml(tr("protocols.load_failed", { err: err.message })) + "</td></tr>";
   }
 }
 
@@ -86,29 +86,29 @@ async function loadProtocolTools() {
       return "<tr><td>" + escapeHtml(dbgDash(r.tool)) + '</td><td class="num">' + dbgDash(r.calls) + '</td><td class="num"' +
         (r.failed ? ' style="color:#f87171"' : "") + ">" + dbgDash(r.failed) + '</td><td class="num">' + pct + '%</td><td class="num">' +
         dbgDash(r.avg_ms || 0) + '</td><td class="num">' + dbgDash(r.max_ms || 0) + "</td><td>" + escapeHtml(dbgDash(r.last_error)) + "</td></tr>";
-    }).join("") : '<tr><td colspan="7" class="dbg-empty">No tool calls</td></tr>';
+    }).join("") : '<tr><td colspan="7" class="dbg-empty">' + escapeHtml(tr("protocols.no_tool_calls")) + '</td></tr>';
   } catch (err) {
-    if (err.message !== "Unauthorized") body.innerHTML = '<tr><td colspan="7" class="dbg-empty">Could not load: ' + escapeHtml(err.message) + "</td></tr>";
+    if (err.message !== "Unauthorized") body.innerHTML = '<tr><td colspan="7" class="dbg-empty">' + escapeHtml(tr("protocols.load_failed", { err: err.message })) + "</td></tr>";
   }
 }
 
 function dbgText(text) {
-  return '<div class="dbg-text-wrap"><button type="button" class="secondary copy-log-btn" data-copy-log>Copy</button>' +
+  return '<div class="dbg-text-wrap"><button type="button" class="secondary copy-log-btn" data-copy-log>' + escapeHtml(tr("common.copy")) + '</button>' +
     '<pre class="dbg-text' + (protoFull ? "" : " clipped") + '">' + escapeHtml(String(text)) + "</pre></div>";
 }
 
 function dbgPlanItems(plan) {
-  if (!plan) return '<div class="dbg-empty">No plan</div>';
+  if (!plan) return '<div class="dbg-empty">' + escapeHtml(tr("protocols.no_plan")) + '</div>';
   // the plan as the former hub management's "protocol show" prints it: revision and name, then the tasks per step
   const outputs = (protoDetailData && protoDetailData.outputs) || {};
   if (!Array.isArray(plan.steps)) return dbgText(JSON.stringify(plan, null, 2));
-  let html = "<div><strong>Plan revision " + escapeHtml(dbgDash(plan.revision)) + ": " + escapeHtml(dbgDash(plan.name)) + "</strong></div>";
+  let html = "<div><strong>" + escapeHtml(tr("protocols.plan_revision", { revision: dbgDash(plan.revision), name: dbgDash(plan.name) })) + "</strong></div>";
   plan.steps.forEach((step, i) => {
     for (const task of (Array.isArray(step) ? step : [step])) {
       const t = task && typeof task === "object" ? task : { prompt: String(task) };
       const ref = (t.out || {}).prompt;
       const prompt = t.prompt || (ref && outputs[ref] ? outputs[ref].text : "");
-      html += '<div class="dbg-out dbg-mono"><span class="dbg-kv">step ' + (i + 1) + "</span> " + escapeHtml(dbgDash(t.task)) +
+      html += '<div class="dbg-out dbg-mono"><span class="dbg-kv">' + escapeHtml(tr("protocols.step_n", { n: i + 1 })) + "</span> " + escapeHtml(dbgDash(t.task)) +
         " " + escapeHtml(dbgDash(t.role)) + (prompt ? dbgText(prompt) : "") + "</div>";
     }
   });
@@ -124,22 +124,20 @@ function renderProtocolDetail() {
   const calls = {};
   for (const c of p.tool_calls || []) calls[c.call] = c;
 
-  let html = '<div class="dbg-detail-head"><h3>Protocol ' + p.id + " (" + escapeHtml(dbgDash(p.kind)) + ", " +
-    escapeHtml(dbgDash(p.status).replace(/_/g, " ")) + ')</h3><div class="dbg-row">' +
-    '<label class="check"><input type="checkbox" id="protoFull"' + (protoFull ? " checked" : "") + "> Show long texts in full</label>" +
-    '<button type="button" class="secondary" id="protoClose">Close</button></div></div>' +
-    '<div class="muted dbg-mono">conversation ' + escapeHtml(dbgDash(p.conversation_id)) + " \u00b7 message " + escapeHtml(dbgDash(p.message_id)) +
-    " \u00b7 job " + escapeHtml(dbgDash(p.job_id)) + " \u00b7 created " + escapeHtml(dbgDash(p.created_at)) + " UTC \u00b7 finished " +
-    escapeHtml(dbgDash(p.finished_at)) + " UTC \u00b7 " + escapeHtml(dbgDuration(dbgSeconds(p.created_at, p.finished_at))) + "</div>";
+  let html = '<div class="dbg-detail-head"><h3>' + escapeHtml(tr("protocols.protocol_title", { id: p.id, kind: dbgDash(p.kind), status: dbgStatusText(p.status) })) + '</h3><div class="dbg-row">' +
+    '<label class="check"><input type="checkbox" id="protoFull"' + (protoFull ? " checked" : "") + "> " + escapeHtml(tr("protocols.show_full")) + "</label>" +
+    '<button type="button" class="secondary" id="protoClose">' + escapeHtml(tr("protocols.close")) + '</button></div></div>' +
+    '<div class="muted dbg-mono">' + escapeHtml(tr("protocols.meta", { conversation: dbgDash(p.conversation_id), message: dbgDash(p.message_id), job: dbgDash(p.job_id), created: dbgDash(p.created_at), finished: dbgDash(p.finished_at) })) + " \u00b7 " +
+    escapeHtml(dbgDuration(dbgSeconds(p.created_at, p.finished_at))) + "</div>";
 
-  html += "<h4>Plan</h4>" + dbgPlanItems(p.plan);
+  html += "<h4>" + escapeHtml(tr("protocols.plan")) + "</h4>" + dbgPlanItems(p.plan);
 
-  html += "<h4>Lines</h4>";
+  html += "<h4>" + escapeHtml(tr("protocols.lines")) + "</h4>";
   const lines = p.lines || [];
   if (!lines.length) {
-    html += '<div class="dbg-empty">No lines</div>';
+    html += '<div class="dbg-empty">' + escapeHtml(tr("protocols.no_lines")) + '</div>';
   } else {
-    html += '<table class="dbg-table dbg-mono"><thead><tr><th>Time (UTC)</th><th>Step</th><th>Task</th><th>Agent</th><th>Action</th><th>Details</th></tr></thead><tbody>';
+    html += '<table class="dbg-table dbg-mono"><thead><tr><th>' + escapeHtml(tr("protocols.col_time_utc")) + '</th><th>' + escapeHtml(tr("protocols.col_step")) + '</th><th>' + escapeHtml(tr("protocols.col_task")) + '</th><th>' + escapeHtml(tr("protocols.col_agent")) + '</th><th>' + escapeHtml(tr("protocols.col_action")) + '</th><th>' + escapeHtml(tr("protocols.col_details")) + '</th></tr></thead><tbody>';
     for (const line of lines) {
       const data = Object.assign({}, line.data || {});
       const refs = data.out || {};
@@ -161,7 +159,7 @@ function renderProtocolDetail() {
       }
       for (const k of Object.keys(refs)) {
         const out = outputs[refs[k]];
-        details += '<div class="dbg-out"><span class="dbg-kv">' + escapeHtml(k) + ":</span>" + dbgText(out ? out.text : "(" + refs[k] + " missing)") + "</div>";
+        details += '<div class="dbg-out"><span class="dbg-kv">' + escapeHtml(k) + ":</span>" + dbgText(out ? out.text : "(" + tr("protocols.ref_missing", { ref: refs[k] }) + ")") + "</div>";
       }
       html += '<tr class="' + (failed ? "dbg-line-failed" : "") + '"><td>' + escapeHtml(String(line.at || "").slice(11, 23)) + "</td><td>" +
         escapeHtml(dbgDash(line.step)) + "</td><td>" + escapeHtml(dbgDash(line.task)) + '</td><td class="' + (worker ? "dbg-worker" : "") + '">' +
@@ -170,12 +168,12 @@ function renderProtocolDetail() {
     html += "</tbody></table>";
   }
 
-  html += "<h4>Tool calls</h4>";
+  html += "<h4>" + escapeHtml(tr("protocols.tool_calls")) + "</h4>";
   const toolCalls = p.tool_calls || [];
   if (!toolCalls.length) {
-    html += '<div class="dbg-empty">No tool calls</div>';
+    html += '<div class="dbg-empty">' + escapeHtml(tr("protocols.no_tool_calls")) + '</div>';
   } else {
-    html += '<table class="dbg-table dbg-mono"><thead><tr><th>Call</th><th>Time (UTC)</th><th>Tool</th><th>OK</th><th class="num">ms</th><th>Arguments</th><th>Error</th></tr></thead><tbody>';
+    html += '<table class="dbg-table dbg-mono"><thead><tr><th>' + escapeHtml(tr("protocols.col_call")) + '</th><th>' + escapeHtml(tr("protocols.col_time_utc")) + '</th><th>' + escapeHtml(tr("protocols.col_tool")) + '</th><th>' + escapeHtml(tr("protocols.col_ok")) + '</th><th class="num">' + escapeHtml(tr("protocols.col_ms")) + '</th><th>' + escapeHtml(tr("protocols.col_arguments")) + '</th><th>' + escapeHtml(tr("protocols.col_error")) + '</th></tr></thead><tbody>';
     for (const c of toolCalls) {
       html += '<tr class="' + (c.ok ? "" : "dbg-line-failed") + '"><td>' + dbgDash(c.call) + "</td><td>" + escapeHtml(String(c.at || "").slice(11, 23)) +
         "</td><td>" + escapeHtml(dbgDash(c.tool)) + "</td><td>" + (c.ok ? "\u2713" : "\u2717") + '</td><td class="num">' + dbgDash(c.duration_ms) +
@@ -185,9 +183,9 @@ function renderProtocolDetail() {
   }
 
   const refs = Object.keys(outputs);
-  html += "<h4>Outputs</h4>";
+  html += "<h4>" + escapeHtml(tr("protocols.outputs")) + "</h4>";
   if (!refs.length) {
-    html += '<div class="dbg-empty">No outputs</div>';
+    html += '<div class="dbg-empty">' + escapeHtml(tr("protocols.no_outputs")) + '</div>';
   } else {
     for (const ref of refs) {
       html += '<div class="dbg-out dbg-mono"><span class="dbg-kv">' + escapeHtml(ref) + " (" + escapeHtml(dbgDash(outputs[ref].kind)) + "):</span>" +
@@ -214,7 +212,7 @@ async function openProtocol(id) {
     document.querySelectorAll("#protoTable tbody tr").forEach(tr => tr.classList.toggle("selected", Number(tr.dataset.id) === id));
     document.getElementById("protoDetail").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
-    if (err.message !== "Unauthorized") { state.textContent = "Could not load protocol " + id + ": " + err.message; state.className = "dbg-state err"; }
+    if (err.message !== "Unauthorized") { state.textContent = tr("protocols.load_protocol_failed", { id: id, err: err.message }); state.className = "dbg-state err"; }
   }
 }
 

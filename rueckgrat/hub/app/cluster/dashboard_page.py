@@ -58,14 +58,24 @@ class DashboardPage:
   .gpu-bar > span.hot { background: #f59e0b; }
   .gpu-live-val { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .gpu-live-note { grid-column: 1 / -1; font-size: .78rem; }
+  .access-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .6rem; row-gap: .15rem; align-items: baseline; }
+  .access-key { color: var(--muted); font-size: .78rem; }
+  .access-url { overflow-wrap: anywhere; }
   .llm-live-head { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
   .llm-live-chart { margin-top: 1rem; }
   .llm-live-chart-title { font-size: .78rem; margin-bottom: .3rem; }
-  .llm-live-chart svg { display: block; width: 100%; height: 130px; }
+  .llm-live-chart svg { display: block; width: 100%; height: auto; }
+  .llm-stats { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 1rem; }
+  .llm-stats .activity-item .stat-value { font-size: 1.2rem; }
+  table.llm-table { table-layout: fixed; }
+  table.llm-table th.num, table.llm-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table.llm-table td.model { overflow-wrap: anywhere; }
+  table.llm-table th[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
   .llm-live-chart .bar { fill: var(--accent); }
   .llm-live-chart .bar:hover { fill: var(--accent-hover); }
   .llm-live-chart .axis { stroke: var(--border); stroke-width: 1; }
-  .llm-live-chart text { fill: var(--muted); font-size: 10px; }
+  .llm-live-chart text { fill: var(--muted); font-size: 12px; }
+  .llm-live-chart .grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 4; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
   .section-head h2 { margin-bottom: .9rem; }
   .updates-card { transition: border-color .15s ease, background-color .15s ease; }
@@ -140,7 +150,7 @@ class DashboardPage:
     <section id="dashCapabilities">
       <h2>{{i18n:dash.capabilities}}</h2>
       <div id="capStrip" class="cap-strip"><span class="muted">{{i18n:common.loading}}</span></div>
-      <div id="dashSimulatedOffline" class="hidden" style="margin-top:.6rem"><span class="cap" style="color:#fbbf24;border-color:#6b4f12" title="Debug Tools: Offline Simulation"><span class="status-dot dot-warn"></span>{{i18n:dash.sim_offline_banner}}</span></div>
+      <div id="dashSimulatedOffline" class="hidden" style="margin-top:.6rem"><span class="cap" style="color:#fbbf24;border-color:#6b4f12" title="{{i18n:dash.sim_offline_title}}"><span class="status-dot dot-warn"></span>{{i18n:dash.sim_offline_banner}}</span></div>
     </section>
 
     <section id="dashNodes">
@@ -165,16 +175,21 @@ class DashboardPage:
     _SCRIPT = r"""
 const CAPABILITY_LABELS = {
   llm: "LLM",
-  instruct_llm: "Instruct LLM",
+  instruct_llm: "dash.cap_instruct_llm",
   tts: "TTS",
   stt: "STT",
-  image: "Image",
-  decision: "Decision",
-  embedding: "Embedding",
-  internet: "Internet",
-  library: "NOMAD Library",
-  offline_map: "NOMAD Map",
+  image: "dash.cap_image",
+  decision: "dash.cap_decision",
+  embedding: "dash.cap_embedding",
+  internet: "dash.cap_internet",
+  library: "dash.cap_library",
+  offline_map: "dash.cap_map",
 };
+
+function capabilityLabel(name) {
+  const label = CAPABILITY_LABELS[name] || name;
+  return label.indexOf("dash.") === 0 ? tr(label) : label;
+}
 
 let dashData = null;
 let dashLoading = false;
@@ -192,7 +207,7 @@ function dashNodeRoles(n) {
 }
 
 function renderDashRolePills(roles) {
-  if (!roles.length) return '<span class="muted" style="font-size:.85rem">No services assigned</span>';
+  if (!roles.length) return '<span class="muted" style="font-size:.85rem">' + escapeHtml(tr("nodes.no_services_assigned")) + '</span>';
   return roles.map(r => '<span class="pill"><span class="role-dot" style="background:' + roleColor(r) + '"></span>' + escapeHtml(r) + '</span>').join("");
 }
 
@@ -220,10 +235,6 @@ function dashNodeError(n) {
     escapeHtml(tr("common.error_at", { time: d.toLocaleString(RG_LANG) })) + ')</span>';
 }
 
-function dashAgentVersion(v) {
-  v = String(v || "").trim();
-  return v ? ("v" + v.replace(/^v/, "")) : "an unknown version";
-}
 
 function setDashUpdateMsg(text, kind) {
   const el = document.getElementById("dashUpdateActionMsg");
@@ -266,16 +277,29 @@ function renderDashAgentStatus(data, ag) {
   // Never call a node older when it reports the latest version, whatever the check result says.
   const outdated = nodes.filter(n => outdatedIds.has(n.node_id) && !(latest && nodeAgentVersion(n.agent_version) === latest));
   const queued = nodes.filter(n => n.agent_update_pending);
-  const failed = nodes.filter(n => isSelfUpdateError(n));
-  const hasUpdate = outdated.some(n => !n.agent_update_pending);
+  // A self-update error on a node whose update is still queued is a transient failure being retried, not a failure.
+  const retrying = queued.filter(n => n.agent_update_retrying);
+  const waitingBinary = queued.filter(n => n.agent_update_waiting);
+  const failed = nodes.filter(n => isSelfUpdateError(n) && !n.agent_update_pending);
+  const binariesReady = ag.binaries_downloadable !== false;
+  const hasUpdate = outdated.some(n => !n.agent_update_pending) && binariesReady;
   let dot = "dot-off";
   let text = "";
   if (queued.length) {
     const target = nodeAgentVersion(queued[0].agent_update_pending);
     const onTarget = nodes.filter(n => !n.agent_update_pending && nodeAgentVersion(n.agent_version) === target).length;
     dot = "dot-warn";
-    text = escapeHtml(tr("dash.agents_updating", { version: target, done: onTarget, total: onTarget + queued.length })) +
-      ' <span class="muted">&middot; ' + escapeHtml(tr("dash.agents_waiting")) + " " + dashNodeNames(queued) + '</span>';
+    text = escapeHtml(tr("dash.agents_updating", { version: target, done: onTarget, total: onTarget + queued.length }));
+    if (waitingBinary.length === queued.length) {
+      text = escapeHtml(tr("dash.agents_binaries_not_ready", { version: target }));
+    } else if (retrying.length) {
+      text += ' <span class="muted">&middot; ' + escapeHtml(tr("dash.agents_retrying", { count: retrying.length })) + '</span>';
+    } else {
+      text += ' <span class="muted">&middot; ' + escapeHtml(tr("dash.agents_waiting")) + " " + dashNodeNames(queued) + '</span>';
+    }
+  } else if (outdated.length && !binariesReady) {
+    dot = "dot-warn";
+    text = escapeHtml(tr("dash.agents_binaries_not_ready", { version: latest }));
   } else if (outdated.length) {
     dot = "dot-warn";
     text = escapeHtml(tr("dash.agents_outdated", { count: outdated.length, version: latest })) + " " +
@@ -296,11 +320,14 @@ function renderDashAgentStatus(data, ag) {
   if (failed.length) {
     dot = "dot-err";
     hasError = true;
-    text += ' <span class="txt-err">&middot; ' + escapeHtml(tr("dash.agents_failed")) + " " +
-      failed.map(n => escapeHtml(n.hostname || n.node_id) + ": " + dashNodeError(n)).join("; ") + '</span>' +
-      dashLogsLink("agent-update");
+    const line = escapeHtml(dashAgentFailureSummary(failed));
+    text = queued.length
+      ? text + ' <span class="txt-err">&middot; ' + line + '</span>'
+      : '<span class="txt-err">' + line + '</span>';
+    text = '<span class="status-dot ' + dot + '"></span>' + text + dashLogsLink("agent-update");
+    if (el) el.innerHTML = text;
   }
-  if (el) el.innerHTML = '<span class="status-dot ' + dot + '"></span>' + text;
+  if (!failed.length && el) el.innerHTML = '<span class="status-dot ' + dot + '"></span>' + text;
   if (btn) {
     btn.classList.remove("secondary");
     if (dashAgentUpdating) {
@@ -323,6 +350,17 @@ function renderDashAgentStatus(data, ag) {
     }
   }
   return { hasUpdate: hasUpdate, hasError: hasError, updating: queued.length > 0 };
+}
+
+// Short failure summary, e.g. "Download failed (HTTP 404) on 3 nodes"; details stay in Logs.
+function dashAgentFailureSummary(failed) {
+  const reasons = [...new Set(failed.map(n => {
+    const reason = String(n.last_error || "").slice(SELF_UPDATE_ERROR_PREFIX.length).trim();
+    const http = reason.match(/\(HTTP (\d+)\)/);
+    return http ? "HTTP " + http[1] : "";
+  }))];
+  const status = reasons.length === 1 && reasons[0] ? " (" + reasons[0] + ")" : "";
+  return tr("dash.agents_download_failed", { status: status, count: failed.length });
 }
 
 // Stack (Hub & Nodes) row.
@@ -508,37 +546,41 @@ function renderDashSummary(data) {
   const cluster = data.cluster || {};
   const status = hub.status || "unknown";
   const dot = status === "ok" ? "dot-ok" : (status === "degraded" ? "dot-warn" : "dot-off");
-  const hubSub = hub.version ? ("Hub v" + escapeHtml(hub.version)) : "Hub version unknown";
+  const hubSub = hub.version ? escapeHtml(tr("dash.hub_version", { version: hub.version })) : escapeHtml(tr("dash.hub_version_unknown"));
   const deploy = cluster.deploy || {};
   const active = [];
-  if (deploy.failed) active.push('<span class="pill err">' + deploy.failed + ' Failed</span>');
-  if (deploy.deploying) active.push('<span class="pill pending">' + deploy.deploying + ' Deploying</span>');
-  if (deploy.pending) active.push('<span class="pill pending">' + deploy.pending + ' Pending</span>');
-  if (deploy.canceled) active.push('<span class="pill">' + deploy.canceled + ' Canceled</span>');
-  const deployValue = active.length ? active.join(" ") : '<span class="pill ok">Synced</span>';
+  if (deploy.failed) active.push('<span class="pill err">' + escapeHtml(tr("dash.deploy_failed_count", { count: deploy.failed })) + '</span>');
+  if (deploy.deploying) active.push('<span class="pill pending">' + escapeHtml(tr("dash.deploy_deploying_count", { count: deploy.deploying })) + '</span>');
+  if (deploy.pending) active.push('<span class="pill pending">' + escapeHtml(tr("dash.deploy_pending_count", { count: deploy.pending })) + '</span>');
+  if (deploy.canceled) active.push('<span class="pill">' + escapeHtml(tr("dash.deploy_canceled_count", { count: deploy.canceled })) + '</span>');
+  const deployValue = active.length ? active.join(" ") : '<span class="pill ok">' + escapeHtml(tr("dash.deploy_synced")) + '</span>';
   const access = data.access || {};
   const primaryUrl = access.cloudflare_url || access.lan_url || access.chat_url || "";
   const accessVal = access.caddy_enabled
-    ? ('<span style="font-size:1rem;word-break:break-all">' + escapeHtml(primaryUrl || "HTTPS enabled") + '</span>')
-    : '<span class="muted" style="font-size:1rem">Caddy disabled</span>';
-  const accessSubs = [];
+    ? ('<span style="font-size:1rem;word-break:break-all">' + escapeHtml(primaryUrl || tr("dash.https_enabled")) + '</span>')
+    : '<span class="muted" style="font-size:1rem">' + escapeHtml(tr("dash.caddy_disabled")) + '</span>';
+  // The certificate fingerprint is not shown here; it stays available in Cluster.
+  const accessRows = [];
   if (access.caddy_enabled && access.chat_url && access.chat_url !== primaryUrl) {
-    accessSubs.push("Host: " + escapeHtml(access.chat_url));
+    accessRows.push([tr("dash.access_hub"), access.chat_url]);
   }
   if (access.caddy_enabled && access.lan_url && access.lan_url !== primaryUrl) {
-    accessSubs.push("LAN: " + escapeHtml(access.lan_url));
+    accessRows.push([tr("dash.access_lan"), access.lan_url]);
   }
-  if (access.cert_fingerprint) {
-    const shortFp = access.cert_fingerprint.slice(0, 23) + "…";
-    accessSubs.push('<span title="SHA-256 ' + escapeHtml(access.cert_fingerprint) + '">Cert: <code>' + escapeHtml(shortFp) + '</code></span>');
+  let accessSubs = "";
+  if (accessRows.length) {
+    accessSubs = '<div class="access-rows">' + accessRows.map(r =>
+      '<span class="access-key">' + escapeHtml(r[0]) + '</span><span class="access-url">' + escapeHtml(r[1]) + '</span>'
+    ).join("") + '</div>';
+  } else {
+    accessSubs = '<a href="/cluster">' + escapeHtml(tr("dash.configure_https")) + '</a>';
   }
-  if (!accessSubs.length) accessSubs.push('<a href="/cluster">Configure HTTPS</a>');
   document.getElementById("dashSummary").innerHTML =
-    statCard("Hub Status", '<span class="status-dot ' + dot + '"></span>' + escapeHtml(status.charAt(0).toUpperCase() + status.slice(1)), hubSub) +
-    statCard("Chat App / HTTPS", accessVal, accessSubs.join(" &middot; ")) +
-    statCard("Nodes Online", (cluster.nodes_online || 0) + ' <span class="muted" style="font-size:1rem">/ ' + (cluster.nodes_total || 0) + '</span>', '<a href="/cluster">Open Cluster</a>') +
-    statCard("Containers", (cluster.containers_running || 0) + ' <span class="muted" style="font-size:1rem">/ ' + (cluster.containers_total || 0) + '</span>', "running") +
-    statCard("Deploy Status", '<span style="font-size:1rem">' + deployValue + '</span>', '<a href="/cluster">Details in Cluster</a>');
+    statCard(escapeHtml(tr("dash.hub_status")), '<span class="status-dot ' + dot + '"></span>' + escapeHtml(tr("dash.hub_state_" + (["ok","degraded","unknown"].includes(status) ? status : "unknown"))), hubSub) +
+    statCard(escapeHtml(tr("dash.chat_app_https")), accessVal, accessSubs) +
+    statCard(escapeHtml(tr("dash.nodes_online")), (cluster.nodes_online || 0) + ' <span class="muted" style="font-size:1rem">/ ' + (cluster.nodes_total || 0) + '</span>', '<a href="/cluster">' + escapeHtml(tr("dash.open_cluster")) + '</a>') +
+    statCard(escapeHtml(tr("dash.containers")), (cluster.containers_running || 0) + ' <span class="muted" style="font-size:1rem">/ ' + (cluster.containers_total || 0) + '</span>', escapeHtml(tr("dash.running"))) +
+    statCard(escapeHtml(tr("dash.deploy_status")), '<span style="font-size:1rem">' + deployValue + '</span>', '<a href="/cluster">' + escapeHtml(tr("dash.details_in_cluster")) + '</a>');
 }
 
 function renderDashCapabilities(hub) {
@@ -547,16 +589,16 @@ function renderDashCapabilities(hub) {
   const names = Object.keys(CAPABILITY_LABELS);
   const el = document.getElementById("capStrip");
   if (!hub || hub.available === false) {
-    el.innerHTML = '<span class="muted">Hub capability status is not available.</span>';
+    el.innerHTML = '<span class="muted">' + escapeHtml(tr("dash.capabilities_unavailable")) + '</span>';
     return;
   }
   el.innerHTML = names.map(name => {
     const live = caps[name] === true;
     const missing = !live && expected.has(name);
     const dot = live ? "dot-ok" : (missing ? "dot-warn" : "dot-off");
-    const title = live ? "live" : (missing ? "expected but missing" : "not configured");
+    const title = escapeHtml(live ? tr("dash.cap_live") : (missing ? tr("dash.cap_missing") : tr("dash.cap_not_configured")));
     return '<span class="cap' + (live ? "" : " off") + '" title="' + title + '"><span class="status-dot ' + dot + '"></span>' +
-      escapeHtml(CAPABILITY_LABELS[name]) + '</span>';
+      escapeHtml(capabilityLabel(name)) + '</span>';
   }).join("");
 }
 
@@ -597,7 +639,7 @@ function renderDashLive(n, telemetry) {
   const ramFree = liveNumber(hw.ram_free_mb);
   if (ramTotal && ramFree !== null) {
     const used = Math.max(0, ramTotal - ramFree);
-    rows.push(dashLiveRow("RAM", (used / ramTotal) * 100, dashUsedTotal(used, ramTotal), "RAM used / total"));
+    rows.push(dashLiveRow("RAM", (used / ramTotal) * 100, dashUsedTotal(used, ramTotal), tr("dash.ram_used_total")));
   } else {
     rows.push(dashLiveRow("RAM", null, '<span class="muted">&mdash;</span>'));
   }
@@ -608,7 +650,7 @@ function renderDashLive(n, telemetry) {
   if (diskTotal && diskFree !== null) {
     const used = Math.max(0, diskTotal - diskFree);
     rows.push(dashLiveRow("HDD", (used / diskTotal) * 100,
-      fmtGb(used) + ' <span class="muted">/ ' + fmtGb(diskTotal) + ' GB</span>', "Disk used / total"));
+      fmtGb(used) + ' <span class="muted">/ ' + fmtGb(diskTotal) + ' GB</span>', tr("dash.disk_used_total")));
   } else {
     rows.push(dashLiveRow("HDD", null, '<span class="muted">&mdash;</span>'));
   }
@@ -624,13 +666,13 @@ function renderDashLive(n, telemetry) {
     const used = liveNumber(g.vram_used_mb);
     const vramLabel = gpus.length > 1 ? ("VRAM " + i) : "VRAM";
     if (total && used !== null) {
-      rows.push(dashLiveRow(vramLabel, (used / total) * 100, dashUsedTotal(used, total), name + ": VRAM used / total"));
+      rows.push(dashLiveRow(vramLabel, (used / total) * 100, dashUsedTotal(used, total), name + ": " + tr("dash.vram_used_total")));
     } else {
       rows.push(dashLiveRow(vramLabel, null, '<span class="muted">&mdash;</span>', name));
     }
   });
 
-  const stale = node && !node.online && gpus.length ? '<div class="gpu-live-note muted">GPU values last seen before going offline</div>' : "";
+  const stale = node && !node.online && gpus.length ? '<div class="gpu-live-note muted">' + escapeHtml(tr("dash.gpu_stale")) + '</div>' : "";
   return '<div class="gpu-live">' + rows.join("") + stale + '</div>';
 }
 
@@ -642,39 +684,56 @@ function dashLlmSeen(iso) {
     : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+function dashLlmCallsTotal(series) {
+  return (Array.isArray(series) ? series : []).reduce((a, b) => a + (Number(b.calls) || 0), 0);
+}
+
 function renderDashLlmChart(series) {
   const buckets = Array.isArray(series) ? series : [];
   if (!buckets.length) return "";
-  const W = 720, H = 130, left = 30, right = 6, top = 8, bottom = 20;
+  const W = 1000, H = 190, left = 40, right = 10, top = 10, bottom = 26;
   const plotW = W - left - right, plotH = H - top - bottom;
   const calls = buckets.map(b => Number(b.calls) || 0);
-  const maxCalls = Math.max(1, ...calls);
+  const peak = Math.max(1, ...calls);
+  // Round the axis top up to an even number so the middle gridline is a whole number.
+  const maxCalls = peak <= 4 ? peak : Math.ceil(peak / 2) * 2;
   const slot = plotW / buckets.length;
   const barW = Math.max(2, slot * 0.7);
-  let svg = '<line class="axis" x1="' + left + '" y1="' + (top + plotH) + '" x2="' + (W - right) + '" y2="' + (top + plotH) + '"></line>';
-  svg += '<text x="' + (left - 5) + '" y="' + (top + 8) + '" text-anchor="end">' + maxCalls + '</text>';
-  svg += '<text x="' + (left - 5) + '" y="' + (top + plotH) + '" text-anchor="end">0</text>';
+  const baseY = top + plotH;
+  const yOf = v => baseY - (v / maxCalls) * plotH;
+  let svg = '';
+  [maxCalls, maxCalls / 2, 0].forEach(v => {
+    const y = yOf(v).toFixed(1);
+    svg += '<line class="' + (v === 0 ? 'axis' : 'grid') + '" x1="' + left + '" y1="' + y + '" x2="' + (W - right) + '" y2="' + y + '"></line>';
+    svg += '<text x="' + (left - 6) + '" y="' + (yOf(v) + 4).toFixed(1) + '" text-anchor="end">' + (Number.isInteger(v) ? v : v.toFixed(1)) + '</text>';
+  });
   buckets.forEach((b, i) => {
     const h = calls[i] / maxCalls * plotH;
     const x = left + i * slot + (slot - barW) / 2;
     const start = b.start ? new Date(b.start) : null;
-    const label = start && !isNaN(start) ? start.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const label = start && !isNaN(start) ? start.toLocaleString(RG_LANG, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
     const tokens = Number(b.completion_tokens) || 0;
-    svg += '<rect class="bar" x="' + x.toFixed(1) + '" y="' + (top + plotH - h).toFixed(1) + '" width="' + barW.toFixed(1) +
-      '" height="' + h.toFixed(1) + '"><title>' + escapeHtml(label) + ': ' + calls[i] + (calls[i] === 1 ? ' call' : ' calls') +
-      ', ' + tokens.toLocaleString() + ' completion tokens</title></rect>';
-    if (i % 6 === 0 && start && !isNaN(start)) {
-      svg += '<text x="' + (left + i * slot + slot / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' +
-        escapeHtml(start.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })) + '</text>';
+    svg += '<rect class="bar" x="' + x.toFixed(1) + '" y="' + (baseY - h).toFixed(1) + '" width="' + barW.toFixed(1) +
+      '" height="' + h.toFixed(1) + '"><title>' + escapeHtml(label) + ': ' +
+      escapeHtml(tr(calls[i] === 1 ? "dash.llm_calls_one" : "dash.llm_calls_many", { count: calls[i] })) + ', ' +
+      escapeHtml(tr("dash.llm_completion_tokens", { count: tokens.toLocaleString(RG_LANG) })) + '</title></rect>';
+    if (i % 3 === 0 && start && !isNaN(start)) {
+      svg += '<text x="' + (left + i * slot + slot / 2).toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle">' +
+        escapeHtml(start.toLocaleTimeString(RG_LANG, { hour: "2-digit", minute: "2-digit" })) + '</text>';
     }
   });
-  const total = calls.reduce((a, c) => a + c, 0);
   return (
     '<div class="llm-live-chart">' +
-      '<div class="llm-live-chart-title muted">LLM calls per hour &middot; last 24 hours &middot; ' + total + (total === 1 ? ' call' : ' calls') + '</div>' +
-      '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="LLM calls per hour over the last 24 hours">' + svg + '</svg>' +
+      '<div class="llm-live-chart-title muted">' + escapeHtml(tr("dash.llm_chart_title")) + '</div>' +
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + escapeHtml(tr("dash.llm_chart_title")) + '">' + svg + '</svg>' +
     '</div>'
   );
+}
+
+function llmStat(label, value, sub) {
+  return '<div class="activity-item"><div class="stat-label">' + escapeHtml(label) + '</div>' +
+    '<div class="stat-value">' + value + '</div>' +
+    (sub ? '<div class="stat-sub">' + escapeHtml(sub) + '</div>' : '') + '</div>';
 }
 
 function renderDashLlmTelemetry(t) {
@@ -683,32 +742,40 @@ function renderDashLlmTelemetry(t) {
   t = t || {};
   const depth = Number(t.queue_depth) || 0;
   const peak = Number(t.peak_queue_depth) || 0;
+  const hours = Math.round((Number(t.window_seconds) || 86400) / 3600);
   let html = (
-    '<div class="llm-live-head">' +
-      '<div><div class="stat-label">LLM queue depth</div><div class="stat-value">' + depth + '</div>' +
-        '<div class="stat-sub">requests in flight &middot; peak ' + peak + '</div></div>' +
+    '<div class="llm-stats">' +
+      llmStat(tr("dash.llm_queue_depth"), String(depth), tr("dash.llm_requests_in_flight")) +
+      llmStat(tr("dash.llm_peak_queue"), String(peak), tr("dash.llm_last_hours", { hours: hours })) +
+      llmStat(tr("dash.llm_calls"), String(dashLlmCallsTotal(t.series)), tr("dash.llm_last_hours", { hours: hours })) +
     '</div>'
   );
   const models = Array.isArray(t.models) ? t.models : [];
   if (!models.length) {
-    html += '<p class="muted">No LLM inferences in the last 24 hours. Tokens per second appear here after the first reply.</p>';
+    html += '<p class="muted">' + escapeHtml(tr("dash.llm_no_inferences")) + '</p>';
   } else {
-    html += '<table class="svc-table"><thead><tr><th>Model</th><th>Machine</th><th>Tokens/s (last)</th><th>Tokens/s (avg)</th><th>Calls</th><th>In flight</th><th>Last seen</th></tr></thead><tbody>' +
+    const avgNote = escapeHtml(tr("dash.llm_average_note", { hours: hours }));
+    html += '<table class="svc-table llm-table"><colgroup><col style="width:34%"><col style="width:16%"><col style="width:11%">' +
+      '<col style="width:11%"><col style="width:8%"><col style="width:8%"><col style="width:12%"></colgroup>' +
+      '<thead><tr><th>' + escapeHtml(tr("dash.llm_col_model")) + '</th><th>' + escapeHtml(tr("dash.llm_col_machine")) + '</th>' +
+      '<th class="num">' + escapeHtml(tr("dash.llm_col_tps_last")) + '</th>' +
+      '<th class="num" title="' + avgNote + '">' + escapeHtml(tr("dash.llm_col_tps_avg")) + '</th>' +
+      '<th class="num">' + escapeHtml(tr("dash.llm_col_calls")) + '</th><th class="num">' + escapeHtml(tr("dash.llm_col_in_flight")) + '</th>' +
+      '<th class="num">' + escapeHtml(tr("dash.llm_col_last_seen")) + '</th></tr></thead><tbody>' +
       models.map(m => {
         return (
           '<tr>' +
-            '<td>' + escapeHtml(m.model || "unknown") + '</td>' +
+            '<td class="model">' + escapeHtml(m.model || tr("dash.llm_unknown_model")) + '</td>' +
             '<td>' + (m.host ? escapeHtml(m.host) : '<span class="muted">&mdash;</span>') + '</td>' +
-            '<td>' + (Number(m.tokens_per_sec) || 0).toFixed(1) + '</td>' +
-            '<td>' + (Number(m.avg_tokens_per_sec) || 0).toFixed(1) + '</td>' +
-            '<td>' + (Number(m.samples) || 0) + '</td>' +
-            '<td>' + (Number(m.in_flight) || 0) + '</td>' +
-            '<td class="muted">' + escapeHtml(dashLlmSeen(m.last_seen)) + '</td>' +
+            '<td class="num">' + (Number(m.tokens_per_sec) || 0).toFixed(1) + '</td>' +
+            '<td class="num" title="' + avgNote + '">' + (Number(m.avg_tokens_per_sec) || 0).toFixed(1) + '</td>' +
+            '<td class="num">' + (Number(m.samples) || 0) + '</td>' +
+            '<td class="num">' + (Number(m.in_flight) || 0) + '</td>' +
+            '<td class="num muted">' + escapeHtml(dashLlmSeen(m.last_seen)) + '</td>' +
           '</tr>'
         );
       }).join("") +
-      '</tbody></table>' +
-      '<div class="stat-sub">Average over the last ' + Math.round((Number(t.window_seconds) || 86400) / 3600) + ' hours.</div>';
+      '</tbody></table>';
   }
   html += renderDashLlmChart(t.series);
   el.innerHTML = html;
@@ -717,7 +784,7 @@ function renderDashLlmTelemetry(t) {
 function renderDashNodes(nodes, gpuTelemetry) {
   const grid = document.getElementById("dashNodeGrid");
   if (!nodes.length) {
-    grid.innerHTML = '<p class="muted">No paired nodes yet. <a class="manage-link" href="/cluster">Pair a node in Cluster</a>.</p>';
+    grid.innerHTML = '<p class="muted">' + escapeHtml(tr("dash.no_paired_nodes")) + ' <a class="manage-link" href="/cluster">' + escapeHtml(tr("dash.pair_node_in_cluster")) + '</a>.</p>';
     return;
   }
   if (hasSelectionInside(grid)) return;
@@ -733,7 +800,7 @@ function renderDashNodes(nodes, gpuTelemetry) {
           '</div>' +
         '</div>' +
         '<div class="meta-line">' +
-          '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? "Online" : "Offline") + '</span> &middot; ' + escapeHtml(n.mode || "") +
+          '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? tr("nodes.online") : tr("nodes.offline")) + '</span> &middot; ' + escapeHtml(n.mode || "") +
         '</div>' +
         renderNodeAgentLine(n) +
         renderNodeStackLine(n, false) +
@@ -741,7 +808,7 @@ function renderDashNodes(nodes, gpuTelemetry) {
         '<div class="meta-line">' + fmtNodeContainers(n.containers) + '</div>' +
         renderDashLive(n, gpuTelemetry) +
         renderNodeOtherError(n) +
-        '<div style="margin-top:.4rem"><a class="manage-link" href="/cluster">Manage in Cluster</a></div>' +
+        '<div style="margin-top:.4rem"><a class="manage-link" href="/cluster">' + escapeHtml(tr("dash.manage_in_cluster")) + '</a></div>' +
       '</div>'
     );
   }).join("");
@@ -761,19 +828,19 @@ function activityItem(label, value, sub) {
 function renderDashActivity(stats) {
   const el = document.getElementById("dashActivityGrid");
   if (!stats || stats.available === false) {
-    el.innerHTML = '<p class="muted">Hub activity data is not available.</p>';
+    el.innerHTML = '<p class="muted">' + escapeHtml(tr("dash.activity_unavailable")) + '</p>';
     return;
   }
   const mem = stats.memory || {};
   const memValue = (mem.summarized || 0) + ' <span class="muted" style="font-size:.9rem">/ ' + (mem.conversations || 0) + '</span>';
-  const memSub = "summarized · " + (mem.missing || 0) + " missing · " + (mem.stale || 0) + " stale" +
-    (mem.without_vector ? " · " + mem.without_vector + " without vector" : "");
+  const memSub = escapeHtml(tr("dash.mem_summary", { missing: mem.missing || 0, stale: mem.stale || 0 }) +
+    (mem.without_vector ? " · " + tr("dash.mem_without_vector", { count: mem.without_vector }) : ""));
   el.innerHTML =
-    activityItem("Users", stats.users || 0) +
-    activityItem("Active users", stats.active_users || 0, "last 24h") +
-    activityItem("Running agent jobs", stats.running_agent_jobs || 0) +
-    activityItem("Cameras", (stats.cameras_online || 0) + ' <span class="muted" style="font-size:.9rem">/ ' + (stats.cameras || 0) + '</span>', "online") +
-    activityItem("Memory summaries", memValue, memSub);
+    activityItem(escapeHtml(tr("dash.users")), stats.users || 0) +
+    activityItem(escapeHtml(tr("dash.active_users")), stats.active_users || 0, escapeHtml(tr("dash.last_24h"))) +
+    activityItem(escapeHtml(tr("dash.running_agent_jobs")), stats.running_agent_jobs || 0) +
+    activityItem(escapeHtml(tr("dash.cameras")), (stats.cameras_online || 0) + ' <span class="muted" style="font-size:.9rem">/ ' + (stats.cameras || 0) + '</span>', escapeHtml(tr("dash.online_lower"))) +
+    activityItem(escapeHtml(tr("dash.memory_summaries")), memValue, memSub);
 }
 
 function renderDashboard(data) {
@@ -803,7 +870,7 @@ async function loadDashboard() {
   } catch (err) {
     if (err.message !== "Unauthorized") {
       errBox.classList.remove("hidden");
-      errBox.textContent = "Could not load dashboard: " + err.message;
+      errBox.textContent = tr("dash.load_failed", { err: err.message });
     }
   } finally {
     dashLoading = false;
