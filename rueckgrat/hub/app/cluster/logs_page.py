@@ -164,12 +164,34 @@ function fillSelect(select, values, allLabel, labelOf, valueOf) {
   if ([...select.options].some(o => o.value === current)) select.value = current;
 }
 
+// The Hub records deploy runs as "deploy" and agent self-update failures as "agent-update" (Deploy source).
+function logServiceLabel(s) {
+  if (s === "deploy") return tr("logs.service_deploy");
+  if (s === "agent-update") return tr("logs.service_agent_update");
+  return s;
+}
+
+// Links from the node cards open /logs?node_id=...&service=deploy|agent-update&since=...
+function applyLogQueryFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const preset = { node_id: "logNode", service: "logService", since: "logSince", level: "logLevel", q: "logSearch" };
+  for (const key of Object.keys(preset)) {
+    const value = params.get(key);
+    if (value === null) continue;
+    const el = document.getElementById(preset[key]);
+    if (el.tagName === "SELECT") {
+      if (![...el.options].some(o => o.value === value)) el.add(new Option(key === "service" ? logServiceLabel(value) : value, value));
+    }
+    el.value = value;
+  }
+}
+
 function renderLogFilters(data) {
   fillSelect(document.getElementById("logNode"), data.nodes || [], "All online nodes",
     n => (n.hostname || n.node_id) + (n.online ? "" : " (offline)"), n => n.node_id);
   for (const s of data.services || []) if (!logKnownServices.includes(s)) logKnownServices.push(s);
   logKnownServices.sort();
-  fillSelect(document.getElementById("logService"), logKnownServices, "All services", s => s, s => s);
+  fillSelect(document.getElementById("logService"), logKnownServices, "All services", logServiceLabel, s => s);
 }
 
 function renderLogs(data) {
@@ -185,7 +207,7 @@ function renderLogs(data) {
       return '<div class="log-line' + lvl + '">' +
         '<span class="log-ts">' + escapeHtml(logLocalTime(e.ts)) + '</span>' +
         '<span class="log-badge log-node" style="color:' + logNodeColor(e.node_id) + '">' + escapeHtml(e.node || e.node_id) + '</span>' +
-        '<span class="log-badge log-svc">' + escapeHtml(e.service || "-") + '</span>' +
+        '<span class="log-badge log-svc">' + escapeHtml(e.service ? logServiceLabel(e.service) : "-") + '</span>' +
         '<span class="log-text">' + escapeHtml(e.line) + '</span>' +
         '</div>';
     }).join("");
@@ -320,7 +342,7 @@ async function saveHubLogLevel() {
 
 document.getElementById("hubLogLevel").addEventListener("change", saveHubLogLevel);
 
-window.onHubLogin = () => { loadLogs(); scheduleLiveLogs(); loadHubLogLevel(); };
+window.onHubLogin = () => { applyLogQueryFromUrl(); loadLogs(); scheduleLiveLogs(); loadHubLogLevel(); };
 """
 
     def __init__(self, shell: HubShell | None = None) -> None:

@@ -196,109 +196,6 @@ function renderDashRolePills(roles) {
   return roles.map(r => '<span class="pill"><span class="role-dot" style="background:' + roleColor(r) + '"></span>' + escapeHtml(r) + '</span>').join("");
 }
 
-function containerRunning(c) {
-  const state = String((c && (c.state || c.status)) || "").toLowerCase();
-  return state === "running" || state.startsWith("running") || state === "up" || state.startsWith("up ");
-}
-
-function fmtDashContainers(list) {
-  if (!Array.isArray(list) || !list.length) return "No containers reported";
-  const running = list.filter(containerRunning).length;
-  return running + " / " + list.length + " containers running · " +
-    list.map(c => escapeHtml(c.name || c.service || "?") + ": " + escapeHtml(c.state || c.status || "unknown")).join(" · ");
-}
-
-function deployBadge(n) {
-  const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
-  let cls = "pill";
-  if (status === "Synced") cls = "pill ok";
-  else if (status === "Failed") cls = "pill err";
-  else if (status === "Canceled") cls = "pill";
-  else cls = "pill pending";
-  return '<span class="' + cls + '">' + escapeHtml(status) + '</span>';
-}
-
-function runtimeBadge(n) {
-  const state = n.runtime_state || "";
-  if (!state) return "";
-  const labels = { stopped: "Stopped", initialising: "Initialising", ready: "Ready" };
-  const classes = { stopped: "pill err", initialising: "pill warn", ready: "pill ok" };
-  const titles = {
-    stopped: "The node's services are not running",
-    initialising: "The node is starting and loading its services",
-    ready: "The node has finished starting"
-  };
-  return ' <span class="' + (classes[state] || "pill") + '" title="' + escapeHtml(titles[state] || "") + '">' +
-    escapeHtml(labels[state] || state) + '</span>';
-}
-
-function fmtElapsed(startedAt) {
-  const start = Number(startedAt) || 0;
-  if (!start) return "";
-  const secs = Math.max(0, Math.floor(Date.now() / 1000 - start));
-  const m = Math.floor(secs / 60);
-  const sec = secs % 60;
-  if (m >= 60) return Math.floor(m / 60) + "h " + (m % 60) + "m";
-  return m > 0 ? (m + "m " + String(sec).padStart(2, "0") + "s") : (sec + "s");
-}
-
-function updateDeployElapsed() {
-  document.querySelectorAll(".deploy-elapsed[data-started]").forEach(el => {
-    const text = fmtElapsed(el.getAttribute("data-started"));
-    el.textContent = text ? (" \u00b7 " + text) : "";
-  });
-}
-
-function deployBarHtml(d, finished) {
-  // Determinate bar while the agent reports a known total (model downloads); otherwise the sliding bar.
-  const pct = d ? Number(d.progress_pct) : NaN;
-  if (!finished && d && Number(d.progress_total_bytes) > 0 && Number.isFinite(pct) && pct >= 0) {
-    const width = Math.max(0, Math.min(100, pct)).toFixed(1);
-    return '<div class="deploy-bar determinate"><span style="width:' + width + '%"></span></div>';
-  }
-  return '<div class="deploy-bar"><span></span></div>';
-}
-
-function renderDashDeployStrip(n) {
-  const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
-  const synced = status === "Synced";
-  const d = n.deploy || {};
-  const nid = escapeHtml(n.node_id);
-  const failed = status === "Failed";
-  const canceled = status === "Canceled";
-  const canceling = status === "Canceling\u2026";
-  let message = d.message || "";
-  if (status === "Pending") message = "Waiting for the node to pick up the update";
-  if (status === "Queued" && !message) message = "Queued for deployment";
-  if (canceled && !message) message = "Canceled by user";
-  if (canceling && !message) message = "Cancel requested\u2026";
-  const lines = Array.isArray(d.log_tail) ? d.log_tail.slice() : [];
-  if (failed && d.error) {
-    String(d.error).split("\n").forEach(l => { if (l && !lines.includes(l)) lines.push(l); });
-  }
-  const showLog = lines.length > 0 && status !== "Pending";
-  const started = (status !== "Pending" && !canceled && Number(d.started_at) > 0) ? String(Number(d.started_at)) : "";
-  const cls = "deploy-strip" + (failed ? " failed" : "") + (canceled ? " canceled" : "") + (canceling ? " canceling" : "");
-  const logHtml = showLog
-        ? '<details data-deploy-log="' + nid + '" data-deploy-synced="' + (synced ? "1" : "0") + '"' + (deployLogIsOpen(n.node_id, synced) ? " open" : "") + '>' +
-            '<summary>Deploy log <button type="button" class="secondary copy-log-btn" data-copy-log>Copy</button></summary>' +
-            '<pre class="deploy-log" data-deploy-log-pre="' + nid + '">' + escapeHtml(lines.join("\n")) + '</pre>' +
-          '</details>'
-        : '';
-  // once Synced only the (collapsed) deploy log of the last deploy stays, without the progress strip
-  if (synced) return showLog ? '<div class="deploy-strip synced">' + logHtml + '</div>' : "";
-  return (
-    '<div class="' + cls + '">' +
-      '<div class="deploy-head">' +
-        (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
-        (message ? '<span class="muted">' + (started ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
-      '</div>' +
-      deployBarHtml(d, failed || canceled) +
-      logHtml +
-    '</div>'
-  );
-}
-
 function statCard(label, valueHtml, subHtml) {
   return (
     '<div class="stat-card">' +
@@ -340,6 +237,19 @@ function setDashUpdateMsg(text, kind) {
   el.className = "msg" + (kind ? (" " + kind) : "");
 }
 
+function dashNodeNames(nodes) {
+  return nodes.map(n => escapeHtml(n.hostname || n.node_id)).join(", ");
+}
+
+function dashNodeDeployStatus(n) {
+  return n.deploy_status || (n.synced ? "Synced" : "Pending");
+}
+
+function dashLogsLink(service) {
+  return ' <a class="manage-link" href="/logs?service=' + encodeURIComponent(service) + '&since=7d">' + escapeHtml(tr("nodes.view_log")) + '</a>';
+}
+
+// Node Agents row. The outdated list comes from the Hub recomputed against the versions the nodes report now.
 function renderDashAgentStatus(data, ag) {
   const el = document.getElementById("dashAgentStatus");
   const btn = document.getElementById("dashUpdateAgentsBtn");
@@ -347,144 +257,148 @@ function renderDashAgentStatus(data, ag) {
   const u = (data && data.updates) || {};
   const offline = !!(u.offline || (ag && ag.status === "offline"));
   if (!nodes.length) {
-    if (el) el.innerHTML = '<span class="status-dot dot-off"></span><span class="muted">No paired agents yet</span>';
+    if (el) el.innerHTML = '<span class="status-dot dot-off"></span><span class="muted">' + escapeHtml(tr("dash.no_paired_agents")) + '</span>';
     if (btn) btn.classList.add("hidden");
-    return { hasUpdate: false, hasError: false };
+    return { hasUpdate: false, hasError: false, updating: false };
   }
-  const name = n => escapeHtml(n.hostname || n.node_id);
+  const latest = ag.latest_agent_version ? nodeAgentVersion(ag.latest_agent_version) : "";
   const outdatedIds = new Set((Array.isArray(ag.outdated_nodes) ? ag.outdated_nodes : []).map(n => n.node_id));
-  const outdated = nodes.filter(n => outdatedIds.has(n.node_id));
-  const unqueuedOutdated = outdated.filter(n => !n.agent_update_pending);
-  const latest = ag.latest_agent_version ? " (latest release " + escapeHtml(dashAgentVersion(ag.latest_agent_version)) + ")" : "";
-  const versions = nodes.map(n => dashAgentVersion(n.agent_version));
-  const same = versions.every(v => v === versions[0]);
-  const count = nodes.length + " agent" + (nodes.length === 1 ? "" : "s");
-  const listed = same
-    ? (count + " running " + escapeHtml(versions[0]))
-    : nodes.map(n => name(n) + " " + escapeHtml(dashAgentVersion(n.agent_version))).join(", ");
+  // Never call a node older when it reports the latest version, whatever the check result says.
+  const outdated = nodes.filter(n => outdatedIds.has(n.node_id) && !(latest && nodeAgentVersion(n.agent_version) === latest));
+  const queued = nodes.filter(n => n.agent_update_pending);
+  const failed = nodes.filter(n => isSelfUpdateError(n));
+  const hasUpdate = outdated.some(n => !n.agent_update_pending);
   let dot = "dot-off";
   let text = "";
-  const hasUpdate = ag.status === "update_available" && outdated.length > 0;
-  const hasError = ag.status === "error";
-  if (hasUpdate) {
-    dot = "dot-warn";
-    text = outdated.length + " node" + (outdated.length === 1 ? "" : "s") +
-      " run" + (outdated.length === 1 ? "s" : "") + " a rueckgrat-agent older than the latest GitHub release " +
-      escapeHtml(dashAgentVersion(ag.latest_agent_version)) + ": " +
-      outdated.map(n => name(n) + " (" + escapeHtml(n.agent_version || "?") + ")").join(", ");
-  } else if (ag.status === "up_to_date") {
-    dot = "dot-ok";
-    const unknown = nodes.filter(n => !String(n.agent_version || "").trim()).length;
-    text = "All " + count + " " + (nodes.length === 1 ? "is" : "are") + " up to date" + latest;
-    if (!same && versions.every(v => v !== "an unknown version")) text = count + " up to date" + latest + ": " +
-      nodes.map(n => name(n) + " " + escapeHtml(dashAgentVersion(n.agent_version))).join(", ");
-    if (unknown) text += " &middot; " + unknown + " with an unknown version";
-  } else {
-    let why = "latest release not checked yet";
-    if (ag.status === "error") {
-      dot = "dot-err";
-      why = "latest release check failed";
-    } else if (ag.status === "offline") why = "update checks paused while offline";
-    else if (ag.status === "unknown") why = "latest release unknown";
-    text = listed + ' <span class="muted">(' + why + ')</span>';
-  }
-  const queued = nodes.filter(n => n.agent_update_pending);
   if (queued.length) {
-    text += " &middot; update queued for " +
-      queued.map(n => name(n) + " (to " + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ")").join(", ");
+    const target = nodeAgentVersion(queued[0].agent_update_pending);
+    const onTarget = nodes.filter(n => !n.agent_update_pending && nodeAgentVersion(n.agent_version) === target).length;
+    dot = "dot-warn";
+    text = escapeHtml(tr("dash.agents_updating", { version: target, done: onTarget, total: onTarget + queued.length })) +
+      ' <span class="muted">&middot; ' + escapeHtml(tr("dash.agents_waiting")) + " " + dashNodeNames(queued) + '</span>';
+  } else if (outdated.length) {
+    dot = "dot-warn";
+    text = escapeHtml(tr("dash.agents_outdated", { count: outdated.length, version: latest })) + " " +
+      outdated.map(n => escapeHtml(n.hostname || n.node_id) + " (" + escapeHtml(n.agent_version || "?") + ")").join(", ");
+  } else if (ag.status === "error") {
+    dot = "dot-err";
+    text = escapeHtml(tr("dash.agents_check_failed"));
+  } else if (ag.status === "up_to_date" || (ag.status === "update_available" && !outdated.length)) {
+    dot = "dot-ok";
+    const versions = [...new Set(nodes.map(n => nodeAgentVersion(n.agent_version)).filter(v => v))];
+    text = escapeHtml(tr("dash.agents_up_to_date", { version: versions.length === 1 ? versions[0] : (latest || "") }));
+  } else if (offline) {
+    text = '<span class="muted">' + escapeHtml(tr("dash.checks_paused_offline")) + '</span>';
+  } else {
+    text = '<span class="muted">' + escapeHtml(tr("dash.agents_not_checked")) + '</span>';
   }
-  const failed = nodes.filter(n => String(n.last_error || "").startsWith("Self-update failed:"));
-  let agHasError = hasError;
+  let hasError = ag.status === "error";
   if (failed.length) {
     dot = "dot-err";
-    agHasError = true;
-    text += ' <span style="color:var(--err)">&middot; ' +
-      failed.map(n => name(n) + ": " + dashNodeError(n)).join("; ") + "</span>";
+    hasError = true;
+    text += ' <span class="txt-err">&middot; ' + escapeHtml(tr("dash.agents_failed")) + " " +
+      failed.map(n => escapeHtml(n.hostname || n.node_id) + ": " + dashNodeError(n)).join("; ") + '</span>' +
+      dashLogsLink("agent-update");
   }
   if (el) el.innerHTML = '<span class="status-dot ' + dot + '"></span>' + text;
   if (btn) {
+    btn.classList.remove("secondary");
     if (dashAgentUpdating) {
       btn.classList.remove("hidden");
-      btn.classList.remove("secondary");
       btn.disabled = true;
-      btn.textContent = "Queuing\u2026";
-    } else if (hasUpdate && unqueuedOutdated.length && !offline) {
-      btn.classList.remove("hidden");
-      btn.classList.remove("secondary");
-      btn.disabled = false;
-      btn.textContent = "Update all agents";
-    } else if (hasUpdate && !unqueuedOutdated.length) {
+      btn.textContent = tr("dash.queuing");
+    } else if (queued.length) {
+      const target = nodeAgentVersion(queued[0].agent_update_pending);
+      const onTarget = nodes.filter(n => !n.agent_update_pending && nodeAgentVersion(n.agent_version) === target).length;
       btn.classList.remove("hidden");
       btn.classList.add("secondary");
       btn.disabled = true;
-      btn.textContent = "Update queued";
+      btn.textContent = tr("dash.updating_agents", { done: onTarget, total: onTarget + queued.length });
+    } else if (hasUpdate && !offline) {
+      btn.classList.remove("hidden");
+      btn.disabled = false;
+      btn.textContent = tr("dash.update_all_agents");
     } else {
       btn.classList.add("hidden");
     }
   }
-  return { hasUpdate: hasUpdate, hasError: agHasError };
+  return { hasUpdate: hasUpdate, hasError: hasError, updating: queued.length > 0 };
 }
 
+// Stack (Hub & Nodes) row.
 function renderDashSourceStatus(data, src) {
   const el = document.getElementById("dashSourceStatus");
   const btn = document.getElementById("dashDeployBtn");
   const nodes = Array.isArray(data.nodes) ? data.nodes : [];
-  const deploy = (data.cluster && data.cluster.deploy) || {};
-  const deploying = (Number(deploy.deploying) || 0) > 0;
-  const pending = (Number(deploy.pending) || 0) > 0;
   const status = (src && src.status) || "unknown";
+  const statuses = nodes.map(dashNodeDeployStatus);
+  const deploying = statuses.filter(s => !["Synced", "Pending", "Failed", "Canceled"].includes(s)).length;
+  const pending = statuses.filter(s => s === "Pending").length;
+  const failedNodes = nodes.filter(n => dashNodeDeployStatus(n) === "Failed");
+  const running = deploying + pending;
   let html = "";
-  if (status === "update_available") {
-    html = '<span class="status-dot dot-warn"></span>The source archive on GitHub changed since the last deploy. ' +
-      'Apply &amp; Deploy to rebuild hub and nodes from it.';
+  if (running) {
+    const done = statuses.filter(s => s === "Synced").length;
+    html = '<span class="status-dot dot-warn"></span>' + escapeHtml(pending && !deploying
+      ? tr("dash.stack_queued", { count: pending })
+      : tr("dash.stack_deploying", { done: done, total: nodes.length }));
+  } else if (failedNodes.length) {
+    html = '<span class="status-dot dot-err"></span><span class="txt-err">' +
+      escapeHtml(tr("dash.stack_failed")) + " " + dashNodeNames(failedNodes) + '</span>' + dashLogsLink("deploy");
+  } else if (status === "update_available") {
+    html = '<span class="status-dot dot-warn"></span>' + escapeHtml(tr("dash.stack_changed"));
   } else if (status === "error") {
     const detail = src.error ? (" (" + escapeHtml(src.error) + ")") : "";
-    const urlPart = src.source_url ? (' <code>' + escapeHtml(src.source_url) + '</code>') : "";
-    html = '<span class="status-dot dot-err"></span>Could not check source archive' + urlPart + detail +
-      '. <a href="/cluster">Check the Source URL in Cluster</a>.';
+    html = '<span class="status-dot dot-err"></span>' + escapeHtml(tr("dash.stack_check_failed")) + detail +
+      ' <a href="/cluster">' + escapeHtml(tr("dash.stack_check_source")) + '</a>';
   } else if (status === "up_to_date") {
     let sub = "";
     if (src.deployed_at) {
       const d = new Date(src.deployed_at);
-      if (!isNaN(d)) sub = ' <span class="muted">&middot; last deployed ' + escapeHtml(d.toLocaleString()) + '</span>';
+      if (!isNaN(d)) sub = ' <span class="muted">&middot; ' + escapeHtml(tr("dash.stack_last_deployed", { time: d.toLocaleString(RG_LANG) })) + '</span>';
     }
-    html = '<span class="status-dot dot-ok"></span>Up to date with the configured source archive.' + sub;
+    html = '<span class="status-dot dot-ok"></span>' + escapeHtml(tr("dash.stack_up_to_date")) + sub;
   } else if (status === "local_source") {
-    html = '<span class="status-dot dot-off"></span>Local directory source active <span class="muted">(GitHub archive check skipped)</span>';
+    html = '<span class="status-dot dot-off"></span>' + escapeHtml(tr("dash.stack_local_source"));
   } else if (status === "offline") {
-    html = '<span class="status-dot dot-off"></span><span class="muted">Update checks paused while offline</span>';
+    html = '<span class="status-dot dot-off"></span><span class="muted">' + escapeHtml(tr("dash.checks_paused_offline")) + '</span>';
   } else if (status === "checking") {
-    html = '<span class="status-dot dot-off"></span><span class="muted">Checking source archive\u2026</span>';
+    html = '<span class="status-dot dot-off"></span><span class="muted">' + escapeHtml(tr("dash.stack_checking")) + '</span>';
   } else {
-    html = '<span class="status-dot dot-off"></span><span class="muted">Source archive not compared yet (deploy once to record a baseline)</span>';
+    html = '<span class="status-dot dot-off"></span><span class="muted">' + escapeHtml(tr("dash.stack_not_compared")) + '</span>';
   }
   if (el) el.innerHTML = html;
   if (btn) {
+    btn.classList.remove("secondary");
     if (!nodes.length || status === "error") {
       btn.classList.add("hidden");
-    } else if (dashDeployRunning || deploying) {
+    } else if (dashDeployRunning) {
       btn.classList.remove("hidden");
       btn.classList.add("secondary");
       btn.disabled = true;
-      btn.textContent = "Deploying\u2026";
-    } else if (pending) {
+      btn.textContent = tr("dash.queuing");
+    } else if (running) {
       btn.classList.remove("hidden");
       btn.classList.add("secondary");
       btn.disabled = true;
-      btn.textContent = "Deploy queued";
+      const done = statuses.filter(s => s === "Synced").length;
+      btn.textContent = tr("dash.redeploying", { done: done, total: nodes.length });
     } else if (status === "update_available") {
       btn.classList.remove("hidden");
-      btn.classList.remove("secondary");
       btn.disabled = false;
-      btn.textContent = "Apply & Deploy";
+      btn.textContent = tr("dash.apply_deploy");
     } else {
       btn.classList.remove("hidden");
       btn.classList.add("secondary");
       btn.disabled = false;
-      btn.textContent = "Redeploy";
+      btn.textContent = tr("dash.redeploy");
     }
   }
-  return { hasUpdate: status === "update_available", hasError: status === "error" };
+  return {
+    hasUpdate: status === "update_available" && !running,
+    hasError: status === "error" || (failedNodes.length > 0 && !running),
+    updating: running > 0,
+  };
 }
 
 function renderDashUpdates(data) {
@@ -502,24 +416,28 @@ function renderDashUpdates(data) {
   const agState = renderDashAgentStatus({ nodes: data.nodes, updates: u }, ag);
   const hasUpdate = srcState.hasUpdate || agState.hasUpdate;
   const hasError = srcState.hasError || agState.hasError;
+  const updating = srcState.updating || agState.updating;
   const nodes = Array.isArray(data.nodes) ? data.nodes : [];
-  const allGood = !hasUpdate && !hasError && !u.offline && !dashUpdatesChecking && !u.checking &&
+  const allGood = !hasUpdate && !hasError && !updating && !u.offline && !dashUpdatesChecking && !u.checking &&
     (src.status === "up_to_date" || src.status === "local_source") &&
-    (ag.status === "up_to_date" || !nodes.length);
-  box.classList.toggle("has-updates", hasUpdate && !hasError);
+    (ag.status === "up_to_date" || (ag.status === "update_available" && !agState.hasUpdate) || !nodes.length);
+  box.classList.toggle("has-updates", (hasUpdate || updating) && !hasError);
   box.classList.toggle("has-error", hasError);
   if (dot) {
-    dot.className = "status-dot " + (hasError ? "dot-err" : (hasUpdate ? "dot-warn" : (allGood ? "dot-ok" : "dot-off")));
+    dot.className = "status-dot " + (hasError ? "dot-err" : ((hasUpdate || updating) ? "dot-warn" : (allGood ? "dot-ok" : "dot-off")));
   }
-  if (titleText) {
-    titleText.textContent = hasUpdate ? "Updates available" : "Updates";
-  }
+  let title = "dash.updates";
+  if (hasError) title = "dash.updates_failed";
+  else if (updating) title = "dash.updates_in_progress";
+  else if (hasUpdate) title = "dash.updates_available";
+  else if (allGood) title = "dash.updates_up_to_date";
+  if (titleText) titleText.textContent = tr(title);
   let info = "";
-  if (u.offline) info = "Paused (offline)";
-  else if (dashUpdatesChecking || u.checking) info = "Checking for updates\u2026";
+  if (u.offline) info = tr("dash.paused_offline");
+  else if (dashUpdatesChecking || u.checking) info = tr("dash.checking_updates");
   else if (u.checked_at) {
     const d = new Date(u.checked_at);
-    if (!isNaN(d)) info = "Checked " + d.toLocaleString();
+    if (!isNaN(d)) info = tr("dash.last_checked", { time: d.toLocaleString(RG_LANG) });
   }
   if (checked) checked.textContent = info;
   if (btn) btn.disabled = dashUpdatesChecking || !!u.offline;
@@ -531,9 +449,10 @@ async function checkDashUpdates() {
   if (dashData) renderDashUpdates(dashData);
   try {
     dashUpdatesOverride = await apiFetch("/api/cluster/updates/check", { method: "POST" });
+    setDashUpdateMsg("", "");
   } catch (err) {
     if (err.message !== "Unauthorized") {
-      setDashUpdateMsg("Could not check for updates: " + err.message, "err");
+      setDashUpdateMsg(tr("dash.check_failed", { err: err.message }), "err");
     }
   } finally {
     dashUpdatesChecking = false;
@@ -544,50 +463,42 @@ async function checkDashUpdates() {
 async function deployDashUpdates() {
   if (dashDeployRunning) return;
   dashDeployRunning = true;
-  setDashUpdateMsg("Queuing deploy across paired nodes\u2026", "");
+  setDashUpdateMsg("", "");
   if (dashData) renderDashUpdates(dashData);
   try {
     const res = await apiFetch("/api/cluster/updates/deploy", { method: "POST" });
-    const count = (res.updated_nodes || []).length;
-    setDashUpdateMsg(
-      count ? ("Queued deploy for " + count + " node(s) — applies on next heartbeat.") : "No paired nodes to deploy.",
-      count ? "ok" : ""
-    );
+    if (!(res.updated_nodes || []).length) setDashUpdateMsg(tr("dash.no_nodes_to_deploy"), "");
     dashUpdatesOverride = null;
-    await loadDashboard();
   } catch (err) {
     if (err.message !== "Unauthorized") {
-      setDashUpdateMsg("Deploy failed: " + err.message, "err");
+      setDashUpdateMsg(tr("dash.deploy_request_failed", { err: err.message }), "err");
     }
   } finally {
     dashDeployRunning = false;
+    await loadDashboard();
     if (dashData) renderDashUpdates(dashData);
   }
 }
 
 async function updateDashAgents() {
   if (dashAgentUpdating) return;
-  if (typeof confirm === "function" && !confirm("Update rueckgrat-agent on every paired node to the latest GitHub release?")) return;
+  if (typeof confirm === "function" && !confirm(tr("dash.confirm_update_agents"))) return;
   dashAgentUpdating = true;
-  setDashUpdateMsg("Queuing agent update\u2026", "");
+  setDashUpdateMsg("", "");
   if (dashData) renderDashUpdates(dashData);
   try {
     const res = await apiFetch("/api/cluster/agents/update", {
       method: "POST",
       body: JSON.stringify({}),
     });
-    const nodes = res.nodes || [];
-    const text = nodes.length
-      ? ("Agent update to v" + nodes[0].version + " queued for " + nodes.map(n => n.hostname || n.node_id).join(", ") + " — applies on next heartbeat.")
-      : "No paired nodes to update.";
-    setDashUpdateMsg(text, nodes.length ? "ok" : "");
-    await loadDashboard();
+    if (!(res.nodes || []).length) setDashUpdateMsg(tr("dash.no_agents_to_update"), "");
   } catch (err) {
     if (err.message !== "Unauthorized") {
-      setDashUpdateMsg("Agent update failed: " + err.message, "err");
+      setDashUpdateMsg(tr("dash.agent_update_request_failed", { err: err.message }), "err");
     }
   } finally {
     dashAgentUpdating = false;
+    await loadDashboard();
     if (dashData) renderDashUpdates(dashData);
   }
 }
@@ -810,10 +721,6 @@ function renderDashNodes(nodes, gpuTelemetry) {
     return;
   }
   if (hasSelectionInside(grid)) return;
-  const deployLogScroll = {};
-  grid.querySelectorAll("pre.deploy-log").forEach(pre => {
-    deployLogScroll[pre.getAttribute("data-deploy-log-pre")] = pre.scrollTop;
-  });
   grid.innerHTML = nodes.map(n => {
     const roles = dashNodeRoles(n);
     return (
@@ -824,26 +731,20 @@ function renderDashNodes(nodes, gpuTelemetry) {
             '<strong>' + escapeHtml(n.hostname || n.node_id) + '</strong>' +
             (n.ip ? ' <span class="muted">&middot; ' + escapeHtml(n.ip) + '</span>' : '') +
           '</div>' +
-          '<div>' + deployBadge(n) + runtimeBadge(n) + '</div>' +
         '</div>' +
         '<div class="meta-line">' +
           '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? "Online" : "Offline") + '</span> &middot; ' + escapeHtml(n.mode || "") +
-          (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") +
-          (n.agent_update_pending ? ' &middot; <span style="color:#fbbf24">update to ' + escapeHtml(dashAgentVersion(n.agent_update_pending)) + ' queued</span>' : "") +
         '</div>' +
-        renderDashDeployStrip(n) +
+        renderNodeAgentLine(n) +
+        renderNodeStackLine(n, false) +
         '<div class="role-pills">' + renderDashRolePills(roles) + '</div>' +
-        '<div class="meta-line">' + fmtDashContainers(n.containers) + '</div>' +
+        '<div class="meta-line">' + fmtNodeContainers(n.containers) + '</div>' +
         renderDashLive(n, gpuTelemetry) +
-        (n.last_error ? '<div class="msg err">' + dashNodeError(n) + '</div>' : '') +
+        renderNodeOtherError(n) +
         '<div style="margin-top:.4rem"><a class="manage-link" href="/cluster">Manage in Cluster</a></div>' +
       '</div>'
     );
   }).join("");
-  grid.querySelectorAll("pre.deploy-log").forEach(pre => {
-    const key = pre.getAttribute("data-deploy-log-pre");
-    pre.scrollTop = (key in deployLogScroll) ? deployLogScroll[key] : pre.scrollHeight;
-  });
   updateDeployElapsed();
 }
 
@@ -909,7 +810,6 @@ async function loadDashboard() {
   }
 }
 
-trackDeployLogToggles("dashNodeGrid");
 window.onHubLogin = loadDashboard;
 setInterval(() => { if (getToken() && !document.hidden) loadDashboard(); }, 3000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && getToken()) loadDashboard(); });

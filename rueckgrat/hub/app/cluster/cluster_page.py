@@ -17,7 +17,11 @@ class ClusterPage:
       <form id="settingsForm">
         <div class="grid">
           <label class="field">{{i18n:cluster.source_url}}
-            <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz">
+            <div class="row source-picker-row">
+              <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz">
+              <select id="setSourceBranch" class="source-branch-picker" data-source-input="setSourceUrl" aria-label="{{i18n:cluster.branch_picker}}" disabled><option value="">{{i18n:cluster.branch_picker}}</option></select>
+            </div>
+            <span class="muted source-branch-hint hidden">{{i18n:cluster.branch_picker_unavailable}}</span>
           </label>
           <label class="field">{{i18n:cluster.local_source_node}}
             <select id="setLocalSourceNodeId"></select>
@@ -316,10 +320,6 @@ class ClusterPage:
   return parts.join(" · ") || "No hardware data";
 }
 
-function fmtContainers(list) {
-  if (!Array.isArray(list) || !list.length) return "No containers reported";
-  return list.map(c => (c.name || c.service || "?") + ": " + (c.state || c.status || "unknown")).join(" · ");
-}
 
 function showTab(name) {
   const advanced = name === "advanced";
@@ -465,6 +465,7 @@ function renderSettings(s) {
   if (settingsDirty || clusterNameDirty || cloudflareDirty || (document.activeElement && (document.activeElement.closest("#settingsForm") || document.activeElement.closest("#setupCloudflare")))) return;
   document.getElementById("setClusterName").value = s.cluster_name || "";
   document.getElementById("setSourceUrl").value = s.default_source_url || "";
+  updateSourceBranchPickers();
   savedLocalSourceNodeId = s.local_source_node_id || "";
   document.getElementById("setLocalSourceDir").value = s.local_source_dir || "";
   const internetHubManager = document.getElementById("advAllowInternetHubManager");
@@ -1144,83 +1145,6 @@ function refreshNodeSummaries() {
   });
 }
 
-function fmtElapsed(startedAt) {
-  const start = Number(startedAt) || 0;
-  if (!start) return "";
-  const secs = Math.max(0, Math.floor(Date.now() / 1000 - start));
-  const m = Math.floor(secs / 60);
-  const sec = secs % 60;
-  if (m >= 60) return Math.floor(m / 60) + "h " + (m % 60) + "m";
-  return m > 0 ? (m + "m " + String(sec).padStart(2, "0") + "s") : (sec + "s");
-}
-
-function updateDeployElapsed() {
-  document.querySelectorAll(".deploy-elapsed[data-started]").forEach(el => {
-    const text = fmtElapsed(el.getAttribute("data-started"));
-    el.textContent = text ? (" \u00b7 " + text) : "";
-  });
-}
-
-function runtimeBadge(n) {
-  const state = n.runtime_state || "";
-  if (!state) return "";
-  const labels = { stopped: "Stopped", initialising: "Initialising", ready: "Ready" };
-  const classes = { stopped: "pill err", initialising: "pill warn", ready: "pill ok" };
-  return ' <span class="' + (classes[state] || "pill") + '">' + escapeHtml(labels[state] || state) + '</span>';
-}
-
-function deployBarHtml(d, finished) {
-  // Determinate bar while the agent reports a known total (model downloads); otherwise the sliding bar.
-  const pct = d ? Number(d.progress_pct) : NaN;
-  if (!finished && d && Number(d.progress_total_bytes) > 0 && Number.isFinite(pct) && pct >= 0) {
-    const width = Math.max(0, Math.min(100, pct)).toFixed(1);
-    return '<div class="deploy-bar determinate"><span style="width:' + width + '%"></span></div>';
-  }
-  return '<div class="deploy-bar"><span></span></div>';
-}
-
-function renderDeployStrip(n) {
-  const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
-  const synced = status === "Synced";
-  const d = n.deploy || {};
-  const nid = escapeHtml(n.node_id);
-  const failed = status === "Failed";
-  const canceled = status === "Canceled";
-  const canceling = status === "Canceling\u2026";
-  const canCancel = !failed && !canceled && !canceling;
-  let message = d.message || "";
-  if (status === "Pending") message = "Waiting for the node to pick up the update";
-  if (status === "Queued" && !message) message = "Queued for deployment";
-  if (canceled && !message) message = "Canceled by user";
-  if (canceling && !message) message = "Cancel requested\u2026";
-  const lines = Array.isArray(d.log_tail) ? d.log_tail.slice() : [];
-  if (failed && d.error) {
-    String(d.error).split("\n").forEach(l => { if (l && !lines.includes(l)) lines.push(l); });
-  }
-  const showLog = lines.length > 0 && status !== "Pending";
-  const started = (status !== "Pending" && !canceled && Number(d.started_at) > 0) ? String(Number(d.started_at)) : "";
-  const cls = "deploy-strip" + (failed ? " failed" : "") + (canceled ? " canceled" : "") + (canceling ? " canceling" : "");
-  const logHtml = showLog
-        ? '<details data-deploy-log="' + nid + '" data-deploy-synced="' + (synced ? "1" : "0") + '"' + (deployLogIsOpen(n.node_id, synced) ? " open" : "") + '>' +
-            '<summary>Deploy log <button type="button" class="secondary copy-log-btn" data-copy-log>Copy</button></summary>' +
-            '<pre class="deploy-log" data-deploy-log-pre="' + nid + '">' + escapeHtml(lines.join("\n")) + '</pre>' +
-          '</details>'
-        : '';
-  // once Synced only the (collapsed) deploy log of the last deploy stays, without the progress strip
-  if (synced) return showLog ? '<div class="deploy-strip synced">' + logHtml + '</div>' : "";
-  return (
-    '<div class="' + cls + '">' +
-      '<div class="deploy-head">' +
-        (started ? '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>' : '') +
-        (message ? '<span class="muted">' + (started ? '&middot; ' : '') + escapeHtml(message) + '</span>' : '') +
-        (canCancel ? '<button type="button" class="secondary deploy-cancel-btn" data-cancel-node="' + nid + '">Cancel</button>' : '') +
-      '</div>' +
-      deployBarHtml(d, failed || canceled) +
-      logHtml +
-    '</div>'
-  );
-}
-
 function renderNodes(nodes, validBackends) {
   const el = document.getElementById("nodesList");
   if (!nodes.length) {
@@ -1235,10 +1159,6 @@ function renderNodes(nodes, validBackends) {
   const openAdvanced = new Set(
     Array.from(el.querySelectorAll("details[data-node]")).filter(d => d.open).map(d => d.getAttribute("data-node"))
   );
-  const deployLogScroll = {};
-  el.querySelectorAll("pre.deploy-log").forEach(pre => {
-    deployLogScroll[pre.getAttribute("data-deploy-log-pre")] = pre.scrollTop;
-  });
   const openCompose = {};
   el.querySelectorAll("pre.compose").forEach(pre => {
     if (!pre.classList.contains("hidden")) openCompose[pre.id] = pre.textContent;
@@ -1265,7 +1185,6 @@ function renderNodes(nodes, validBackends) {
     const ns = (draft && draft.settings) ? draft.settings : (n.settings || {});
     const dotClass = n.online ? "dot-ok" : "dot-offline";
     const statusText = n.online ? "Online" : "Offline";
-    const deployStatus = n.deploy_status || (n.synced ? "Synced" : "Pending");
     const backendOpts = validBackends.map(b =>
       '<option value="' + escapeHtml(b) + '" ' + (effectiveGpu === b ? "selected" : "") + '>' + escapeHtml(b) + '</option>'
     ).join("");
@@ -1276,27 +1195,25 @@ function renderNodes(nodes, validBackends) {
             '<span class="status-dot ' + dotClass + '"></span>' +
             '<strong>' + escapeHtml(n.hostname || n.node_id) + '</strong>' +
             (n.ip ? ' <span class="muted">&middot; ' + escapeHtml(n.ip) + '</span>' : '') +
-            ' <span class="muted">(' + escapeHtml(n.mode) + (n.agent_version ? " · v" + escapeHtml(n.agent_version) : "") + ')</span>' +
+            ' <span class="muted">(' + escapeHtml(n.mode) + ')</span>' +
           '</div>' +
           '<div class="node-head-actions" style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">' +
-            '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span><span class="muted"> &middot; ' + escapeHtml(deployStatus) + '</span>' + runtimeBadge(n) +
+            '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span>' +
             '<button type="button" class="secondary" style="padding:.2rem .55rem;font-size:.8rem" data-update-node="' + nid + '">Update agent</button>' +
             '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" data-remove-node="' + nid + '">Remove node</button>' +
           '</div>' +
         '</div>' +
         '<div class="meta-line">' +
           escapeHtml(fmtHardware(n.hardware)) + '<br>' +
-          escapeHtml(fmtContainers(n.containers)) +
+          fmtNodeContainers(n.containers) +
           ((ns.host_models_dir || (n.roles || []).some(r => r !== "hub"))
             ? '<br>Models dir: <code>' + escapeHtml(ns.host_models_dir || "/var/lib/Rueckgrat/models") + '</code>' +
               (ns.host_models_dir ? ' <span class="muted">(custom)</span>' : '')
             : '') +
-          (n.last_error ? '<br><span style="color:var(--err)">Last error: ' + escapeHtml(n.last_error) +
-            (n.last_error_at && !isNaN(new Date(n.last_error_at))
-              ? ' <span class="muted">(' + escapeHtml(tr("common.error_at", { time: new Date(n.last_error_at).toLocaleString(RG_LANG) })) + ')</span>'
-              : '') + '</span>' : '') +
         '</div>' +
-        renderDeployStrip(n) +
+        renderNodeAgentLine(n) +
+        renderNodeStackLine(n, true) +
+        renderNodeOtherError(n) +
         '<div class="role-pills" id="pills_' + nid + '"></div>' +
         '<div id="usage_' + nid + '"></div>' +
         '<details data-node="' + nid + '"' + (openAdvanced.has(nid) ? " open" : "") + '>' +
@@ -1304,6 +1221,8 @@ function renderNodes(nodes, validBackends) {
           '<div class="row" style="margin-top:.6rem">' +
             '<label class="muted">GPU type <select id="gpu_' + nid + '">' + backendOpts + '</select></label>' +
             '<input id="src_' + nid + '" style="flex:1;min-width:200px" value="' + escapeHtml(effectiveSrc) + '" placeholder="Source override (blank = cluster default)">' +
+            sourceBranchPickerHtml("src_" + nid) +
+            '<span class="muted source-branch-hint hidden">' + escapeHtml(tr("cluster.branch_picker_unavailable")) + '</span>' +
             '<span id="msg_' + nid + '" class="msg" style="margin:0"></span>' +
           '</div>' +
           '<div class="node-adv-section">' +
@@ -1323,11 +1242,8 @@ function renderNodes(nodes, validBackends) {
     );
   }).join("");
   refreshNodeSummaries();
+  updateSourceBranchPickers();
   updateDeployElapsed();
-  el.querySelectorAll("pre.deploy-log").forEach(pre => {
-    const key = pre.getAttribute("data-deploy-log-pre");
-    pre.scrollTop = (key in deployLogScroll) ? deployLogScroll[key] : pre.scrollHeight;
-  });
   Object.keys(openCompose).forEach(id => {
     const pre = document.getElementById(id);
     if (pre) {
@@ -1551,7 +1467,6 @@ const markNodeDirty = e => {
 };
 const onNodeEdit = e => { markNodeDirty(e); refreshNodeSummaries(); };
 // typing only marks the draft dirty (so the auto-refresh keeps it); saving happens on change (select, blur, Enter)
-trackDeployLogToggles("nodesList");
 document.getElementById("nodesList").addEventListener("input", onNodeEdit);
 function isNodeOverrideField(t) {
   if (!t) return false;
@@ -2011,11 +1926,12 @@ document.getElementById("importSettingsFile").addEventListener("change", async (
   }
 });
 
-document.getElementById("settingsForm").addEventListener("input", e => { if (e.target && e.target.id === "advAllowInternetHubManager") return; settingsDirty = true; updateLocalSourceBadge(); });
+document.getElementById("settingsForm").addEventListener("input", e => { if (e.target && e.target.id === "advAllowInternetHubManager") return; if (e.target && e.target.classList.contains("source-branch-picker")) return; settingsDirty = true; updateLocalSourceBadge(); });
 document.getElementById("settingsForm").addEventListener("change", e => {
   // password fields save only when a new value was typed (blank keeps the stored secret)
   if (e.target && e.target.type === "password" && !(e.target.value || "").trim()) return;
   if (e.target && e.target.id === "advAllowInternetHubManager") return;   // saved on its own, see below
+  if (e.target && e.target.classList.contains("source-branch-picker")) return;   // #337 saves the picked branch itself
   saveAdvancedSettings();
 });
 document.getElementById("settingsForm").addEventListener("keydown", e => {
@@ -2137,7 +2053,80 @@ document.addEventListener("click", e => {
   else if (btn.hasAttribute("data-compose-node")) toggleCompose(btn.getAttribute("data-compose-node"));
 });
 
-window.onHubLogin = loadState;
+
+// #337 branch pickers next to the source fields: pick a GitHub branch of tanzfisch/Rueckgrat instead of typing its tarball URL
+let sourceBranches = [];
+let sourceBranchesAvailable = false;
+let sourceBranchesLoaded = false;
+let sourceBranchesTimer = null;
+
+function sourceBranchPickerHtml(inputId) {
+  return '<select class="source-branch-picker" data-source-input="' + escapeHtml(inputId) + '" aria-label="' + escapeHtml(tr("cluster.branch_picker")) + '"' +
+    (sourceBranchesAvailable ? '' : ' disabled') + '>' + sourceBranchOptionsHtml() + '</select>';
+}
+
+function sourceBranchOptionsHtml() {
+  return '<option value="">' + escapeHtml(tr("cluster.branch_picker")) + '</option>' +
+    sourceBranches.map(b => '<option value="' + escapeHtml(b.source_url) + '">' + escapeHtml(b.name) + '</option>').join("");
+}
+
+function updateSourceBranchPickers() {
+  document.querySelectorAll("select.source-branch-picker").forEach(sel => {
+    if (sel.getAttribute("data-branch-count") !== String(sourceBranches.length)) {
+      sel.innerHTML = sourceBranchOptionsHtml();
+      sel.setAttribute("data-branch-count", String(sourceBranches.length));
+    }
+    const input = document.getElementById(sel.getAttribute("data-source-input"));
+    const value = input ? input.value.trim() : "";
+    const match = sourceBranches.find(b => b.source_url === value);
+    sel.value = match ? match.source_url : "";
+    sel.disabled = !sourceBranchesAvailable;
+  });
+  document.querySelectorAll(".source-branch-hint").forEach(hint => {
+    hint.classList.toggle("hidden", !sourceBranchesLoaded || sourceBranchesAvailable);
+  });
+}
+
+async function loadSourceBranches() {
+  clearTimeout(sourceBranchesTimer);
+  try {
+    const data = await apiFetch("/api/cluster/source-branches");
+    sourceBranchesAvailable = !!data.available && Array.isArray(data.branches) && data.branches.length > 0;
+    sourceBranches = sourceBranchesAvailable ? data.branches : [];
+  } catch (err) {
+    if (err.message === "Unauthorized") return;
+    sourceBranchesAvailable = false;
+    sourceBranches = [];
+  }
+  sourceBranchesLoaded = true;
+  updateSourceBranchPickers();
+  // try again sooner while GitHub cannot be reached (or the Hub simulates offline)
+  sourceBranchesTimer = setTimeout(loadSourceBranches, sourceBranchesAvailable ? 300000 : 60000);
+}
+
+function onSourceBranchPicked(sel) {
+  const input = document.getElementById(sel.getAttribute("data-source-input"));
+  if (!input || !sel.value) return;
+  input.value = sel.value;
+  if (input.id === "setSourceUrl") {
+    settingsDirty = true;
+    saveAdvancedSettings();
+  } else if (input.id.startsWith("src_")) {
+    const card = sel.closest(".node-card[data-node]");
+    if (!card) return;
+    dirtyNodes.add(card.getAttribute("data-node"));
+    saveNodeOverrides(card.getAttribute("data-node"));
+  }
+}
+
+document.addEventListener("change", e => {
+  if (e.target && e.target.classList && e.target.classList.contains("source-branch-picker")) onSourceBranchPicked(e.target);
+});
+document.addEventListener("input", e => {
+  if (e.target && (e.target.id === "setSourceUrl" || (e.target.id || "").startsWith("src_"))) updateSourceBranchPickers();
+});
+
+window.onHubLogin = () => { loadState(); loadSourceBranches(); };
 setInterval(() => { if (getToken()) loadState(); }, 5000);
 setInterval(updateDeployElapsed, 1000);
 """
@@ -2175,6 +2164,11 @@ setInterval(updateDeployElapsed, 1000);
   .adv-check-help { font-size: .82rem; padding-left: 1.45rem; }
   a.peer-url { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   a.peer-url:hover { color: var(--text); }
+  /* #337 branch picker next to a source URL field */
+  .source-picker-row { gap: .4rem; align-items: center; flex-wrap: wrap; }
+  .source-picker-row > input { flex: 1 1 220px; min-width: 0; }
+  select.source-branch-picker { flex: 0 1 220px; max-width: 100%; }
+  .source-branch-hint { font-size: .8rem; }
 """
 
     def render(self, cluster_name: str = "", lang: str = "en") -> str:

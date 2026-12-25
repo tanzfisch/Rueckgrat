@@ -122,10 +122,10 @@ def test_dashboard_and_cluster_pages_render_runtime_badge(tmp_path):
     gjs = shutil.which("gjs")
     for page in (DashboardPage(), ClusterPage()):
         html = page.render()
-        assert "function runtimeBadge(n)" in html
-        assert "runtimeBadge(n)" in html.split("function runtimeBadge(n)", 1)[1]
-        for label in ("Stopped", "Initialising", "Ready"):
-            assert label in html
+        assert "function renderNodeStackLine(n, withCancel)" in html
+        assert "renderNodeStackLine(n, " in html.split("function renderNodeStackLine(n, withCancel)", 1)[1]
+        for key in ("nodes.runtime_stopped", "nodes.runtime_initialising", "nodes.runtime_ready"):
+            assert key in html
         if gjs:
             for i, script in enumerate(re.findall(r"<script>(.*?)</script>", html, re.S)):
                 path = tmp_path / f"page_{i}.js"
