@@ -225,6 +225,19 @@ class UpdateChecker:
                     "agent_version": node.get("agent_version", ""),
                 })
         result["outdated_nodes"] = outdated
+        # A release is only offered once its agent binaries can actually be downloaded for the
+        # architectures of the nodes that would update (GitHub's storage can refuse a fresh upload).
+        result["binaries_downloadable"] = True
+        if outdated and not self._is_offline():
+            ids = {n["node_id"] for n in outdated}
+            arches = {
+                self._manager._node_agent_arch(node)
+                for node in self._manager.list_nodes()
+                if node.get("node_id") in ids
+            }
+            result["binaries_downloadable"] = self._manager.agent_release_binaries_downloadable(
+                str(result.get("latest_agent_version") or ""), arches
+            )
         if outdated:
             result["status"] = "update_available"
         elif compared:

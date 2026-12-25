@@ -131,6 +131,7 @@ Python app built with Flet. Desktop uses `requirements_desktop.txt`, Android use
 | sounddevice | 0.5.6 (installed) | MIT | https://github.com/spatialaudio/python-sounddevice | desktop |
 | soundfile | 0.14.0 (installed) | BSD-3-Clause | https://github.com/bastibe/python-soundfile | desktop |
 | Noto Color Emoji font (bundled in `client_common/rueckgrat_client/ui/fonts`, with its `LICENSE`) | 2.057 | SIL OFL-1.1 | https://github.com/googlefonts/noto-emoji | desktop, Android |
+| Noto Sans Devanagari and Noto Sans Bengali fonts (bundled in `client_common/rueckgrat_client/ui/fonts`; copies in `hub/app/cluster/fonts` served to Hub Management, with their `LICENSE`) | - | SIL OFL-1.1 | https://github.com/notofonts | desktop, Android, hub |
 | pip-system-certs | 5.3 (installed) | BSD-3-Clause | https://gitlab.com/alelec/pip-system-certs | desktop |
 | truststore | 0.10.4 (installed) | MIT | https://github.com/sethmlarson/truststore | desktop |
 
