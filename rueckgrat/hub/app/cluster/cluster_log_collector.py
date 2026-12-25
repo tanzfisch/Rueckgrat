@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .agent_client import AgentClientError
 
@@ -16,6 +16,8 @@ class ClusterLogCollector:
     LEVELS = {"debug": 10, "info": 20, "warn": 30, "error": 40}
     # minimum-severity filters offered by the Logs page, plus exact levels
     MIN_LEVELS = {"warn+": 30, "info+": 20, "debug": 0}
+    # services whose entries the Hub records itself (Deploy source of the Logs page)
+    HUB_SERVICES = ("deploy", "agent-update")
 
     _RELATIVE_SINCE = re.compile(r"^[0-9]{1,5}[smhd]$")
     _ISO_SINCE = re.compile(
@@ -58,7 +60,9 @@ class ClusterLogCollector:
 
         sources = self._manager.list_node_log_sources()
         wanted = {n.strip() for n in (node_id or "").split(",") if n.strip()}
-        targets = [s for s in sources if (s["node_id"] in wanted) or (not wanted and s["online"])]
+        # The Deploy source (deploy runs and agent self-update failures recorded by the Hub) needs no agent.
+        hub_only = service in self.HUB_SERVICES
+        targets = [] if hub_only else [s for s in sources if (s["node_id"] in wanted) or (not wanted and s["online"])]
 
         results: list[tuple[dict, int, dict, str]] = []
         if targets:
@@ -114,6 +118,16 @@ class ClusterLogCollector:
                     "line": str(item.get("line") or ""),
                 })
 
+        hub_services = set()
+        cutoff = self._since_cutoff(since)
+        for entry in self._manager.list_node_log_entries():
+            if wanted and entry["node_id"] not in wanted:
+                continue
+            if cutoff is not None and self._sort_key(entry)[1] < cutoff.timestamp():
+                continue
+            hub_services.add(entry["service"])
+            entries.append(entry)
+
         needle = (q or "").strip().lower()
         filtered = []
         for entry in entries:
@@ -142,10 +156,23 @@ class ClusterLogCollector:
                 {"node_id": s["node_id"], "hostname": s["hostname"], "online": s["online"]}
                 for s in sources
             ],
-            "services": sorted(services),
+            "services": sorted(services | hub_services | set(self.HUB_SERVICES)),
             "warnings": warnings,
             "truncated": truncated,
         }
+
+    @staticmethod
+    def _since_cutoff(since: str) -> datetime | None:
+        """Start of a since filter ("15m", "6h", "2d" or an ISO time) as UTC time; None when it cannot be read."""
+        m = re.match(r"^([0-9]{1,5})([smhd])$", since)
+        if m:
+            unit = {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+            return datetime.now(timezone.utc) - timedelta(seconds=int(m.group(1)) * unit)
+        try:
+            parsed = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
     def _fetch_one(self, source: dict, tail: int, since: str, service: str, include_agent: bool) -> tuple[int, dict]:
         if not source.get("agent_url"):

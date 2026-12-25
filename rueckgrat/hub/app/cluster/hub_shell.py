@@ -218,19 +218,12 @@ class HubShell:
     0% { left: -35%; }
     100% { left: 100%; }
   }
-  .deploy-strip details { margin-top: .35rem; }
-  pre.deploy-log {
-    background: #0a0c10;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: .5rem .6rem;
-    margin: .35rem 0 0;
-    max-height: 220px;
-    overflow: auto;
-    font-size: .76rem;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
+  .node-status-line { display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; font-size: .86rem; margin: .15rem 0; }
+  .node-status-line .status-dot { align-self: center; }
+  .node-status-label { font-weight: 600; min-width: 3.2rem; }
+  .node-status-line .deploy-cancel-btn { margin-left: auto; }
+  .deploy-strip .node-status-line { margin-bottom: .2rem; }
+  .txt-warn { color: var(--warn); }
   summary { cursor: pointer; color: var(--muted); font-size: .88rem; }
   .setup-intro { margin: -.4rem 0 .8rem; }
   .setup-tree { display: flex; flex-direction: column; }
@@ -719,21 +712,176 @@ function hasSelectionInside(el) {
   return el.contains(node.nodeType === 1 ? node : node.parentNode);
 }
 
-// deploy log <details>: open while a deploy runs or failed, collapsed once Synced, unless the user toggled it for that status
-const deployLogOverrides = new Map();
-function deployLogIsOpen(nodeId, synced) {
-  const o = deployLogOverrides.get(nodeId);
-  return (o && o.synced === synced) ? o.open : !synced;
+// ---- node cards (Dashboard and Cluster): separate Agent and Stack status lines -----------------
+const SELF_UPDATE_ERROR_PREFIX = "Self-update failed:";
+
+function nodeAgentVersion(v) {
+  v = String(v || "").trim();
+  return v ? ("v" + v.replace(/^v/, "")) : "";
 }
-function trackDeployLogToggles(containerId) {
-  const el = document.getElementById(containerId);
-  if (!el) return;
-  el.addEventListener("toggle", e => {
-    const d = e.target;
-    if (d instanceof HTMLDetailsElement && d.hasAttribute("data-deploy-log") && d.isConnected) {
-      deployLogOverrides.set(d.getAttribute("data-deploy-log"), { open: d.open, synced: d.getAttribute("data-deploy-synced") === "1" });
-    }
-  }, true);
+
+function nodeErrorTimeHtml(at) {
+  if (!at) return "";
+  const d = new Date(at);
+  if (isNaN(d)) return "";
+  return ' <span class="muted">(' + escapeHtml(tr("common.error_at", { time: d.toLocaleString(RG_LANG) })) + ')</span>';
+}
+
+function nodeLogHref(nodeId, service) {
+  return "/logs?node_id=" + encodeURIComponent(nodeId) + "&service=" + encodeURIComponent(service) + "&since=7d";
+}
+
+function nodeViewLogHtml(nodeId, service) {
+  return ' &middot; <a class="manage-link" href="' + nodeLogHref(nodeId, service) + '">' + escapeHtml(tr("nodes.view_log")) + '</a>';
+}
+
+function nodeStatusLineHtml(labelKey, dot, bodyHtml, extraHtml) {
+  return '<div class="node-status-line">' +
+    '<span class="status-dot ' + dot + '"></span>' +
+    '<span class="node-status-label">' + escapeHtml(tr(labelKey)) + '</span>' +
+    '<span class="node-status-text">' + bodyHtml + '</span>' +
+    (extraHtml || "") +
+    '</div>';
+}
+
+function isSelfUpdateError(n) {
+  return String(n.last_error || "").startsWith(SELF_UPDATE_ERROR_PREFIX);
+}
+
+// Agent line: version, then "update to vX queued", "update failed: reason (at time) · View log", or "up to date".
+function renderNodeAgentLine(n) {
+  const parts = [];
+  const version = nodeAgentVersion(n.agent_version);
+  parts.push(version ? escapeHtml(version) : '<span class="muted">' + escapeHtml(tr("nodes.agent_version_unknown")) + '</span>');
+  const failed = isSelfUpdateError(n);
+  const pending = String(n.agent_update_pending || "");
+  let dot = n.online ? "dot-ok" : "dot-off";
+  if (failed) {
+    dot = "dot-err";
+    const reason = String(n.last_error).slice(SELF_UPDATE_ERROR_PREFIX.length).trim();
+    parts.push('<span class="txt-err">' + escapeHtml(tr("nodes.agent_failed")) + (reason ? ": " + escapeHtml(reason) : "") +
+      '</span>' + nodeErrorTimeHtml(n.last_error_at));
+  }
+  if (pending) {
+    if (!failed) dot = "dot-warn";
+    parts.push('<span class="txt-warn">' + escapeHtml(tr("nodes.agent_update_queued", { version: nodeAgentVersion(pending) })) + '</span>');
+  }
+  let tail = "";
+  if (failed) tail = nodeViewLogHtml(n.node_id, "agent-update");
+  else if (!pending) parts.push('<span class="muted">' + escapeHtml(tr("nodes.agent_no_update")) + '</span>');
+  return nodeStatusLineHtml("nodes.agent", dot, parts.join(' <span class="muted">&middot;</span> ') + tail);
+}
+
+function nodeStackPhase(status) {
+  const keys = {
+    "Synced": "nodes.stack_deployed",
+    "Pending": "nodes.stack_pending",
+    "Queued": "nodes.stack_queued",
+    "Downloading": "nodes.stack_downloading",
+    "Downloading models": "nodes.stack_downloading_models",
+    "Extracting": "nodes.stack_extracting",
+    "Building": "nodes.stack_building",
+    "Starting": "nodes.stack_starting",
+    "Failed": "nodes.stack_failed",
+    "Canceled": "nodes.stack_canceled",
+    "Canceling\u2026": "nodes.stack_canceling"
+  };
+  return keys[status] ? tr(keys[status]) : status;
+}
+
+function fmtElapsed(startedAt) {
+  const start = Number(startedAt) || 0;
+  if (!start) return "";
+  const secs = Math.max(0, Math.floor(Date.now() / 1000 - start));
+  const m = Math.floor(secs / 60);
+  const sec = secs % 60;
+  if (m >= 60) return Math.floor(m / 60) + "h " + (m % 60) + "m";
+  return m > 0 ? (m + "m " + String(sec).padStart(2, "0") + "s") : (sec + "s");
+}
+
+function updateDeployElapsed() {
+  document.querySelectorAll(".deploy-elapsed[data-started]").forEach(el => {
+    const text = fmtElapsed(el.getAttribute("data-started"));
+    el.textContent = text ? (" \u00b7 " + text) : "";
+  });
+}
+
+function deployBarHtml(d, finished) {
+  // Determinate bar while the agent reports a known total (model downloads); otherwise the sliding bar.
+  const pct = d ? Number(d.progress_pct) : NaN;
+  if (!finished && d && Number(d.progress_total_bytes) > 0 && Number.isFinite(pct) && pct >= 0) {
+    const width = Math.max(0, Math.min(100, pct)).toFixed(1);
+    return '<div class="deploy-bar determinate"><span style="width:' + width + '%"></span></div>';
+  }
+  return '<div class="deploy-bar"><span></span></div>';
+}
+
+// Stack line: the deploy phase with its progress bar and elapsed time; a failure points to the deploy log in Logs.
+// withCancel adds the Cluster page's Cancel button while a deploy can still be canceled.
+function renderNodeStackLine(n, withCancel) {
+  const status = n.deploy_status || (n.synced ? "Synced" : "Pending");
+  const synced = status === "Synced";
+  const d = n.deploy || {};
+  const nid = escapeHtml(n.node_id);
+  const failed = status === "Failed";
+  const canceled = status === "Canceled";
+  const canceling = status === "Canceling\u2026";
+  const active = !synced && !failed && !canceled && status !== "Pending";
+  let dot = "dot-ok";
+  if (failed) dot = "dot-err";
+  else if (canceled || canceling) dot = "dot-warn";
+  else if (!synced) dot = status === "Pending" ? "dot-off" : "dot-warn";
+  else if (!n.online) dot = "dot-off";
+
+  let phase = escapeHtml(nodeStackPhase(status));
+  if (failed) phase = '<span class="txt-err">' + phase + '</span>';
+  const parts = [phase];
+  const runtime = { stopped: "nodes.runtime_stopped", initialising: "nodes.runtime_initialising", ready: "nodes.runtime_ready" };
+  if (synced && runtime[n.runtime_state]) parts.push(escapeHtml(tr(runtime[n.runtime_state])));
+
+  let message = d.message || "";
+  if (status === "Pending") message = tr("nodes.stack_pending_hint");
+  if (status === "Queued" && !message) message = tr("nodes.stack_queued_hint");
+  if (canceled && !message) message = tr("nodes.stack_canceled_hint");
+  if (canceling && !message) message = tr("nodes.stack_canceling_hint");
+  if (synced || failed) message = "";
+  const started = (active && !canceling && Number(d.started_at) > 0) ? String(Number(d.started_at)) : "";
+  let body = parts.join(' <span class="muted">&middot;</span> ');
+  if (started) body += '<span class="muted deploy-elapsed" data-started="' + escapeHtml(started) + '"></span>';
+  if (message) body += ' <span class="muted">&middot; ' + escapeHtml(message) + '</span>';
+  if (failed) {
+    const err = String(d.error || "").split("\n").filter(l => l.trim()).pop() || "";
+    if (err) body += ' <span class="muted" title="' + escapeHtml(String(d.error || "")) + '">&middot; ' + escapeHtml(err.length > 90 ? err.slice(0, 90) + "\u2026" : err) + '</span>';
+    body += nodeViewLogHtml(n.node_id, "deploy");
+  }
+  const canCancel = withCancel && !synced && !failed && !canceled && !canceling;
+  const cancel = canCancel
+    ? '<button type="button" class="secondary deploy-cancel-btn" data-cancel-node="' + nid + '">' + escapeHtml(tr("common.cancel")) + '</button>'
+    : "";
+  const cls = "deploy-strip" + (failed ? " failed" : "") + (canceled ? " canceled" : "") + (canceling ? " canceling" : "");
+  const bar = synced ? "" : deployBarHtml(d, failed || canceled);
+  return '<div class="' + cls + '">' + nodeStatusLineHtml("nodes.stack", dot, body, cancel) + bar + '</div>';
+}
+
+function nodeContainerRunning(c) {
+  const state = String((c && (c.state || c.status)) || "").toLowerCase();
+  return state === "running" || state.startsWith("running") || state === "up" || state.startsWith("up ");
+}
+
+// "4 / 4 containers"; the container names and states are in the tooltip.
+function fmtNodeContainers(list) {
+  if (!Array.isArray(list) || !list.length) return '<span class="muted">' + escapeHtml(tr("nodes.no_containers")) + '</span>';
+  const running = list.filter(nodeContainerRunning).length;
+  const tip = list.map(c => (c.name || c.service || "?") + ": " + (c.state || c.status || "unknown")).join(" \u00b7 ");
+  return '<span title="' + escapeHtml(tip) + '">' +
+    escapeHtml(tr("nodes.containers_count", { running: running, total: list.length })) + '</span>';
+}
+
+// Errors that are neither agent self-update nor stack failures stay visible on their own line.
+function renderNodeOtherError(n) {
+  const err = String(n.last_error || "");
+  if (!err || isSelfUpdateError(n)) return "";
+  return '<div class="msg err">' + escapeHtml(tr("nodes.last_error")) + ": " + escapeHtml(err) + nodeErrorTimeHtml(n.last_error_at) + '</div>';
 }
 """
 
