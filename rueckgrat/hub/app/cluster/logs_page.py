@@ -62,11 +62,11 @@ class LogsPage:
       <div class="log-verbosity">
         <label class="field">{{i18n:logs.log_level_label}}
           <select id="hubLogLevel" disabled>
-            <option value="debug">Debug</option>
-            <option value="info">Info</option>
-            <option value="warning">Warning</option>
-            <option value="error">Error</option>
-            <option value="critical">Critical</option>
+            <option value="debug">{{i18n:logs.level_debug}}</option>
+            <option value="info">{{i18n:logs.level_info}}</option>
+            <option value="warning">{{i18n:logs.level_warning}}</option>
+            <option value="error">{{i18n:logs.level_error}}</option>
+            <option value="critical">{{i18n:logs.level_critical}}</option>
           </select>
         </label>
         <span class="hint">{{i18n:logs.log_level_hint}}</span>
@@ -82,10 +82,10 @@ class LogsPage:
         <label class="field">{{i18n:logs.filter_lines}}
           <select id="logLevel">
             <option value="">{{i18n:common.all}}</option>
-            <option value="error">Error</option>
-            <option value="warn+">Warn+</option>
-            <option value="info+">Info+</option>
-            <option value="debug">Debug</option>
+            <option value="error">{{i18n:logs.level_error}}</option>
+            <option value="warn+">{{i18n:logs.level_warn_plus}}</option>
+            <option value="info+">{{i18n:logs.level_info_plus}}</option>
+            <option value="debug">{{i18n:logs.level_debug}}</option>
           </select>
         </label>
         <label class="field">{{i18n:analytics.time_range}}
@@ -187,11 +187,11 @@ function applyLogQueryFromUrl() {
 }
 
 function renderLogFilters(data) {
-  fillSelect(document.getElementById("logNode"), data.nodes || [], "All online nodes",
-    n => (n.hostname || n.node_id) + (n.online ? "" : " (offline)"), n => n.node_id);
+  fillSelect(document.getElementById("logNode"), data.nodes || [], tr("logs.all_online_nodes"),
+    n => (n.hostname || n.node_id) + (n.online ? "" : " " + tr("logs.offline_suffix")), n => n.node_id);
   for (const s of data.services || []) if (!logKnownServices.includes(s)) logKnownServices.push(s);
   logKnownServices.sort();
-  fillSelect(document.getElementById("logService"), logKnownServices, "All services", logServiceLabel, s => s);
+  fillSelect(document.getElementById("logService"), logKnownServices, tr("logs.all_services"), logServiceLabel, s => s);
 }
 
 function renderLogs(data) {
@@ -200,7 +200,7 @@ function renderLogs(data) {
   const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 24;
   const previousTop = view.scrollTop;
   if (!logEntries.length) {
-    view.innerHTML = '<div class="log-empty">No log lines match these filters.</div>';
+    view.innerHTML = '<div class="log-empty">' + escapeHtml(tr("logs.no_lines")) + '</div>';
   } else {
     view.innerHTML = logEntries.map(e => {
       const lvl = ["error", "warn", "info", "debug"].includes(e.level) ? " lvl-" + e.level : "";
@@ -219,8 +219,8 @@ function renderLogs(data) {
   banner.textContent = warnings.map(w => (w.node || w.node_id) + ": " + w.message).join(" · ");
   banner.classList.toggle("hidden", !warnings.length);
 
-  let count = logEntries.length + (logEntries.length === 1 ? " line" : " lines");
-  if (data.truncated) count += " (showing the newest ones)";
+  let count = tr(logEntries.length === 1 ? "logs.line_one" : "logs.line_many", { count: logEntries.length });
+  if (data.truncated) count += " " + tr("logs.showing_newest");
   document.getElementById("logCount").textContent = count;
 }
 
@@ -234,7 +234,7 @@ function updateLogState() {
   const el = document.getElementById("logState");
   if (!live) { el.textContent = ""; el.className = ""; return; }
   const paused = logScrolledUp();
-  el.textContent = paused ? "Live paused while scrolled up" : "Live · refreshing every 3 s";
+  el.textContent = paused ? tr("logs.live_paused") : tr("logs.live_refreshing");
   el.className = paused ? "log-paused" : "";
 }
 
@@ -249,7 +249,7 @@ async function loadLogs() {
   } catch (err) {
     if (err.message !== "Unauthorized") {
       const banner = document.getElementById("logBanner");
-      banner.textContent = "Could not load logs: " + err.message;
+      banner.textContent = tr("logs.load_failed", { err: err.message });
       banner.classList.remove("hidden");
     }
   } finally {
@@ -287,9 +287,9 @@ function formatLogsText() {
 }
 document.getElementById("logCopy").addEventListener("click", async e => {
   const btn = e.currentTarget;
-  btn.textContent = (await copyToClipboard(formatLogsText())) ? "Copied" : "Copy failed";
+  btn.textContent = (await copyToClipboard(formatLogsText())) ? tr("common.copied") : tr("common.copy_failed");
   clearTimeout(btn._copyTimer);
-  btn._copyTimer = setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+  btn._copyTimer = setTimeout(() => { btn.textContent = tr("common.copy"); }, 1200);
 });
 document.getElementById("logDownload").addEventListener("click", () => {
   const text = formatLogsText();

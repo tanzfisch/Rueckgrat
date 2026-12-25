@@ -73,7 +73,7 @@ class DebugPage:
       <p class="dbg-hint" id="maintWindow">{{i18n:common.loading}}</p>
       <table class="dbg-table" id="maintJobs">
         <thead><tr><th>{{i18n:debug.col_job}}</th><th>{{i18n:debug.col_done}}</th><th>{{i18n:debug.col_waiting}}</th><th>{{i18n:debug.col_details}}</th></tr></thead>
-        <tbody><tr><td colspan="4" class="dbg-empty">Loading...</td></tr></tbody>
+        <tbody><tr><td colspan="4" class="dbg-empty">{{i18n:common.loading}}</td></tr></tbody>
       </table>
       <div class="dbg-filters">
         <label class="field">{{i18n:debug.col_job}}
@@ -113,10 +113,16 @@ function dbgDuration(seconds) {
   return Math.floor(m / 60) + " h " + (m % 60) + " min";
 }
 
+function dbgStatusText(status) {
+  const key = "protocols.status_" + String(status || "").trim();
+  const text = tr(key);
+  return text === key ? String(status || "").replace(/_/g, " ") : text;
+}
+
 function dbgStatusBadge(status) {
   const s = status || "-";
   const cls = s === "done" ? "ok" : (s === "running" ? "run" : (s === "done_with_warnings" ? "warn" : (s === "failed" ? "err" : "")));
-  return '<span class="dbg-badge ' + cls + '">' + escapeHtml(s.replace(/_/g, " ")) + '</span>';
+  return '<span class="dbg-badge ' + cls + '">' + escapeHtml(s === "-" ? s : dbgStatusText(s)) + '</span>';
 }
 """
 
@@ -195,11 +201,10 @@ function fillDbgSelect(select, values, allLabel) {
 
 function renderMaintenance(data) {
   const w = data.window || {};
-  let windowText = "Nightly window " + dbgDash(w.start) + "\u2013" + dbgDash(w.end) + " (each user's timezone), at most " +
-    dbgDash(w.batch) + " items per job and user and night. ";
+  let windowText = tr("debug.window_nightly", { start: dbgDash(w.start), end: dbgDash(w.end), batch: dbgDash(w.batch) }) + " ";
   windowText += w.interval_minutes > 0
-    ? "During the day every " + w.interval_minutes + " min, at most " + dbgDash(w.small_batch) + " items per job and user."
-    : "No runs during the day.";
+    ? tr("debug.window_day", { interval: w.interval_minutes, batch: dbgDash(w.small_batch) })
+    : tr("debug.window_no_day");
   document.getElementById("maintWindow").textContent = windowText;
 
   const jobs = data.jobs || [];
@@ -208,9 +213,9 @@ function renderMaintenance(data) {
     const c = maintCounts(j.status);
     return "<tr><td>" + escapeHtml(j.name) + "</td><td>" + escapeHtml(c.done) + "</td><td>" + escapeHtml(c.waiting) +
       '</td><td class="muted">' + escapeHtml(c.details) + "</td></tr>";
-  }).join("") : '<tr><td colspan="4" class="dbg-empty">No maintenance jobs</td></tr>';
-  fillDbgSelect(document.getElementById("maintJob"), jobs.map(j => j.name), "All jobs");
-  fillDbgSelect(document.getElementById("maintUser"), data.users || [], "All users");
+  }).join("") : '<tr><td colspan="4" class="dbg-empty">' + escapeHtml(tr("debug.no_jobs")) + '</td></tr>';
+  fillDbgSelect(document.getElementById("maintJob"), jobs.map(j => j.name), tr("debug.all_jobs"));
+  fillDbgSelect(document.getElementById("maintUser"), data.users || [], tr("debug.all_users"));
   renderMaintenanceRun(data.run || {});
 }
 
@@ -219,26 +224,24 @@ function renderMaintenanceRun(run) {
   const button = document.getElementById("maintRun");
   button.disabled = !!run.running;
   const req = run.request || {};
-  const what = [req.job ? "job " + req.job : "all jobs", req.all ? "all waiting" : "one night's batch",
-                req.user ? "user " + req.user : "all users"].join(", ");
+  const what = [req.job ? tr("debug.job_named", { job: req.job }) : tr("debug.all_jobs_lower"), req.all ? tr("debug.all_waiting") : tr("debug.one_night_batch"),
+                req.user ? tr("debug.user_named", { user: req.user }) : tr("debug.all_users_lower")].join(", ");
   if (run.running) {
-    el.innerHTML = '<span class="dbg-badge run">running</span> Maintenance run started ' + escapeHtml(dbgDash(run.started_at)) +
-      " UTC (" + escapeHtml(what) + "). It waits while a reply is being made.";
+    el.innerHTML = '<span class="dbg-badge run">' + escapeHtml(tr("debug.run_running")) + '</span> ' + escapeHtml(tr("debug.run_started", { time: dbgDash(run.started_at), what: what }));
   } else if (run.started_at) {
-    const badge = run.error ? '<span class="dbg-badge err">failed</span>'
-      : (run.completed === false ? '<span class="dbg-badge warn">stopped</span>' : '<span class="dbg-badge ok">finished</span>');
-    let text = badge + " Last manual run " + escapeHtml(dbgDash(run.finished_at)) + " UTC (" + escapeHtml(what) + ", took " +
-      escapeHtml(dbgDuration(dbgSeconds(run.started_at, run.finished_at))) + ")";
+    const badge = run.error ? '<span class="dbg-badge err">' + escapeHtml(tr("debug.run_failed")) + '</span>'
+      : (run.completed === false ? '<span class="dbg-badge warn">' + escapeHtml(tr("debug.run_stopped")) + '</span>' : '<span class="dbg-badge ok">' + escapeHtml(tr("debug.run_finished")) + '</span>');
+    let text = badge + " " + escapeHtml(tr("debug.last_manual_run", { time: dbgDash(run.finished_at), what: what, duration: dbgDuration(dbgSeconds(run.started_at, run.finished_at)) }));
     if (run.error) text += ': <span style="color:#f87171">' + escapeHtml(run.error) + "</span>";
     const changes = [];
     for (const name of Object.keys(run.after || {})) {
       const b = maintCounts((run.before || {})[name]), a = maintCounts(run.after[name]);
-      changes.push(escapeHtml(name) + " waiting " + escapeHtml(b.waiting) + " \u2192 " + escapeHtml(a.waiting));
+      changes.push(escapeHtml(tr("debug.waiting_change", { name: name, before: b.waiting, after: a.waiting })));
     }
     if (changes.length) text += '<div class="muted">' + changes.join(" \u00b7 ") + "</div>";
     el.innerHTML = text;
   } else {
-    el.innerHTML = '<span class="muted">No manual run since the hub started.</span>';
+    el.innerHTML = '<span class="muted">' + escapeHtml(tr("debug.no_manual_run")) + '</span>';
   }
   if (run.running && !maintTimer) maintTimer = setInterval(loadMaintenance, MAINT_POLL_MS);
   if (!run.running && maintTimer) { clearInterval(maintTimer); maintTimer = null; }
@@ -253,7 +256,7 @@ async function loadMaintenance() {
   } catch (err) {
     if (err.message !== "Unauthorized") {
       const el = document.getElementById("maintState");
-      el.textContent = "Could not load: " + err.message;
+      el.textContent = tr("protocols.load_failed", { err: err.message });
       el.className = "dbg-state err";
     }
   }

@@ -45,8 +45,8 @@ class ClusterPage:
           <div class="adv-grid adv-grid-access">
             <label class="field">{{i18n:cluster.signup_mode}}
               <select id="advSignupMode">
-                <option value="open">open</option>
-                <option value="invite">invite</option>
+                <option value="open">{{i18n:common.opt_open}}</option>
+                <option value="invite">{{i18n:common.opt_invite}}</option>
               </select>
             </label>
             <label class="field">{{i18n:cluster.hub_port}}
@@ -54,15 +54,15 @@ class ClusterPage:
             </label>
             <label class="field">{{i18n:cluster.hub_docs}}
               <select id="advHubDocs">
-                <option value="false">false</option>
-                <option value="true">true</option>
+                <option value="false">{{i18n:common.opt_false}}</option>
+                <option value="true">{{i18n:common.opt_true}}</option>
               </select>
             </label>
             <label class="field field-span2">{{i18n:cluster.fetch_allow}}
-              <input id="advHubFetchAllow" placeholder="Public only when blank (e.g. 192.168.2.0/24, private)" title="Blank: the hub may fetch public websites only; local/LAN, loopback and link-local targets are blocked. Comma-separated IPs or CIDRs (e.g. 192.168.2.0/24, 127.0.0.1), exact host names (e.g. nas.local), or private (all private/LAN ranges) open those local targets.">
+              <input id="advHubFetchAllow" placeholder="{{i18n:cluster.fetch_allow_placeholder}}" title="{{i18n:cluster.fetch_allow_title}}">
             </label>
             <label class="field">{{i18n:cluster.hf_token}}
-              <input id="advHfToken" type="password" autocomplete="new-password" placeholder="Optional gated model token">
+              <input id="advHfToken" type="password" autocomplete="new-password" placeholder="{{i18n:cluster.hf_token_placeholder}}">
             </label>
           </div>
           <div class="adv-check">
@@ -78,26 +78,26 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_https}}</summary>
           <div class="adv-grid">
-            <label class="field">Caddy HTTPS proxy
+            <label class="field">{{i18n:cluster.caddy_https_proxy}}
               <select id="advCaddyEnabled">
-                <option value="true">true</option>
-                <option value="false">false</option>
+                <option value="true">{{i18n:common.opt_true}}</option>
+                <option value="false">{{i18n:common.opt_false}}</option>
               </select>
             </label>
-            <label class="field">Caddy HTTPS port (not 8443)
+            <label class="field">{{i18n:cluster.caddy_https_port}}
               <input id="advCaddyHttpsPort" type="number" min="1" max="65535" placeholder="443">
             </label>
-            <label class="field">Caddy HTTP port
+            <label class="field">{{i18n:cluster.caddy_http_port}}
               <input id="advCaddyHttpPort" type="number" min="1" max="65535" placeholder="80">
             </label>
-            <label class="field">Hub hostname (HUB_HOST)
+            <label class="field">{{i18n:cluster.hub_hostname}}
               <input id="advCaddyHost" placeholder="rueckgrat.hub">
             </label>
-            <label class="field" style="grid-column:1 / -1">Extra LAN hosts / IPs for Caddy &amp; TLS cert
-              <input id="advCaddyExtraHosts" placeholder="Optional comma-separated hostnames or IPs (e.g. 192.168.2.39, hub.lan)">
+            <label class="field" style="grid-column:1 / -1">{{i18n:cluster.caddy_extra_hosts}}
+              <input id="advCaddyExtraHosts" placeholder="{{i18n:cluster.caddy_extra_hosts_placeholder}}">
             </label>
-            <label class="field" style="grid-column:1 / -1">Caddy certificate SHA-256 fingerprint
-              <input id="advCaddyFingerprint" readonly placeholder="Generated automatically on first Hub render">
+            <label class="field" style="grid-column:1 / -1">{{i18n:cluster.caddy_fingerprint}}
+              <input id="advCaddyFingerprint" readonly placeholder="{{i18n:cluster.caddy_fingerprint_placeholder}}">
             </label>
           </div>
         </details>
@@ -105,25 +105,25 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_maint_tasks}}</summary>
           <div class="adv-grid">
-            <label class="field">Maintenance start (HH:MM)
+            <label class="field">{{i18n:cluster.maint_start}}
               <input id="advMaintStart" placeholder="02:00">
             </label>
-            <label class="field">Maintenance end (HH:MM)
+            <label class="field">{{i18n:cluster.maint_end}}
               <input id="advMaintEnd" placeholder="05:00">
             </label>
-            <label class="field">Nightly batch size
+            <label class="field">{{i18n:cluster.maint_batch}}
               <input id="advMaintBatch" type="number" min="1" placeholder="50">
             </label>
-            <label class="field">Daytime interval (min, 0=off)
+            <label class="field">{{i18n:cluster.maint_interval}}
               <input id="advMaintInterval" type="number" min="0" placeholder="15">
             </label>
-            <label class="field">Daytime small batch
+            <label class="field">{{i18n:cluster.maint_small_batch}}
               <input id="advMaintSmallBatch" type="number" min="1" placeholder="10">
             </label>
-            <label class="field">Max open tasks per user
+            <label class="field">{{i18n:cluster.tasks_max}}
               <input id="advTasksMax" type="number" min="1" placeholder="20">
             </label>
-            <label class="field">Min task repeat interval (min)
+            <label class="field">{{i18n:cluster.tasks_min_interval}}
               <input id="advTasksMinInterval" type="number" min="1" placeholder="15">
             </label>
           </div>
@@ -132,17 +132,17 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_file_sharing}}</summary>
           <div class="adv-grid">
-            <label class="field">File share kind
+            <label class="field">{{i18n:cluster.file_share_kind}}
               <select id="advFileShare">
-                <option value="none">none</option>
+                <option value="none">{{i18n:common.opt_none}}</option>
                 <option value="webdav">webdav</option>
                 <option value="smb">smb</option>
               </select>
             </label>
-            <label class="field">SMB port
+            <label class="field">{{i18n:cluster.smb_port}}
               <input id="advSmbPort" type="number" min="1" max="65535" placeholder="445">
             </label>
-            <label class="field" style="grid-column:1 / -1">File share exclude patterns
+            <label class="field" style="grid-column:1 / -1">{{i18n:cluster.file_share_exclude}}
               <input id="advFileShareExclude" placeholder=".venv,venv,__pycache__,node_modules,...">
             </label>
           </div>
@@ -151,16 +151,16 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_jobs}}</summary>
           <div class="adv-grid">
-            <label class="field">Job worker max calls
+            <label class="field">{{i18n:cluster.job_max_calls}}
               <input id="advJobCalls" type="number" min="1" placeholder="1000">
             </label>
-            <label class="field">Job worker max minutes
+            <label class="field">{{i18n:cluster.job_max_minutes}}
               <input id="advJobMinutes" type="number" min="1" placeholder="480">
             </label>
-            <label class="field">Job worker JSON mode
+            <label class="field">{{i18n:cluster.job_json_mode}}
               <select id="advJobJson">
-                <option value="true">true</option>
-                <option value="false">false</option>
+                <option value="true">{{i18n:common.opt_true}}</option>
+                <option value="false">{{i18n:common.opt_false}}</option>
               </select>
             </label>
           </div>
@@ -169,13 +169,13 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_sandbox}}</summary>
           <div class="adv-grid">
-            <label class="field">Sandbox runtime
+            <label class="field">{{i18n:cluster.sandbox_runtime}}
               <input id="advSandboxRuntime" placeholder="runsc">
             </label>
-            <label class="field">Sandbox idle minutes
+            <label class="field">{{i18n:cluster.sandbox_idle}}
               <input id="advSandboxIdle" type="number" min="1" placeholder="1440">
             </label>
-            <label class="field">Sandbox backup max MB (0=off)
+            <label class="field">{{i18n:cluster.sandbox_backup_mb}}
               <input id="advSandboxBackupMb" type="number" min="0" placeholder="0">
             </label>
           </div>
@@ -184,8 +184,8 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_indexing}}</summary>
           <div class="adv-grid">
-            <label class="field">Max indexed file size (KB)
-              <input id="advIndexMaxKb" type="number" min="1" placeholder="256" title="Project files larger than this are skipped when the project index is built (HUB_INDEX_MAX_KB).">
+            <label class="field">{{i18n:cluster.index_max_kb}}
+              <input id="advIndexMaxKb" type="number" min="1" placeholder="256" title="{{i18n:cluster.index_max_kb_title}}">
             </label>
           </div>
         </details>
@@ -193,16 +193,16 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_cameras}}</summary>
           <div class="adv-grid">
-            <label class="field">Camera event retention (days)
+            <label class="field">{{i18n:cluster.camera_event_days}}
               <input id="advCamEventDays" type="number" min="1" placeholder="14">
             </label>
-            <label class="field">Camera detection
+            <label class="field">{{i18n:cluster.camera_detection}}
               <select id="advCamDetection">
-                <option value="true">true</option>
-                <option value="false">false</option>
+                <option value="true">{{i18n:common.opt_true}}</option>
+                <option value="false">{{i18n:common.opt_false}}</option>
               </select>
             </label>
-            <label class="field">go2rtc API port
+            <label class="field">{{i18n:cluster.go2rtc_port}}
               <input id="advGo2rtcPort" type="number" min="1" max="65535" placeholder="1984">
             </label>
           </div>
@@ -246,10 +246,10 @@ class ClusterPage:
           <span class="muted" style="font-size:.85rem">{{i18n:cluster.nomad_desc}}</span>
         </div>
         <div id="nomadFields" class="nomad-fields hidden">
-          <label class="field nomad-url-field">NOMAD host / URL
-            <input id="nomadUrl" placeholder="192.168.2.158 or http://192.168.2.158:8080">
+          <label class="field nomad-url-field">{{i18n:cluster.nomad_url}}
+            <input id="nomadUrl" placeholder="{{i18n:cluster.nomad_url_placeholder}}">
           </label>
-          <label class="field nomad-port-field">Meilisearch port
+          <label class="field nomad-port-field">{{i18n:cluster.meili_port}}
             <input id="nomadMeiliPort" type="number" min="1" max="65535" placeholder="8600">
           </label>
           <div class="field" style="grid-column:1 / -1"><span id="nomadResolved" class="muted" style="font-size:.85rem"></span></div>
@@ -263,13 +263,13 @@ class ClusterPage:
         </div>
         <div id="cfFields" class="nomad-fields hidden">
           <label class="field cf-host-field">{{i18n:cluster.public_hostname}}
-            <input id="advCfHostname" placeholder="Optional, e.g. hub.example.com">
+            <input id="advCfHostname" placeholder="{{i18n:cluster.public_hostname_placeholder}}">
           </label>
           <label class="field cf-addr-field">{{i18n:cluster.run_on_node}}
-            <select id="advCfNodeId"><option value="">Hub</option></select>
+            <select id="advCfNodeId"><option value="">{{i18n:cluster.hub_option}}</option></select>
           </label>
           <label class="field cf-token-field">{{i18n:cluster.tunnel_token}}
-            <input id="advCfToken" type="password" autocomplete="new-password" placeholder="Optional Cloudflare tunnel token">
+            <input id="advCfToken" type="password" autocomplete="new-password" placeholder="{{i18n:cluster.tunnel_token_placeholder}}">
           </label>
         </div>
       </div>
@@ -304,20 +304,20 @@ class ClusterPage:
 """
 
     _SCRIPT = r"""function fmtHardware(hw) {
-  if (!hw || !Object.keys(hw).length) return "Hardware pending first heartbeat";
+  if (!hw || !Object.keys(hw).length) return tr("cluster.hw_pending");
   const parts = [];
-  if (hw.cpu_cores) parts.push(hw.cpu_cores + " CPU");
+  if (hw.cpu_cores) parts.push(tr("cluster.hw_cpu", { count: hw.cpu_cores }));
   const ramMb = hw.ram_total_mb || hw.memory_total_mb || 0;
-  if (ramMb) parts.push((ramMb / 1024).toFixed(1) + " GB RAM");
+  if (ramMb) parts.push(tr("cluster.hw_ram", { gb: (ramMb / 1024).toFixed(1) }));
   const diskFreeGb = hw.disk_free_gb || (hw.disk_free_mb ? hw.disk_free_mb / 1024 : 0);
-  if (diskFreeGb) parts.push(Math.round(diskFreeGb) + " GB free");
+  if (diskFreeGb) parts.push(tr("cluster.hw_disk_free", { gb: Math.round(diskFreeGb) }));
   if (Array.isArray(hw.gpus) && hw.gpus.length) {
     parts.push(hw.gpus.map(g => {
       const vramMb = g.vram_total_mb || g.vram_mb || 0;
       return g.name + (vramMb ? " (" + Math.round(vramMb / 1024) + " GB)" : "");
     }).join(", "));
   }
-  return parts.join(" · ") || "No hardware data";
+  return parts.join(" · ") || tr("cluster.hw_none");
 }
 
 
@@ -376,14 +376,14 @@ function saveClusterName() {
 async function doSaveClusterName() {
   const name = document.getElementById("setClusterName").value.trim();
   if (!clusterNameDirty) return true;
-  showAutosaveMsg("clusterNameMsg", "Saving\u2026", "");
+  showAutosaveMsg("clusterNameMsg", tr("common.saving"), "");
   try {
     const saved = await putDeferredSettings({ cluster_name: name });
     clusterNameDirty = false;
     const cname = (saved && saved.cluster_name) || name;
     document.getElementById("headerCluster").textContent = cname ? ("\u00b7 " + cname) : "";
     document.title = cname ? ("R\u00fcckgrat \u00b7 Cluster (" + cname + ")") : "R\u00fcckgrat \u00b7 Cluster";
-    showAutosaveMsg("clusterNameMsg", "Saved", "ok");
+    showAutosaveMsg("clusterNameMsg", tr("common.saved"), "ok");
     await loadState();
     return true;
   } catch (err) {
@@ -394,7 +394,7 @@ async function doSaveClusterName() {
 
 async function updateAgents(nodeId) {
   const msg = document.getElementById("agentUpdateMsg");
-  if (!nodeId && !confirm("Update the agent on every paired node to the latest GitHub release?")) return;
+  if (!nodeId && !confirm(tr("dash.confirm_update_agents"))) return;
   try {
     const res = await apiFetch("/api/cluster/agents/update", {
       method: "POST",
@@ -402,11 +402,11 @@ async function updateAgents(nodeId) {
     });
     const nodes = res.nodes || [];
     const text = nodes.length
-      ? ("Agent update to v" + nodes[0].version + " queued for " + nodes.map(n => n.hostname || n.node_id).join(", ") + "; applied on the next heartbeat.")
-      : "No paired nodes to update.";
+      ? tr("cluster.agent_update_queued", { version: nodes[0].version, nodes: nodes.map(n => n.hostname || n.node_id).join(", ") })
+      : tr("cluster.no_nodes_to_update");
     if (msg) { msg.className = "msg ok"; msg.textContent = text; } else { alert(text); }
   } catch (err) {
-    if (msg) { msg.className = "msg err"; msg.textContent = err.message; } else { alert("Agent update failed: " + err.message); }
+    if (msg) { msg.className = "msg err"; msg.textContent = err.message; } else { alert(tr("cluster.agent_update_failed", { err: err.message })); }
   }
 }
 let hfTokenSet = false;
@@ -451,8 +451,8 @@ function updateHfTokenNotice() {
     return;
   }
   box.innerHTML =
-    "Gated model selected (" + escapeHtml(gated.join(", ")) + ") requires a Hugging Face token &mdash; " +
-    '<a href="#" style="color:inherit;text-decoration:underline" onclick="jumpToHfToken(event)">set HF Token in Cluster Advanced</a>.';
+    escapeHtml(tr("cluster.gated_model_selected", { models: gated.join(", ") })) + " &mdash; " +
+    '<a href="#" style="color:inherit;text-decoration:underline" onclick="jumpToHfToken(event)">' + escapeHtml(tr("cluster.set_hf_token")) + '</a>.';
   box.classList.remove("hidden");
 }
 
@@ -481,7 +481,7 @@ function renderSettings(s) {
   const hfInput = document.getElementById("advHfToken");
   if (hfInput) {
     hfInput.value = "";
-    hfInput.placeholder = adv.hf_token_set ? "****************" : "Optional gated model token";
+    hfInput.placeholder = adv.hf_token_set ? "****************" : tr("cluster.hf_token_placeholder");
   }
   setVal("advCaddyEnabled", adv.caddy_enabled || "true");
   setVal("advCaddyHttpsPort", adv.caddy_https_port ?? 443);
@@ -497,7 +497,7 @@ function renderSettings(s) {
   const cfInput = document.getElementById("advCfToken");
   if (cfInput) {
     cfInput.value = "";
-    cfInput.placeholder = adv.cloudflare_tunnel_token_set ? "****************" : "Optional Cloudflare tunnel token";
+    cfInput.placeholder = adv.cloudflare_tunnel_token_set ? "****************" : tr("cluster.tunnel_token_placeholder");
   }
   setVal("advMaintStart", adv.maintenance_start || "02:00");
   setVal("advMaintEnd", adv.maintenance_end || "05:00");
@@ -526,12 +526,12 @@ function renderPeerCard(peer, prefix) {
   const idAttr = prefix + "_" + escapeHtml(peer.node_id || url).replace(/[^a-zA-Z0-9_-]/g, "_");
   const isWorker = peer.mode === "worker";
   const clusterNote = isWorker
-    ? ' <span class="muted">(already configured' + (peer.cluster_name ? ' &middot; cluster ' + escapeHtml(peer.cluster_name) : '') + ')</span>'
+    ? ' <span class="muted">(' + escapeHtml(peer.cluster_name ? tr("cluster.already_configured_cluster", { cluster: peer.cluster_name }) : tr("cluster.already_configured")) + ')</span>'
     : '';
   const actions = isWorker
-    ? '<button type="button" data-pair-url="' + escapeHtml(url) + '">Reconnect</button>'
-    : '<input id="code_' + idAttr + '" style="width:120px" placeholder="6-digit code" maxlength="12">' +
-      '<button type="button" data-pair-url="' + escapeHtml(url) + '" data-code-input="code_' + idAttr + '">Approve &amp; Pair</button>';
+    ? '<button type="button" data-pair-url="' + escapeHtml(url) + '">' + escapeHtml(tr("cluster.reconnect")) + '</button>'
+    : '<input id="code_' + idAttr + '" style="width:120px" placeholder="' + escapeHtml(tr("cluster.pairing_code_placeholder")) + '" maxlength="12">' +
+      '<button type="button" data-pair-url="' + escapeHtml(url) + '" data-code-input="code_' + idAttr + '">' + escapeHtml(tr("cluster.approve_pair")) + '</button>';
   return (
     '<div class="peer-row">' +
       '<div>' +
@@ -552,18 +552,18 @@ function renderExistingPeers(peers) {
     return;
   }
   if (!peers.length) {
-    el.innerHTML = '<p class="muted" style="margin-top:.6rem">No existing worker nodes found on the LAN.</p>';
+    el.innerHTML = '<p class="muted" style="margin-top:.6rem">' + escapeHtml(tr("cluster.no_existing_workers")) + '</p>';
     return;
   }
   el.innerHTML =
-    '<div class="muted" style="margin:.75rem 0 .35rem;font-weight:600">Existing nodes on the LAN</div>' +
+    '<div class="muted" style="margin:.75rem 0 .35rem;font-weight:600">' + escapeHtml(tr("cluster.existing_nodes_lan")) + '</div>' +
     peers.map(p => renderPeerCard(p, "existing")).join("");
 }
 
 function renderPeers(peers) {
   const el = document.getElementById("peersList");
   if (!peers.length) {
-    el.innerHTML = '<p class="muted">No unpaired LAN nodes discovered yet.</p>';
+    el.innerHTML = '<p class="muted">' + escapeHtml(tr("cluster.no_unpaired_discovered")) + '</p>';
     return;
   }
   const active = document.activeElement;
@@ -630,7 +630,7 @@ function nodeDiskFreeGb(n) {
 
 function nodeOptionLabel(n) {
   const vram = nodeVramGb(n);
-  return (n.hostname || n.node_id) + (vram > 0 ? " (" + Math.round(vram) + " GB GPU)" : " (no GPU)");
+  return (n.hostname || n.node_id) + (vram > 0 ? " (" + tr("cluster.gb_gpu", { gb: Math.round(vram) }) + ")" : " (" + tr("cluster.no_gpu") + ")");
 }
 
 function featureServices(f) {
@@ -644,12 +644,27 @@ function allServiceIds() {
   return ids;
 }
 
+// Catalog labels and descriptions come from the Hub in English; translate them by id.
+function catalogText(kind, id, fallback) {
+  const key = "catalog." + kind + "." + id;
+  const text = tr(key);
+  return text === key ? (fallback || "") : text;
+}
+
 function serviceLabel(role) {
   for (const f of setupFeatures) {
     const sv = featureServices(f).find(x => x.id === role);
-    if (sv) return sv.label;
+    if (sv) return catalogText("role", role, sv.label);
   }
-  return role;
+  return catalogText("role", role, role);
+}
+
+function featureLabel(f) {
+  return catalogText("feature", f.id, f.label);
+}
+
+function featureDescription(f) {
+  return catalogText("feature_desc", f.id, f.description);
 }
 
 function nodeName(nodeId) {
@@ -658,7 +673,7 @@ function nodeName(nodeId) {
 }
 
 function serviceDescription(sv) {
-  return ROLE_DESCRIPTIONS[sv.id] || sv.description || "";
+  return catalogText("role_desc", sv.id, ROLE_DESCRIPTIONS[sv.id] || sv.description || "");
 }
 
 function findModelChoice(slot, modelId) {
@@ -711,8 +726,8 @@ function modelOptionLabel(choice, isImage) {
     const short = choice.comment.length > 42 ? choice.comment.slice(0, 42) + "..." : choice.comment;
     parts.push(short);
   }
-  if ((choice.vram_gb || 0) > 0) parts.push((choice.vram_gb || 0).toFixed(1) + " GB VRAM");
-  if ((choice.disk_gb || 0) > 0) parts.push((choice.disk_gb || 0).toFixed(1) + " GB HDD");
+  if ((choice.vram_gb || 0) > 0) parts.push(tr("cluster.gb_vram", { gb: (choice.vram_gb || 0).toFixed(1) }));
+  if ((choice.disk_gb || 0) > 0) parts.push(tr("cluster.gb_hdd", { gb: (choice.disk_gb || 0).toFixed(1) }));
   return parts.length ? (choice.id + " (" + parts.join(" · ") + ")") : choice.id;
 }
 
@@ -731,13 +746,13 @@ function renderModelSelect(slot, label, currentVal, disabled, isImage) {
 
 function renderServiceModels(roleId, checked, models) {
   if (roleId === "llama") {
-    return '<div class="service-models">' + renderModelSelect("llama", "Model", models.llama || "", !checked, false) + renderServiceAdvancedToggle(roleId) + '</div>';
+    return '<div class="service-models">' + renderModelSelect("llama", tr("cluster.model"), models.llama || "", !checked, false) + renderServiceAdvancedToggle(roleId) + '</div>';
   }
   if (roleId === "instruct_llama") {
-    return '<div class="service-models">' + renderModelSelect("instruct_llama", "Model", models.instruct_llama || "", !checked, false) + renderServiceAdvancedToggle(roleId) + '</div>';
+    return '<div class="service-models">' + renderModelSelect("instruct_llama", tr("cluster.model"), models.instruct_llama || "", !checked, false) + renderServiceAdvancedToggle(roleId) + '</div>';
   }
   if (roleId === "tts") {
-    return '<div class="service-models">' + renderModelSelect("tts", "Model", models.tts || "", !checked, false) + '</div>';
+    return '<div class="service-models">' + renderModelSelect("tts", tr("cluster.model"), models.tts || "", !checked, false) + '</div>';
   }
   if (roleId === "image_gen") {
     return (
@@ -758,8 +773,8 @@ function roleResourceHint(role, estimates) {
   const e = map[role];
   if (!e) return "";
   const parts = [];
-  if ((e.vram_gb || 0) > 0) parts.push((e.vram_gb || 0).toFixed(1) + " GB VRAM");
-  if ((e.disk_gb || 0) > 0) parts.push((e.disk_gb || 0).toFixed(1) + " GB HDD");
+  if ((e.vram_gb || 0) > 0) parts.push(tr("cluster.gb_vram", { gb: (e.vram_gb || 0).toFixed(1) }));
+  if ((e.disk_gb || 0) > 0) parts.push(tr("cluster.gb_hdd", { gb: (e.disk_gb || 0).toFixed(1) }));
   return parts.join(" \u00b7 ");
 }
 
@@ -810,7 +825,7 @@ function updateNomadFields() {
   const out = document.getElementById("nomadResolved");
   if (!enabled) { out.textContent = ""; return; }
   const typed = (document.getElementById("nomadUrl").value || "").trim();
-  out.textContent = typed ? "" : "Enter the address of the Project NOMAD server, e.g. 192.168.2.158.";
+  out.textContent = typed ? "" : tr("cluster.nomad_enter_address");
 }
 
 function readNomadSetup() {
@@ -823,9 +838,9 @@ function readNomadSetup() {
 
 
 const SERVICE_ADVANCED = {
-  llama: { title: "Primary LLM Advanced", port: "llama_server_port", portLabel: "LLM server port", portDefault: 8080, tuning: true, slot: "llama" },
-  instruct_llama: { title: "Instruct Model Advanced", port: "instruct_server_port", portLabel: "Instruct server port", portDefault: 8081, tuning: true, slot: "instruct_llama" },
-  stt: { title: "Speech-to-Text Advanced", port: "stt_workers", portLabel: "STT workers", portDefault: 4, tuning: false },
+  llama: { titleKey: "cluster.adv_primary_llm", port: "llama_server_port", portLabelKey: "cluster.llm_server_port", portDefault: 8080, tuning: true, slot: "llama" },
+  instruct_llama: { titleKey: "cluster.adv_instruct", port: "instruct_server_port", portLabelKey: "cluster.instruct_server_port", portDefault: 8081, tuning: true, slot: "instruct_llama" },
+  stt: { titleKey: "cluster.adv_stt", port: "stt_workers", portLabelKey: "cluster.stt_workers", portDefault: 4, tuning: false },
 };
 const TUNING_KEYS = ["max_context", "gpu_layers", "flash_attn", "temp", "n_parallel", "extra_args"];
 
@@ -844,7 +859,7 @@ function serviceTuningDefaults(service) {
 function renderServiceAdvancedToggle(service) {
   if (!SERVICE_ADVANCED[service]) return "";
   const open = !!serviceAdvOpen[service];
-  return '<button type="button" class="secondary service-adv-toggle" data-service-adv="' + escapeHtml(service) + '" aria-expanded="' + (open ? "true" : "false") + '">Advanced ' + (open ? "\u25be" : "\u25b8") + '</button>';
+  return '<button type="button" class="secondary service-adv-toggle" data-service-adv="' + escapeHtml(service) + '" aria-expanded="' + (open ? "true" : "false") + '">' + escapeHtml(tr("cluster.advanced")) + ' ' + (open ? "\u25be" : "\u25b8") + '</button>';
 }
 
 function serviceAdvancedDefaults(service) {
@@ -877,7 +892,7 @@ function renderServiceAdvancedPanel(service) {
     const v = saved[key];
     return (v === undefined || v === null || String(v).trim() === "") ? d[key] : v;
   };
-  let fields = '<label class="field">' + spec.portLabel + '<input data-ss="' + service + '.' + spec.port + '" type="number" min="1"' + (spec.tuning ? ' max="65535"' : '') + ' value="' + escapeHtml(shown(spec.port)) + '"></label>';
+  let fields = '<label class="field">' + escapeHtml(tr(spec.portLabelKey)) + '<input data-ss="' + service + '.' + spec.port + '" type="number" min="1"' + (spec.tuning ? ' max="65535"' : '') + ' value="' + escapeHtml(shown(spec.port)) + '"></label>';
   if (spec.tuning) {
     const flash = String(shown("flash_attn"));
     const flashOpts = ["on", "off", "auto"];
@@ -894,10 +909,10 @@ function renderServiceAdvancedPanel(service) {
   }
   return (
     '<div class="service-adv' + (open ? "" : " hidden") + '" data-service-adv-panel="' + escapeHtml(service) + '">' +
-      '<div class="node-adv-title">' + spec.title + '</div>' +
+      '<div class="node-adv-title">' + escapeHtml(tr(spec.titleKey)) + '</div>' +
       '<div class="adv-grid">' + fields + '</div>' +
       '<div class="row" style="margin-top:.6rem">' +
-        '<button type="button" class="secondary service-adv-reset" data-service-adv-reset="' + escapeHtml(service) + '">Reset to defaults</button>' +
+        '<button type="button" class="secondary service-adv-reset" data-service-adv-reset="' + escapeHtml(service) + '">' + escapeHtml(tr("cluster.reset_defaults")) + '</button>' +
       '</div>' +
     '</div>'
   );
@@ -955,7 +970,7 @@ function renderSetup(features, nodes, activeRoles) {
   activeRoleAssignments = activeRoles || {};
   const el = document.getElementById("setupFeatures");
   if (!setupFeatures.length) {
-    el.innerHTML = '<p class="muted">No features available.</p>';
+    el.innerHTML = '<p class="muted">' + escapeHtml(tr("cluster.no_features")) + '</p>';
     return;
   }
   const activeEl = document.activeElement;
@@ -981,14 +996,14 @@ function renderSetup(features, nodes, activeRoles) {
         target = activeRoleAssignments[sv.id] || "";
       }
       if (target && !nodes.some(n => n.node_id === target)) target = "";
-      const opts = '<option value="">Select node...</option>' + nodes.map(n =>
+      const opts = '<option value="">' + escapeHtml(tr("cluster.select_node")) + '</option>' + nodes.map(n =>
         '<option value="' + escapeHtml(n.node_id) + '"' + (n.node_id === target ? " selected" : "") + '>' + escapeHtml(nodeOptionLabel(n)) + '</option>'
       ).join("");
       return (
         '<div class="tree-item">' +
         '<div class="tree-child" data-role="' + rid + '" data-feature="' + fid + '">' +
           '<input type="checkbox" id="svc_' + rid + '" data-role="' + rid + '" ' + (checked ? "checked" : "") + '>' +
-          '<label class="service-name" for="svc_' + rid + '"><span class="role-dot" style="background:' + roleColor(sv.id) + '"></span>' + escapeHtml(sv.label) + '</label>' +
+          '<label class="service-name" for="svc_' + rid + '"><span class="role-dot" style="background:' + roleColor(sv.id) + '"></span>' + escapeHtml(serviceLabel(sv.id)) + '</label>' +
           '<span class="service-desc" title="' + escapeHtml(serviceDescription(sv)) + '">' + escapeHtml(serviceDescription(sv)) + '</span>' +
           '<span class="resource-hint">' + escapeHtml(roleResourceHint(sv.id, estimates)) + '</span>' +
           '<select class="node-select" id="svcnode_' + rid + '" data-role="' + rid + '" ' + (checked ? "" : "disabled") + '>' + opts + '</select>' +
@@ -1003,11 +1018,11 @@ function renderSetup(features, nodes, activeRoles) {
     return (
       '<div class="tree-branch" data-feature="' + fid + '">' +
         '<div class="tree-parent">' +
-          '<button type="button" class="tree-toggle" data-feature="' + fid + '" aria-expanded="' + (expanded ? "true" : "false") + '" title="Expand / collapse">' + (expanded ? "\u25be" : "\u25b8") + '</button>' +
+          '<button type="button" class="tree-toggle" data-feature="' + fid + '" aria-expanded="' + (expanded ? "true" : "false") + '" title="' + escapeHtml(tr("cluster.expand_collapse")) + '">' + (expanded ? "\u25be" : "\u25b8") + '</button>' +
           '<input type="checkbox" class="feature-check" id="feat_' + fid + '" data-feature="' + fid + '">' +
           '<span class="tree-title">' +
-            '<label class="feature-name" for="feat_' + fid + '">' + escapeHtml(f.label) + '</label>' +
-            '<span class="role-desc">' + escapeHtml(f.description) + '</span>' +
+            '<label class="feature-name" for="feat_' + fid + '">' + escapeHtml(featureLabel(f)) + '</label>' +
+            '<span class="role-desc">' + escapeHtml(featureDescription(f)) + '</span>' +
           '</span>' +
           '<span class="tree-summary" id="featsum_' + fid + '"></span>' +
         '</div>' +
@@ -1036,10 +1051,10 @@ function refreshSetupTree() {
     const targets = Array.from(new Set(checkedServices.map(sv => state[sv.id].node).filter(Boolean)));
     const missing = checkedServices.some(sv => !state[sv.id].node);
     let text;
-    if (!targets.length) text = "No node chosen";
-    else if (targets.length === 1) text = nodeName(targets[0]) + (missing ? " (+ unassigned)" : "");
-    else text = "Split across " + targets.length + " nodes";
-    if (checkedServices.length < services.length) text = checkedServices.length + "/" + services.length + " services \u00b7 " + text;
+    if (!targets.length) text = tr("cluster.no_node_chosen");
+    else if (targets.length === 1) text = nodeName(targets[0]) + (missing ? " " + tr("cluster.unassigned_suffix") : "");
+    else text = tr("cluster.split_across", { count: targets.length });
+    if (checkedServices.length < services.length) text = tr("cluster.services_fraction", { checked: checkedServices.length, total: services.length }) + " \u00b7 " + text;
     summary.textContent = text;
   });
   updateHfTokenNotice();
@@ -1100,7 +1115,7 @@ function usageRow(label, used, total, isVram, roles, key) {
     const tip = escapeHtml(r + ": " + val.toFixed(1) + " GB " + label);
     return '<div class="usage-seg" style="width:' + pct.toFixed(2) + '%;background:' + roleColor(r) + '" title="' + tip + '"></div>';
   }).join("");
-  const totalText = total > 0 ? total.toFixed(1) + " GB" : (isVram ? "no GPU" : "?");
+  const totalText = total > 0 ? total.toFixed(1) + " GB" : (isVram ? tr("cluster.no_gpu") : "?");
   return (
     '<div class="usage-row">' +
       '<span class="usage-label">' + label + '</span>' +
@@ -1119,16 +1134,16 @@ function renderUsage(n, roles, pending) {
       usageRow("VRAM", u.vram, u.vramTotal, true, roles, "vram_gb") +
       usageRow("HDD", u.disk, u.diskFree, false, roles, "disk_gb") +
       '<div class="usage-foot">' +
-        (fits ? '<span class="pill ok">Fits</span>' : '<span class="pill err">Over capacity (' + escapeHtml(u.issues.join(", ")) + ')</span>') +
-        (pending ? '<span class="pill pending">pending changes</span>' : '') +
-        '<span class="muted">' + (estimatesSource === "registry.json" ? "estimated from registry.json" : "estimated (placeholder)") + '</span>' +
+        (fits ? '<span class="pill ok">' + escapeHtml(tr("cluster.fits")) + '</span>' : '<span class="pill err">' + escapeHtml(tr("cluster.over_capacity", { issues: u.issues.join(", ") })) + '</span>') +
+        (pending ? '<span class="pill pending">' + escapeHtml(tr("cluster.pending_changes")) + '</span>' : '') +
+        '<span class="muted">' + (estimatesSource === "registry.json" ? tr("cluster.estimated_registry") : tr("cluster.estimated_placeholder")) + '</span>' +
       '</div>' +
     '</div>'
   );
 }
 
 function renderRolePills(roles) {
-  if (!roles.length) return '<span class="muted" style="font-size:.85rem">No services assigned</span>';
+  if (!roles.length) return '<span class="muted" style="font-size:.85rem">' + escapeHtml(tr("nodes.no_services_assigned")) + '</span>';
   return roles.map(r => '<span class="pill"><span class="role-dot" style="background:' + roleColor(r) + '"></span>' + escapeHtml(r) + '</span>').join("");
 }
 
@@ -1148,7 +1163,7 @@ function refreshNodeSummaries() {
 function renderNodes(nodes, validBackends) {
   const el = document.getElementById("nodesList");
   if (!nodes.length) {
-    el.innerHTML = '<p class="muted">No paired nodes yet. Probe a host or wait for LAN discovery above.</p>';
+    el.innerHTML = '<p class="muted">' + escapeHtml(tr("cluster.no_paired_nodes")) + '</p>';
     return;
   }
   const active = document.activeElement;
@@ -1184,7 +1199,7 @@ function renderNodes(nodes, validBackends) {
     const effectiveSrc = (draft && draft.src !== undefined) ? draft.src : (n.source_url || "");
     const ns = (draft && draft.settings) ? draft.settings : (n.settings || {});
     const dotClass = n.online ? "dot-ok" : "dot-offline";
-    const statusText = n.online ? "Online" : "Offline";
+    const statusText = n.online ? tr("nodes.online") : tr("nodes.offline");
     const backendOpts = validBackends.map(b =>
       '<option value="' + escapeHtml(b) + '" ' + (effectiveGpu === b ? "selected" : "") + '>' + escapeHtml(b) + '</option>'
     ).join("");
@@ -1199,16 +1214,16 @@ function renderNodes(nodes, validBackends) {
           '</div>' +
           '<div class="node-head-actions" style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">' +
             '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span>' +
-            '<button type="button" class="secondary" style="padding:.2rem .55rem;font-size:.8rem" data-update-node="' + nid + '">Update agent</button>' +
-            '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" data-remove-node="' + nid + '">Remove node</button>' +
+            '<button type="button" class="secondary" style="padding:.2rem .55rem;font-size:.8rem" data-update-node="' + nid + '">' + escapeHtml(tr("cluster.update_agent")) + '</button>' +
+            '<button type="button" class="danger" style="padding:.2rem .55rem;font-size:.8rem" data-remove-node="' + nid + '">' + escapeHtml(tr("cluster.remove_node")) + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="meta-line">' +
           escapeHtml(fmtHardware(n.hardware)) + '<br>' +
           fmtNodeContainers(n.containers) +
           ((ns.host_models_dir || (n.roles || []).some(r => r !== "hub"))
-            ? '<br>Models dir: <code>' + escapeHtml(ns.host_models_dir || "/var/lib/Rueckgrat/models") + '</code>' +
-              (ns.host_models_dir ? ' <span class="muted">(custom)</span>' : '')
+            ? '<br>' + escapeHtml(tr("cluster.models_dir")) + ' <code>' + escapeHtml(ns.host_models_dir || "/var/lib/Rueckgrat/models") + '</code>' +
+              (ns.host_models_dir ? ' <span class="muted">(' + escapeHtml(tr("cluster.custom")) + ')</span>' : '')
             : '') +
         '</div>' +
         renderNodeAgentLine(n) +
@@ -1217,24 +1232,24 @@ function renderNodes(nodes, validBackends) {
         '<div class="role-pills" id="pills_' + nid + '"></div>' +
         '<div id="usage_' + nid + '"></div>' +
         '<details data-node="' + nid + '"' + (openAdvanced.has(nid) ? " open" : "") + '>' +
-          '<summary>Advanced</summary>' +
+          '<summary>' + escapeHtml(tr("cluster.advanced")) + '</summary>' +
           '<div class="row" style="margin-top:.6rem">' +
-            '<label class="muted">GPU type <select id="gpu_' + nid + '">' + backendOpts + '</select></label>' +
-            '<input id="src_' + nid + '" style="flex:1;min-width:200px" value="' + escapeHtml(effectiveSrc) + '" placeholder="Source override (blank = cluster default)">' +
+            '<label class="muted">' + escapeHtml(tr("cluster.gpu_type")) + ' <select id="gpu_' + nid + '">' + backendOpts + '</select></label>' +
+            '<input id="src_' + nid + '" style="flex:1;min-width:200px" value="' + escapeHtml(effectiveSrc) + '" placeholder="' + escapeHtml(tr("cluster.source_override_placeholder")) + '">' +
             sourceBranchPickerHtml("src_" + nid) +
             '<span class="muted source-branch-hint hidden">' + escapeHtml(tr("cluster.branch_picker_unavailable")) + '</span>' +
             '<span id="msg_' + nid + '" class="msg" style="margin:0"></span>' +
           '</div>' +
           '<div class="node-adv-section">' +
-            '<div class="node-adv-title">Node Runtime &amp; Paths</div>' +
+            '<div class="node-adv-title">' + escapeHtml(tr("cluster.node_runtime_paths")) + '</div>' +
             '<div class="adv-grid">' +
-              '<label class="field field-wide">Models directory on disk (HOST_MODELS_DIR)<input data-ns="host_models_dir" value="' + escapeHtml(ns.host_models_dir || "/var/lib/Rueckgrat/models") + '" title="Absolute path on this node (no ..)"></label>' +
-              '<label class="field">Node port<input data-ns="node_port" type="number" min="1" max="65535" value="' + escapeHtml(ns.node_port ?? 8001) + '"></label>' +
+              '<label class="field field-wide">' + escapeHtml(tr("cluster.models_directory")) + '<input data-ns="host_models_dir" value="' + escapeHtml(ns.host_models_dir || "/var/lib/Rueckgrat/models") + '" title="' + escapeHtml(tr("cluster.models_directory_title")) + '"></label>' +
+              '<label class="field">' + escapeHtml(tr("cluster.node_port")) + '<input data-ns="node_port" type="number" min="1" max="65535" value="' + escapeHtml(ns.node_port ?? 8001) + '"></label>' +
             '</div>' +
           '</div>' +
           '<div class="row node-compose-row" style="margin-top:.75rem">' +
-            '<button type="button" class="secondary" data-compose-node="' + nid + '">Preview Compose</button>' +
-            '<button type="button" class="secondary copy-log-btn" data-copy-log="compose_' + nid + '">Copy</button>' +
+            '<button type="button" class="secondary" data-compose-node="' + nid + '">' + escapeHtml(tr("cluster.preview_compose")) + '</button>' +
+            '<button type="button" class="secondary copy-log-btn" data-copy-log="compose_' + nid + '">' + escapeHtml(tr("common.copy")) + '</button>' +
           '</div>' +
           '<pre id="compose_' + nid + '" class="compose hidden"></pre>' +
         '</details>' +
@@ -1315,7 +1330,7 @@ async function pairHost(agentUrl, inputId) {
   const isReconnect = !inputId;
   const msg = document.getElementById("pairMsg");
   msg.className = "msg";
-  msg.textContent = (isReconnect ? "Reconnecting " : "Pairing ") + agentUrl + "...";
+  msg.textContent = tr(isReconnect ? "cluster.reconnecting" : "cluster.pairing", { url: agentUrl });
   try {
     const hubUrl = window.location.origin;
     await apiFetch("/api/cluster/nodes/pair", {
@@ -1324,7 +1339,7 @@ async function pairHost(agentUrl, inputId) {
     });
     document.getElementById("probeResult").innerHTML = "";
     msg.className = "msg ok";
-    msg.textContent = (isReconnect ? "Reconnected " : "Paired ") + agentUrl + ".";
+    msg.textContent = tr(isReconnect ? "cluster.reconnected" : "cluster.paired", { url: agentUrl });
     await loadState();
   } catch (err) {
     msg.className = "msg err";
@@ -1336,7 +1351,7 @@ async function searchExistingNodes() {
   existingSearchActive = true;
   const msg = document.getElementById("pairMsg");
   msg.className = "msg";
-  msg.textContent = "Searching for existing nodes on the LAN...";
+  msg.textContent = tr("cluster.searching_existing");
   try {
     const data = await apiFetch("/api/cluster/nodes?include_existing=true");
     renderPeers(data.discovered_peers || []);
@@ -1396,7 +1411,7 @@ async function doSaveNodeOverrides(nodeId) {
     dirtyNodes.delete(nodeId);
     return true;
   }
-  setNodeSaveMsg(nodeId, "Saving\u2026", "");
+  setNodeSaveMsg(nodeId, tr("common.saving"), "");
   try {
     const updated = await apiFetch("/api/cluster/nodes/" + encodeURIComponent(nodeId) + "/roles", {
       method: "PUT",
@@ -1404,7 +1419,7 @@ async function doSaveNodeOverrides(nodeId) {
     });
     dirtyNodes.delete(nodeId);
     if (node) Object.assign(node, updated);
-    setNodeSaveMsg(nodeId, "Saved \u2014 deploying", "ok");
+    setNodeSaveMsg(nodeId, tr("cluster.saved_deploying"), "ok");
     await loadState();
     return true;
   } catch (err) {
@@ -1428,20 +1443,20 @@ async function toggleCompose(nodeId) {
     pre.classList.add("hidden");
     return;
   }
-  pre.textContent = "Loading...";
+  pre.textContent = tr("common.loading");
   pre.classList.remove("hidden");
   try {
     const data = await apiFetch("/api/cluster/nodes/" + encodeURIComponent(nodeId) + "/compose");
     pre.textContent = "# source: " + data.source_url + "\n\n" + data.compose_yml + "\n# .env\n" + data.env_file;
   } catch (err) {
-    pre.textContent = "Error: " + err.message;
+    pre.textContent = tr("common.error_prefix", { err: err.message });
   }
 }
 
 async function cancelNodeDeploy(nodeId, btn) {
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Canceling\u2026";
+    btn.textContent = tr("nodes.stack_canceling");
   }
   try {
     await apiFetch("/api/cluster/nodes/" + encodeURIComponent(nodeId) + "/cancel", { method: "POST" });
@@ -1449,14 +1464,14 @@ async function cancelNodeDeploy(nodeId, btn) {
   } catch (err) {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "Cancel";
+      btn.textContent = tr("common.cancel");
     }
-    alert("Failed to cancel deploy: " + err.message);
+    alert(tr("cluster.cancel_deploy_failed", { err: err.message }));
   }
 }
 
 async function removeNode(nodeId) {
-  if (!confirm("Remove node " + nodeId + " from this cluster?")) return;
+  if (!confirm(tr("cluster.confirm_remove_node", { node: nodeId }))) return;
   await apiFetch("/api/cluster/nodes/" + encodeURIComponent(nodeId), { method: "DELETE" });
   await loadState();
 }
@@ -1516,10 +1531,10 @@ function saveSetupSelection() {
 
 async function doSaveSetupSelection() {
   // auto-save the ticked services and their nodes so they survive leaving and reopening the page; nothing is deployed
-  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  showAutosaveMsg("setupMsg", tr("common.saving"), "");
   try {
     await putDeferredSettings({ setup_role_assignments: plannedRoleAssignments() });
-    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    showAutosaveMsg("setupMsg", tr("cluster.saved_apply_deploy"), "ok");
     return true;
   } catch (err) {
     showAutosaveMsg("setupMsg", err.message, "err");
@@ -1535,7 +1550,7 @@ document.getElementById("setupSection").addEventListener("click", e => {
     serviceAdvOpen[service] = open;
     const panel = document.querySelector('#setupFeatures [data-service-adv-panel="' + CSS.escape(service) + '"]');
     if (panel) panel.classList.toggle("hidden", !open);
-    advBtn.textContent = "Advanced " + (open ? "\u25be" : "\u25b8");
+    advBtn.textContent = tr("cluster.advanced") + " " + (open ? "\u25be" : "\u25b8");
     advBtn.setAttribute("aria-expanded", open ? "true" : "false");
     return;
   }
@@ -1559,12 +1574,12 @@ document.getElementById("setupSection").addEventListener("click", e => {
 document.getElementById("setupSuggestBtn").addEventListener("click", async () => {
   const msg = document.getElementById("setupMsg");
   msg.className = "msg";
-  msg.textContent = "Suggesting...";
+  msg.textContent = tr("cluster.suggesting");
   const state = readSetupState();
   const checked = allServiceIds().filter(rid => state[rid] && state[rid].checked);
   if (!checked.length) {
     msg.className = "msg err";
-    msg.textContent = "Check the services you want first.";
+    msg.textContent = tr("cluster.check_services_first");
     return;
   }
   try {
@@ -1582,8 +1597,8 @@ document.getElementById("setupSuggestBtn").addEventListener("click", async () =>
     saveSetupSelection();
     msg.className = "msg" + (plan.fits_all === false ? " err" : " ok");
     msg.textContent = plan.fits_all === false
-      ? "Suggestion filled in, but at least one node would be over capacity."
-      : "Suggestion filled in. Review and click Apply & Deploy.";
+      ? tr("cluster.suggestion_over_capacity")
+      : tr("cluster.suggestion_filled");
   } catch (err) {
     msg.className = "msg err";
     msg.textContent = err.message;
@@ -1597,32 +1612,32 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
   const missing = Object.keys(assignments).filter(rid => !assignments[rid]);
   if (missing.length) {
     msg.className = "msg err";
-    msg.textContent = "Choose a node for: " + missing.map(serviceLabel).join(", ");
+    msg.textContent = tr("cluster.choose_node_for", { services: missing.map(serviceLabel).join(", ") });
     return;
   }
-  msg.textContent = "Applying...";
+  msg.textContent = tr("cluster.applying");
   const active = document.activeElement;
   if (active && active !== document.body && typeof active.blur === "function") active.blur();
   await flushAutosaves();
   if (!(await flushNodeOverrides())) {
     msg.className = "msg err";
-    msg.textContent = "A node override could not be saved. Fix it on the node card first.";
+    msg.textContent = tr("cluster.node_override_not_saved");
     return;
   }
   try {
     if (settingsDirty && !(await saveAdvancedSettings())) {
       msg.className = "msg err";
-      msg.textContent = "Cluster settings could not be saved. Fix them first.";
+      msg.textContent = tr("cluster.settings_not_saved");
       return;
     }
     if (cloudflareDirty && !(await saveCloudflareSetup())) {
       msg.className = "msg err";
-      msg.textContent = "Cloudflare Tunnel settings could not be saved. Fix them first.";
+      msg.textContent = tr("cluster.cloudflare_not_saved");
       return;
     }
     if (nomadDirty && !(await saveNomadSetup())) {
       msg.className = "msg err";
-      msg.textContent = "NOMAD settings could not be saved. Fix them first.";
+      msg.textContent = tr("cluster.nomad_not_saved");
       return;
     }
     const res = await apiFetch("/api/cluster/plan/apply", {
@@ -1635,7 +1650,7 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
     dirtyNodes.clear();
     msg.className = "msg ok";
     const count = (res.updated_nodes || []).length;
-    msg.textContent = count ? ("Queued changes for " + count + " node(s) (applies on next heartbeat).") : "No changes needed.";
+    msg.textContent = count ? tr("cluster.queued_changes", { count: count }) : tr("cluster.no_changes_needed");
     await loadState();
   } catch (err) {
     msg.className = "msg err";
@@ -1680,8 +1695,8 @@ function updateLocalSourceBadge() {
     return;
   }
   const selectedOpt = nodeEl && nodeEl.selectedOptions && nodeEl.selectedOptions[0];
-  const nodeLabel = selectedOpt ? selectedOpt.textContent : "Hub";
-  badge.textContent = "Local source deploy active: Apply & Deploy will pack " + nodeLabel + ":" + dir + " and deploy it to all nodes instead of the Source URL.";
+  const nodeLabel = selectedOpt ? selectedOpt.textContent : tr("cluster.hub_option");
+  badge.textContent = tr("cluster.local_source_active", { path: nodeLabel + ":" + dir });
   badge.classList.remove("hidden");
 }
 function clearLocalSourceDir() {
@@ -1750,12 +1765,12 @@ async function doSaveCloudflareSetup() {
   if (!cloudflareDirty) return true;
   const tokenInput = document.getElementById("advCfToken");
   const typedToken = ((tokenInput && tokenInput.value) || "").trim();
-  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  showAutosaveMsg("setupMsg", tr("common.saving"), "");
   try {
     await putDeferredSettings({ advanced: readCloudflareSetup() });
     cloudflareDirty = false;
     if (tokenInput && typedToken) tokenInput.value = "";
-    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    showAutosaveMsg("setupMsg", tr("cluster.saved_apply_deploy"), "ok");
     await loadState();
     return true;
   } catch (err) {
@@ -1792,11 +1807,11 @@ async function doSaveNomadSetup() {
     // not saveable yet; Apply & Deploy asks for the address
     return true;
   }
-  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  showAutosaveMsg("setupMsg", tr("common.saving"), "");
   try {
     await putDeferredSettings({ advanced: advanced });
     nomadDirty = false;
-    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    showAutosaveMsg("setupMsg", tr("cluster.saved_apply_deploy"), "ok");
     await loadState();
     return true;
   } catch (err) {
@@ -1813,14 +1828,14 @@ async function doSaveSetupModelsAndServices(what) {
   const body = {};
   if (what !== "services") body.models = readSelectedModels();
   if (what !== "models") body.service_settings = readServiceAdvanced();
-  showAutosaveMsg("setupMsg", "Saving\u2026", "");
+  showAutosaveMsg("setupMsg", tr("common.saving"), "");
   try {
     const saved = await putDeferredSettings(body);
     if (what !== "models") {
       serviceAdvDirty = false;
       serviceSettings = (saved && saved.service_settings) || serviceSettings;
     }
-    showAutosaveMsg("setupMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    showAutosaveMsg("setupMsg", tr("cluster.saved_apply_deploy"), "ok");
     await loadState();
     return true;
   } catch (err) {
@@ -1854,7 +1869,7 @@ function nodeLabels(list) {
 document.getElementById("exportSettingsBtn").addEventListener("click", async () => {
   const msg = document.getElementById("backupMsg");
   msg.className = "msg";
-  msg.textContent = "Exporting...";
+  msg.textContent = tr("cluster.exporting");
   try {
     const includeSecrets = document.getElementById("exportIncludeSecrets").checked;
     const headers = { "Accept": "application/json" };
@@ -1862,7 +1877,7 @@ document.getElementById("exportSettingsBtn").addEventListener("click", async () 
     if (token) headers["Authorization"] = "Bearer " + token;
     const res = await fetch("/api/cluster/settings/export" + (includeSecrets ? "?include_secrets=true" : ""), { headers: headers });
     if (res.status === 401) { setToken(""); showLogin(); throw new Error("Unauthorized"); }
-    if (!res.ok) throw new Error("Export failed (HTTP " + res.status + ")");
+    if (!res.ok) throw new Error(tr("cluster.export_failed", { status: res.status }));
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -1874,8 +1889,8 @@ document.getElementById("exportSettingsBtn").addEventListener("click", async () 
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     msg.className = "msg ok";
     msg.textContent = includeSecrets
-      ? "Exported with secrets. Keep the file private."
-      : "Exported without secrets.";
+      ? tr("cluster.exported_with_secrets")
+      : tr("cluster.exported_without_secrets");
   } catch (err) {
     msg.className = "msg err";
     msg.textContent = err.message;
@@ -1893,13 +1908,13 @@ document.getElementById("importSettingsFile").addEventListener("change", async (
   if (!file) return;
   const msg = document.getElementById("backupMsg");
   msg.className = "msg";
-  msg.textContent = "Importing " + file.name + "...";
+  msg.textContent = tr("cluster.importing", { file: file.name });
   let parsedDocument;
   try {
     parsedDocument = JSON.parse(await file.text());
   } catch (err) {
     msg.className = "msg err";
-    msg.textContent = file.name + " is not valid JSON.";
+    msg.textContent = tr("cluster.not_valid_json", { file: file.name });
     return;
   }
   try {
@@ -1909,20 +1924,20 @@ document.getElementById("importSettingsFile").addEventListener("change", async (
     cloudflareDirty = false;
     dirtyNodes.clear();
     await loadState();
-    const lines = ["Imported settings from " + file.name + "."];
-    lines.push("Updated nodes: " + (nodeLabels(res.matched_nodes) || "none") + ".");
+    const lines = [tr("cluster.imported_from", { file: file.name })];
+    lines.push(tr("cluster.updated_nodes", { nodes: nodeLabels(res.matched_nodes) || tr("common.opt_none") }));
     if ((res.unmatched_nodes || []).length) {
-      lines.push("Not paired on this Hub (skipped): " + nodeLabels(res.unmatched_nodes) + ".");
+      lines.push(tr("cluster.unmatched_nodes", { nodes: nodeLabels(res.unmatched_nodes) }));
     }
     if ((res.secrets_preserved || []).length) {
-      lines.push("Kept stored secrets: " + res.secrets_preserved.join(", ") + ".");
+      lines.push(tr("cluster.kept_secrets", { secrets: res.secrets_preserved.join(", ") }));
     }
-    lines.push("Nothing was deployed yet. Review the settings and click Apply & Deploy to push them.");
+    lines.push(tr("cluster.import_not_deployed"));
     msg.className = (res.unmatched_nodes || []).length ? "msg" : "msg ok";
     msg.innerHTML = lines.map(escapeHtml).join("<br>");
   } catch (err) {
     msg.className = "msg err";
-    msg.textContent = "Import failed: " + err.message;
+    msg.textContent = tr("cluster.import_failed", { err: err.message });
   }
 });
 
@@ -1952,11 +1967,11 @@ document.getElementById("advAllowInternetHubManager").addEventListener("change",
 
 async function doSaveInternetHubManager() {
   const box = document.getElementById("advAllowInternetHubManager");
-  showAutosaveMsg("internetHubManagerMsg", "Saving\u2026", "");
+  showAutosaveMsg("internetHubManagerMsg", tr("common.saving"), "");
   try {
     const saved = await putDeferredSettings({ allow_internet_hub_manager: box.checked });
     box.checked = saved.allow_internet_hub_manager === true;
-    showAutosaveMsg("internetHubManagerMsg", box.checked ? "Saved \u2014 Hub Management can be reached from the internet" : "Saved \u2014 Hub Management is LAN only", "ok");
+    showAutosaveMsg("internetHubManagerMsg", box.checked ? tr("cluster.saved_internet_allowed") : tr("cluster.saved_lan_only"), "ok");
     return true;
   } catch (err) {
     showAutosaveMsg("internetHubManagerMsg", err.message, "err");
@@ -1966,7 +1981,7 @@ async function doSaveInternetHubManager() {
 
 async function doSaveAdvancedSettings() {
   if (!settingsDirty) return true;
-  showAutosaveMsg("settingsMsg", "Saving\u2026", "");
+  showAutosaveMsg("settingsMsg", tr("common.saving"), "");
   const val = id => (document.getElementById(id)?.value || "").trim();
   const advanced = {
     signup_mode: val("advSignupMode"),
@@ -2011,7 +2026,7 @@ async function doSaveAdvancedSettings() {
     });
     settingsDirty = false;
     if (hfInput && hfVal) hfInput.value = "";
-    showAutosaveMsg("settingsMsg", "Saved \u2014 click Apply & Deploy to push it to the nodes", "ok");
+    showAutosaveMsg("settingsMsg", tr("cluster.saved_apply_deploy"), "ok");
     await loadState();
     return true;
   } catch (err) {
@@ -2025,7 +2040,7 @@ document.getElementById("probeForm").addEventListener("submit", async e => {
   const url = document.getElementById("probeUrl").value.trim();
   const msg = document.getElementById("pairMsg");
   msg.className = "msg";
-  msg.textContent = "Probing " + url + "...";
+  msg.textContent = tr("cluster.probing", { url: url });
   try {
     const info = await apiFetch("/api/cluster/nodes/probe", {
       method: "POST",

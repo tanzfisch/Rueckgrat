@@ -122,6 +122,9 @@ class ClusterManager:
         # #337 GitHub branches for the source branch pickers: (fetched_at_monotonic, branch names)
         self._github_branches_cache: tuple[float, list[str]] | None = None
         self._github_branches_lock = threading.Lock()
+        # agent binary download probes: url -> (checked_at_monotonic, downloadable)
+        self._agent_binary_probe_cache: dict[str, tuple[float, bool]] = {}
+        self._agent_binary_probe_lock = threading.Lock()
         self._init_tables()
         self._ensure_default_settings()
         self._bootstrap_local_hub_node()
@@ -1619,6 +1622,7 @@ class ClusterManager:
             update_cfg["version"]
             and update_cfg["download_url"]
             and agent_version != update_cfg["version"]
+            and self.is_agent_binary_downloadable(update_cfg["download_url"])
         ):
             response["agent_update"] = {
                 "version": update_cfg["version"],
@@ -1691,6 +1695,14 @@ class ClusterManager:
     AGENT_UPDATE_PENDING_KEY = "agent_update_pending"
     SELF_UPDATE_ERROR_PREFIX = "Self-update failed:"
     AGENT_RELEASE_CACHE_SECONDS = 600.0
+    # A release asset that is not downloadable yet (GitHub's storage can answer 403 for a freshly uploaded
+    # asset) is probed again after this many seconds; a downloadable one is trusted for longer.
+    AGENT_BINARY_PROBE_RETRY_SECONDS = 45.0
+    AGENT_BINARY_PROBE_OK_SECONDS = 600.0
+    AGENT_BINARY_PROBE_TIMEOUT_SECONDS = 10
+    # A queued agent update whose attempts keep failing for a transient reason (HTTP 403, 429, 5xx, 618,
+    # connection errors) is given up this long after its first such failure.
+    AGENT_UPDATE_RETRY_LIMIT_SECONDS = 15 * 60
 
     @staticmethod
     def normalize_agent_arch(value: str) -> str:
@@ -1784,8 +1796,94 @@ class ClusterManager:
             store[("latest", arch)] = entry
         return directive
 
+    def _probe_agent_binary(self, url: str) -> bool:
+        """Whether the agent binary at `url` can be downloaded now: a ranged GET of its first byte, following
+        GitHub's redirect to the asset storage like the agent's own download does."""
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "rueckgrat-hub", "Range": "bytes=0-0"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.AGENT_BINARY_PROBE_TIMEOUT_SECONDS) as resp:
+                status = getattr(resp, "status", None)
+                if status is None and hasattr(resp, "getcode"):
+                    status = resp.getcode()
+                return (status is None or status in (200, 206)) and bool(resp.read(1))
+        except (urllib.error.URLError, OSError, ValueError):
+            return False
+
+    def is_agent_binary_downloadable(self, url: str) -> bool:
+        """Cached result of _probe_agent_binary, so heartbeats and Dashboard refreshes do not hammer GitHub."""
+        url = str(url or "").strip()
+        if not url:
+            return False
+        now = time.monotonic()
+        with self._agent_binary_probe_lock:
+            cached = self._agent_binary_probe_cache.get(url)
+        if cached is not None:
+            checked_at, ok = cached
+            ttl = self.AGENT_BINARY_PROBE_OK_SECONDS if ok else self.AGENT_BINARY_PROBE_RETRY_SECONDS
+            if now - checked_at < ttl:
+                return ok
+        ok = self._probe_agent_binary(url)
+        with self._agent_binary_probe_lock:
+            self._agent_binary_probe_cache[url] = (time.monotonic(), ok)
+        return ok
+
+    def agent_release_binaries_downloadable(self, version: str, arches: list[str] | set[str]) -> bool:
+        """Whether the agent binary of release `version` is downloadable for every architecture in `arches`."""
+        version = str(version or "").strip()
+        if not version:
+            return True
+        tag = version if version.startswith("v") else "v" + version
+        wanted = {self.normalize_agent_arch(a) or "x86_64" for a in arches} or {"x86_64"}
+        return all(self.is_agent_binary_downloadable(self._agent_release_asset_url(tag, arch)) for arch in sorted(wanted))
+
+    def outdated_agent_arches(self, latest_version: str) -> set[str]:
+        """Architectures of the paired nodes whose agent is older than `latest_version`."""
+        arches: set[str] = set()
+        for node in self.list_nodes():
+            if not self._runs_agent_version_or_newer(str(node.get("agent_version") or ""), latest_version):
+                arches.add(self._node_agent_arch(node))
+        return arches
+
     def _pending_agent_updates(self) -> dict:
         return self._parse_json_dict(self._raw_settings_map().get(self.AGENT_UPDATE_PENDING_KEY))
+
+    def get_agent_update_retrying_node_ids(self) -> set[str]:
+        """Nodes whose queued agent update failed for a transient reason and is being retried (not given up)."""
+        pending = self._pending_agent_updates()
+        if not pending:
+            return set()
+        result: set[str] = set()
+        for node in self.list_nodes():
+            directive = pending.get(node["node_id"])
+            if not isinstance(directive, dict):
+                continue
+            version = str(directive.get("version") or "")
+            if not version or version == str(node.get("agent_version") or ""):
+                continue
+            last_error = str(node.get("last_error") or "")
+            if (
+                directive.get("delivered")
+                and last_error.startswith(self.SELF_UPDATE_ERROR_PREFIX)
+                and self._is_retryable_self_update_error(last_error)
+            ):
+                result.add(node["node_id"])
+        return result
+
+    def get_pending_agent_update_waiting_node_ids(self) -> set[str]:
+        """Nodes whose queued agent update is held back because its binary is not downloadable yet."""
+        pending = self._pending_agent_updates()
+        result: set[str] = set()
+        versions = {n["node_id"]: str(n.get("agent_version") or "") for n in self.list_nodes()}
+        for node_id, directive in pending.items():
+            if not isinstance(directive, dict) or node_id not in versions:
+                continue
+            version = str(directive.get("version") or "")
+            url = str(directive.get("download_url") or "")
+            if version and url and version != versions[node_id] and not self.is_agent_binary_downloadable(url):
+                result.add(node_id)
+        return result
 
     def get_pending_agent_update_versions(self) -> dict[str, str]:
         """#330 node_id -> version of the agent self-update queued for that node (read-only; a queued update
@@ -1899,15 +1997,32 @@ class ClusterManager:
             return None
         version = str(directive.get("version") or "")
         done = not version or not directive.get("download_url") or version == agent_version
+        retrying = False
         if not done and directive.get("delivered"):
             if last_error.startswith(self.SELF_UPDATE_ERROR_PREFIX):
-                done = not self._is_retryable_self_update_error(last_error)
+                if self._is_retryable_self_update_error(last_error):
+                    retrying = True
+                    now = time.time()
+                    first = directive.get("first_retry_failure_at")
+                    if not isinstance(first, (int, float)):
+                        directive["first_retry_failure_at"] = now
+                        pending[node_id] = directive
+                        self._store_pending_agent_updates(pending)
+                    elif now - float(first) >= self.AGENT_UPDATE_RETRY_LIMIT_SECONDS:
+                        # Transient failures kept coming for the whole retry window: give up.
+                        done = True
+                else:
+                    done = True
             elif not last_error:
                 # The attempt neither failed nor changed the version (e.g. the node already runs this binary).
                 done = True
         if done:
             pending.pop(node_id, None)
             self._store_pending_agent_updates(pending)
+            return None
+        if not self.is_agent_binary_downloadable(str(directive.get("download_url") or "")):
+            # The binary is not downloadable yet (e.g. GitHub's storage still answers 403 for a freshly
+            # uploaded release asset): keep it queued and hand it out on a later heartbeat.
             return None
         if not directive.get("delivered"):
             # From now on the node's reported self-update error belongs to this update.

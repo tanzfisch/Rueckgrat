@@ -159,7 +159,9 @@ def test_cluster_manager_persistence_token_and_safe_serialization(db, fake_agent
     assert updated2["desired_revision"] == "rev-2"
 
 
-def test_heartbeat_auth_desired_stack_and_agent_update(client, manager, fake_agent):
+def test_heartbeat_auth_desired_stack_and_agent_update(client, manager, fake_agent, monkeypatch):
+    # the configured update URL is a placeholder host; the binary download check is covered separately
+    monkeypatch.setattr(ClusterManager, "_probe_agent_binary", lambda self, url: True)
     manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")
     token = fake_agent.pair_calls[0][2]["auth_token"]
 
@@ -1378,7 +1380,7 @@ def test_cluster_ui_renders_model_pickers_and_advanced_sections(client):
         "model_select",
         "image_sfw",
         "image_nsfw",
-        "Node Runtime &amp; Paths",
+        'tr("cluster.node_runtime_paths")',
         "Primary LLM Advanced",
         "Instruct Model Advanced",
         "Speech-to-Text Advanced",
@@ -1728,9 +1730,9 @@ def test_dashboard_activity_section_is_renamed_and_shows_the_new_windows(client)
     html = client.get("/dashboard").text
     assert "<h2>Activity</h2>" in html
     assert "Hub Activity" not in html
-    assert 'activityItem("Active users", stats.active_users || 0, "last 24h")' in html
+    assert 'activityItem(escapeHtml(tr("dash.active_users")), stats.active_users || 0, escapeHtml(tr("dash.last_24h")))' in html
     assert "last 10 min" not in html
-    assert 'activityItem("Cameras", (stats.cameras_online || 0)' in html and ', "online") +' in html
+    assert 'activityItem(escapeHtml(tr("dash.cameras")), (stats.cameras_online || 0)' in html and 'escapeHtml(tr("dash.online_lower"))) +' in html
 
 
 def test_stack_renderer_hub_renders_caddy_and_caddyfile_without_agent_port_collision():
@@ -2404,8 +2406,8 @@ def test_nomad_setup_and_dashboard_ui_render(client, db):
     assert 'id="dashNomad"' not in dash_html
     assert "renderDashNomad" not in dash_html
     assert 'id="capStrip"' in dash_html
-    assert 'library: "NOMAD Library",' in dash_html
-    assert 'offline_map: "NOMAD Map",' in dash_html
+    assert 'library: "dash.cap_library",' in dash_html
+    assert 'offline_map: "dash.cap_map",' in dash_html
     assert 'library: "Library",' not in dash_html
     assert 'offline_map: "Offline map",' not in dash_html
     assert client.get("/api/dashboard").status_code == 401
@@ -3270,6 +3272,8 @@ def test_agent_update_resolves_github_release_per_arch(client, manager, fake_age
 
 
 def test_agent_update_batch_fetches_sha_once_per_arch_and_override(client, manager, fake_agent, monkeypatch):
+    # the override URL is a placeholder host; the binary download check is covered separately
+    monkeypatch.setattr(ClusterManager, "_probe_agent_binary", lambda self, url: True)
     calls = []
     _fake_github(monkeypatch, calls)
     manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://192.168.2.39:8000")

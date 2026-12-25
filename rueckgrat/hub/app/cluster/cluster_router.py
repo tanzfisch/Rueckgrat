@@ -165,6 +165,10 @@ class MaintenanceRunRequest(BaseModel):
 class ClusterRouter:
     """FastAPI router exposing cluster heartbeat, admin API, and the Hub Management web UI (/dashboard, /cluster, /users)."""
 
+    # #233 fonts the Hub serves for Hindi and Bengali (see hub_font)
+    HUB_FONTS = frozenset({"NotoSansDevanagari-Regular.ttf", "NotoSansBengali-Regular.ttf"})
+
+
     # the user permission columns the Users page sets (user create / user modify), and their ChatDB setters
     _USER_PERMISSIONS = ("nsfw_allowed", "cameras_allowed", "surveillance_allowed", "surveillance_manage_allowed")
     _ADMIN_PERMISSION = "is_admin"     # #326 may open Hub Management
@@ -704,8 +708,12 @@ class ClusterRouter:
             manager = self._get_manager()
             nodes = NodeReadiness(getattr(request.app.state, "infrastructure", None)).add_to(manager.list_nodes())
             pending_agent_updates = manager.get_pending_agent_update_versions()
+            retrying_agent_updates = manager.get_agent_update_retrying_node_ids()
+            waiting_agent_updates = manager.get_pending_agent_update_waiting_node_ids()
             for node in nodes:
                 node["agent_update_pending"] = pending_agent_updates.get(node["node_id"], "")
+                node["agent_update_retrying"] = node["node_id"] in retrying_agent_updates
+                node["agent_update_waiting"] = node["node_id"] in waiting_agent_updates
             settings = manager.get_settings()
             selected_models = settings.get("models") or self._planner.get_default_models()
             payload = {
@@ -998,6 +1006,18 @@ class ClusterRouter:
             return Response(content=Path(__file__).with_name("logo.png").read_bytes(), media_type="image/png",
                             headers={"Cache-Control": "public, max-age=86400"})
 
+        @router.get("/hub-fonts/{name}", include_in_schema=False)
+        def hub_font(name: str):
+            # #233 the bundled Noto Sans Devanagari / Bengali fonts (OFL 1.1, LICENSE beside them), copies of the
+            # client_common fonts: the Hub image is built from rueckgrat/hub only and mounts only client_common's common/
+            if name not in self.HUB_FONTS:
+                raise HTTPException(status_code=404, detail="Font not found")
+            return Response(
+                content=Path(__file__).with_name("fonts").joinpath(name).read_bytes(),
+                media_type="font/ttf",
+                headers={"Cache-Control": "public, max-age=604800"},
+            )
+
         @router.get("/hub-favicon.png", include_in_schema=False)
         def hub_favicon():
             return Response(content=Path(__file__).with_name("favicon.png").read_bytes(), media_type="image/png",
@@ -1020,8 +1040,12 @@ class ClusterRouter:
             manager = self._get_manager()
             nodes = NodeReadiness(getattr(request.app.state, "infrastructure", None)).add_to(manager.list_nodes())
             pending_agent_updates = manager.get_pending_agent_update_versions()
+            retrying_agent_updates = manager.get_agent_update_retrying_node_ids()
+            waiting_agent_updates = manager.get_pending_agent_update_waiting_node_ids()
             for node in nodes:
                 node["agent_update_pending"] = pending_agent_updates.get(node["node_id"], "")
+                node["agent_update_retrying"] = node["node_id"] in retrying_agent_updates
+                node["agent_update_waiting"] = node["node_id"] in waiting_agent_updates
             settings = manager.get_settings()
             models = settings.get("models") or self._planner.get_default_models()
             containers = [c for n in nodes for c in (n.get("containers") or []) if isinstance(c, dict)]

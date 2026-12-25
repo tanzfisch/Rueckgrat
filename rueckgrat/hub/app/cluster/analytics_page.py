@@ -59,7 +59,7 @@ class AnalyticsPage:
       <h3>{{i18n:analytics.per_host}}</h3>
       <table class="an-table" id="anHosts">
         <thead><tr><th>{{i18n:analytics.col_host}}</th><th class="num">{{i18n:analytics.col_avg_gpu}}</th><th class="num">{{i18n:analytics.col_avg_cpu}}</th><th class="num">{{i18n:analytics.col_avg_ram}}</th></tr></thead>
-        <tbody><tr><td colspan="4" class="an-empty">Loading...</td></tr></tbody>
+        <tbody><tr><td colspan="4" class="an-empty">{{i18n:common.loading}}</td></tr></tbody>
       </table>
     </section>
 
@@ -67,7 +67,7 @@ class AnalyticsPage:
       <h3>{{i18n:analytics.model_dominance}}</h3>
       <table class="an-table" id="anModels">
         <thead><tr><th>{{i18n:analytics.col_model}}</th><th>{{i18n:analytics.col_token_share}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:analytics.col_prompt}}</th><th class="num">{{i18n:analytics.col_completion}}</th><th class="num">{{i18n:analytics.col_total_tokens}}</th><th class="num">{{i18n:analytics.col_avg_latency}}</th><th class="num">{{i18n:analytics.col_avg_tps}}</th><th class="num">{{i18n:analytics.col_avg_gpu}}</th></tr></thead>
-        <tbody><tr><td colspan="9" class="an-empty">Loading...</td></tr></tbody>
+        <tbody><tr><td colspan="9" class="an-empty">{{i18n:common.loading}}</td></tr></tbody>
       </table>
     </section>
 
@@ -75,7 +75,7 @@ class AnalyticsPage:
       <h3>{{i18n:analytics.per_user}}</h3>
       <table class="an-table" id="anUsers">
         <thead><tr><th>{{i18n:analytics.col_user}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:analytics.col_prompt}}</th><th class="num">{{i18n:analytics.col_completion}}</th><th class="num">{{i18n:analytics.col_total_tokens}}</th><th class="num">{{i18n:analytics.col_avg_latency}}</th><th class="num">{{i18n:analytics.col_avg_tps}}</th><th>{{i18n:analytics.col_top_model}}</th><th>{{i18n:analytics.col_last_active}}</th></tr></thead>
-        <tbody><tr><td colspan="9" class="an-empty">Loading...</td></tr></tbody>
+        <tbody><tr><td colspan="9" class="an-empty">{{i18n:common.loading}}</td></tr></tbody>
       </table>
     </section>
 
@@ -83,7 +83,7 @@ class AnalyticsPage:
       <h3>{{i18n:analytics.heaviest_convs}}</h3>
       <table class="an-table" id="anConversations">
         <thead><tr><th>{{i18n:analytics.col_conversation}}</th><th>{{i18n:analytics.col_user}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:analytics.col_total_tokens}}</th><th class="num">{{i18n:analytics.col_avg_latency}}</th><th class="num">{{i18n:analytics.col_avg_gpu}}</th><th>{{i18n:analytics.col_top_model}}</th><th>{{i18n:analytics.col_last_active}}</th></tr></thead>
-        <tbody><tr><td colspan="8" class="an-empty">Loading...</td></tr></tbody>
+        <tbody><tr><td colspan="8" class="an-empty">{{i18n:common.loading}}</td></tr></tbody>
       </table>
     </section>
 """
@@ -128,13 +128,13 @@ function anConversation(row) {
   if (row.conversation_id === null || row.conversation_id === undefined) return '<span class="an-muted">' + escapeHtml(tr("analytics.bg_system")) + "</span>";
   const title = row.title && row.title !== "..." ? row.title : "";
   const id = '<span class="an-muted">#' + escapeHtml(row.conversation_id) + "</span>";
-  return title ? escapeHtml(title) + " " + id : "Conversation " + id;
+  return title ? escapeHtml(title) + " " + id : tr("analytics.conversation", { id: id });
 }
 
 function renderAnKpis(s) {
   s = s || {};
   const cards = [
-    [tr("analytics.kpi_total_tokens"), anNum(s.total_tokens), anNum(s.prompt_tokens) + " prompt \u00b7 " + anNum(s.completion_tokens) + " completion"],
+    [tr("analytics.kpi_total_tokens"), anNum(s.total_tokens), tr("analytics.prompt_completion", { prompt: anNum(s.prompt_tokens), completion: anNum(s.completion_tokens) })],
     [tr("analytics.kpi_calls"), anNum(s.calls), ""],
     [tr("analytics.kpi_avg_latency"), anLatency(s.avg_latency_ms), tr("analytics.kpi_per_call")],
     [tr("analytics.kpi_avg_tps"), anFixed(s.avg_tokens_per_sec, 1), tr("analytics.kpi_completion_tokens")],
