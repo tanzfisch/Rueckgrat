@@ -19,9 +19,7 @@ class UsersPage:
   .stat-label { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; margin-bottom: .35rem; }
   .stat-value { font-size: 1.45rem; font-weight: 600; font-variant-numeric: tabular-nums; }
   .create-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; }
-  .perm-checks { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; }
-  .perm-checks label { display: inline-flex; align-items: center; gap: .35rem; font-size: .86rem; cursor: pointer; }
-  .perm-checks input[type="checkbox"], td.perm input[type="checkbox"] {
+  td.perm input[type="checkbox"] {
     width: 16px;
     height: 16px;
     margin: 0;
@@ -46,12 +44,52 @@ class UsersPage:
   table.users-table td.actions button { padding: .3rem .6rem; font-size: .82rem; margin-left: .3rem; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .you-tag { color: var(--muted); font-size: .78rem; margin-left: .35rem; }
+  .no-password-tag {
+    display: inline-block;
+    margin-left: .4rem;
+    padding: 0 .45rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: .74rem;
+    color: var(--muted);
+  }
+  /* create user: the password option and the permissions, one per line with a short description */
+  .perm-list { display: grid; gap: .45rem; margin-top: 1rem; }
+  .perm-list-title { font-size: .82rem; margin-top: .35rem; }
+  .perm-list-title:first-child { margin-top: 0; }
+  .perm-line {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 15rem) minmax(0, 1fr);
+    grid-template-areas: "check name desc";
+    align-items: start;
+    gap: .1rem .6rem;
+    cursor: pointer;
+  }
+  /* the shared input padding would make the checkbox wider than its column */
+  .perm-line input[type="checkbox"] { grid-area: check; width: 16px; height: 16px; margin: .1rem 0 0; padding: 0; cursor: pointer; accent-color: var(--accent); }
+  .perm-name { grid-area: name; font-size: .88rem; }
+  .perm-desc { grid-area: desc; color: var(--muted); font-size: .82rem; }
+  @media (max-width: 640px) {
+    .perm-line { grid-template-columns: 16px minmax(0, 1fr); grid-template-areas: "check name" "check desc"; }
+  }
+  .no-password-check { display: inline-flex; align-items: center; gap: .35rem; font-size: .86rem; cursor: pointer; white-space: nowrap; }
+  .no-password-check input { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--accent); }
+  .no-password-warning { margin: .6rem 0 0; font-size: .82rem; color: var(--warn, #d9a400); }
+  #newPassword:disabled, tr.pw-row input:disabled { opacity: .5; }
   tr.pw-row td { background: var(--panel-alt); }
   tr.pw-row form { display: flex; gap: .6rem; flex-wrap: wrap; align-items: end; }
   tr.pw-row input { min-width: 220px; }
   #usersMsg { margin: 0 0 1rem; }
   /* #326 Invites */
-  #invitesSection, #createInviteSection { margin-top: 1.25rem; }
+  #invitesSection { margin-top: 1.25rem; }
+  .finish-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin-top: 1.1rem; }
+  .finish-block { border: 1px solid var(--border); border-radius: 10px; padding: .9rem 1rem 1rem; background: var(--panel-alt); }
+  .finish-block h3 { margin: 0 0 .7rem; font-size: .98rem; }
+  .finish-fields { display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }
+  .finish-block .perm-list { margin: .8rem 0; }
+  .finish-block button[type="submit"] { margin-top: .2rem; }
+  .finish-hint { margin: .6rem 0 0; font-size: .82rem; }
+  .finish-block .invite-token { margin-top: .9rem; }
   .invite-token {
     margin-top: 1rem;
     padding: .85rem 1rem;
@@ -89,27 +127,64 @@ class UsersPage:
     </div>
 
     <section id="createUserSection">
-      <h2>{{i18n:users.create_user}}</h2>
-      <form id="createUserForm">
-        <div class="create-grid">
-          <label class="field">{{i18n:auth.username}}
-            <input id="newUsername" autocomplete="off" required>
-          </label>
-          <label class="field">{{i18n:auth.password}}
-            <input id="newPassword" type="password" autocomplete="new-password" required>
-          </label>
-          <button type="submit">{{i18n:users.create_user}}</button>
+      <h2>{{i18n:users.create_user_or_invite}}</h2>
+      <div class="perm-list">
+        <div class="perm-list-title muted">{{i18n:users.permissions}}</div>
+        <label class="perm-line"><input type="checkbox" id="newNsfw"><span class="perm-name">{{i18n:users.perm_nsfw}}</span><span class="perm-desc">{{i18n:users.perm_nsfw_desc}}</span></label>
+        <label class="perm-line"><input type="checkbox" id="newCameras"><span class="perm-name">{{i18n:users.perm_cameras}}</span><span class="perm-desc">{{i18n:users.perm_cameras_desc}}</span></label>
+        <label class="perm-line"><input type="checkbox" id="newSurveillance"><span class="perm-name">{{i18n:users.perm_surveillance}}</span><span class="perm-desc">{{i18n:users.perm_surveillance_desc}}</span></label>
+        <label class="perm-line"><input type="checkbox" id="newManage"><span class="perm-name">{{i18n:users.perm_manage}}</span><span class="perm-desc">{{i18n:users.perm_manage_desc}}</span></label>
+        <label class="perm-line"><input type="checkbox" id="newAdmin"><span class="perm-name">{{i18n:users.perm_admin}}</span><span class="perm-desc">{{i18n:users.perm_admin_desc}}</span></label>
+      </div>
+
+      <div class="finish-grid">
+        <div class="finish-block" id="createUserBlock">
+          <h3>{{i18n:users.create_user}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:users.create_hint}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:users.create_hint}}</span></button></h3>
+          <form id="createUserForm">
+            <div class="finish-fields">
+              <label class="field">{{i18n:auth.username}}
+                <input id="newUsername" autocomplete="off" required>
+              </label>
+              <label class="field">{{i18n:auth.password}}
+                <input id="newPassword" type="password" autocomplete="new-password" required>
+              </label>
+            </div>
+            <div class="perm-list">
+              <label class="perm-line"><input type="checkbox" id="newNoPassword"><span class="perm-name">{{i18n:users.no_password}}</span><span class="perm-desc">{{i18n:users.no_password_desc}}</span></label>
+            </div>
+            <button type="submit">{{i18n:users.create_user}}</button>
+          </form>
         </div>
-        <div class="perm-checks" style="margin-top:.85rem">
-          <span class="muted" style="font-size:.82rem">{{i18n:users.permissions}}</span>
-          <label><input type="checkbox" id="newNsfw"> {{i18n:users.perm_nsfw}}</label>
-          <label><input type="checkbox" id="newCameras"> {{i18n:users.perm_cameras}}</label>
-          <label><input type="checkbox" id="newSurveillance"> {{i18n:users.perm_surveillance}}</label>
-          <label><input type="checkbox" id="newManage"> {{i18n:users.perm_manage}}</label>
-          <label><input type="checkbox" id="newAdmin"> {{i18n:users.perm_admin}}</label>
+
+        <div class="finish-block" id="createInviteBlock">
+          <h3>{{i18n:users.create_invite}}</h3>
+          <form id="createInviteForm">
+            <div class="finish-fields">
+              <label class="field"><span class="field-label-line">{{i18n:users.invite_email}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:users.invite_email_hint}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:users.invite_email_hint}}</span></button></span>
+                <input id="inviteEmail" type="email" autocomplete="off" placeholder="{{i18n:users.invite_email_placeholder}}">
+              </label>
+              <label class="field">{{i18n:users.invite_expires}}
+                <input id="inviteDays" type="number" min="0" step="any" value="7">
+              </label>
+              <label class="field">{{i18n:users.invite_max_uses}}
+                <input id="inviteMaxUses" type="number" min="1" step="1" value="1">
+              </label>
+            </div>
+            <button type="submit">{{i18n:users.create_invite}}</button>
+            <!-- #330 invites are not sent by email (yet); an email only limits who can sign up with the invite -->
+            <p class="muted finish-hint">{{i18n:users.invite_permissions_hint}}</p>
+          </form>
+      <div id="inviteTokenBox" class="invite-token hidden">
+        <strong>{{i18n:users.invite_created_prefix}} <span id="inviteTokenId"></span> {{i18n:users.invite_created_suffix}}</strong>
+        <div class="token-row">
+          <code id="inviteToken"></code>
+          <button type="button" class="secondary" id="copyInviteToken">{{i18n:common.copy}}</button>
         </div>
-        <p class="muted" style="margin:.6rem 0 0">{{i18n:users.create_hint}}</p>
-      </form>
+        <p class="signup-url muted">{{i18n:users.signup_link}} <span id="inviteSignupUrl"></span></p>
+        <p class="muted" style="margin:.4rem 0 0;font-size:.82rem">{{i18n:users.token_once_hint}}</p>
+      </div>
+        </div>
+      </div>
     </section>
 
     <section id="usersSection">
@@ -131,43 +206,6 @@ class UsersPage:
           </thead>
           <tbody id="usersBody"><tr><td colspan="9" class="muted">{{i18n:users.loading_users}}</td></tr></tbody>
         </table>
-      </div>
-      <p class="muted" style="margin:.75rem 0 0">{{i18n:users.table_hint}}</p>
-    </section>
-
-    <section id="createInviteSection">
-      <h2>{{i18n:users.create_invite}}</h2>
-      <form id="createInviteForm">
-        <div class="create-grid">
-          <label class="field">{{i18n:users.invite_email}}
-            <input id="inviteEmail" type="email" autocomplete="off" placeholder="{{i18n:users.invite_email_placeholder}}">
-          </label>
-          <label class="field">{{i18n:users.invite_expires}}
-            <input id="inviteDays" type="number" min="0" step="any" value="7">
-          </label>
-          <label class="field">{{i18n:users.invite_max_uses}}
-            <input id="inviteMaxUses" type="number" min="1" step="1" value="1">
-          </label>
-          <button type="submit">{{i18n:users.create_invite}}</button>
-        </div>
-        <!-- #330 invites are not sent by email (yet); an email only limits who can sign up with the invite -->
-        <p class="muted" style="margin:.6rem 0 0">{{i18n:users.invite_email_hint}}</p>
-        <div class="perm-checks" style="margin-top:.85rem">
-          <span class="muted" style="font-size:.82rem">{{i18n:users.permissions}}</span>
-          <label><input type="checkbox" id="inviteNsfw"> {{i18n:users.perm_nsfw}}</label>
-          <label><input type="checkbox" id="inviteCameras"> {{i18n:users.perm_cameras}}</label>
-          <label><input type="checkbox" id="inviteSurveillance"> {{i18n:users.perm_surveillance}}</label>
-          <label><input type="checkbox" id="inviteManage"> {{i18n:users.perm_manage}}</label>
-        </div>
-      </form>
-      <div id="inviteTokenBox" class="invite-token hidden">
-        <strong>{{i18n:users.invite_created_prefix}} <span id="inviteTokenId"></span> {{i18n:users.invite_created_suffix}}</strong>
-        <div class="token-row">
-          <code id="inviteToken"></code>
-          <button type="button" class="secondary" id="copyInviteToken">{{i18n:common.copy}}</button>
-        </div>
-        <p class="signup-url muted">{{i18n:users.signup_link}} <span id="inviteSignupUrl"></span></p>
-        <p class="muted" style="margin:.4rem 0 0;font-size:.82rem">{{i18n:users.token_once_hint}}</p>
       </div>
     </section>
 
@@ -193,7 +231,6 @@ class UsersPage:
           <tbody id="invitesBody"><tr><td colspan="11" class="muted">{{i18n:users.loading_invites}}</td></tr></tbody>
         </table>
       </div>
-      <p class="muted" style="margin:.75rem 0 0">{{i18n:users.invites_hint}}</p>
     </section>
 """
 
@@ -230,6 +267,7 @@ function permCell(u, key, label, locked) {
 }
 
 function adminLock(u) {
+  if (u.no_password) return tr("users.no_password_admin_lock");
   if (!u.is_admin) return "";
   if (u.is_self) return tr("users.cannot_remove_own_admin");
   return u.admin_count <= 1 ? tr("users.last_admin_lock") : "";
@@ -249,7 +287,8 @@ function renderUsers(data) {
     const deleteTitle = u.is_self ? tr("users.cannot_delete_self") : (last ? tr("users.cannot_delete_last") : tr("users.delete_user_title"));
     let row = '<tr data-user="' + u.id + '">' +
       '<td class="muted">' + u.id + '</td>' +
-      '<td>' + escapeHtml(u.username) + (u.is_self ? '<span class="you-tag">' + escapeHtml(tr("users.you")) + '</span>' : '') + '</td>' +
+      '<td>' + escapeHtml(u.username) + (u.is_self ? '<span class="you-tag">' + escapeHtml(tr("users.you")) + '</span>' : '') +
+        (u.no_password ? '<span class="no-password-tag">' + escapeHtml(tr("users.no_password")) + '</span>' : '') + '</td>' +
       permCell(u, "nsfw_allowed", tr("users.perm_nsfw")) +
       permCell(u, "cameras_allowed", tr("users.perm_cameras")) +
       permCell(u, "surveillance_allowed", tr("users.perm_surveillance")) +
@@ -262,11 +301,15 @@ function renderUsers(data) {
           ((u.is_self || last) ? ' disabled' : '') + ' title="' + escapeHtml(deleteTitle) + '">' + escapeHtml(tr("common.delete")) + '</button>' +
       '</td></tr>';
     if (passwordRowFor === u.id) {
+      // "No password" only for other users who are not admins: a user without a password cannot be an admin
+      const canRemove = !u.is_admin && !u.is_self;
       row += '<tr class="pw-row"><td colspan="9"><form data-pw-form="' + u.id + '">' +
         '<label class="field">' + escapeHtml(tr("users.new_password_for", { user: u.username })) +
         '<input type="password" autocomplete="new-password" required></label>' +
+        (canRemove ? '<label class="no-password-check"><input type="checkbox" data-no-password>' + escapeHtml(tr("users.no_password")) + '</label>' : '') +
         '<button type="submit">' + escapeHtml(tr("users.set_password")) + '</button>' +
         '<button type="button" class="secondary" data-action="cancel-password">' + escapeHtml(tr("common.cancel")) + '</button>' +
+        (canRemove ? '<p class="no-password-warning hidden" data-no-password-warning style="flex-basis:100%">' + escapeHtml(tr("users.no_password_warning")) + '</p>' : '') +
         '</form></td></tr>';
     }
     return row;
@@ -285,6 +328,11 @@ async function loadUsers() {
   }
 }
 
+// the permissions above both ways to finish: cleared after a user or an invite was created
+function clearSharedPermissions() {
+  for (const id of ["newNsfw", "newCameras", "newSurveillance", "newManage", "newAdmin"]) document.getElementById(id).checked = false;
+}
+
 function findUser(id) {
   return ((usersData && usersData.users) || []).find(u => u.id === id);
 }
@@ -292,14 +340,17 @@ function findUser(id) {
 document.getElementById("createUserForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const username = document.getElementById("newUsername").value.trim();
-  const password = document.getElementById("newPassword").value;
-  if (!username || !password) { showUsersMsg(tr("users.enter_username_password"), "err"); return; }
+  const noPassword = document.getElementById("newNoPassword").checked;
+  const password = noPassword ? "" : document.getElementById("newPassword").value;
+  if (!username || (!password && !noPassword)) { showUsersMsg(tr("users.enter_username_password"), "err"); return; }
+  if (noPassword && document.getElementById("newAdmin").checked) { showUsersMsg(tr("users.no_password_admin_lock"), "err"); return; }
   try {
     await apiFetch("/api/cluster/users", {
       method: "POST",
       body: JSON.stringify({
         username: username,
         password: password,
+        no_password: noPassword,
         nsfw_allowed: document.getElementById("newNsfw").checked,
         cameras_allowed: document.getElementById("newCameras").checked,
         surveillance_allowed: document.getElementById("newSurveillance").checked,
@@ -308,11 +359,40 @@ document.getElementById("createUserForm").addEventListener("submit", async (ev) 
       }),
     });
     document.getElementById("createUserForm").reset();
+    clearSharedPermissions();
     showUsersMsg(tr("users.created_user", { user: username }), "ok");
     await loadUsers();
   } catch (err) {
     if (err.message !== "Unauthorized") showUsersMsg(tr("users.create_failed", { err: err.message }), "err");
   }
+});
+
+// "No password" on the create form: the password field is off and the warning shows while it is ticked
+document.getElementById("newNoPassword").addEventListener("change", (ev) => {
+  const on = ev.target.checked;
+  const field = document.getElementById("newPassword");
+  field.disabled = on;
+  field.required = !on;
+  if (on) field.value = "";
+});
+document.getElementById("createUserForm").addEventListener("reset", () => {
+  setTimeout(() => {
+    const field = document.getElementById("newPassword");
+    field.disabled = false;
+    field.required = true;
+  }, 0);
+});
+
+// "No password" in a user's password row
+document.getElementById("usersBody").addEventListener("change", (ev) => {
+  const box = ev.target;
+  if (!box.matches("input[data-no-password]")) return;
+  const form = box.closest("form");
+  const field = form.querySelector('input[type="password"]');
+  field.disabled = box.checked;
+  field.required = !box.checked;
+  if (box.checked) field.value = "";
+  form.querySelector("[data-no-password-warning]").classList.toggle("hidden", !box.checked);
 });
 
 document.getElementById("usersBody").addEventListener("change", async (ev) => {
@@ -363,12 +443,15 @@ document.getElementById("usersBody").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const id = Number(form.dataset.pwForm);
   const user = findUser(id);
-  const password = form.querySelector("input").value;
-  if (!password) { showUsersMsg(tr("users.enter_new_password"), "err"); return; }
+  const noPasswordBox = form.querySelector("input[data-no-password]");
+  const noPassword = Boolean(noPasswordBox && noPasswordBox.checked);
+  const password = noPassword ? "" : form.querySelector('input[type="password"]').value;
+  if (!password && !noPassword) { showUsersMsg(tr("users.enter_new_password"), "err"); return; }
   try {
-    await apiFetch("/api/cluster/users/" + id + "/password", { method: "POST", body: JSON.stringify({ password: password }) });
+    await apiFetch("/api/cluster/users/" + id + "/password", { method: "POST", body: JSON.stringify({ password: password, no_password: noPassword }) });
     passwordRowFor = null;
-    showUsersMsg(tr("users.password_reset", { user: user ? user.username : tr("users.user_fallback") }), "ok");
+    const name = user ? user.username : tr("users.user_fallback");
+    showUsersMsg(noPassword ? tr("users.password_removed", { user: name }) : tr("users.password_reset", { user: name }), "ok");
     await loadUsers();
   } catch (err) {
     if (err.message !== "Unauthorized") showUsersMsg(tr("users.password_reset_failed", { err: err.message }), "err");
@@ -448,13 +531,14 @@ document.getElementById("createInviteForm").addEventListener("submit", async (ev
         email: document.getElementById("inviteEmail").value.trim() || null,
         days: days,
         max_uses: maxUses,
-        allow_nsfw: document.getElementById("inviteNsfw").checked,
-        allow_cameras: document.getElementById("inviteCameras").checked,
-        allow_surveillance: document.getElementById("inviteSurveillance").checked,
-        allow_surveillance_manage: document.getElementById("inviteManage").checked,
+        allow_nsfw: document.getElementById("newNsfw").checked,
+        allow_cameras: document.getElementById("newCameras").checked,
+        allow_surveillance: document.getElementById("newSurveillance").checked,
+        allow_surveillance_manage: document.getElementById("newManage").checked,
       }),
     });
     document.getElementById("createInviteForm").reset();
+    clearSharedPermissions();
     document.getElementById("inviteTokenId").textContent = "#" + inv.id;
     document.getElementById("inviteToken").textContent = inv.token || "";
     document.getElementById("inviteSignupUrl").textContent = inv.signup_url || "";

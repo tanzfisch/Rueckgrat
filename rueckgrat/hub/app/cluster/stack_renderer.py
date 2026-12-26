@@ -4,6 +4,7 @@ import ipaddress
 import json
 import os
 import re
+from app.utils.storage_retention import STORAGE_SETTING_DEFAULTS
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -109,7 +110,7 @@ class StackRenderer:
         "sandbox_idle_minutes": 1440,
         "sandbox_backup_max_mb": 0,
         "index_max_kb": 256,
-        "camera_event_days": 14,
+        **STORAGE_SETTING_DEFAULTS,
         "camera_detection": "true",
         "go2rtc_api_port": 1984,
         "caddy_enabled": "true",
@@ -911,7 +912,6 @@ class StackRenderer:
             "      HUB_SANDBOX_IDLE_MINUTES: ${HUB_SANDBOX_IDLE_MINUTES:-1440}\n"
             "      HUB_SANDBOX_BACKUP_MAX_MB: ${HUB_SANDBOX_BACKUP_MAX_MB:-0}\n"
             "      HUB_INDEX_MAX_KB: ${HUB_INDEX_MAX_KB:-256}\n"
-            "      HUB_CAMERA_EVENT_DAYS: ${HUB_CAMERA_EVENT_DAYS:-14}\n"
             "      LLAMA_SERVER_MAX_CONTEXT: ${LLAMA_SERVER_MAX_CONTEXT:-}\n"
             "      LLAMA_SERVER_N_PARALLEL: ${LLAMA_SERVER_N_PARALLEL:-}\n"
             "      IMAGE_MODEL_SFW: ${IMAGE_MODEL_SFW:-DreamShaperXL_Turbo_V2-SFW}\n"
@@ -1189,7 +1189,6 @@ class StackRenderer:
                 self._env_line("HUB_SANDBOX_IDLE_MINUTES", cluster_advanced["sandbox_idle_minutes"]),
                 self._env_line("HUB_SANDBOX_BACKUP_MAX_MB", cluster_advanced["sandbox_backup_max_mb"]),
                 self._env_line("HUB_INDEX_MAX_KB", cluster_advanced["index_max_kb"]),
-                self._env_line("HUB_CAMERA_EVENT_DAYS", cluster_advanced["camera_event_days"]),
             ])
         return "\n".join(flags) + "\n"
 

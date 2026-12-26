@@ -60,7 +60,7 @@ class LogsPage:
 
     _CONTENT = r"""    <section id="logsSection">
       <div class="log-verbosity">
-        <label class="field">{{i18n:logs.log_level_label}}
+        <label class="field"><span class="field-label-line">{{i18n:logs.log_level_label}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:logs.log_level_hint}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:logs.log_level_hint}}</span></button></span>
           <select id="hubLogLevel" disabled>
             <option value="debug">{{i18n:logs.level_debug}}</option>
             <option value="info">{{i18n:logs.level_info}}</option>
@@ -69,7 +69,6 @@ class LogsPage:
             <option value="critical">{{i18n:logs.level_critical}}</option>
           </select>
         </label>
-        <span class="hint">{{i18n:logs.log_level_hint}}</span>
         <span class="state" id="hubLogLevelState"></span>
       </div>
       <div class="log-filters">

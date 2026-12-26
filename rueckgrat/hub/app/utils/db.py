@@ -683,6 +683,11 @@ class ChatDB:
         # a user's session version: Hub Management raises it when the user's access changes, tokens made before
         # it are refused (the apps go back to the login). additive like the above
         added += [("users", "session_version", "INTEGER NOT NULL DEFAULT 0")]
+        # an admin can create a user without a password (e.g. a guest), who logs in with the username only: users.no_password.
+        # explicit, never an empty password or a hash of "", so an accidentally empty password never opens an account.
+        # additive like the permissions above
+        added += [("users", "no_password", "INTEGER NOT NULL DEFAULT 0")]
+
         added += [("camera_faces", "group_id", "INTEGER REFERENCES camera_face_groups(id) ON DELETE SET NULL"),
                   ("camera_events", "suppressed", "INTEGER NOT NULL DEFAULT 0"),
                   ("camera_events", "notified", "INTEGER NOT NULL DEFAULT 0"),
@@ -708,6 +713,9 @@ class ChatDB:
         # #308 which event face a known person's features came from (camera_event_faces), so a face named wrong can be
         # corrected: its features go from the person it was named as. NULL for the features named before
         added += [("camera_face_embeddings", "event_face_id", "INTEGER")]
+        # #329 the picture of the face a known person was named by (CameraFaceCrop, JPEG), kept with the person, so they
+        # can be exported and recognised again after a reinstall. not camera media: the event retention never touches it
+        added += [("camera_face_embeddings", "crop", "BLOB")]
         # the camera's hardware address, to find it again at a new IP            # #301 what was said in the clip's sound                               # #301 when that sound begins                            # #302 when the frame of its snapshot and boxes was taken
         added += [("camera_alarm_rules", "kinds", "TEXT NOT NULL DEFAULT '[]'"),
                   ("camera_alarm_rules", "camera_ids", "TEXT NOT NULL DEFAULT '[]'")]
@@ -726,7 +734,8 @@ class ChatDB:
         if "is_admin" not in {row["name"] for row in cursor.execute("PRAGMA table_info(users)")}:
             cursor.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
         if not cursor.execute("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1").fetchone():
-            cursor.execute("UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)")
+            # a user without a password never becomes an admin
+            cursor.execute("UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users WHERE no_password = 0)")
 
         if rules_table_new:
             from app.common.camera_alarm_rules import CameraAlarmRules
@@ -764,14 +773,17 @@ class ChatDB:
 
     def create_user(self, username: str, passwd: str = None, nsfw_allowed: bool = False, cameras_allowed: bool = False,
                     surveillance_allowed: bool = False, surveillance_manage_allowed: bool = False,
-                    is_admin: bool = False) -> int:
+                    is_admin: bool = False, no_password: bool = False) -> int:
+        """no_password: an account an admin made without a password (logs in with the username only), stored without a hash"""
+        if no_password:
+            passwd = None
         with self.get_connection() as conn:
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    "INSERT INTO users (username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO users (username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, no_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (username, passwd, 1 if nsfw_allowed else 0, 1 if cameras_allowed else 0, 1 if surveillance_allowed else 0,
-                     1 if surveillance_manage_allowed else 0, 1 if is_admin else 0)
+                     1 if surveillance_manage_allowed else 0, 1 if is_admin else 0, 1 if no_password else 0)
                 )
                 conn.commit()
                 logger.info("created user")
@@ -795,7 +807,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, session_version, created_at FROM users WHERE username = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, no_password, session_version, created_at FROM users WHERE username = ?",
                 (user_name,)
             )
             row = cursor.fetchone()
@@ -804,8 +816,19 @@ class ChatDB:
     def update_password(self, user_id: int, passwd: str) -> bool:
         with self.get_connection() as conn:
             cursor = conn.execute(
-                "UPDATE users SET password = ?, session_version = session_version + 1 WHERE id = ?",
+                "UPDATE users SET password = ?, no_password = 0, session_version = session_version + 1 WHERE id = ?",
                 (passwd, user_id),
+            )
+            conn.commit()
+            return cursor.rowcount == 1
+
+    def set_no_password(self, user_id: int) -> bool:
+        """the user logs in with the username only (Hub Management). like a password change, every stay-logged-in session
+        and access token of the user ends (session_version goes up). False if the user doesn't exist."""
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE users SET password = NULL, no_password = 1, session_version = session_version + 1 WHERE id = ?",
+                (user_id,),
             )
             conn.commit()
             return cursor.rowcount == 1
@@ -935,7 +958,7 @@ class ChatDB:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, session_version, created_at FROM users WHERE id = ?",
+                "SELECT id, username, password, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, no_password, session_version, created_at FROM users WHERE id = ?",
                 (user_id,)
             )
             row = cursor.fetchone()
@@ -2757,7 +2780,7 @@ class ChatDB:
         return True
 
     # ---------------------------------------------------------------- surveillance settings export / import
-    SETTINGS_EXPORT_VERSION = 1
+    SETTINGS_EXPORT_VERSION = 1     # the settings json; the export file is a .tar.gz of it (version 2) with the known people (#329)
     # a camera's columns in the export besides its settings (CAMERA_SETTINGS): what a scan found, its name, login,
     # state and its place on the map
     CAMERA_EXPORT_FIELDS = CAMERA_FIELDS + ("found_by", "mac", "label", "username", "password", "enabled",
@@ -3012,7 +3035,7 @@ class ChatDB:
         from app.common.camera_alarm_rules import CameraAlarmRules
         if not isinstance(data, dict):
             return "not a surveillance settings file"
-        if data.get("version") != cls.SETTINGS_EXPORT_VERSION:
+        if data.get("version") not in (cls.SETTINGS_EXPORT_VERSION, cls.SETTINGS_EXPORT_VERSION + 1):     # 2: the .tar.gz (#329)
             return f"unknown version {data.get('version')!r}"
         for key, kind in (("cameras", list), ("people_groups", list), ("alarm_rules", list),
                           ("categories", dict), ("camera_map", dict)):
@@ -3491,6 +3514,90 @@ class ChatDB:
             except Exception as e:
                 logger.error(f"failed clearing the name of face {event_face_id}: {e}")
         return None
+
+    def camera_event_face_picture(self, event_face_id: int) -> tuple[str, str] | None:
+        """#329 (snapshot image key, box json) of an event's face, None for an unknown face or an event without a
+        snapshot"""
+        with self.get_connection() as conn:
+            row = conn.execute("""SELECT e.image_key, ef.box_json FROM camera_event_faces ef
+                                 JOIN camera_events e ON e.id = ef.event_id WHERE ef.id = ?""", (event_face_id,)).fetchone()
+        return (row["image_key"], row["box_json"]) if row and row["image_key"] else None
+
+    def set_camera_face_crop(self, face_id: int, event_face_id: int, crop: bytes) -> None:
+        """#329 keeps the crop of the face (event_face_id) with the person (face_id) it was named as"""
+        with self.get_connection() as conn:
+            conn.execute("UPDATE camera_face_embeddings SET crop = ? WHERE face_id = ? AND event_face_id = ?",
+                         (crop, face_id, event_face_id))
+            conn.commit()
+
+    def camera_face_samples_without_crop(self) -> list[dict]:
+        """#329 the samples of the known people without a crop yet (named before #329, or while the snapshot was gone):
+        [{id, embedding, event_face_id, face_id}], only those whose event face is still there"""
+        with self.get_connection() as conn:
+            return [dict(row) for row in conn.execute(
+                """SELECT s.id, s.embedding, s.event_face_id, s.face_id FROM camera_face_embeddings s
+                   WHERE s.crop IS NULL""").fetchall()]
+
+    def camera_event_face_by_embedding(self, face_id: int, embedding: bytes) -> int | None:
+        """#329 an event's face of the person with these features (a sample named before #308, event_face_id NULL)"""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT id FROM camera_event_faces WHERE face_id = ? AND embedding = ? ORDER BY id DESC LIMIT 1",
+                               (face_id, embedding)).fetchone()
+        return row["id"] if row else None
+
+    def set_camera_face_sample_crop(self, sample_id: int, crop: bytes) -> None:
+        with self.get_connection() as conn:
+            conn.execute("UPDATE camera_face_embeddings SET crop = ? WHERE id = ?", (crop, sample_id))
+            conn.commit()
+
+    def export_camera_people(self) -> list[dict]:
+        """#329 the known people with their samples: [{name, group (name or None), samples: [{embedding, crop}]}]"""
+        with self.get_connection() as conn:
+            people = []
+            for face in conn.execute("""SELECT f.id, f.name, g.name AS "group" FROM camera_faces f
+                                       LEFT JOIN camera_face_groups g ON g.id = f.group_id ORDER BY f.name""").fetchall():
+                samples = [{"embedding": bytes(s["embedding"]), "crop": bytes(s["crop"]) if s["crop"] is not None else None}
+                           for s in conn.execute("SELECT embedding, crop FROM camera_face_embeddings WHERE face_id = ? ORDER BY id",
+                                                 (face["id"],)).fetchall()]
+                people.append({"name": face["name"], "group": face["group"], "samples": samples})
+            return people
+
+    def merge_camera_people(self, user_id: int, people: list[dict]) -> dict:
+        """#329 adds imported known people to the ones here: a person of the same name gets the samples it does not have
+        yet, a new person is made (user_id) with its group (by name, if that group is here). nobody is deleted or
+        renamed, an existing person's group stays. a sample is the same if its features are the same bytes or its crop
+        the same picture. people: [{name, group, samples: [{embedding, crop}]}], embeddings as float32 bytes.
+        returns {people_added, samples_added}"""
+        counts = {"people_added": 0, "samples_added": 0}
+        with self.get_connection() as conn:
+            for person in people:
+                name = person["name"]
+                row = conn.execute("SELECT id FROM camera_faces WHERE name = ? ORDER BY id LIMIT 1", (name,)).fetchone()
+                if row is None:
+                    group = None
+                    if person.get("group"):
+                        found = conn.execute("SELECT id FROM camera_face_groups WHERE name = ?", (person["group"],)).fetchone()
+                        group = found["id"] if found else None
+                    face_id = conn.execute("INSERT INTO camera_faces (user_id, name, group_id) VALUES (?, ?, ?)",
+                                           (user_id, name, group)).lastrowid
+                    counts["people_added"] += 1
+                else:
+                    face_id = row["id"]
+                have = conn.execute("SELECT embedding, crop FROM camera_face_embeddings WHERE face_id = ?", (face_id,)).fetchall()
+                embeddings = {bytes(h["embedding"]) for h in have}
+                crops = {bytes(h["crop"]) for h in have if h["crop"] is not None}
+                for sample in person.get("samples") or []:
+                    embedding, crop = sample.get("embedding"), sample.get("crop")
+                    if not embedding or embedding in embeddings or (crop is not None and crop in crops):
+                        continue
+                    conn.execute("INSERT INTO camera_face_embeddings (face_id, embedding, event_face_id, crop) VALUES (?, ?, NULL, ?)",
+                                 (face_id, embedding, crop))
+                    embeddings.add(embedding)
+                    if crop is not None:
+                        crops.add(crop)
+                    counts["samples_added"] += 1
+            conn.commit()
+        return counts
 
     def delete_camera_face(self, face_id: int) -> bool:
         """#273 forgets a known person and their features (their events keep the faces, without the name)"""
@@ -4163,7 +4270,7 @@ class ChatDB:
         nobody is locked out of Hub Management."""
         with self.get_connection() as conn:
             if not conn.execute("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1").fetchone():
-                conn.execute("UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)")
+                conn.execute("UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users WHERE no_password = 0)")
                 conn.commit()
             row = conn.execute("SELECT is_admin FROM users WHERE username = ?", (username,)).fetchone()
             return bool(row and row["is_admin"])
@@ -4184,7 +4291,7 @@ class ChatDB:
     def get_users_admin(self) -> list:
         """users with their NSFW and camera permissions, for Hub Management only (not exposed to the apps)"""
         with self.get_connection() as conn:
-            cursor = conn.execute("SELECT id, username, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, created_at FROM users ORDER BY id")
+            cursor = conn.execute("SELECT id, username, nsfw_allowed, cameras_allowed, surveillance_allowed, surveillance_manage_allowed, is_admin, no_password, created_at FROM users ORDER BY id")
             return [dict(row) for row in cursor.fetchall()]
 
     def hub_stats(self, active_minutes: int = 24 * 60) -> dict:

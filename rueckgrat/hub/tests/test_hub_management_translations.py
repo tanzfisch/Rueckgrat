@@ -34,8 +34,9 @@ DYNAMIC_KEYS = {
     "users.invite_open", "users.invite_used", "users.invite_expired",
     *("protocols.status_" + s for s in ("initializing", "running", "done", "done_with_warnings", "failed", "cancelled")),
     *("protocols.kind_" + k for k in ("job", "task", "companion")),
-    "debug.job_summaries", "debug.job_files",
-    *("debug.detail_" + k for k in ("conversations", "summarized", "missing", "stale", "without_vector", "last_update", "volumes")),
+    "debug.job_summaries", "debug.job_files", "debug.job_retention",
+    *("debug.detail_" + k for k in ("conversations", "summarized", "missing", "stale", "without_vector", "last_update", "volumes", "kinds", "removed")),
+    *("dash.storage_kind_" + k for k in ("camera", "chats", "transcripts", "analytics", "calendar", "memories", "sandboxes", "map_tiles")),
 }
 
 # English UI phrases that were shown untranslated before the 0.55.0 sweep.
@@ -74,7 +75,7 @@ def _literal_tr_keys() -> set[str]:
 
 
 def test_every_tr_key_used_in_pages_exists_in_all_11_locales():
-    keys = (_literal_tr_keys() - {"dash.hub_state_", "debug.detail_", "debug.job_", "protocols.kind_"}) | DYNAMIC_KEYS
+    keys = (_literal_tr_keys() - {"dash.hub_state_", "dash.storage_kind_", "debug.detail_", "debug.job_", "protocols.kind_"}) | DYNAMIC_KEYS
     assert len(keys) > 300
     for code in SUPPORTED_LANGUAGES:
         cat = _catalog(code)

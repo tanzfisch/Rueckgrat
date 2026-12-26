@@ -849,8 +849,9 @@ def test_cluster_ui_service_descriptions_in_tree_and_no_node_role_checklist(clie
     assert 'name="role_' not in ui
     assert "saveNodeRoles" not in ui
     assert "Save &amp; Deploy" not in ui
-    # Service descriptions moved into the Cluster Setup tree rows.
-    assert 'class="service-desc"' in ui
+    # Service descriptions are in the Cluster Setup tree rows, behind the info icon next to each service.
+    assert 'class="service-desc"' not in ui
+    assert "infoHintHtml(serviceDescription(sv))" in ui
     assert "function serviceDescription(sv)" in ui
     assert "Text-to-speech voice synthesis" in ui
     # Remaining Advanced controls, including a way to save GPU / source overrides.
@@ -3735,8 +3736,8 @@ def test_maintenance_status_and_manual_run(debug_client, db):
     res = debug_client.get("/api/cluster/debug/maintenance", headers=DEBUG_ADMIN)
     assert res.status_code == 200, res.text
     data = res.json()
-    assert [j["name"] for j in data["jobs"]] == ["summaries", "files"]
-    assert "summarized" in data["jobs"][0]["status"] and "stale" in data["jobs"][1]["status"]
+    assert [j["name"] for j in data["jobs"]] == ["summaries", "retention"]
+    assert "summarized" in data["jobs"][0]["status"] and "kinds" in data["jobs"][1]["status"]
     assert data["window"]["batch"] == sweeper_settings.BATCH
     assert data["users"] == ["guest", "martin"]
     assert data["run"]["running"] is False and data["run"]["started_at"] is None

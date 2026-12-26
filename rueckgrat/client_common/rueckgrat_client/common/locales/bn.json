@@ -603,5 +603,7 @@
   "settings.preferences.github_token_configured": "Hub-এ GitHub টোকেন কনফিগার করা আছে",
   "settings.preferences.github_token_none": "কোনো GitHub টোকেন কনফিগার করা নেই",
   "settings.preferences.github_token_clear": "টোকেন মুছুন",
-  "settings.preferences.github_token_not_saved": "GitHub টোকেন সংরক্ষিত হয়নি"
+  "settings.preferences.github_token_not_saved": "GitHub টোকেন সংরক্ষিত হয়নি",
+  "camera_transfer.export_warning": "রপ্তানি করা ফাইলে আপনার ক্যামেরার পাসওয়ার্ড সাধারণ টেক্সটে এবং বায়োমেট্রিক ডেটা (পরিচিত ব্যক্তিদের মুখ ও মুখের বৈশিষ্ট্য) থাকে। এটি নিরাপদে রাখুন এবং প্রকাশ্যে শেয়ার করবেন না।",
+  "camera_transfer.export_btn": "রপ্তানি করুন"
 }

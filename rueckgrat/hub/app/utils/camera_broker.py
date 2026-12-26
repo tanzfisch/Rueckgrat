@@ -305,8 +305,36 @@ class CameraBroker:
         when that made all its faces known (_notify). what the event keeps stays: a group counts for the next events"""
         face = self._db.add_camera_face(user_id, name, event_face_id, group_id)
         if face is not None:
+            self._keep_face_crop(face["id"], event_face_id)      # #329
             self._relabel_event(face["event_id"])
         return face
+
+    def _keep_face_crop(self, face_id: int, event_face_id: int) -> None:
+        """#329 keeps the picture of the named face with the person (CameraFaceCrop), while the event's snapshot is
+        still there"""
+        crop = self._face_crop(event_face_id)
+        if crop is not None:
+            self._db.set_camera_face_crop(face_id, event_face_id, crop)
+
+    def _face_crop(self, event_face_id: int) -> Optional[bytes]:
+        from app.utils.camera_face_crop import CameraFaceCrop
+        picture = self._db.camera_event_face_picture(event_face_id)
+        if picture is None or self._image_store is None:
+            return None
+        path = self._image_store.path(picture[0])
+        if not path.is_file():
+            return None
+        return CameraFaceCrop.cut(path.read_bytes(), picture[1])
+
+    def _fill_missing_face_crops(self) -> None:
+        """#329 people named before #329 get their crops now, if their event's snapshot is still there"""
+        for sample in self._db.camera_face_samples_without_crop():
+            event_face_id = sample["event_face_id"]
+            if event_face_id is None:
+                event_face_id = self._db.camera_event_face_by_embedding(sample["face_id"], sample["embedding"])
+            crop = self._face_crop(event_face_id) if event_face_id is not None else None
+            if crop is not None:
+                self._db.set_camera_face_sample_crop(sample["id"], crop)
 
     def clear_face(self, event_face_id: int) -> bool:
         """#308 an event's face is nobody known again (named wrong): the features it gave that person go, the event
@@ -357,13 +385,11 @@ class CameraBroker:
         return self._db.delete_camera_face(face_id)
 
     def prune(self, now: Optional[float] = None) -> int:
-        """#273 deletes the events older than EVENT_DAYS and the snapshots and clip frames nobody needs any more: how
-        many images"""
-        keys = self._db.prune_camera_events((now or time.time()) - EVENT_DAYS * 86400)
-        for key in keys:
-            if self._image_store is not None:
-                self._image_store.remove(key)
-        return len(keys)
+        """#273/#300 deletes camera events by live age and size limits and removes unreferenced media: how many files"""
+        from app.utils.storage_retention import CameraMediaStorage, StoragePolicy
+        policy = StoragePolicy(self._db)
+        result = CameraMediaStorage(self._db, self._image_store).prune(policy.limit_for("camera"), now=now)
+        return int(result["removed_files"])
 
     def delete_event(self, event_id: int) -> bool:
         """#273 a user deleted the event (ChatDB.delete_camera_event): its pictures go too. False for an unknown one"""
@@ -817,6 +843,56 @@ class CameraBroker:
     def update_alarm_rules(self, rules: list[dict]) -> Optional[dict]:
         """#294 all alarm rules in their order. None for a rule that is not valid"""
         return self.alarm_rules() if self._db.set_camera_alarm_rules(rules) else None
+
+    def export_archive(self) -> bytes:
+        """#329 the surveillance settings and the known people (with their features and face crops) as one .tar.gz
+        (CameraSettingsArchive)"""
+        from app.utils.camera_settings_archive import CameraSettingsArchive
+        from app.utils.face_embedder import FaceEmbedder
+        self._fill_missing_face_crops()
+        return CameraSettingsArchive.pack(self.export_settings(), self._db.export_camera_people(), FaceEmbedder.MODEL)
+
+    def import_archive(self, user_id: int, raw: bytes) -> tuple[Optional[dict], Optional[str]]:
+        """#329 an export file: the .tar.gz (settings and known people, merged) or an older settings json.
+        (counts, None) or (None, why), then nothing is stored"""
+        from app.utils.camera_settings_archive import CameraSettingsArchive
+        settings, people, problem = CameraSettingsArchive.unpack(raw)
+        if problem is not None:
+            return None, problem
+        problem = self._db.camera_settings_import_problem(settings)
+        if problem is not None:
+            return None, problem
+        prepared = self._imported_people(people) if people is not None else None
+        result, problem = self.import_settings(user_id, settings)
+        if problem is not None:
+            return None, problem
+        if prepared is not None:
+            result.update(self._db.merge_camera_people(user_id, prepared[0]))
+            result["samples_not_imported"] = prepared[1]
+        return result, None
+
+    def _imported_people(self, people: dict) -> tuple[list[dict], int]:
+        """#329 the imported people ready to merge (merge_camera_people): their features as they are if they were made
+        with this hub's face model, else made anew from their crops. samples that cannot be used are counted"""
+        from app.utils.face_embedder import FaceEmbedder
+        same_model = (people.get("model") or FaceEmbedder.MODEL) == FaceEmbedder.MODEL
+        embedder = None if same_model else FaceEmbedder()
+        skipped = 0
+        ready = []
+        for person in people["people"]:
+            samples = []
+            for sample in person.get("samples") or []:
+                embedding = sample.get("embedding")
+                if not same_model:
+                    embedding = embedder.embed(sample["crop"]) if sample.get("crop") else None
+                if not embedding or len(embedding) != 128 * 4:
+                    skipped += 1
+                    continue
+                samples.append({"embedding": embedding, "crop": sample.get("crop")})
+            ready.append({"name": person["name"].strip(), "group": person.get("group"), "samples": samples})
+        if skipped:
+            logger.warning(f"{skipped} imported face samples not used (no usable features or crop)")
+        return ready, skipped
 
     def export_settings(self) -> dict:
         """the surveillance settings as one json object (ChatDB.export_camera_settings), the map background image as

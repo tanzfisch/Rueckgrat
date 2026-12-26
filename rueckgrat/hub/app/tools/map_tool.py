@@ -308,8 +308,15 @@ class MapTiles:
     @staticmethod
     def _fresh(path: Path) -> Optional[bytes]:
         """the cached tile if it's younger than TILE_MAX_AGE"""
-        if path.is_file() and time.time() - path.stat().st_mtime < TILE_MAX_AGE:
-            return path.read_bytes()
+        if path.is_file():
+            st = path.stat()
+            now = time.time()
+            if now - st.st_mtime < TILE_MAX_AGE:
+                try:
+                    os.utime(path, (now, st.st_mtime))
+                except OSError:
+                    pass
+                return path.read_bytes()
         return None
 
     @staticmethod

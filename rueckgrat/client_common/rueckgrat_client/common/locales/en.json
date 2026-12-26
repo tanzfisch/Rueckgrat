@@ -603,5 +603,7 @@
   "settings.preferences.github_token_configured": "GitHub token configured on the Hub",
   "settings.preferences.github_token_none": "No GitHub token configured",
   "settings.preferences.github_token_clear": "remove token",
-  "settings.preferences.github_token_not_saved": "GitHub token not saved"
+  "settings.preferences.github_token_not_saved": "GitHub token not saved",
+  "camera_transfer.export_warning": "The exported file contains your camera passwords in plain text and biometric data (the known people's faces and face features). Store it securely and don't share it publicly.",
+  "camera_transfer.export_btn": "Export"
 }

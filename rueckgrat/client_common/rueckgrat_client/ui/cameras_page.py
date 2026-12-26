@@ -998,7 +998,8 @@ class CamerasPage(ft.Container):
             self._show_error("the hub refused it")
 
     def _export_settings_clicked(self, e):
-        """the surveillance settings as a json file, after the warning about the cameras' passwords"""
+        """the surveillance settings and known people as a .tar.gz file, after the warning about the cameras'
+        passwords and the faces"""
         if self._change:
             self.page.show_dialog(CameraSettingsExportDialog(self._export_settings))
 
@@ -1007,14 +1008,14 @@ class CamerasPage(ft.Container):
         if data is None:
             self._show_error("the settings could not be exported")
             return
-        text = json.dumps(data, indent=2).encode("utf-8")
-        name = f"surveillance_settings_{datetime.now().strftime('%Y-%m-%d')}.json"
+        text = data     # #329 the .tar.gz bytes
+        name = f"surveillance_settings_{datetime.now().strftime('%Y-%m-%d')}.tar.gz"
         try:
             if self._settings_picker is None:
                 self._settings_picker = ft.FilePicker()
             path = await self._settings_picker.save_file(dialog_title="Export settings", file_name=name,
                                                          file_type=ft.FilePickerFileType.CUSTOM,
-                                                         allowed_extensions=["json"], src_bytes=text)
+                                                         allowed_extensions=["gz"], src_bytes=text)
             if path and not getattr(self.page, "web", False) and not Path(path).is_file():
                 await asyncio.to_thread(Path(path).write_bytes, text)      # a desktop that only chose the path
         except Exception as ex:
@@ -1024,29 +1025,30 @@ class CamerasPage(ft.Container):
             self._show_info("settings exported")
 
     async def _import_settings_clicked(self, e):
-        """a surveillance settings json file, then what is in it and Import"""
+        """a surveillance settings file (.tar.gz, or an older json), then what is in it and Import"""
         if not self._change:
             return
         if self._settings_picker is None:
             self._settings_picker = ft.FilePicker()
         files = await self._settings_picker.pick_files(dialog_title="Import settings", file_type=ft.FilePickerFileType.CUSTOM,
-                                                      allowed_extensions=["json"], with_data=True)
+                                                      allowed_extensions=["gz", "json"], with_data=True)
         if not files:
             return
         picked = files[0]
         try:
             raw = picked.bytes if getattr(picked, "bytes", None) else (
                 await asyncio.to_thread(Path(picked.path).read_bytes) if picked.path else b"")
-            data = json.loads(raw.decode("utf-8"))
-        except (OSError, ValueError, UnicodeDecodeError):
-            data = None
+        except OSError:
+            raw = b""
+        data, raw = CameraSettingsImportDialog.read(raw)
         problem = CameraSettingsImportDialog.problem(data)
         if problem is not None:
             self._show_error(problem)
             return
-        self.page.show_dialog(CameraSettingsImportDialog(data, picked.name, on_import=self._import_settings))
+        self.page.show_dialog(CameraSettingsImportDialog(data, picked.name,
+                                                         on_import=lambda _data, raw=raw: self._import_settings(raw)))
 
-    async def _import_settings(self, data: dict):
+    async def _import_settings(self, data):
         result, why = await asyncio.to_thread(Hub.import_camera_settings, data)
         if result is None:
             self._show_error(f"the settings were not imported: {why}")
@@ -1055,7 +1057,12 @@ class CamerasPage(ft.Container):
             await self._map.load()
         await self.reload()
         await self._alarms_changed()
-        self._show_info(f"settings imported: {CameraSettingsImportDialog.summary({'cameras': [None] * result.get('cameras', 0), 'people_groups': [None] * result.get('people_groups', 0), 'alarm_rules': [None] * result.get('alarm_rules', 0)})}")
+        summary = CameraSettingsImportDialog.summary({'cameras': [None] * result.get('cameras', 0),
+                                                     'people_groups': [None] * result.get('people_groups', 0),
+                                                     'alarm_rules': [None] * result.get('alarm_rules', 0)})
+        if "people_added" in result:     # #329
+            summary += f", {result['people_added']} known people added"
+        self._show_info(f"settings imported: {summary}")
 
     def _people_clicked(self, e):
         """#273 the known people and their groups"""

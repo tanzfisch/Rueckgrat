@@ -961,17 +961,28 @@ class Hub:
 
     @classmethod
     def export_camera_settings(cls) -> dict | None:
-        """the surveillance settings as one json object (cameras with their logins in plain text, the map image,
-        groups of people, categories, alarm rules), None on an error or without the permission to change them"""
-        return cls._json(requests.get, "/cameras/settings/export", timeout=60)
+        """#329 the surveillance settings and the known people as the bytes of one .tar.gz (settings.json: cameras with
+        their logins in plain text, the map image, groups of people, categories, alarm rules; people.json and crops/),
+        None on an error or without the permission to change them"""
+        try:
+            response = requests.get(f"{cls.url}/cameras/settings/export", headers=cls.auth_headers(), timeout=60,
+                                    verify=cls.server_cert)
+            if response.status_code == 200:
+                return response.content
+            logger.error(f"/cameras/settings/export - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.error(f"failed to reach /cameras/settings/export {repr(e)}")
+        return None
 
     @classmethod
-    def import_camera_settings(cls, data: dict) -> tuple[dict | None, str]:
-        """stores exported surveillance settings: ({cameras, cameras_added, people_groups, alarm_rules}, ""), or
+    def import_camera_settings(cls, data: dict | bytes) -> tuple[dict | None, str]:
+        """stores an exported surveillance file, the .tar.gz bytes (#329, with the known people) or an older settings
+        json object: ({cameras, cameras_added, people_groups, alarm_rules, people_added, samples_added}, ""), or
         (None, why) when the hub refused it or did not answer"""
         try:
-            response = requests.post(f"{cls.url}/cameras/settings/import", headers=cls.auth_headers(), timeout=60,
-                                     verify=cls.server_cert, json=data)
+            body = {"data": data} if isinstance(data, bytes) else {"json": data}
+            response = requests.post(f"{cls.url}/cameras/settings/import", headers=cls.auth_headers(), timeout=120,
+                                     verify=cls.server_cert, **body)
             if response.status_code == 200:
                 return response.json(), ""
             logger.error(f"/cameras/settings/import - {response.status_code} {response.reason}")
