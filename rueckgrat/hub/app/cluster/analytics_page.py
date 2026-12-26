@@ -105,7 +105,9 @@ function anFixed(v, digits, suffix) {
 
 function anLatency(ms) {
   if (ms === null || ms === undefined) return "\u2013";
-  return ms >= 10000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms";
+  // one unit everywhere: seconds with one decimal (below 0.1 s shown as "< 0.1 s")
+  if (ms > 0 && ms < 100) return "< 0.1 s";
+  return (ms / 1000).toFixed(1) + " s";
 }
 
 function anTime(iso) {
@@ -114,8 +116,15 @@ function anTime(iso) {
   return isNaN(d.getTime()) ? escapeHtml(iso) : escapeHtml(d.toLocaleString());
 }
 
+function anModelName(m) {
+  // "/models/llm/Name/IQ3_S/Name-00001-of-00002.gguf" -> "Name"
+  let name = String(m).split("/").filter(Boolean).pop() || String(m);
+  name = name.replace(/\.gguf$/i, "").replace(/-\d{5}-of-\d{5}$/, "");
+  return name;
+}
+
 function anModel(m) {
-  return m ? '<span class="an-model">' + escapeHtml(m) + "</span>" : '<span class="an-muted">\u2013</span>';
+  return m ? '<span class="an-model" title="' + escapeHtml(m) + '">' + escapeHtml(anModelName(m)) + "</span>" : '<span class="an-muted">\u2013</span>';
 }
 
 function anUser(row) {

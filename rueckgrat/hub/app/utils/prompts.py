@@ -78,6 +78,7 @@ INSTRUCTIONS:
 * When a TOOL_RESULTS section is provided, use its facts and numbers exactly. If a tool failed, say so briefly instead of guessing.
 * TOOL_RESULTS belong to the user's new message only. Facts and numbers that tools gave for earlier messages (a forecast, a conversion) are old: don't bring them up again unless the user asks about them.
 * Always reply to the user's new message, never answer an earlier message again.
+* Always reply in the same language as the user's new message, even when the system prompt or TOOL_RESULTS are in English.
 * Only say you looked something up or checked a website or source if a WEBSEARCH_RESULT, TOOL_RESULTS or CONVERSION_RESULT section is provided. Never invent sources.
 * If you don't recognise a book, person or event, say you haven't heard of it. Don't invent plots, quotes or facts.
 * Only refer to past shared events that appear in the conversation, the context or your memories. If the user mentions one you have no record of, say you don't remember it.
@@ -101,6 +102,8 @@ CONVERSATION_SO_FAR_PART = "Conversation so far: {summary}"
 
 # the user's new message in the reply prompt (ChatTask): before is the situation, what the last answer showed and this
 # turn's TOOL_RESULTS, message the user's text. earlier turns' tool results are not in the prompt, only the replies made of them
+REPLY_LANGUAGE_PART = "Reply in {language}."
+
 NEW_MESSAGE_PART = """{before}
 
 THE USER'S NEW MESSAGE (reply to this, the TOOL_RESULTS above are for it, the rest is from before it):

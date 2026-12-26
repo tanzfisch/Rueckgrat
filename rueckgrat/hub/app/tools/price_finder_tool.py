@@ -54,10 +54,16 @@ class PriceFinderTool(WebsearchTool):
     # 4. 3 plus "compare the prices of a product": fp 4+1 weak 4 miss 5 ok 14/23 (reverted)
     # 5. 3 with "price of a specific product model" as a noul with criteria: fp 2+0 weak 3 miss 6 ok 14/23 (reverted)
     # the forced fp left: a markdown price table for a PDF (0.88) and a hedge trimmer already bought (0.75)
-    thresholds = (0.65, 0.7)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
-    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
+    thresholds = (0.75, 0.85)   # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    detection = "both"          # classifier + laya so multilingual greetings/drawings cannot trigger price lookups
     overrides = ("websearch",)  # it searches the web itself, a websearch next to it only finds the same shops again
-    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
+    question_llm = []           # criteria for the llm classifier (Tool.question_llm), empty: its question
+    classify_judge = (
+        "Judge whether the TEXT asks to find, compare, or look up current prices or deals for a product to buy:\n"
+        "- mandatory: it asks for the price, cheapest offer, or where to buy a specific product or item\n"
+        "- recommended: it asks about buying a product where shop prices could help, without explicitly asking for prices\n"
+        "- none: greetings, small talk, drawing or image requests, general questions, or anything not about buying a product"
+    )
     question = [
         "Does the user ask for the best price or the cheapest offer for a product?",
         "Does the user ask you to search the shops for a product?",

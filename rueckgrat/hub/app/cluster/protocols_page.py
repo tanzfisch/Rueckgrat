@@ -57,6 +57,12 @@ function showProtoTab(tools) {
   if (tools) loadProtocolTools(); else loadProtocols();
 }
 
+function protoKind(kind) {
+  if (!kind) return dbgDash(kind);
+  const label = tr("protocols.kind_" + kind);
+  return label === "protocols.kind_" + kind ? String(kind) : label;
+}
+
 async function loadProtocols() {
   const body = document.querySelector("#protoTable tbody");
   try {
@@ -65,7 +71,7 @@ async function loadProtocols() {
     const rows = data.protocols || [];
     body.innerHTML = rows.length ? rows.map(r =>
       '<tr class="clickable' + (r.id === protoSelected ? " selected" : "") + '" data-id="' + r.id + '">' +
-      "<td>" + r.id + "</td><td>" + escapeHtml(dbgDash(r.created_at)) + "</td><td>" + escapeHtml(dbgDash(r.kind)) + "</td>" +
+      "<td>" + r.id + "</td><td>" + escapeHtml(dbgDash(r.created_at)) + "</td><td>" + escapeHtml(protoKind(r.kind)) + "</td>" +
       "<td>" + dbgStatusBadge(r.status) + "</td><td>" + escapeHtml(dbgDuration(dbgSeconds(r.created_at, r.finished_at))) + "</td>" +
       '<td class="num">' + dbgDash(r.lines) + '</td><td class="num">' + dbgDash(r.tool_calls) + '</td><td class="num"' +
       (r.failed_calls ? ' style="color:#f87171"' : "") + ">" + dbgDash(r.failed_calls) + "</td><td>" + escapeHtml(dbgDash(r.name)) + "</td></tr>"
@@ -124,7 +130,7 @@ function renderProtocolDetail() {
   const calls = {};
   for (const c of p.tool_calls || []) calls[c.call] = c;
 
-  let html = '<div class="dbg-detail-head"><h3>' + escapeHtml(tr("protocols.protocol_title", { id: p.id, kind: dbgDash(p.kind), status: dbgStatusText(p.status) })) + '</h3><div class="dbg-row">' +
+  let html = '<div class="dbg-detail-head"><h3>' + escapeHtml(tr("protocols.protocol_title", { id: p.id, kind: protoKind(p.kind), status: dbgStatusText(p.status) })) + '</h3><div class="dbg-row">' +
     '<label class="check"><input type="checkbox" id="protoFull"' + (protoFull ? " checked" : "") + "> " + escapeHtml(tr("protocols.show_full")) + "</label>" +
     '<button type="button" class="secondary" id="protoClose">' + escapeHtml(tr("protocols.close")) + '</button></div></div>' +
     '<div class="muted dbg-mono">' + escapeHtml(tr("protocols.meta", { conversation: dbgDash(p.conversation_id), message: dbgDash(p.message_id), job: dbgDash(p.job_id), created: dbgDash(p.created_at), finished: dbgDash(p.finished_at) })) + " \u00b7 " +

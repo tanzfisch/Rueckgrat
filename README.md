@@ -172,7 +172,7 @@ sudo ./install.sh
 
 See [rueckgrat/agent](rueckgrat/agent/README.md) for the build dependencies and details.
 
-The installer puts the binary in `/usr/local/bin/rueckgrat-agent`, keeps its data in `/var/lib/rueckgrat-agent` and starts the systemd service `rueckgrat-agent`, which serves HTTPS on port `8443`. At the end it prints the address to open, e.g. `https://<host-ip>:8443`. The agent uses a self-signed certificate, so the browser warns the first time; continue anyway.
+The installer puts the binary in `/usr/local/bin/rueckgrat-agent` (and the uninstaller in `/usr/local/bin/rueckgrat-agent-uninstall`), keeps its data in `/var/lib/rueckgrat-agent` and starts the systemd service `rueckgrat-agent`, which serves HTTPS on port `8443`. At the end it prints the address to open, e.g. `https://<host-ip>:8443`. The agent uses a self-signed certificate, so the browser warns the first time; continue anyway.
 
 ### Start a Hub
 
@@ -222,21 +222,23 @@ See [rueckgrat/surveillance](rueckgrat/surveillance/README.md) for how the parts
 
 ### Uninstall rueckgrat-agent
 
-On each machine, remove the agent and the Rückgrat containers it deployed:
+`install.sh` installs the uninstaller at `/usr/local/bin/rueckgrat-agent-uninstall`. On each machine, remove the agent and everything Rückgrat deployed there:
+
+```bash
+sudo rueckgrat-agent-uninstall
+```
+
+Or directly from GitHub:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo bash
 ```
 
-By default this keeps the data volumes (Hub DB, Caddy certs, files, contact backups) and the downloaded models (`/var/lib/Rueckgrat/models`, or the models directory set in **Cluster Setup**), so a later install can reuse them. Docker itself stays installed.
+By default this removes **everything except the downloaded models** (`/var/lib/Rueckgrat/models`, or the models directory set in **Cluster Setup**): the systemd service, the agent and the installed uninstaller, `/var/lib/rueckgrat-agent`, all Rückgrat containers (including contact sandboxes), all Rückgrat Docker data volumes (Hub DB, Caddy certs, files, contact files and backups) and the locally built Rückgrat images. Docker itself (and gVisor) stays installed.
 
-To also delete them, set `RUECKGRAT_PURGE_VOLUMES=true` (data volumes, locally built images and contact backups), `RUECKGRAT_PURGE_MODELS=true` (downloaded models) or `RUECKGRAT_PURGE_ALL=true` (both):
+On a terminal, also when piped from `curl ... | sudo bash`, it shows what will be deleted and kept and asks once: `[Y]es, delete everything except models / [k]eep data volumes / [n]o, cancel`.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo RUECKGRAT_PURGE_ALL=true bash
-```
-
-From a checkout, run `sudo ./uninstall.sh` in `rueckgrat/agent` with the flags `--purge-volumes`, `--purge-models` or `--purge-all`; the piped script takes the same flags with `| sudo bash -s -- --purge-all`. `--dry-run` (or `RUECKGRAT_DRY_RUN=true`) only shows what would be removed and can run without root.
+`--keep-data` keeps the Docker data volumes and locally built images, `--purge-models` or `--purge-all` (or `RUECKGRAT_PURGE_ALL=true`) also deletes the downloaded models, `-y`/`--yes` skips the question, and `--dry-run` only shows what would be removed. `--purge-volumes` is still accepted. The piped script takes flags with `| sudo bash -s -- --purge-all`; from a checkout, run `sudo ./uninstall.sh` in `rueckgrat/agent`.
 
 ## Android
 

@@ -57,7 +57,6 @@ class TakePhotoTool(ImageTool):
         assistant_image_task = self.create_image_job()
         if not assistant_image_task:
             return None
-        self.attach_planned_image(assistant_image_task)
 
         logger.debug(f"taking picture of \"{self.tool_call['subject']}\" ...")
         MessageQueue().send_status_message("taking a picture")
@@ -67,23 +66,21 @@ class TakePhotoTool(ImageTool):
         image = (assistant_image_task.get_result() or {}).get("image")
 
         if not image:
-            # generation failed, but the file name and its parameters (images table) are already stored.
-            # attach the planned file anyway, the hub's ImageStore generates it again when it gets downloaded
-            output_file = getattr(assistant_image_task, "output_file", None)
-            if output_file:
-                logger.warning(f"take_photo failed, attaching {output_file} for lazy regeneration")
-                image = {"filename": output_file, "image_path": f"images/{output_file}"}
-            else:
-                logger.error("take_photo failed before a file name was planned, no attachment")
-                return None
+            logger.error("take_photo failed, not attaching a placeholder")
+            self.notify_failure("Image generation failed.")
+            self.add_result({
+                "tool": self.name(),
+                "text": "Taking a picture failed; no image was generated or attached.",
+            })
+            return None
 
+        self.attach_image(image["filename"])
         result = {
             "tool": self.name(),
             "text": "took a picture",
             "take_photo": image
         }
         self.add_result(self.held(result, image, prompts.IMAGE_ATTACHED_NOTE_PART))
-
     def planned_text(self) -> str:
         return prompts.TAKE_PHOTO_PLANNED_PART
 

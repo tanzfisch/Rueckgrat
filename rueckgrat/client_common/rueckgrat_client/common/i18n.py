@@ -21,6 +21,12 @@ SUPPORTED_UI_LANGUAGES: tuple[str, ...] = (
     "en", "de", "vi", "pl", "zh", "hi", "es", "fr", "bn", "pt", "ru",
 )
 
+# the flag shown before each language in the interface language picker (Settings -> Preferences)
+UI_LANGUAGE_FLAGS: dict[str, str] = {
+    "en": "🇬🇧", "de": "🇩🇪", "vi": "🇻🇳", "pl": "🇵🇱", "zh": "🇨🇳", "hi": "🇮🇳",
+    "es": "🇪🇸", "fr": "🇫🇷", "bn": "🇧🇩", "pt": "🇵🇹", "ru": "🇷🇺",
+}
+
 
 class _SafeFormatDict(dict):
     """leaves unknown {placeholders} intact instead of raising KeyError"""
@@ -83,6 +89,18 @@ class I18n:
             native = info["native_name"] if info and info.get("native_name") else code
             result.append((code, native))
         return result
+
+    @classmethod
+    def flag(cls, code: str) -> str:
+        """returns the flag emoji of a supported UI language code, or '' if it has none"""
+        return UI_LANGUAGE_FLAGS.get(code, "")
+
+    @classmethod
+    def picker_label(cls, code: str) -> str:
+        """returns the language picker entry, e.g. '🇩🇪 Deutsch'"""
+        flag = cls.flag(code)
+        native = cls.native_name(code)
+        return f"{flag} {native}" if flag else native
 
     @classmethod
     def native_name(cls, code: str) -> str:

@@ -16,7 +16,7 @@ class ClusterPage:
       <h2>{{i18n:cluster.settings_title}}</h2>
       <form id="settingsForm">
         <div class="grid">
-          <label class="field">{{i18n:cluster.source_url}}
+          <label class="field field-source">{{i18n:cluster.source_url}}
             <div class="row source-picker-row">
               <input id="setSourceUrl" placeholder="https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/master.tar.gz">
               <select id="setSourceBranch" class="source-branch-picker" data-source-input="setSourceUrl" aria-label="{{i18n:cluster.branch_picker}}" disabled><option value="">{{i18n:cluster.branch_picker}}</option></select>
@@ -1136,7 +1136,7 @@ function renderUsage(n, roles, pending) {
       '<div class="usage-foot">' +
         (fits ? '<span class="pill ok">' + escapeHtml(tr("cluster.fits")) + '</span>' : '<span class="pill err">' + escapeHtml(tr("cluster.over_capacity", { issues: u.issues.join(", ") })) + '</span>') +
         (pending ? '<span class="pill pending">' + escapeHtml(tr("cluster.pending_changes")) + '</span>' : '') +
-        '<span class="muted">' + (estimatesSource === "registry.json" ? tr("cluster.estimated_registry") : tr("cluster.estimated_placeholder")) + '</span>' +
+        '<span class="muted usage-estimate">' + (estimatesSource === "registry.json" ? tr("cluster.estimated_registry") : tr("cluster.estimated_placeholder")) + '</span>' +
       '</div>' +
     '</div>'
   );
@@ -1210,7 +1210,7 @@ function renderNodes(nodes, validBackends) {
             '<span class="status-dot ' + dotClass + '"></span>' +
             '<strong>' + escapeHtml(n.hostname || n.node_id) + '</strong>' +
             (n.ip ? ' <span class="muted">&middot; ' + escapeHtml(n.ip) + '</span>' : '') +
-            ' <span class="muted">(' + escapeHtml(n.mode) + ')</span>' +
+            ' <span class="muted">(' + escapeHtml(nodeModeLabel(n.mode)) + ')</span>' +
           '</div>' +
           '<div class="node-head-actions" style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">' +
             '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + statusText + '</span>' +
@@ -2167,8 +2167,8 @@ setInterval(updateDeployElapsed, 1000);
   .autosave-msg { transition: opacity .6s ease; }
   .autosave-msg.faded { opacity: 0; }
   /* Advanced sections: roomier columns so long labels and placeholders are not cut off; auto-fill keeps a lone field at column width */
-  .adv-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .8rem 1rem; align-items: start; }
-  .adv-grid > .field { justify-content: flex-start; }
+  .adv-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .8rem 1rem; align-items: end; }
+  .adv-grid > .field { justify-content: flex-end; }
   .adv-grid > .field > input, .adv-grid > .field > select { width: 100%; box-sizing: border-box; }
   .adv-grid > .field-span2 { grid-column: span 2; }
   @media (max-width: 560px) { .adv-grid > .field-span2 { grid-column: auto; } }
@@ -2179,6 +2179,9 @@ setInterval(updateDeployElapsed, 1000);
   .adv-check-help { font-size: .82rem; padding-left: 1.45rem; }
   a.peer-url { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   a.peer-url:hover { color: var(--text); }
+  /* the source URL shares its row with the branch picker, so it gets the full row and the URL stays readable */
+  .grid > .field-source { grid-column: 1 / -1; }
+  @media (max-width: 560px) { .grid > .field-source { grid-column: auto; } }
   /* #337 branch picker next to a source URL field */
   .source-picker-row { gap: .4rem; align-items: center; flex-wrap: wrap; }
   .source-picker-row > input { flex: 1 1 220px; min-width: 0; }

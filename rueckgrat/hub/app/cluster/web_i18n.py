@@ -36,6 +36,12 @@ NATIVE_NAMES: dict[str, str] = {
     "ru": "Русский",
 }
 
+# the flag shown before each language in the header language picker (#langSelect)
+LANGUAGE_FLAGS: dict[str, str] = {
+    "en": "🇬🇧", "de": "🇩🇪", "vi": "🇻🇳", "pl": "🇵🇱", "zh": "🇨🇳", "hi": "🇮🇳",
+    "es": "🇪🇸", "fr": "🇫🇷", "bn": "🇧🇩", "pt": "🇵🇹", "ru": "🇷🇺",
+}
+
 _I18N_TOKEN_RE = re.compile(r"\{\{i18n:([a-zA-Z0-9_.-]+)\}\}")
 
 
@@ -127,6 +133,13 @@ class WebI18n:
     @classmethod
     def native_name(cls, code: str) -> str:
         return NATIVE_NAMES.get(code, code)
+
+    @classmethod
+    def picker_label(cls, code: str) -> str:
+        """Returns the language picker entry, e.g. '🇩🇪 Deutsch'."""
+        flag = LANGUAGE_FLAGS.get(code, "")
+        native = cls.native_name(code)
+        return f"{flag} {native}" if flag else native
 
     def get_language(self) -> str:
         return self._language

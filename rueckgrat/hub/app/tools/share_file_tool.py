@@ -103,6 +103,7 @@ class ShareFileTool(Tool):
         volume = self.volume()
         found: List[Tuple[str, str, bytes | None]] = []
         problems: List[str] = []
+        missing_count = 0
         for path in paths:
             before = len(found)
             try:
@@ -112,8 +113,10 @@ class ShareFileTool(Tool):
                 found += [(posixpath.relpath(name, parent) if parent else name, name, data)
                           for name, _, data in volume.files(real, max_bytes=self.max_attach_bytes)]
             except ValueError:
+                missing_count += 1
                 problems.append(f"{path} is not a path in your files")
             except FileNotFoundError:
+                missing_count += 1
                 problems.append(f"{path} is not in your files")
             except Exception as e:
                 logger.error(f"failed to share {path} {repr(e)}")
@@ -123,6 +126,12 @@ class ShareFileTool(Tool):
                     problems.append(f"{path} has no files")
         if not paths:
             problems.append("no path given")
+        if not found and missing_count and missing_count == len(problems):
+            self.add_result({
+                "tool": self.name(),
+                "text": "No files were shared because those paths do not exist in your files. Do not claim you created or tried to attach those files.",
+            })
+            return
         self.add_result(self._offered(found, problems))
 
     def _offered(self, files: List[Tuple[str, str, bytes | None]], problems: List[str]) -> Dict[str, Any]:

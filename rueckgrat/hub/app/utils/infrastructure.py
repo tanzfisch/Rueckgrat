@@ -480,7 +480,8 @@ class Infrastructure:
                 data = response.json()
                 filepath = Path(data.get("output") or "")
                 if not data.get("output"):
-                    logger.error("got invalid file path from image response")
+                    err = data.get("error")
+                    logger.error(f"image generation failed on node: {err}" if err else "got invalid file path from image response")
                     return None
             else:
                 logger.error(f"failed image request: {response.status_code} {response.reason}")

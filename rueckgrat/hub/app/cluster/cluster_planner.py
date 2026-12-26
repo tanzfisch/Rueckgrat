@@ -3,9 +3,200 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
+import shlex
+import struct
 from pathlib import Path
 
 from .stack_renderer import StackRenderer
+
+
+class GgufPlacement:
+    """Reads GGUF headers to find how much of a llama.cpp model's weights stay on the CPU.
+
+    The registry's vram_gb assumes every weight is on the GPU. Models whose llama extra_args keep
+    expert layers (--n-cpu-moe N, --cpu-moe) or named tensors (-ot pattern=CPU) in system RAM use
+    much less VRAM, so the estimate is scaled by the share of weight bytes that stays on the GPU."""
+
+    _TYPES_FIXED = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    # ggml type -> (block size, bytes per block)
+    _TYPES_BLOCK = {
+        0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20), 6: (32, 22), 7: (32, 24), 8: (32, 34),
+        9: (32, 36), 10: (256, 84), 11: (256, 110), 12: (256, 144), 13: (256, 176), 14: (256, 210),
+        15: (256, 292), 16: (256, 66), 17: (256, 74), 18: (256, 98), 19: (256, 50), 20: (32, 18),
+        21: (256, 110), 22: (256, 82), 23: (256, 136), 24: (1, 1), 25: (1, 2), 26: (1, 4),
+        27: (1, 8), 28: (1, 8), 29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66),
+    }
+
+    def __init__(self, models_dirs: list[Path]) -> None:
+        self._models_dirs = models_dirs
+        self._cache: dict[tuple, float | None] = {}
+
+    def gpu_weight_share(self, entry: dict) -> float | None:
+        """Share (0..1) of the model's weight bytes placed on the GPU, or None when unknown / all on GPU."""
+        llama = entry.get("llama") if isinstance(entry.get("llama"), dict) else {}
+        extra = str(llama.get("extra_args") or "")
+        cpu_moe, cpu_patterns = self._cpu_offload_rules(extra)
+        if cpu_moe is None and not cpu_patterns:
+            return None
+        files = self._model_files(entry)
+        if not files:
+            return None
+        key = (tuple(str(f) for f in files), cpu_moe, tuple(cpu_patterns))
+        if key in self._cache:
+            return self._cache[key]
+        total = 0
+        cpu = 0
+        try:
+            for f in files:
+                for name, size in self._read_tensors(f):
+                    total += size
+                    if self._on_cpu(name, cpu_moe, cpu_patterns):
+                        cpu += size
+        except (OSError, ValueError, IndexError, UnicodeDecodeError):
+            total = 0
+        share = None
+        if total > 0 and cpu > 0:
+            share = max(0.0, (total - cpu) / total)
+        self._cache[key] = share
+        return share
+
+    @staticmethod
+    def _cpu_offload_rules(extra: str) -> tuple[int | None, list[str]]:
+        try:
+            args = shlex.split(extra)
+        except ValueError:
+            args = extra.split()
+        cpu_moe: int | None = None
+        patterns: list[str] = []
+        i = 0
+        while i < len(args):
+            a = args[i]
+            value = None
+            if a in ("--n-cpu-moe", "-ncmoe") and i + 1 < len(args):
+                value = args[i + 1]
+                i += 1
+            elif a.startswith("--n-cpu-moe="):
+                value = a.split("=", 1)[1]
+            elif a in ("--cpu-moe", "-cmoe"):
+                cpu_moe = 10**6
+            elif a in ("--override-tensor", "-ot") and i + 1 < len(args):
+                patterns.extend(GgufPlacement._cpu_tensor_patterns(args[i + 1]))
+                i += 1
+            elif a.startswith("--override-tensor="):
+                patterns.extend(GgufPlacement._cpu_tensor_patterns(a.split("=", 1)[1]))
+            if value is not None:
+                try:
+                    cpu_moe = max(cpu_moe or 0, int(value))
+                except ValueError:
+                    pass
+            i += 1
+        return cpu_moe, patterns
+
+    @staticmethod
+    def _cpu_tensor_patterns(spec: str) -> list[str]:
+        out: list[str] = []
+        for part in spec.split(","):
+            if "=" not in part:
+                continue
+            pattern, buffer = part.rsplit("=", 1)
+            if buffer.strip().upper().startswith("CPU"):
+                out.append(pattern.strip())
+        return out
+
+    @staticmethod
+    def _on_cpu(name: str, cpu_moe: int | None, patterns: list[str]) -> bool:
+        if cpu_moe is not None and "_exps." in name and name.startswith("blk."):
+            try:
+                if int(name.split(".")[1]) < cpu_moe:
+                    return True
+            except (IndexError, ValueError):
+                pass
+        for pattern in patterns:
+            try:
+                if re.search(pattern, name):
+                    return True
+            except re.error:
+                if pattern in name:
+                    return True
+        return False
+
+    def _model_files(self, entry: dict) -> list[Path]:
+        llama = entry.get("llama") if isinstance(entry.get("llama"), dict) else {}
+        install = str(entry.get("install_path") or "").strip("/")
+        model_file = str(llama.get("model_file") or "").strip()
+        if not install:
+            return []
+        for base in self._models_dirs:
+            root = base / install
+            if not root.is_dir():
+                continue
+            if model_file and (root / model_file).is_file():
+                first = root / model_file
+            else:
+                found = sorted(p for p in root.rglob("*.gguf") if not p.name.startswith(("mmproj", "mtp")))
+                if not found:
+                    continue
+                first = found[0]
+            return self._shards(first)
+        return []
+
+    @staticmethod
+    def _shards(first: Path) -> list[Path]:
+        m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", first.name)
+        if not m:
+            return [first]
+        count = int(m.group(3))
+        files = [first.parent / f"{m.group(1)}-{i:05d}-of-{count:05d}.gguf" for i in range(1, count + 1)]
+        return files if all(f.is_file() for f in files) else []
+
+    @classmethod
+    def _read_tensors(cls, path: Path) -> list[tuple[str, int]]:
+        with path.open("rb") as f:
+            def u32() -> int:
+                return struct.unpack("<I", f.read(4))[0]
+
+            def u64() -> int:
+                return struct.unpack("<Q", f.read(8))[0]
+
+            def text() -> str:
+                return f.read(u64()).decode("utf-8", "replace")
+
+            def value(t: int):
+                if t in cls._TYPES_FIXED:
+                    return struct.unpack({0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}[t], f.read(cls._TYPES_FIXED[t]))[0]
+                if t == 8:
+                    return text()
+                if t == 9:
+                    et = u32()
+                    n = u64()
+                    return [value(et) for _ in range(n)]
+                raise ValueError("bad gguf value type")
+
+            if f.read(4) != b"GGUF":
+                raise ValueError("not gguf")
+            u32()
+            n_tensors = u64()
+            n_kv = u64()
+            for _ in range(n_kv):
+                text()
+                value(u32())
+            tensors = []
+            for _ in range(n_tensors):
+                name = text()
+                nd = u32()
+                dims = [u64() for _ in range(nd)]
+                ttype = u32()
+                u64()
+                tensors.append((name, dims, ttype))
+        out = []
+        for name, dims, ttype in tensors:
+            block, size = cls._TYPES_BLOCK.get(ttype, (1, 0))
+            n = 1
+            for d in dims:
+                n *= d
+            out.append((name, n // block * size))
+        return out
 
 
 class ClusterPlanner:
@@ -104,6 +295,7 @@ class ClusterPlanner:
         self._renderer = StackRenderer(registry_path=registry_path)
         self._registry_path = Path(registry_path) if registry_path is not None else None
         self._registry: dict = {}
+        self._placement = GgufPlacement(self._models_dirs())
         self._role_estimates = self._placeholder_estimates()
         self._estimates_source = "placeholder"
         registry = self._load_registry()
@@ -132,6 +324,15 @@ class ClusterPlanner:
         candidates.append(Path(__file__).resolve().parents[3] / "node" / "data" / "registry.json")
         return candidates
 
+    @staticmethod
+    def _models_dirs() -> list[Path]:
+        dirs: list[Path] = []
+        env_dir = os.environ.get("RUECKGRAT_MODELS_DIR", "").strip()
+        if env_dir:
+            dirs.append(Path(env_dir))
+        dirs.append(Path("/hub/models"))
+        return dirs
+
     def _load_registry(self) -> dict | None:
         for candidate in self._registry_candidates():
             try:
@@ -144,8 +345,7 @@ class ClusterPlanner:
                 return data
         return None
 
-    @staticmethod
-    def _model_resources(registry: dict, model: str) -> dict | None:
+    def _model_resources(self, registry: dict, model: str) -> dict | None:
         entry = registry.get(model)
         if not isinstance(entry, dict):
             return None
@@ -153,7 +353,7 @@ class ClusterPlanner:
         if not isinstance(resources, dict):
             return None
         try:
-            return {
+            result = {
                 "file_size_bytes": int(resources.get("file_size_bytes") or 0),
                 "disk_gb": float(resources["disk_gb"]),
                 "vram_gb": float(resources["vram_gb"]),
@@ -161,6 +361,10 @@ class ClusterPlanner:
             }
         except (KeyError, TypeError, ValueError):
             return None
+        share = self._placement.gpu_weight_share(entry)
+        if share is not None:
+            result["vram_gb"] *= share
+        return result
 
     @staticmethod
     def _needs_sdxl_base_config(model_name: str, entry: dict) -> bool:
