@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import itertools
-import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -10,16 +9,13 @@ from datetime import datetime, timezone
 
 class OnlineClients:
     """Registry of the open /ws connections of the apps, in memory only: a connection is added when the app's websocket
-    is accepted and removed when it ends. Each app tells the hub what it is with headers on the websocket handshake
-    (X-Rueckgrat-App, X-Rueckgrat-Version, X-Rueckgrat-Platform); an older app without them is an unknown client."""
+    is accepted and removed when it ends. Each connection is its own entry. Each app sends one identifying string about
+    itself in the header X-Rueckgrat-Client of the websocket handshake; the hub keeps that string as it is and does not
+    interpret it. An older app without the header is "unknown"."""
 
-    APP_HEADER = "x-rueckgrat-app"
-    VERSION_HEADER = "x-rueckgrat-version"
-    PLATFORM_HEADER = "x-rueckgrat-platform"
-    APPS = ("chat", "surveillance")
-    PLATFORMS = ("linux", "windows", "android", "macos", "ios")
+    CLIENT_HEADER = "x-rueckgrat-client"
     UNKNOWN = "unknown"
-    _VALUE = re.compile(r"^[A-Za-z0-9._+ -]{1,40}$")
+    MAX_LENGTH = 200
 
     def __init__(self) -> None:
         self._clients: dict[int, dict] = {}
@@ -27,28 +23,19 @@ class OnlineClients:
         self._lock = threading.Lock()
 
     @classmethod
-    def _clean(cls, value: str | None) -> str:
-        value = (value or "").strip()
-        return value if cls._VALUE.match(value) else ""
-
-    @classmethod
-    def describe(cls, headers) -> dict:
-        """app, version and platform from the handshake headers, "unknown" / "" where the app sent none or nonsense"""
-        app = cls._clean(headers.get(cls.APP_HEADER)).lower()
-        platform = cls._clean(headers.get(cls.PLATFORM_HEADER)).lower()
-        return {
-            "app": app if app in cls.APPS else cls.UNKNOWN,
-            "version": cls._clean(headers.get(cls.VERSION_HEADER)),
-            "platform": platform if platform in cls.PLATFORMS else cls.UNKNOWN,
-        }
+    def ident(cls, headers) -> str:
+        """the identifying string the app sent, unchanged apart from the surrounding spaces and a length cap;
+        "unknown" when the app sent none"""
+        value = (headers.get(cls.CLIENT_HEADER) or "").strip()
+        return value[:cls.MAX_LENGTH] if value else cls.UNKNOWN
 
     def connect(self, username: str, headers, ip: str) -> int:
         """registers an accepted /ws connection and returns its id for seen() and disconnect()"""
         now = time.time()
         with self._lock:
             client_id = next(self._ids)
-            self._clients[client_id] = {"username": username, "ip": ip or "", "connected_at": now, "last_seen": now,
-                                        **self.describe(headers)}
+            self._clients[client_id] = {"client": self.ident(headers), "username": username, "ip": ip or "",
+                                        "connected_at": now, "last_seen": now}
             return client_id
 
     def seen(self, client_id: int) -> None:
@@ -66,19 +53,16 @@ class OnlineClients:
         return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="seconds")
 
     @classmethod
-    def _order(cls, client: dict) -> tuple:
-        app = client["app"]
-        rank = cls.APPS.index(app) if app in cls.APPS else len(cls.APPS)
-        return (rank, client["username"].lower(), client["connected_at"])
+    def _order(cls, item: tuple[int, dict]) -> tuple:
+        client_id, client = item
+        return (client["connected_at"], client_id)
 
     def list(self) -> list[dict]:
-        """the connected apps, by app (Chat, Surveillance, unknown), then user, then connected since"""
+        """the connected apps in the order they connected, so a row keeps its place"""
         with self._lock:
-            clients = sorted((dict(c) for c in self._clients.values()), key=self._order)
+            clients = [dict(c) for _, c in sorted(self._clients.items(), key=self._order)]
         return [{
-            "app": c["app"],
-            "version": c["version"],
-            "platform": c["platform"],
+            "client": c["client"],
             "username": c["username"],
             "ip": c["ip"],
             "connected_since": self._iso(c["connected_at"]),

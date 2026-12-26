@@ -35,10 +35,14 @@ class DashboardPage:
   .dash-node-grid { display: grid; gap: .9rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .dash-node-grid > p { grid-column: 1 / -1; }
   .dash-node { margin-bottom: 0; }
-  .dash-client .meta-line { margin-bottom: .3rem; }
-  .dash-client .meta-line:last-child { margin-bottom: 0; }
-  .dash-client-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .6rem; row-gap: .15rem; font-size: .85rem; }
-  .dash-client-rows .access-url { font-variant-numeric: tabular-nums; }
+  .clients-table-wrap { overflow-x: auto; }
+  table.clients-table td { vertical-align: middle; padding-top: .35rem; padding-bottom: .35rem; }
+  table.clients-table td.client-dot { width: 1rem; padding-right: 0; }
+  table.clients-table td.client-ident { overflow-wrap: anywhere; }
+  table.clients-table td.nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  @media (max-width: 720px) {
+    table.clients-table th.client-extra, table.clients-table td.client-extra { display: none; }
+  }
   .dash-node .meta-line { margin-bottom: .5rem; }
   table.svc-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
   table.svc-table th {
@@ -209,7 +213,7 @@ class DashboardPage:
       <div class="section-head">
         <h2>{{i18n:dash.clients_online}}</h2>
       </div>
-      <div id="dashClientGrid" class="dash-node-grid"><p class="muted">{{i18n:dash.loading_clients}}</p></div>
+      <div id="dashClientGrid" class="clients-table-wrap"><p class="muted">{{i18n:dash.loading_clients}}</p></div>
     </section>
 
     <section id="dashLlmTelemetry">
@@ -866,21 +870,6 @@ function renderDashNodes(nodes, gpuTelemetry) {
   updateDeployElapsed();
 }
 
-function dashClientApp(app) {
-  if (app === "chat") return tr("dash.client_chat");
-  if (app === "surveillance") return tr("dash.client_surveillance");
-  return tr("dash.unknown_client");
-}
-
-function dashClientPlatform(platform) {
-  const names = { linux: "Linux", windows: "Windows", android: "Android", macos: "macOS", ios: "iOS" };
-  return names[platform] || tr("dash.platform_unknown");
-}
-
-function dashClientRow(label, value) {
-  return '<span class="access-key">' + escapeHtml(label) + '</span><span class="access-url">' + escapeHtml(value) + '</span>';
-}
-
 function renderDashClients(clients) {
   const grid = document.getElementById("dashClientGrid");
   if (!grid) return;
@@ -889,26 +878,28 @@ function renderDashClients(clients) {
     return;
   }
   if (hasSelectionInside(grid)) return;
-  grid.innerHTML = clients.map(c => {
-    const version = c.version ? ' <span class="muted">' + escapeHtml(c.version) + '</span>' : '';
-    return (
-      '<div class="node-card dash-node dash-client">' +
-        '<div class="node-head">' +
-          '<div>' +
-            '<span class="status-dot dot-ok"></span>' +
-            '<strong>' + escapeHtml(dashClientApp(c.app)) + '</strong>' + version +
-          '</div>' +
-        '</div>' +
-        '<div class="dash-client-rows">' +
-          dashClientRow(tr("dash.client_user"), c.username || "-") +
-          dashClientRow(tr("dash.client_platform"), dashClientPlatform(c.platform)) +
-          (c.ip ? dashClientRow(tr("dash.client_ip"), c.ip) : '') +
-          dashClientRow(tr("dash.connected_since"), dashLlmSeen(c.connected_since)) +
-          dashClientRow(tr("dash.last_seen"), dashLlmSeen(c.last_seen)) +
-        '</div>' +
-      '</div>'
-    );
-  }).join('');
+  const rows = clients.map(c => (
+    '<tr>' +
+      '<td class="client-dot"><span class="status-dot dot-ok"></span></td>' +
+      '<td class="client-ident">' + escapeHtml(c.client && c.client !== "unknown" ? c.client : tr("dash.unknown_client")) + '</td>' +
+      '<td>' + escapeHtml(c.username || "-") + '</td>' +
+      '<td class="nowrap">' + escapeHtml(c.ip || "-") + '</td>' +
+      '<td class="nowrap client-extra">' + escapeHtml(dashLlmSeen(c.connected_since)) + '</td>' +
+      '<td class="nowrap client-extra">' + escapeHtml(dashLlmSeen(c.last_seen)) + '</td>' +
+    '</tr>'
+  )).join('');
+  grid.innerHTML =
+    '<table class="svc-table storage-table clients-table">' +
+      '<thead><tr>' +
+        '<th></th>' +
+        '<th>' + escapeHtml(tr("dash.client")) + '</th>' +
+        '<th>' + escapeHtml(tr("dash.client_user")) + '</th>' +
+        '<th>' + escapeHtml(tr("dash.client_ip")) + '</th>' +
+        '<th class="client-extra">' + escapeHtml(tr("dash.connected_since")) + '</th>' +
+        '<th class="client-extra">' + escapeHtml(tr("dash.last_seen")) + '</th>' +
+      '</tr></thead>' +
+      '<tbody>' + rows + '</tbody>' +
+    '</table>';
 }
 
 function activityItem(label, value, sub) {
