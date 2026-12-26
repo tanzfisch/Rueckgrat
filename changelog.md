@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.57.0
+------
+
+- Hub Management header: the language dropdown has more space on the right, so its arrow no longer sits cramped against the edge
+
 0.56.0
 ------
 
