@@ -392,16 +392,18 @@ class HubShell:
     /* down to the elbow: row padding + half the first grid row (at least the node select) */
     height: calc(.38rem + 18px);
   }
-  /* the elbow lives on .tree-child and spans its first grid row, so it stays centred on the checkbox,
-     name, resource hint and node select even when the service name wraps */
+  /* the elbow lives on .tree-child. It is deliberately not placed in the grid: with grid-column/grid-row
+     the grid area of the checkbox column becomes its containing block, so left: 0 started at the checkbox
+     instead of the trunk and the tick sat below the checkbox, next to the description.
+     Without a grid placement it is positioned against .tree-child itself: from the trunk (left 0) across
+     the left padding (1.5rem) to the checkbox, at the centre of the first row (row padding + half the
+     node select, the same point where the trunk of the last item ends) */
   .tree-child::after {
     content: "";
     position: absolute;
-    grid-column: 1;
-    grid-row: 1;
-    align-self: center;
     left: 0;
-    width: 1rem;
+    top: calc(.38rem + 18px);
+    width: 1.5rem;
     border-top: 1px solid var(--border);
   }
   .tree-child:hover { background: #161a22; }
@@ -498,7 +500,7 @@ class HubShell:
   .site-nav a.active { color: var(--text); background: #1d2636; box-shadow: inset 0 -2px 0 var(--accent); }
   .header-actions { display: flex; align-items: center; gap: .6rem; }
   /* same padding, font size, line height and radius as the header buttons, so the language select and Sign out are the same height */
-  .lang-select { padding: .5rem .7rem; font-size: .9rem; line-height: 1.45; border-radius: 7px; height: calc(1.45 * .9rem + 1rem + 2px); font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif; }
+  .lang-select { padding: .5rem 1.1rem .5rem .7rem; font-size: .9rem; line-height: 1.45; border-radius: 7px; height: calc(1.45 * .9rem + 1rem + 2px); font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif; }
   .lang-select option { font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif; }"""
 
     _LOGIN = r"""  <section id="loginBox" class="hidden">

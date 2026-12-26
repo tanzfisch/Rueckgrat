@@ -714,5 +714,17 @@
   "debug.detail_volumes": "тома",
   "protocols.kind_job": "задача",
   "protocols.kind_task": "задание",
-  "protocols.kind_companion": "компаньон"
+  "protocols.kind_companion": "компаньон",
+  "dash.clients_online": "Клиенты в сети",
+  "dash.loading_clients": "Загрузка клиентов...",
+  "dash.no_clients_online": "Нет клиентов в сети",
+  "dash.unknown_client": "Неизвестный клиент",
+  "dash.client_chat": "Чат",
+  "dash.client_surveillance": "Видеонаблюдение",
+  "dash.client_user": "Пользователь",
+  "dash.client_platform": "Платформа",
+  "dash.client_ip": "IP",
+  "dash.connected_since": "Подключён с",
+  "dash.last_seen": "Последняя активность",
+  "dash.platform_unknown": "Неизвестна"
 }

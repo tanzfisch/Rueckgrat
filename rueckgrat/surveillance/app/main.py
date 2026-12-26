@@ -205,7 +205,7 @@ def main():
     config = SurveillanceConfig()
     set_log_level(config.log_level)
     set_language(config.ui_language)
-    Hub.init(config)
+    Hub.init(config, app="surveillance")
     atexit.register(Hub.shutdown)
     # #287 the alarms of the surveillance events: a notification (the Notifier shared with chat)
     Hub.register_incomming_message(SurveillanceApp._incomming_message)
