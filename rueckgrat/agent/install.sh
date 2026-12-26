@@ -327,6 +327,7 @@ Defina o idioma com --lang <código> ou RUECKGRAT_LANG=<código> (en, de, vi, pl
 }
 
 AGENT_BIN="/usr/local/bin/rueckgrat-agent"
+UNINSTALL_BIN="/usr/local/bin/rueckgrat-agent-uninstall"
 DATA_DIR="/var/lib/rueckgrat-agent"
 SERVICE_FILE="/etc/systemd/system/rueckgrat-agent.service"
 AGENT_PORT="${RUECKGRAT_AGENT_PORT:-8443}"
@@ -551,6 +552,30 @@ elif [[ -n "${SCRIPT_PATH}" && -f "${SCRIPT_PATH}" && -x "$(dirname "${SCRIPT_PA
 else
     download_release_agent
 fi
+
+install_uninstaller() {
+    local local_script=""
+    if [[ -n "${SCRIPT_PATH}" && -f "$(dirname "${SCRIPT_PATH}")/uninstall.sh" ]]; then
+        local_script="$(dirname "${SCRIPT_PATH}")/uninstall.sh"
+        install -m 0755 "${local_script}" "${UNINSTALL_BIN}"
+        return 0
+    fi
+    if command -v curl >/dev/null 2>&1; then
+        local ref="${RELEASE_TAG:-master}"
+        local url="https://raw.githubusercontent.com/${REPO}/${ref}/rueckgrat/agent/uninstall.sh"
+        local tmp_u
+        tmp_u="$(mktemp)"
+        if curl -fsSL "${url}" -o "${tmp_u}"; then
+            install -m 0755 "${tmp_u}" "${UNINSTALL_BIN}"
+            rm -f "${tmp_u}"
+            return 0
+        fi
+        rm -f "${tmp_u}"
+    fi
+    echo "Warning: could not install ${UNINSTALL_BIN}; you can still run uninstall.sh from GitHub." >&2
+    return 0
+}
+install_uninstaller
 
 msg installing_systemd
 cat <<UNIT > "${SERVICE_FILE}"

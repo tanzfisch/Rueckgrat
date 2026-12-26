@@ -18,6 +18,7 @@ class ToolExecutionTask(Task):
     FIND_TOOLS = "find_tools"   # its calls ask for another detection, their tools get extra rounds (_find_tools)
     FIND_TOOLS_STEPS = 2        # how often in a row the extra rounds can find more tools
     HISTORY_CHARS = 1500        # an earlier message in the setup prompt is cut after this, the prompt stays short
+    SETUP_TIMEOUT = 120         # seconds per setup LLM call, so a stalled round falls back to answering without tools
 
     def __init__(self, user_id: int, request: ChatRequest, context, db, infrastructure, tool_registry, tool_names: List[str],
                  message_id: int = None, excluded_tools: tuple = (), recommended_tools: List[str] = (),
@@ -38,6 +39,7 @@ class ToolExecutionTask(Task):
         self.history_text: Optional[str] = None
         self.tool_response = {}
         self.executed: List[Dict[str, Any]] = []    # {"call", "ms"} per call that ran, in order. the calls of a round run together and share its time
+        self._timed_out = False
 
     def _bands(self, mandatory: List[str], recommended: List[str]) -> tuple[List[str], List[str]]:
         """(mandatory, recommended) of a detection, without the excluded tools (ToolRegistry.bands). companion-only
@@ -121,6 +123,9 @@ class ToolExecutionTask(Task):
             logger.debug(f"tool execution ({label}): {', '.join(tools)}"
                          + (f" (recommended: {', '.join(t for t in tools if t in recommended)})" if any(t in recommended for t in tools) else ""))
             tool_calls = self._round(label, tools, recommended, prompt_text)
+            if self._timed_out:
+                logger.warning(f"tool setup timed out in round {label}, skipping remaining setup rounds")
+                return None
             requests += [call for call in tool_calls if call.get("tool") == self.FIND_TOOLS]
             priority = self.tool_registry.ends_setup(tool_calls)
             if priority:
@@ -194,10 +199,15 @@ class ToolExecutionTask(Task):
             conversation_id=conversation_id if conversation_id is not None else (self.get_conversation_id() or -1),
             user_id=self.get_user_id(),
             max_new_tokens=self.infrastructure.long_reply_tokens(),
+            timeout=self.SETUP_TIMEOUT,
             info=info
         )
         Trace.write(conversation_id, f"setup round {label} raw reply", response_content or "", no_reply=response_content is None,
                     chars=len(response_content or ""), seconds=f"{time.monotonic() - started:.1f}", **info)
+        if response_content is None:
+            if "timed out" in str(info.get("error") or "").lower():
+                self._timed_out = True
+            return []
 
         parsed, content = self.tool_registry.extract_tool_calls(response_content)
         tool_calls = [call for call in parsed or [] if call.get("tool") in tools]

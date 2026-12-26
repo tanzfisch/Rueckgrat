@@ -63,6 +63,13 @@ class ToolRegistry:
     REPLY_TOOLS = ("remember", "take_photo")    # a chat reply calls these itself at its end (MetaTask), not the tool setup
     CHAT_EXCLUDED_TOOLS = LOOP_TOOLS    # read_file, edit_file and project: only an agent job's workers, a chat turn neither detects nor offers them (MetaTask)
     REPLY_CALL = re.compile(r'(?:^|\n)[ \t]*(?:```(?:json)?\s*)?\{\s*"tool"')   # where the calls at the end of a reply start
+    # trailing prefix of a possibly multi-line / fenced REPLY_CALL while streaming
+    PENDING_REPLY_CALL = re.compile(
+        r'(?:^|\n)[ \t]*(?:'
+        r'`{1,3}(?:j(?:s(?:o(?:n)?)?)?)?\s*(?:\{\s*(?:"(?:t(?:o(?:o(?:l(?:"(?:\s*:)?)?)?)?)?)?)?)?'
+        r'|\{\s*(?:"(?:t(?:o(?:o(?:l(?:"(?:\s*:)?)?)?)?)?)?)?'
+        r')$'
+    )
     PROJECT_QUESTIONS = [
         "Does the user report a bug in a program, like a crash, an error or wrong behaviour?",
         "Does the user ask for a fix or a change to a program, an app or a game that was made earlier?",
@@ -556,9 +563,9 @@ class ToolRegistry:
             calls, _ = self.extract_tool_calls(text[match.start():])
             return text[:match.start()].rstrip(), [call for call in calls or [] if call.get("tool") in self.REPLY_TOOLS]
         if not final:
-            start = text.rfind("\n") + 1
-            if text[start:].lstrip()[:1] in ("{", "`"):
-                text = text[:start]
+            pending = self.PENDING_REPLY_CALL.search(text)
+            if pending:
+                text = text[:pending.start()]
         return text.rstrip(), []
 
     @staticmethod

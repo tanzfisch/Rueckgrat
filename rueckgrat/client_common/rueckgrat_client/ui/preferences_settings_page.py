@@ -38,8 +38,8 @@ class PreferencesSettingsPage(ft.Column):
     def language_options() -> list:
         detected = I18n.native_name(detect_system_language())
         options = [ft.DropdownOption(key=AUTO_LANGUAGE, text=t("settings.language.auto", language=detected))]
-        for code, native_name in supported_languages():
-            options.append(ft.DropdownOption(key=code, text=native_name))
+        for code, _native_name in supported_languages():
+            options.append(ft.DropdownOption(key=code, text=I18n.picker_label(code)))
         return options
 
     def __init__(self, config, extra_sections: list | None = None, on_language_changed=None):
@@ -57,6 +57,8 @@ class PreferencesSettingsPage(ft.Column):
             value=current_lang,
             options=self.language_options(),
             on_select=self._on_language_selected,
+            # the flags come from the bundled Noto Color Emoji ("Rueckgrat Flags"): Windows' emoji font has no flags
+            text_style=ft.TextStyle(font_family_fallback=[theme.FLAG_FONT, *theme.SCRIPT_FALLBACK]),
             **theme.STYLES["field"],
         )
         # the companions of all contacts plan their day and keep quiet hours in it

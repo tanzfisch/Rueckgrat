@@ -234,7 +234,9 @@ class CamerasPage(ft.Container):
         self._body.content = self._grid
         self._update()
 
-    async def reload(self):
+    async def reload(self, keep_view: bool = False):
+        """loads the cameras anew and shows them. keep_view: the camera shown on its own in Live stays shown (with its
+        new data), unless the user went back to all cameras or to another camera meanwhile"""
         cameras, available = await asyncio.to_thread(Hub.get_cameras)
         if self._closed:
             return
@@ -254,7 +256,12 @@ class CamerasPage(ft.Container):
         elif self._mode == self.MAP:
             self.show_map()
         else:
-            self._show_grid()
+            single = self._single if keep_view else None
+            fresh = next((c for c in cameras if single is not None and c.get("id") == single.get("id")), None)
+            if fresh is not None:
+                self._show_single(fresh)
+            else:
+                self._show_grid()
         if self._manage:
             await self._load_alarm_toolbar()
 
@@ -963,13 +970,11 @@ class CamerasPage(ft.Container):
     async def _changed(self, request, done: str):
         self._show_info("working ...")
         camera = await asyncio.to_thread(request)
-        await self.reload()
+        await self.reload(keep_view=True)      # a late save does not reopen the camera the user went back from
         if camera:
             self._show_info(f"{done}: {camera.get('status', '')}")
         else:
             self._show_error("the hub refused it")
-        if camera:
-            self._show_single(camera)
 
     def _export_settings_clicked(self, e):
         """the surveillance settings as a json file, after the warning about the cameras' passwords"""

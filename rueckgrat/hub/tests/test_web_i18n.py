@@ -89,7 +89,7 @@ def test_rendered_pages_include_language_switcher_and_reflect_selected_language(
         assert "{{i18n:" not in html_de
         assert 'id="langSelect"' in html_en
         assert 'id="langSelect"' in html_de
-        assert '<option value="de" selected>Deutsch</option>' in html_de
+        assert '<option value="de" selected>🇩🇪 Deutsch</option>' in html_de
         for code, native in NATIVE_NAMES.items():
             assert f'value="{code}"' in html_de
             assert native in html_de
@@ -119,3 +119,25 @@ def test_rendered_pages_js_syntax_with_gjs(tmp_path):
                 capture_output=True, text=True, timeout=15,
             )
             assert proc.returncode == 0, f"gjs syntax check failed for {name} ({lang}): {proc.stderr}"
+
+
+EXPECTED_FLAGS = {
+    "en": "🇬🇧", "de": "🇩🇪", "vi": "🇻🇳", "pl": "🇵🇱", "zh": "🇨🇳", "hi": "🇮🇳",
+    "es": "🇪🇸", "fr": "🇫🇷", "bn": "🇧🇩", "pt": "🇵🇹", "ru": "🇷🇺",
+}
+
+
+def test_every_supported_language_has_a_flag_in_the_picker():
+    from app.cluster.web_i18n import LANGUAGE_FLAGS, WebI18n
+
+    assert set(LANGUAGE_FLAGS) == set(NATIVE_NAMES)
+    assert LANGUAGE_FLAGS == EXPECTED_FLAGS
+    for code, native in WebI18n.supported_languages():
+        assert WebI18n.picker_label(code) == f"{EXPECTED_FLAGS[code]} {native}"
+    for _key, page_cls in ALL_PAGES:
+        html = page_cls().render(cluster_name="lab", lang="en")
+        for code, native in WebI18n.supported_languages():
+            assert f'<option value="{code}"' in html
+            assert f">{EXPECTED_FLAGS[code]} {native}</option>" in html
+        assert '"Rueckgrat Flags"' in html
+        assert '/hub-fonts/RueckgratFlags.ttf' in html

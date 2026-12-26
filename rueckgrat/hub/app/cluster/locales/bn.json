@@ -700,5 +700,19 @@
   "cluster.reconnecting": "{url} পুনরায় সংযোগ করা হচ্ছে...",
   "cluster.paired": "{url} যুক্ত হয়েছে।",
   "cluster.reconnected": "{url} পুনরায় সংযুক্ত হয়েছে।",
-  "cluster.probing": "{url} পরীক্ষা করা হচ্ছে..."
+  "cluster.probing": "{url} পরীক্ষা করা হচ্ছে...",
+  "nodes.mode_hub": "হাব",
+  "nodes.mode_worker": "ওয়ার্কার",
+  "debug.job_summaries": "সারাংশ",
+  "debug.job_files": "ফাইল",
+  "debug.detail_conversations": "কথোপকথন",
+  "debug.detail_summarized": "সারাংশ করা হয়েছে",
+  "debug.detail_missing": "অনুপস্থিত",
+  "debug.detail_stale": "পুরনো",
+  "debug.detail_without_vector": "ভেক্টর ছাড়া",
+  "debug.detail_last_update": "সর্বশেষ আপডেট",
+  "debug.detail_volumes": "ভলিউম",
+  "protocols.kind_job": "জব",
+  "protocols.kind_task": "টাস্ক",
+  "protocols.kind_companion": "সঙ্গী"
 }

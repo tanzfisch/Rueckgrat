@@ -12,19 +12,34 @@ class ImageTool(Tool):
     attach_held to the message the job posts later"""
     requires = ("image",)
 
-    def attach_planned_image(self, image_task) -> None:
-        """attaches the image file of image_task (not started yet) to the message in self.message_id (set by ToolRegistry, the assistant message being made).
-        the file name is the hash of the request the job will build (output ""), so it is known before
-        the image exists. the image job itself knows nothing about messages. no message: nothing, the result holds it"""
+    def attach_image(self, image_filename: str) -> None:
+        """attaches the generated image file to the message in self.message_id (after generation succeeds).
+        no message: nothing, the result holds it for attach_held"""
         message_id = self.message_id
         if not message_id or message_id < 0:
             logger.debug(f"{self.name()}: no message, the image is held in the result")
             return
         try:
-            image_filename = f"{Utils.hash_image_request(image_task.build_request())}.png"
             self._attach_image(self.db, self.get_user_id(), self.get_conversation_id(), message_id, image_filename, True)
         except Exception as e:
-            logger.error(f"{self.name()}: failed to attach the planned image {repr(e)}")
+            logger.error(f"{self.name()}: failed to attach image {image_filename}: {repr(e)}")
+
+    def notify_failure(self, note: str = "Image generation failed.") -> None:
+        """when a detached image tool fails after the reply was sent, appends a failure notice to the message so the user
+        is told instead of seeing a broken placeholder"""
+        message_id = self.message_id
+        if not message_id or message_id < 0 or self.db is None:
+            return
+        delta = f"\n\n({note})"
+        try:
+            self.db.append_to_message(message_id, delta)
+            MessageQueue().send_data({
+                "delta": delta,
+                "conversation_id": self.get_conversation_id(),
+                "message_id": message_id,
+            }, user_id=self.get_user_id())
+        except Exception as e:
+            logger.error(f"{self.name()}: failed to notify image failure: {repr(e)}")
 
     def held(self, result: Dict[str, Any], image: Dict[str, Any], note: str) -> Dict[str, Any]:
         """result with the image held when there is no message: its "attachments" and note added to its text"""

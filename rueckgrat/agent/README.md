@@ -77,18 +77,29 @@ Other machines join from their own bootstrap page: it shows a 6-digit pairing co
 
 ## Uninstall
 
-Remove the agent and the Rückgrat containers it deployed:
+`install.sh` installs the uninstaller at `/usr/local/bin/rueckgrat-agent-uninstall`, so you can uninstall on any machine even without a checkout:
+
+```bash
+sudo rueckgrat-agent-uninstall
+```
+
+Or run it directly from GitHub:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo bash
 ```
 
-By default this keeps the data volumes (Hub DB, Caddy certs, files, contact backups) and the downloaded models (`/var/lib/Rueckgrat/models`, or the models directory set in **Cluster Setup**), so a later install can reuse them. Docker itself stays installed.
+By default this removes **everything except downloaded models** (`/var/lib/Rueckgrat/models`, or the models directory set in **Cluster Setup**): the systemd service, `/usr/local/bin/rueckgrat-agent`, `/usr/local/bin/rueckgrat-agent-uninstall`, `/var/lib/rueckgrat-agent`, every Rückgrat Compose project (`stack`, `node-stack`, and legacy stacks), contact sandbox containers, all Rückgrat Docker data volumes (Hub DB, users, chats, files, Caddy certs, contact files and backups), and locally built Rückgrat images. Docker itself (and gVisor) stays installed.
 
-To also delete them, set `RUECKGRAT_PURGE_VOLUMES=true` (data volumes, locally built images and contact backups), `RUECKGRAT_PURGE_MODELS=true` (downloaded models) or `RUECKGRAT_PURGE_ALL=true` (both):
+When run interactively on a terminal (including `curl ... | sudo bash`), it prints a short summary of what will be deleted and kept and asks once to confirm (`[Y]es, delete everything except models / [k]eep data volumes / [n]o, cancel`).
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/tanzfisch/Rueckgrat/master/rueckgrat/agent/uninstall.sh | sudo RUECKGRAT_PURGE_ALL=true bash
-```
+Flags (and matching environment variables):
 
-From a checkout, run `sudo ./uninstall.sh` in `rueckgrat/agent` with the flags `--purge-volumes`, `--purge-models` or `--purge-all`; the piped script takes the same flags with `| sudo bash -s -- --purge-all`. `--dry-run` (or `RUECKGRAT_DRY_RUN=true`) only shows what would be removed and can run without root.
+- `--keep-data` (`RUECKGRAT_KEEP_DATA=true`): keep Docker data volumes and locally built images.
+- `--purge-models` (`RUECKGRAT_PURGE_MODELS=true`): also delete downloaded models.
+- `--purge-all` (`RUECKGRAT_PURGE_ALL=true`): delete everything including downloaded models.
+- `--purge-volumes` (`RUECKGRAT_PURGE_VOLUMES=true`): accepted as a compatibility alias (deleting volumes is now the default).
+- `-y`, `--yes` (`RUECKGRAT_YES=true`): skip the interactive confirmation prompt.
+- `--dry-run` (`RUECKGRAT_DRY_RUN=true`): preview what would be removed without making changes (can run without root).
+
+Pass flags to the piped script with `| sudo bash -s -- --keep-data` or `| sudo bash -s -- --purge-all`.

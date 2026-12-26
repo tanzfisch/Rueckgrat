@@ -166,7 +166,7 @@ class ClusterRouter:
     """FastAPI router exposing cluster heartbeat, admin API, and the Hub Management web UI (/dashboard, /cluster, /users)."""
 
     # #233 fonts the Hub serves for Hindi and Bengali (see hub_font)
-    HUB_FONTS = frozenset({"NotoSansDevanagari-Regular.ttf", "NotoSansBengali-Regular.ttf"})
+    HUB_FONTS = frozenset({"NotoSansDevanagari-Regular.ttf", "NotoSansBengali-Regular.ttf", "RueckgratFlags.ttf"})
 
 
     # the user permission columns the Users page sets (user create / user modify), and their ChatDB setters

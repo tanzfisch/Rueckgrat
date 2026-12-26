@@ -38,7 +38,6 @@ class ImageGenTool(ImageTool):
         image_task = self.create_image_job()
         if not image_task:
             return None
-        self.attach_planned_image(image_task)
 
         logger.debug("generating image ...")
         self.add_sub_task(image_task)
@@ -46,14 +45,15 @@ class ImageGenTool(ImageTool):
         image = (image_task.get_result() or {}).get("image")
 
         if not image:
-            output_file = getattr(image_task, "output_file", None)
-            if output_file:
-                logger.warning(f"generate_image failed, attaching {output_file} for lazy regeneration")
-                image = {"filename": output_file, "image_path": f"images/{output_file}"}
-            else:
-                logger.error("generate_image failed before a file name was planned, no attachment")
-                return None
+            logger.error("generate_image failed, not attaching a placeholder")
+            self.notify_failure("Image generation failed.")
+            self.add_result({
+                "tool": self.name(),
+                "text": "Image generation failed; no image was generated or attached.",
+            })
+            return None
 
+        self.attach_image(image["filename"])
         result = {
             "tool": self.name(),
             "text": "generated image",

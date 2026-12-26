@@ -56,7 +56,12 @@ class MetaTask(Task):
 
         if "response" in data:
             visible, self.reply_calls = self.tool_registry.split_reply(data["response"])
-            self._send_delta(visible)
+            if not visible.startswith(self.streamed):
+                self.streamed = visible
+                if self.message_id != -1:
+                    self.db.set_message_content(self.message_id, visible)
+            else:
+                self._send_delta(visible)
             self.response["chat"] = {
                 "conversation_id": self.request.conversation_id,
                 "role": "assistant",
@@ -144,7 +149,7 @@ class MetaTask(Task):
 
     def _blank(self) -> bool:
         """True when the reply shows nothing: no text and no call but remember (a photo is shown, the memory is not)"""
-        return not self.streamed and all(call.get("tool") == "remember" for call in self.reply_calls)
+        return not self.streamed.strip() and all(call.get("tool") == "remember" for call in self.reply_calls)
 
     def _answer(self, tool_execution_results: dict, attempt: int = 0):
         """the model writes the reply from the tool results, returns when it is done or a follow-up cancelled it.

@@ -2472,6 +2472,10 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
                             await websocket.send_text(json.dumps({"error": "conversation not found"}))
                             continue
 
+                        if not (chat_request.content or "").strip() and not chat_request.poll_answer:
+                            logger.debug(f"user {user_id}: ignoring empty chat message in conversation {chat_request.conversation_id}")
+                            continue
+
                         if chat_request.poll_answer:   # the poll is locked with the choice, the content is the answer for the model
                             answer = chat_request.poll_answer
                             try:

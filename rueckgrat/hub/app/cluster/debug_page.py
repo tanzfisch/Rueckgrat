@@ -176,11 +176,21 @@ document.getElementById("offlineToggle").addEventListener("change", saveOffline)
 
 // --- Maintenance ---
 
+function maintDetailLabel(key) {
+  const label = tr("debug.detail_" + key);
+  return label === "debug.detail_" + key ? key.replace(/_/g, " ") : label;
+}
+
+function maintJobName(name) {
+  const label = tr("debug.job_" + name);
+  return label === "debug.job_" + name ? name : label;
+}
+
 function maintCounts(status) {
   // done / waiting per job, from the counts the former hub management's "maintenance status" shows
   status = status || {};
   if (status.error) return { done: "-", waiting: "-", details: status.error };
-  const details = Object.keys(status).map(k => k.replace(/_/g, " ") + ": " + dbgDash(status[k])).join(" \u00b7 ");
+  const details = Object.keys(status).map(k => maintDetailLabel(k) + ": " + dbgDash(status[k])).join(" \u00b7 ");
   if ("summarized" in status) {
     const waiting = (status.missing || 0) + (status.stale || 0) + (status.without_vector || 0);
     return { done: dbgDash(status.summarized), waiting: String(waiting), details: details };
@@ -211,10 +221,11 @@ function renderMaintenance(data) {
   const body = document.querySelector("#maintJobs tbody");
   body.innerHTML = jobs.length ? jobs.map(j => {
     const c = maintCounts(j.status);
-    return "<tr><td>" + escapeHtml(j.name) + "</td><td>" + escapeHtml(c.done) + "</td><td>" + escapeHtml(c.waiting) +
+    return "<tr><td>" + escapeHtml(maintJobName(j.name)) + "</td><td>" + escapeHtml(c.done) + "</td><td>" + escapeHtml(c.waiting) +
       '</td><td class="muted">' + escapeHtml(c.details) + "</td></tr>";
   }).join("") : '<tr><td colspan="4" class="dbg-empty">' + escapeHtml(tr("debug.no_jobs")) + '</td></tr>';
   fillDbgSelect(document.getElementById("maintJob"), jobs.map(j => j.name), tr("debug.all_jobs"));
+  [...document.getElementById("maintJob").options].forEach(o => { if (o.value) o.textContent = maintJobName(o.value); });
   fillDbgSelect(document.getElementById("maintUser"), data.users || [], tr("debug.all_users"));
   renderMaintenanceRun(data.run || {});
 }
@@ -224,7 +235,7 @@ function renderMaintenanceRun(run) {
   const button = document.getElementById("maintRun");
   button.disabled = !!run.running;
   const req = run.request || {};
-  const what = [req.job ? tr("debug.job_named", { job: req.job }) : tr("debug.all_jobs_lower"), req.all ? tr("debug.all_waiting") : tr("debug.one_night_batch"),
+  const what = [req.job ? tr("debug.job_named", { job: maintJobName(req.job) }) : tr("debug.all_jobs_lower"), req.all ? tr("debug.all_waiting") : tr("debug.one_night_batch"),
                 req.user ? tr("debug.user_named", { user: req.user }) : tr("debug.all_users_lower")].join(", ");
   if (run.running) {
     el.innerHTML = '<span class="dbg-badge run">' + escapeHtml(tr("debug.run_running")) + '</span> ' + escapeHtml(tr("debug.run_started", { time: dbgDash(run.started_at), what: what }));

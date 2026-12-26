@@ -4,6 +4,9 @@ from app.tools.spawn_agent_job_tool import SpawnAgentJobTool
 from ..utils.clock import user_timezone
 from ..utils.contact_model import Profile
 from ..utils import prompts
+from app.common.i18n import SUPPORTED_UI_LANGUAGES
+from app.common.language_detector import LanguageDetector
+from app.common.languages import language_name
 from .tool_execution_task import ToolExecutionTask
 from typing import Dict, Any, Optional
 from urllib.parse import urlparse
@@ -14,6 +17,7 @@ logger = get_logger()
 class ChatTask(Task):
     MIN_HISTORY = 10    # the history grows from MIN_HISTORY to MIN_HISTORY + HISTORY_STEP - 1 messages and is then cut back
     HISTORY_STEP = 10   # in one go, so the start of the chat stays the same for llama-server's prompt cache between cuts
+    MIN_REPLY_LANGUAGE_CONFIDENCE = 0.5   # langid probability 0..1, below this the UI language is used
 
     def __init__(self, request: ChatRequest, db, infrastructure, callback=None, tool_execution_results = None, tool_registry=None,
                  seed: Optional[int] = None):
@@ -58,6 +62,9 @@ class ChatTask(Task):
                 tool_result_prompt = ToolExecutionTask.results_prompt(self.tool_execution_results)
                 logger.debug(f"tool_result_prompt:\n{Utils.pretty_print(tool_result_prompt)}")
                 latest.append(tool_result_prompt)
+            lang_name = self._reply_language_name()
+            if lang_name:
+                latest.append(prompts.REPLY_LANGUAGE_PART.format(language=lang_name))
             self._add_to_latest_user_message(messages, "\n\n".join(s.strip() for s in latest if s and s.strip()))
 
             self.stream_id = self.infrastructure.chat(
@@ -71,6 +78,27 @@ class ChatTask(Task):
             )
         except Exception as e:
             logger.error(f"failed to handle chat request {repr(e)}")
+
+    def _reply_language_name(self) -> str:
+        """English name of the language the final answer is told to reply in: the language of the user's message, or
+        the user's UI language when the message's language cannot be told. "" when neither is known"""
+        code = ChatTask._reply_language_detector().detect(self.request.content)
+        if not code:
+            code = self._ui_language()
+        return language_name(code) if code in SUPPORTED_UI_LANGUAGES else ""
+
+    _detector = None
+
+    @classmethod
+    def _reply_language_detector(cls) -> LanguageDetector:
+        """one detector for the supported UI languages, its langid model loads on the first Latin message"""
+        if cls._detector is None:
+            cls._detector = LanguageDetector(list(SUPPORTED_UI_LANGUAGES), ChatTask.MIN_REPLY_LANGUAGE_CONFIDENCE)
+        return cls._detector
+
+    def _ui_language(self) -> str:
+        code = (getattr(self.request, "language", "") or "").strip().lower().replace("_", "-").split("-", 1)[0]
+        return "" if code == "auto" else code
 
     def _in_circumstance(self, contact: dict, conversation: dict) -> dict:
         """#253 the contact as the prompt sees it: its profile in the conversation's circumstance (UpdateContextTask picks

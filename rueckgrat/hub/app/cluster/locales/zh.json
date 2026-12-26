@@ -700,5 +700,19 @@
   "cluster.reconnecting": "正在重新连接 {url}...",
   "cluster.paired": "已配对 {url}。",
   "cluster.reconnected": "已重新连接 {url}。",
-  "cluster.probing": "正在探测 {url}..."
+  "cluster.probing": "正在探测 {url}...",
+  "nodes.mode_hub": "中心节点",
+  "nodes.mode_worker": "工作节点",
+  "debug.job_summaries": "摘要",
+  "debug.job_files": "文件",
+  "debug.detail_conversations": "对话",
+  "debug.detail_summarized": "已摘要",
+  "debug.detail_missing": "缺失",
+  "debug.detail_stale": "过期",
+  "debug.detail_without_vector": "无向量",
+  "debug.detail_last_update": "最后更新",
+  "debug.detail_volumes": "卷",
+  "protocols.kind_job": "作业",
+  "protocols.kind_task": "任务",
+  "protocols.kind_companion": "陪伴"
 }

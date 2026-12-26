@@ -173,3 +173,26 @@ def test_bundled_indic_fonts_exist_and_are_registered():
     assert page.fonts[theme.DEVANAGARI_FONT] == theme.DEVANAGARI_FONT_FILE
     assert page.fonts[theme.BENGALI_FONT] == theme.BENGALI_FONT_FILE
     assert page.theme.text_theme.body_medium.font_family_fallback == theme.SCRIPT_FALLBACK
+
+
+EXPECTED_FLAGS = {
+    "en": "🇬🇧", "de": "🇩🇪", "vi": "🇻🇳", "pl": "🇵🇱", "zh": "🇨🇳", "hi": "🇮🇳",
+    "es": "🇪🇸", "fr": "🇫🇷", "bn": "🇧🇩", "pt": "🇵🇹", "ru": "🇷🇺",
+}
+
+
+def test_surveillance_language_picker_shows_a_flag_for_every_language(tmp_path, monkeypatch):
+    from rueckgrat_client.common.i18n import I18n
+    from rueckgrat_client.ui import theme
+    from rueckgrat_client.ui.preferences_settings_page import PreferencesSettingsPage
+    from rueckgrat_client.utils.hub import Hub
+
+    monkeypatch.setattr(Hub, "get_timezone", classmethod(lambda cls: "Pacific/Auckland"))
+    assert set(EXPECTED_FLAGS) == set(SUPPORTED_UI_LANGUAGES)
+    for code in SUPPORTED_UI_LANGUAGES:
+        assert I18n.flag(code) == EXPECTED_FLAGS[code]
+    prefs = PreferencesSettingsPage(SurveillanceConfig())
+    texts = {opt.key: opt.text for opt in prefs.language_edit.options}
+    for code in SUPPORTED_UI_LANGUAGES:
+        assert texts[code] == f"{EXPECTED_FLAGS[code]} {I18n.native_name(code)}"
+    assert theme.FLAG_FONT in prefs.language_edit.text_style.font_family_fallback

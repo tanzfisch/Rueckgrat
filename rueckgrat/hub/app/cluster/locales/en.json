@@ -700,5 +700,19 @@
   "cluster.reconnecting": "Reconnecting {url}...",
   "cluster.paired": "Paired {url}.",
   "cluster.reconnected": "Reconnected {url}.",
-  "cluster.probing": "Probing {url}..."
+  "cluster.probing": "Probing {url}...",
+  "nodes.mode_hub": "hub",
+  "nodes.mode_worker": "worker",
+  "debug.job_summaries": "summaries",
+  "debug.job_files": "files",
+  "debug.detail_conversations": "conversations",
+  "debug.detail_summarized": "summarized",
+  "debug.detail_missing": "missing",
+  "debug.detail_stale": "stale",
+  "debug.detail_without_vector": "without vector",
+  "debug.detail_last_update": "last update",
+  "debug.detail_volumes": "volumes",
+  "protocols.kind_job": "job",
+  "protocols.kind_task": "task",
+  "protocols.kind_companion": "companion"
 }
