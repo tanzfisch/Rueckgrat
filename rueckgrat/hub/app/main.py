@@ -50,6 +50,7 @@ from app.utils.user_location import UserLocation
 from app.utils.document_render import Diagram, DiagramFailed
 from app.utils.camera_broker import CameraBroker
 from app.cluster import ClusterManager, ClusterRouter
+from app.cluster.online_clients import OnlineClients
 from app.cluster.hub_manager_access import HubManagerAccess
 from app.cluster.hub_shell import HubShell
 from app.cluster.users_page import UsersPage
@@ -113,6 +114,7 @@ async def lifespan(app: FastAPI):
     # agent jobs (spawned jobs and companions) write into conversations: not while a reply is made, pushed only to an open /ws,
     # the message is in the db anyway
     app.state.connections = Counter()   # user_id -> open /ws connections
+    app.state.online_clients = OnlineClients()   # the open /ws connections of the apps, for the Dashboard
     AgentJob.set_turns(app.state.turns)
     AgentJob.connections = app.state.connections
     SpawnAgentJobTool.tool_registry = app.state.tool_registry    # the job's workers use the tools like a chat reply
@@ -2441,6 +2443,10 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
     # the websocket's own queue: what its requests produce (the jobs, their status and results) comes back to it,
     # not to the user's other websockets (another device), MessageQueue.connect
     session = MessageQueue().connect(user_id)
+    # what the app said about itself on the handshake (older apps: nothing), shown on the Dashboard
+    if not hasattr(app.state, "online_clients"):   # tests that run the app without its lifespan
+        app.state.online_clients = OnlineClients()
+    online_client = app.state.online_clients.connect(username, websocket.headers, HubManagerAccess.client_ip(websocket))
     with logger_context(user_id):
         app.state.connections[user_id] += 1
         await run_in_threadpool(JobMonitor().send_snapshot, user_id, session)   # #215 the Backroom's jobs
@@ -2459,6 +2465,7 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
             try:
                 while not closed.is_set():
                     text = await websocket.receive_text()
+                    app.state.online_clients.seen(online_client)
                     data = json.loads(text)
 
                     if "chat" in data:
@@ -2612,6 +2619,7 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
             JobMonitor().disconnect(session)    # its protocol watches end
             Outreach().disconnect(session)
             app.state.connections[user_id] -= 1
+            app.state.online_clients.disconnect(online_client)
             for task in (receiver_task, sender_task):
                 task.cancel()
 

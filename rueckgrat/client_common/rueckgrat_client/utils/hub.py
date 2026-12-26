@@ -1,5 +1,6 @@
 from ..common.i18n import get_language
 import os
+import sys
 import time
 import requests
 import asyncio
@@ -8,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from rueckgrat_client.common import get_logger, API_VERSION, API_MIN, DownloadQueue, ChatRequest, GetMessagesRequest, WebSocketClient
+from rueckgrat_client.common import get_logger, Utils, API_VERSION, API_MIN, DownloadQueue, ChatRequest, GetMessagesRequest, WebSocketClient
 from .hub_trust import HubTrust
 logger = get_logger()
 
@@ -55,10 +56,12 @@ class Hub:
     _trust: Optional[HubTrust] = None
     server_cert = ""
     _switch_handlers: list[Callable[[], None]] = []
+    _app = ""       # which app this is (chat, surveillance), told to the hub on the websocket handshake
 
     @classmethod
-    def init(cls, config):
+    def init(cls, config, app: str = ""):
         cls.config = config
+        cls._app = app
         # retry often, so the app is connected (and the banner green) right when the hub is back. one client for every
         # hub: the handlers registered on it stay when the network settings switch to another hub (#251)
         cls.websocket_client = WebSocketClient("", None, max_retry_delay=2)
@@ -72,11 +75,30 @@ class Hub:
         cls.uri = f"wss://{cls.config.host}:{cls.config.port}/ws"
         cls._trust = HubTrust.for_hub(cls.config.host, cls.config.port, cls.config.data_dir())
         cls.websocket_client.uri = cls.uri
+        cls.websocket_client.set_extra_headers(cls._client_headers())
         cls._use_ca_file()
 
         logger.info(f"hub: {cls.url}")
         logger.info(f"hub ws: {cls.uri}")
         logger.info(f"hub cert: {cls.server_cert}")
+
+    @classmethod
+    def _client_headers(cls) -> dict:
+        """what this app is, sent on the websocket handshake so the hub Dashboard can show the clients online:
+        the app (chat, surveillance), its release and the platform. an app that does not say which it is sends nothing"""
+        if not cls._app:
+            return {}
+        # the release like the Credits settings show it: changelog.md in the checkout, or in assets/ of the packaged app
+        here = Path(__file__).resolve()
+        repo_root = here.parents[4] if len(here.parents) > 4 else None
+        system = {"linux": "linux", "win32": "windows", "android": "android", "darwin": "macos", "ios": "ios"}
+        version = Utils.release_version(repo_root, Path(os.getenv("FLET_ASSETS_DIR") or "assets"))
+        return {
+            "X-Rueckgrat-App": cls._app,
+            "X-Rueckgrat-Version": "" if version == "unknown" else version,
+            "X-Rueckgrat-Platform": system.get(sys.platform, sys.platform),
+        }
+
 
     @classmethod
     async def switch_hub(cls) -> bool:

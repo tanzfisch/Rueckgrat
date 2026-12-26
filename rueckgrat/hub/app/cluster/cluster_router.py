@@ -296,6 +296,12 @@ class ClusterRouter:
         state = str(container.get("state") or container.get("status") or "").strip().lower()
         return state == "running" or state.startswith("running") or state == "up" or state.startswith("up ")
 
+    @staticmethod
+    def _online_clients(request: Request) -> list[dict]:
+        """the apps connected to the hub right now (Dashboard "Clients online"), [] before the hub set them up"""
+        clients = getattr(request.app.state, "online_clients", None)
+        return clients.list() if clients is not None else []
+
     def _hub_info(self, request: Request) -> dict:
         """Hub status, version and capabilities from app.state.infrastructure (absent in lightweight test apps)."""
         info: dict = {"available": False, "status": "unknown", "version": self._hub_version, "capabilities": {}, "expected": []}
@@ -1074,6 +1080,7 @@ class ClusterRouter:
                     "deploy": deploy,
                 },
                 "nodes": nodes,
+                "clients": self._online_clients(request),
                 "models": models,
                 "role_estimates": self._planner.role_estimates_for(models),
                 "services": self._services(nodes, models),

@@ -714,5 +714,17 @@
   "debug.detail_volumes": "volume",
   "protocols.kind_job": "tác vụ",
   "protocols.kind_task": "nhiệm vụ",
-  "protocols.kind_companion": "bạn đồng hành"
+  "protocols.kind_companion": "bạn đồng hành",
+  "dash.clients_online": "Ứng dụng trực tuyến",
+  "dash.loading_clients": "Đang tải ứng dụng...",
+  "dash.no_clients_online": "Không có ứng dụng nào trực tuyến",
+  "dash.unknown_client": "Ứng dụng không xác định",
+  "dash.client_chat": "Trò chuyện",
+  "dash.client_surveillance": "Giám sát",
+  "dash.client_user": "Người dùng",
+  "dash.client_platform": "Nền tảng",
+  "dash.client_ip": "IP",
+  "dash.connected_since": "Kết nối từ",
+  "dash.last_seen": "Hoạt động lần cuối",
+  "dash.platform_unknown": "Không xác định"
 }

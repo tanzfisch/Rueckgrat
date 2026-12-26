@@ -714,5 +714,17 @@
   "debug.detail_volumes": "Volumes",
   "protocols.kind_job": "Auftrag",
   "protocols.kind_task": "Aufgabe",
-  "protocols.kind_companion": "Begleiter"
+  "protocols.kind_companion": "Begleiter",
+  "dash.clients_online": "Clients online",
+  "dash.loading_clients": "Clients werden geladen...",
+  "dash.no_clients_online": "Keine Clients online",
+  "dash.unknown_client": "Unbekannter Client",
+  "dash.client_chat": "Chat",
+  "dash.client_surveillance": "Überwachung",
+  "dash.client_user": "Benutzer",
+  "dash.client_platform": "Plattform",
+  "dash.client_ip": "IP",
+  "dash.connected_since": "Verbunden seit",
+  "dash.last_seen": "Zuletzt gesehen",
+  "dash.platform_unknown": "Unbekannt"
 }
