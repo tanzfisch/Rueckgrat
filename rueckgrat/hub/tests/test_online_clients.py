@@ -1,4 +1,4 @@
-"""Dashboard "Clients online": the hub keeps the apps connected on /ws, with what they said about themselves."""
+"""Dashboard "Clients online": the hub keeps each open /ws connection with the identifying string the app sent."""
 from __future__ import annotations
 
 import time
@@ -13,31 +13,33 @@ from app.cluster import ClusterManager
 from app.cluster.online_clients import OnlineClients
 from app.utils.db import ChatDB
 
-
-def test_headers_describe_the_app_and_older_apps_are_unknown():
-    assert OnlineClients.describe({"x-rueckgrat-app": "Chat", "x-rueckgrat-version": "0.57.0",
-                                   "x-rueckgrat-platform": "linux"}) == {"app": "chat", "version": "0.57.0", "platform": "linux"}
-    assert OnlineClients.describe({}) == {"app": "unknown", "version": "", "platform": "unknown"}
-    assert OnlineClients.describe({"x-rueckgrat-app": "<b>x</b>", "x-rueckgrat-platform": "toaster"}) == {
-        "app": "unknown", "version": "", "platform": "unknown"}
+CHAT = "Chat 0.58.0 | Linux (Debian 13) | devbox"
+SURV = "Surveillance 0.58.0 | Linux (Debian 13) | devbox"
 
 
-def test_registry_lists_by_app_then_user_and_forgets_disconnected():
+def test_the_ident_string_is_stored_verbatim_and_older_apps_are_unknown():
+    assert OnlineClients.ident({"x-rueckgrat-client": CHAT}) == CHAT
+    assert OnlineClients.ident({"x-rueckgrat-client": "  " + SURV + " "}) == SURV
+    # nothing is interpreted: whatever the app wrote is kept
+    assert OnlineClients.ident({"x-rueckgrat-client": "<b>toaster</b>"}) == "<b>toaster</b>"
+    assert OnlineClients.ident({}) == "unknown"
+    assert OnlineClients.ident({"x-rueckgrat-app": "chat"}) == "unknown"
+    assert len(OnlineClients.ident({"x-rueckgrat-client": "x" * 500})) == OnlineClients.MAX_LENGTH
+
+
+def test_two_connections_from_one_ip_are_two_entries_in_connection_order():
     clients = OnlineClients()
-    old = clients.connect("bob", {}, "10.0.0.9")
-    surv = clients.connect("alice", {"x-rueckgrat-app": "surveillance", "x-rueckgrat-platform": "windows"}, "10.0.0.3")
-    chat_b = clients.connect("bob", {"x-rueckgrat-app": "chat", "x-rueckgrat-version": "0.57.0"}, "10.0.0.2")
-    chat_a = clients.connect("Alice", {"x-rueckgrat-app": "chat"}, "10.0.0.1")
+    chat = clients.connect("martin", {"x-rueckgrat-client": CHAT}, "192.168.2.39")
+    surv = clients.connect("martin", {"x-rueckgrat-client": SURV}, "192.168.2.39")
+    old = clients.connect("martin", {}, "192.168.2.177")
     listed = clients.list()
-    assert [(c["app"], c["username"]) for c in listed] == [
-        ("chat", "Alice"), ("chat", "bob"), ("surveillance", "alice"), ("unknown", "bob")]
-    assert listed[1]["version"] == "0.57.0" and listed[2]["platform"] == "windows" and listed[0]["ip"] == "10.0.0.1"
+    assert [(c["client"], c["ip"]) for c in listed] == [
+        (CHAT, "192.168.2.39"), (SURV, "192.168.2.39"), ("unknown", "192.168.2.177")]
     assert listed[0]["connected_since"].endswith("+00:00")
     clients.disconnect(surv)
-    clients.disconnect(old)
-    assert [c["username"] for c in clients.list()] == ["Alice", "bob"]
-    clients.seen(chat_a)
-    clients.seen(chat_b)
+    assert [c["client"] for c in clients.list()] == [CHAT, "unknown"]
+    clients.seen(chat)
+    clients.seen(old)
 
 
 def test_last_seen_moves_on_when_the_app_sends_something():
@@ -76,17 +78,17 @@ def _headers(client, user, **extra):
 
 
 def test_connected_apps_show_on_the_dashboard_until_they_disconnect(client):
-    chat = _headers(client, "alice", **{"X-Rueckgrat-App": "chat", "X-Rueckgrat-Version": "0.57.0",
-                                      "X-Rueckgrat-Platform": "android"})
+    chat = _headers(client, "alice", **{"X-Rueckgrat-Client": CHAT})
+    surv = _headers(client, "alice", **{"X-Rueckgrat-Client": SURV})
     old = _headers(client, "bob")
     admin = _headers(client, "alice")
     assert client.get("/api/dashboard").status_code == 401
-    with client.websocket_connect("/ws", headers=chat), client.websocket_connect("/ws", headers=old):
+    with client.websocket_connect("/ws", headers=chat), client.websocket_connect("/ws", headers=surv), \
+            client.websocket_connect("/ws", headers=old):
         answer = client.get("/api/dashboard", headers=admin)
         assert answer.status_code == 200
         clients = answer.json()["clients"]
-        assert [(c["app"], c["username"], c["version"], c["platform"]) for c in clients] == [
-            ("chat", "alice", "0.57.0", "android"), ("unknown", "bob", "", "unknown")]
+        assert [(c["client"], c["username"]) for c in clients] == [(CHAT, "alice"), (SURV, "alice"), ("unknown", "bob")]
         assert all(c["ip"] for c in clients)
     assert client.get("/api/dashboard", headers=admin).json()["clients"] == []
 

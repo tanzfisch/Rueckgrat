@@ -1,6 +1,8 @@
 from ..common.i18n import get_language
 import os
 import sys
+import socket
+import platform
 import time
 import requests
 import asyncio
@@ -84,20 +86,62 @@ class Hub:
 
     @classmethod
     def _client_headers(cls) -> dict:
-        """what this app is, sent on the websocket handshake so the hub Dashboard can show the clients online:
-        the app (chat, surveillance), its release and the platform. an app that does not say which it is sends nothing"""
+        """the one identifying string of this app, sent on the websocket handshake so the hub Dashboard can list the
+        clients online. the hub stores and shows it as it is. an app that does not say which it is sends nothing"""
         if not cls._app:
             return {}
+        return {"X-Rueckgrat-Client": cls._header_value(cls.client_ident())}
+
+    @classmethod
+    def client_ident(cls) -> str:
+        """e.g. "Chat 0.58.0 | Linux (Debian 13) | devbox": the app, its release, the platform and the hostname"""
         # the release like the Credits settings show it: changelog.md in the checkout, or in assets/ of the packaged app
         here = Path(__file__).resolve()
         repo_root = here.parents[4] if len(here.parents) > 4 else None
-        system = {"linux": "linux", "win32": "windows", "android": "android", "darwin": "macos", "ios": "ios"}
         version = Utils.release_version(repo_root, Path(os.getenv("FLET_ASSETS_DIR") or "assets"))
-        return {
-            "X-Rueckgrat-App": cls._app,
-            "X-Rueckgrat-Version": "" if version == "unknown" else version,
-            "X-Rueckgrat-Platform": system.get(sys.platform, sys.platform),
-        }
+        names = {"chat": "Chat", "surveillance": "Surveillance"}
+        parts = [names.get(cls._app, cls._app) + ("" if version == "unknown" else " " + version), cls._platform_text()]
+        host = cls._hostname()
+        if host:
+            parts.append(host)
+        return " | ".join(parts)
+
+    @classmethod
+    def _platform_text(cls) -> str:
+        """the OS this app runs on, e.g. "Linux (Debian 13)", "Windows 11", "macOS 15.2", "Android 14"""
+        if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+            release = platform.release()
+            return "Android" + (" " + release if release and release[0].isdigit() else "")
+        if sys.platform.startswith("linux"):
+            try:
+                info = platform.freedesktop_os_release()
+            except OSError:
+                return "Linux"
+            name = (info.get("NAME") or "").replace(" GNU/Linux", "").replace(" Linux", "").strip()
+            version = (info.get("VERSION_ID") or "").strip()
+            detail = " ".join(x for x in (name, version) if x)
+            return f"Linux ({detail})" if detail else "Linux"
+        if sys.platform == "win32":
+            return "Windows " + platform.release()
+        if sys.platform == "darwin":
+            version = platform.mac_ver()[0]
+            return "macOS" + (" " + version if version else "")
+        if sys.platform == "ios":
+            return "iOS"
+        return platform.system() or sys.platform
+
+    @staticmethod
+    def _hostname() -> str:
+        try:
+            return socket.gethostname().strip()
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _header_value(text: str) -> str:
+        """a header carries latin-1 only, and no line breaks"""
+        text = " ".join(text.split())
+        return text.encode("latin-1", "replace").decode("latin-1")
 
 
     @classmethod
