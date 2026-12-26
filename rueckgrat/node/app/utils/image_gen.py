@@ -107,11 +107,24 @@ class ImageGen:
         self.model = None
         self.faceid_attached = False
 
+        self._free_gpu_memory()
+
+    def _free_gpu_memory(self):
         gc.collect()
         if self.device == "cuda":
-            torch.cuda.synchronize()
+            try:
+                torch.cuda.synchronize()
+            except Exception:
+                pass
             torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
+
+    @staticmethod
+    def _is_oom(exc: BaseException) -> bool:
+        oom_cls = getattr(torch, "OutOfMemoryError", None)
+        if oom_cls is not None and isinstance(exc, oom_cls):
+            return True
+        return "out of memory" in str(exc).lower()
 
     def _load(self, model: Path, model_name: str = ""):
         if self.model == model and self.pipe is not None:
@@ -148,6 +161,10 @@ class ImageGen:
                 # reduce chance of running out of mem
                 pipe.vae.tile_sample_min_size = 512
                 pipe.vae.tile_latent_min_size = 512 // (2 ** (len(pipe.vae.config.block_out_channels) - 1))
+                # ROCm/HIP uses bfloat16 (same exponent range as fp32, no NaN overflow like fp16),
+                # so skipping SDXL's fp32 VAE upcast saves 1-2 GiB peak VRAM during decode
+                if getattr(torch.version, "hip", None) and getattr(pipe.vae.config, "force_upcast", False):
+                    pipe.vae.config.force_upcast = False
             if hasattr(pipe, "enable_attention_slicing"):
                 pipe.enable_attention_slicing()
 
@@ -191,59 +208,104 @@ class ImageGen:
         reference_image_b64: str = "",
         **kwargs,
     ):
-        
-        pipe = self._load(model, model_name)
+        for attempt in range(2):
+            try:
+                return self._generate_once(
+                    prompt=prompt,
+                    model=model,
+                    negative_prompt=negative_prompt,
+                    steps=steps,
+                    guidance=guidance,
+                    width=width,
+                    height=height,
+                    seed=seed,
+                    model_name=model_name,
+                    reference_image_key=reference_image_key,
+                    reference_image_b64=reference_image_b64,
+                    **dict(kwargs),
+                )
+            except Exception as e:
+                if not self._is_oom(e):
+                    raise
+                logger.warning(f"image generation OOM on attempt {attempt + 1}, unloading model and freeing GPU memory: {e}")
+                self._unload()
+                if attempt == 1:
+                    raise RuntimeError(f"Image generation ran out of GPU memory: {e}") from e
 
-        is_flux = "flux" in str(model)
+    def _generate_once(
+        self,
+        prompt: str,
+        model: Path = "",
+        negative_prompt: str = "",
+        steps: int | None = None,
+        guidance: float | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        seed: int | None = None,
+        model_name: str = "",
+        reference_image_key: str = "",
+        reference_image_b64: str = "",
+        **kwargs,
+    ):
+        embeds = pooled = neg_embeds = neg_pooled = output = None
+        try:
+            pipe = self._load(model, model_name)
 
-        # face reference: only sdxl, only with a usable face. otherwise the plain path below, as without one
-        face = None
-        if reference_image_key and not is_flux:
-            face = self._face_reference(reference_image_key, reference_image_b64)
-            if face is not None and not self._attach_faceid(pipe):
-                face = None
-        if face is None and self.faceid_attached:
-            self._detach_faceid(pipe)
-        
-        if seed is not None:
-            kwargs["generator"] = torch.Generator(device=self.device).manual_seed(seed)
+            is_flux = "flux" in str(model)
 
-        kwargs.setdefault("num_inference_steps", steps or (20 if is_flux else 30))
-        kwargs.setdefault("guidance_scale", guidance or 3.5)
+            # face reference: only sdxl, only with a usable face. otherwise the plain path below, as without one
+            face = None
+            if reference_image_key and not is_flux:
+                face = self._face_reference(reference_image_key, reference_image_b64)
+                if face is not None and not self._attach_faceid(pipe):
+                    face = None
+            if face is None and self.faceid_attached:
+                self._detach_faceid(pipe)
 
-        if face is not None:
-            max_cfg, max_steps = self._faceid_caps(model_name)
-            kwargs["num_inference_steps"] = min(int(kwargs["num_inference_steps"]), max_steps)
-            kwargs["guidance_scale"] = min(float(kwargs["guidance_scale"]), max_cfg)
-            kwargs["ip_adapter_image_embeds"] = self.faceid.pipeline_embeds(
-                face, pipe, do_cfg=kwargs["guidance_scale"] > 1, device=self.device, dtype=pipe.unet.dtype)
-            logger.debug(f"face reference {reference_image_key}: steps={kwargs['num_inference_steps']} cfg={kwargs['guidance_scale']}")
+            if seed is not None:
+                kwargs["generator"] = torch.Generator(device=self.device).manual_seed(seed)
 
-        if width:
-            kwargs["width"] = width
+            kwargs.setdefault("num_inference_steps", steps or (20 if is_flux else 30))
+            kwargs.setdefault("guidance_scale", guidance or 3.5)
 
-        if height:
-            kwargs["height"] = height
+            if face is not None:
+                max_cfg, max_steps = self._faceid_caps(model_name)
+                kwargs["num_inference_steps"] = min(int(kwargs["num_inference_steps"]), max_steps)
+                kwargs["guidance_scale"] = min(float(kwargs["guidance_scale"]), max_cfg)
+                kwargs["ip_adapter_image_embeds"] = self.faceid.pipeline_embeds(
+                    face, pipe, do_cfg=kwargs["guidance_scale"] > 1, device=self.device, dtype=pipe.unet.dtype)
+                logger.debug(f"face reference {reference_image_key}: steps={kwargs['num_inference_steps']} cfg={kwargs['guidance_scale']}")
 
-        if self.compel is not None:
-            embeds, pooled = self.compel(prompt)
-            kwargs["pooled_prompt_embeds"] = pooled
-            if negative_prompt:
-                neg_embeds, neg_pooled = self.compel(negative_prompt)
-                embeds, neg_embeds = self._pad_to_same_length(embeds, neg_embeds)
-                kwargs["negative_prompt_embeds"] = neg_embeds
-                kwargs["negative_pooled_prompt_embeds"] = neg_pooled
-            kwargs["prompt_embeds"] = embeds
-            logger.debug(f"generate image (compel) {prompt}\nusing model {self.model}")
-            return pipe(**kwargs).images[0]
+            if width:
+                kwargs["width"] = width
 
-        if not is_flux and negative_prompt:
-            kwargs["negative_prompt"] = negative_prompt
+            if height:
+                kwargs["height"] = height
 
-        logger.debug(f"generate image {prompt}\nusing model {self.model}")
+            with torch.inference_mode():
+                if self.compel is not None:
+                    embeds, pooled = self.compel(prompt)
+                    kwargs["pooled_prompt_embeds"] = pooled
+                    if negative_prompt:
+                        neg_embeds, neg_pooled = self.compel(negative_prompt)
+                        embeds, neg_embeds = self._pad_to_same_length(embeds, neg_embeds)
+                        kwargs["negative_prompt_embeds"] = neg_embeds
+                        kwargs["negative_pooled_prompt_embeds"] = neg_pooled
+                    kwargs["prompt_embeds"] = embeds
+                    logger.debug(f"generate image (compel) {prompt}\nusing model {self.model}")
+                    output = pipe(**kwargs)
+                    return output.images[0]
 
-        return pipe(prompt, **kwargs).images[0]
+                if not is_flux and negative_prompt:
+                    kwargs["negative_prompt"] = negative_prompt
 
+                logger.debug(f"generate image {prompt}\nusing model {self.model}")
+                output = pipe(prompt, **kwargs)
+                return output.images[0]
+        finally:
+            kwargs.clear()
+            del embeds, pooled, neg_embeds, neg_pooled, output
+            self._free_gpu_memory()
     def _face_reference(self, reference_image_key: str, reference_image_b64: str):
         """face embeddings for reference_image_key or None (no face, not installable, broken image ...)"""
         try:

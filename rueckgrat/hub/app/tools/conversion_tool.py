@@ -497,9 +497,15 @@ class ConversionTool(Tool):
     # 3. 2 plus "how many centimeters a length in feet and inches is": fp 0+1 weak 2 miss 1 ok 16/19 (kept)
     # 4. 3 with thresholds (0.46, 0.47): fp 0+0 weak 0 miss 1 ok 18/19 (kept, thin margins: 0.457 no, 0.472 forced)
     # 5. 4 plus a choice "an amount with a unit into another unit": fp 21+3 weak 0 miss 0 ok 19/19 (reverted)
-    thresholds = (0.46, 0.47)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
-    detection = "laya"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
-    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
+    thresholds = (0.6, 0.7)     # (recommended, mandatory)
+    detection = "both"          # classifier + laya so counting/general-knowledge questions do not trigger convert
+    question_llm = []           # criteria for the llm classifier (Tool.question_llm), empty: its question
+    classify_judge = (
+        "Judge whether the TEXT asks to convert a numeric amount from one unit of measurement or currency to another:\n"
+        "- mandatory: it asks to convert a specific value between units or currencies (e.g. km to miles, C to F, USD to EUR)\n"
+        "- recommended: it mentions a measurement or currency where a unit conversion could be helpful\n"
+        "- none: counting or general knowledge questions (e.g. how many legs an animal has), greetings, or non-conversion questions"
+    )
     question = [
         "Does the user ask to convert an amount into another unit?",
         "Does the user ask how many centimeters a length in feet and inches is?",

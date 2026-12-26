@@ -11,6 +11,7 @@ import torch
 
 from app.common import get_logger
 from app.common.languages import LANGUAGES
+from app.common.language_detector import LanguageDetector
 from app.utils.speech_queue import SpeechQueue, CHAT
 from app.utils.voice_conds import VoiceConds
 logger = get_logger()
@@ -53,7 +54,7 @@ class TextToSpeech:
         self.model = None
         self.model_dir = None  # set by install() from the registry install_path
         self.default_conds = None  # chatterbox built-in voice, saved before any voice overwrites it
-        self.language_identifier = None  # langid detector, created on first use, multilingual only
+        self._language_detector = None  # LanguageDetector, created on first use, multilingual only
         self.lock = Lock()     # the model: a preload and the queue's generation never load it twice or use it half loaded
         self._queue = SpeechQueue(self._generate)
         self._voices = VoiceConds()     # a voice's prepared conditionals, not made again for every chunk
@@ -118,16 +119,13 @@ class TextToSpeech:
 
     def _detect_language(self, text: str) -> str:
         """language code of text, limited to MULTILINGUAL_LANGUAGES. DEFAULT_LANGUAGE if unsure"""
-        if self.language_identifier is None:
-            from langid.langid import LanguageIdentifier, model
-            # norm_probs=True makes classify() return a 0..1 probability instead of a raw score
-            self.language_identifier = LanguageIdentifier.from_modelstring(model, norm_probs=True)
-            self.language_identifier.set_languages(MULTILINGUAL_LANGUAGES)
-        language, confidence = self.language_identifier.classify(text)
-        if confidence < MIN_LANGUAGE_CONFIDENCE:
-            logger.debug(f"language unsure ({language} {confidence:.2f}), using {DEFAULT_LANGUAGE}")
+        if self._language_detector is None:
+            self._language_detector = LanguageDetector(MULTILINGUAL_LANGUAGES, MIN_LANGUAGE_CONFIDENCE)
+        language = self._language_detector.detect(text)
+        if not language:
+            logger.debug(f"language unsure, using {DEFAULT_LANGUAGE}")
             return DEFAULT_LANGUAGE
-        logger.debug(f"detected language {language} ({confidence:.2f})")
+        logger.debug(f"detected language {language}")
         return language
 
     def submit(self, priority: str, text: str, voice: str = "", exaggeration: float = 0.5, cfg_weight: float = 0.5,

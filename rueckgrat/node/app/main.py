@@ -167,9 +167,14 @@ def image(request: ImageRequest):
             logger.error(f"Model installation failed for {request.model}: {e}")
             return ImageResponse(output="")
     
-    response = app.state.image_gen.image(request)
+    try:
+        response = app.state.image_gen.image(request)
+    except Exception as e:
+        logger.error(f"image generation failed: {e}")
+        return ImageResponse(output="", error=str(e))
     if not response:
-        logger.error("failed to generate image with comfyui")
+        logger.error("failed to generate image")
+        return ImageResponse(output="", error="image generation failed")
     return response
 
 class CameraScanRequest(BaseModel):

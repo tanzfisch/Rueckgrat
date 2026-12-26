@@ -9,6 +9,7 @@ class ChatRequest(BaseModel):
     content: str
     temperature: float
     poll_answer: Optional[dict] = None   # {"message_id", "chosen": [options]}: the content answers that message's poll
+    language: str = ""                    # user UI language code (e.g. "de", "en"), fallback for reply language
 
 class ChatResponse(BaseModel):
     role: str
@@ -130,6 +131,7 @@ def image_seed(seed) -> int | None:
 
 class ImageResponse(BaseModel):
     output: str
+    error: str = ""
 
 class GetMessagesRequest(BaseModel):
     max_messages: int = 100

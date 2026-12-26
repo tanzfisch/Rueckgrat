@@ -56,6 +56,13 @@ class HubShell:
     --err: #ef4444;
   }
   /* unicode-range keeps these fonts from being downloaded until Devanagari or Bengali text is shown */
+  /* flag-only subset of Noto Color Emoji (OFL 1.1) for the language picker: Windows browsers draw flag emoji as letter pairs */
+  @font-face {
+    font-family: "Rueckgrat Flags";
+    src: url("/hub-fonts/RueckgratFlags.ttf") format("truetype");
+    font-display: swap;
+    unicode-range: U+1F1E6-1F1FF;
+  }
   @font-face {
     font-family: "Noto Sans Devanagari";
     src: url("/hub-fonts/NotoSansDevanagari-Regular.ttf") format("truetype");
@@ -473,6 +480,7 @@ class HubShell:
   .usage-seg { height: 100%; min-width: 2px; transition: width .2s ease; }
   .usage-value { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
   .usage-value.over { color: var(--err); font-weight: 500; }
+  .usage-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
   .dot-warn { background: var(--warn); }
   .dot-err { background: var(--err); }
   header { gap: 1rem; flex-wrap: wrap; }
@@ -489,7 +497,9 @@ class HubShell:
   .site-nav a:hover { color: var(--text); background: #202531; }
   .site-nav a.active { color: var(--text); background: #1d2636; box-shadow: inset 0 -2px 0 var(--accent); }
   .header-actions { display: flex; align-items: center; gap: .6rem; }
-  .lang-select { padding: .35rem .55rem; font-size: .85rem; }"""
+  /* same padding, font size, line height and radius as the header buttons, so the language select and Sign out are the same height */
+  .lang-select { padding: .5rem .7rem; font-size: .9rem; line-height: 1.45; border-radius: 7px; height: calc(1.45 * .9rem + 1rem + 2px); font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif; }
+  .lang-select option { font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif; }"""
 
     _LOGIN = r"""  <section id="loginBox" class="hidden">
     <h2 id="loginTitle">{{i18n:auth.sign_in_title}}</h2>
@@ -801,6 +811,12 @@ function nodeViewLogHtml(nodeId, service) {
   return ' &middot; <a class="manage-link" href="' + nodeLogHref(nodeId, service) + '">' + escapeHtml(tr("nodes.view_log")) + '</a>';
 }
 
+function nodeModeLabel(mode) {
+  if (mode === "hub") return tr("nodes.mode_hub");
+  if (mode === "worker") return tr("nodes.mode_worker");
+  return mode || "";
+}
+
 function nodeStatusLineHtml(labelKey, dot, bodyHtml, extraHtml) {
   return '<div class="node-status-line">' +
     '<span class="status-dot ' + dot + '"></span>' +
@@ -1008,8 +1024,8 @@ function renderNodeOtherError(n) {
         )
         lang_options = "\n".join(
             '      <option value="' + code + '"' + (" selected" if code == active_lang else "") + ">"
-            + html.escape(native) + "</option>"
-            for code, native in WebI18n.supported_languages()
+            + html.escape(WebI18n.picker_label(code)) + "</option>"
+            for code, _native in WebI18n.supported_languages()
         )
         i18n_script = (
             "const RG_LANG = " + json.dumps(active_lang) + ";\n"

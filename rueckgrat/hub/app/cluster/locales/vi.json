@@ -700,5 +700,19 @@
   "cluster.reconnecting": "Đang kết nối lại {url}...",
   "cluster.paired": "Đã ghép nối {url}.",
   "cluster.reconnected": "Đã kết nối lại {url}.",
-  "cluster.probing": "Đang dò {url}..."
+  "cluster.probing": "Đang dò {url}...",
+  "nodes.mode_hub": "hub",
+  "nodes.mode_worker": "worker",
+  "debug.job_summaries": "tóm tắt",
+  "debug.job_files": "tệp",
+  "debug.detail_conversations": "cuộc trò chuyện",
+  "debug.detail_summarized": "đã tóm tắt",
+  "debug.detail_missing": "còn thiếu",
+  "debug.detail_stale": "đã cũ",
+  "debug.detail_without_vector": "không có vectơ",
+  "debug.detail_last_update": "cập nhật lần cuối",
+  "debug.detail_volumes": "volume",
+  "protocols.kind_job": "tác vụ",
+  "protocols.kind_task": "nhiệm vụ",
+  "protocols.kind_companion": "bạn đồng hành"
 }

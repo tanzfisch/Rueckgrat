@@ -800,7 +800,7 @@ function renderDashNodes(nodes, gpuTelemetry) {
           '</div>' +
         '</div>' +
         '<div class="meta-line">' +
-          '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? tr("nodes.online") : tr("nodes.offline")) + '</span> &middot; ' + escapeHtml(n.mode || "") +
+          '<span class="' + (n.online ? 'txt-ok' : 'txt-err') + '">' + escapeHtml(n.online ? tr("nodes.online") : tr("nodes.offline")) + '</span> &middot; ' + escapeHtml(nodeModeLabel(n.mode)) +
         '</div>' +
         renderNodeAgentLine(n) +
         renderNodeStackLine(n, false) +

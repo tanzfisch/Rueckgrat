@@ -33,6 +33,9 @@ DYNAMIC_KEYS = {
     "logs.line_one", "logs.line_many",
     "users.invite_open", "users.invite_used", "users.invite_expired",
     *("protocols.status_" + s for s in ("initializing", "running", "done", "done_with_warnings", "failed", "cancelled")),
+    *("protocols.kind_" + k for k in ("job", "task", "companion")),
+    "debug.job_summaries", "debug.job_files",
+    *("debug.detail_" + k for k in ("conversations", "summarized", "missing", "stale", "without_vector", "last_update", "volumes")),
 }
 
 # English UI phrases that were shown untranslated before the 0.55.0 sweep.
@@ -71,7 +74,7 @@ def _literal_tr_keys() -> set[str]:
 
 
 def test_every_tr_key_used_in_pages_exists_in_all_11_locales():
-    keys = (_literal_tr_keys() - {"dash.hub_state_"}) | DYNAMIC_KEYS
+    keys = (_literal_tr_keys() - {"dash.hub_state_", "debug.detail_", "debug.job_", "protocols.kind_"}) | DYNAMIC_KEYS
     assert len(keys) > 300
     for code in SUPPORTED_LANGUAGES:
         cat = _catalog(code)
@@ -161,3 +164,20 @@ def test_hub_serves_bundled_indic_fonts_and_pages_use_them(tmp_path):
         assert '/hub-fonts/NotoSansDevanagari-Regular.ttf' in html
         assert '/hub-fonts/NotoSansBengali-Regular.ttf' in html
         assert '"Noto Sans Devanagari", "Noto Sans Bengali"' in html
+
+
+def test_hub_serves_bundled_flag_font(tmp_path):
+    db = ChatDB(str(tmp_path / "flagfont.db"))
+    manager = ClusterManager(db, renderer=StackRenderer())
+
+    def no_user(request: Request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    app = FastAPI()
+    app.include_router(ClusterRouter(lambda: manager, no_user).get_router())
+    client = TestClient(app)
+    res = client.get("/hub-fonts/RueckgratFlags.ttf")
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("font/ttf")
+    assert res.content == (CLUSTER_DIR / "fonts" / "RueckgratFlags.ttf").read_bytes()
+    assert len(res.content) < 200000   # a flag-only subset, not the full 10 MB emoji font

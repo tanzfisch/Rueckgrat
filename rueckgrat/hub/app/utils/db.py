@@ -3740,6 +3740,17 @@ class ChatDB:
                 logger.error(f"appending to message: {e}")
         return False
 
+    def set_message_content(self, message_id: int, content: str) -> bool:
+        with self.get_connection() as conn:
+            try:
+                cursor = conn.cursor()
+                cursor.execute("UPDATE messages SET content = ? WHERE id = ?", (content, message_id))
+                conn.commit()
+                return cursor.rowcount > 0
+            except Exception as e:
+                logger.error(f"setting message content: {e}")
+        return False
+
     def delete_message(self, message_id: int) -> bool:
         with self.get_connection() as conn:
             try:

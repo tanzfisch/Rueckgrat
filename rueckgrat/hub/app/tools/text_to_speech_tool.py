@@ -32,7 +32,7 @@ class TextToSpeechTool(ShareFileTool):
     # 3. 1 plus laya question "read a text out loud or narrate it": fp 2+1 weak 2 miss 1 ok 8/11, laya alone fp 0+28 (reverted)
     # 4. 1 plus own classify_judge "asks for spoken audio", recommended when audio is not said: fp 0+4 (+8 overruled) weak 3 miss 1 ok 7/11 (kept, no forced fp)
     # 5. 4 with none also "joining existing audio files into one": fp 0+4 weak 3 miss 1 ok 7/11 (no gain, reverted)
-    thresholds = (0.3, 0.95)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
+    thresholds = (0.65, 0.95)   # (recommended, mandatory), raised so laya noise on greetings does not recommend TTS
     detection = "both"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
     question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
     classify_judge = (     # #256 the default judge forced it for a story or a song asked in the chat

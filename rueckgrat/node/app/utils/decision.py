@@ -87,6 +87,7 @@ class DecisionModel:
         detection = analyse(state)
         return bool(detection["is_english"]) and not detection["language_undecided"]
 
+
     def _agent_for(self, state: str):
         """the checkpoint for the whole state: English for English text, else the multilingual one (the English one
         while the multilingual one is not available)"""

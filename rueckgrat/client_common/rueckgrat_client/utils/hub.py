@@ -1,3 +1,4 @@
+from ..common.i18n import get_language
 import os
 import time
 import requests
@@ -338,7 +339,8 @@ class Hub:
             name=user_role_name,
             content=content,
             temperature=temperature,
-            poll_answer=poll_answer
+            poll_answer=poll_answer,
+            language=get_language(),
         )
         payload = {"chat": chat_request.model_dump()}
         return cls.websocket_client.send_message(json.dumps(payload))

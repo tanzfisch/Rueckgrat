@@ -700,5 +700,19 @@
   "cluster.reconnecting": "Переподключение {url}...",
   "cluster.paired": "{url} сопряжён.",
   "cluster.reconnected": "{url} переподключён.",
-  "cluster.probing": "Проверка {url}..."
+  "cluster.probing": "Проверка {url}...",
+  "nodes.mode_hub": "хаб",
+  "nodes.mode_worker": "рабочий узел",
+  "debug.job_summaries": "сводки",
+  "debug.job_files": "файлы",
+  "debug.detail_conversations": "разговоры",
+  "debug.detail_summarized": "со сводкой",
+  "debug.detail_missing": "отсутствует",
+  "debug.detail_stale": "устаревшие",
+  "debug.detail_without_vector": "без вектора",
+  "debug.detail_last_update": "последнее обновление",
+  "debug.detail_volumes": "тома",
+  "protocols.kind_job": "задача",
+  "protocols.kind_task": "задание",
+  "protocols.kind_companion": "компаньон"
 }
