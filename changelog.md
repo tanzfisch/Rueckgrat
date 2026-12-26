@@ -4,7 +4,9 @@ Changelog
 0.57.0
 ------
 
+- Surveillance app: after saving a camera's settings and clicking Back, the view of all cameras stays. The earlier fix still let the finished save open the edited camera again when the app no longer agreed that all cameras were shown. Back now records that the user left the camera, and the reload after a save keeps the camera on its own only while it is still the view shown and Back was not clicked. Opening a camera again after Back shows it as usual
 - Hub Management header: the language dropdown has more space on the right, so its arrow no longer sits cramped against the edge
+- Hub Management Cluster setup: the file-tree lines of the service tree are drawn correctly again. The horizontal tick of each service started at its checkbox instead of at the vertical line and sat one line too low, next to the service description, because the tick was placed into the grid of the service row, which made the checkbox column its reference point. Each tick now runs from the vertical line to the checkbox, centred on the checkbox, service name and node dropdown, and the vertical line of each group still ends at its last service
 
 0.56.0
 ------
