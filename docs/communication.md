@@ -21,7 +21,9 @@ flowchart LR
   chat -->|"HTTPS and WSS"| cf
   caddy -->|"HTTP"| hub
   cf -->|"HTTP to rueckgrat.hub:hub port"| hub
-  hub -->|"HTTP and WS on the LAN"| nodes
+  hub -->|"HTTPS and WSS (Cluster CA + Bearer token)"| nodes
+  agent["rueckgrat-agent<br/>on each node"] -->|"HTTPS (pinned Caddy cert + Bearer token)"| caddy
+  hub -->|"HTTPS (pinned agent cert + Bearer token)"| agent
   nodes -->|"HTTP, only the LLM node"| llama
 ```
 
@@ -66,6 +68,7 @@ Service types the hub knows, and the node modules behind them:
 | `decision` | `text_to_decision` | Laya tool detection and similar judgements |
 | `embedding` | `text_to_embedding` | Text embeddings for memory search |
 | `cameras` | `camera_relay` | Finds IP cameras in the node's network (ONVIF, mDNS, RTSP probe), relays their streams with go2rtc. Off unless **Security Cameras** is chosen for the node on the Cluster page, which puts this node on the host network (Docker Compose 2.24+). Adding cameras: [Cameras](cameras.md) |
+| `sandbox` | `sandbox` | Runs per-contact agent sandbox containers (`rueckgrat-sandbox:latest`, gVisor `runsc`) and volume file/backup/retention endpoints (`/sandbox/*`) over Cluster CA HTTPS + `NODE_AUTH_TOKEN`. Can be assigned to one or multiple nodes; new contacts are placed by remaining RAM/disk headroom after reserving configured services and stay pinned to their node |
 
 Only the LLM is mandatory. A missing or down optional module is a warning or a capability that is off, not a failed node: the other modules on that node keep working. If a module fails to load at startup, `GET /capabilities` reports it as not loaded.
 
@@ -99,7 +102,9 @@ Defaults are from the hub's stack renderer and the chat config. Other ports can 
 | Chat | Cloudflare edge (when a tunnel is used) | 443 | HTTPS and WSS | public CAs |
 | Caddy | Hub | `HUB_PORT` (14223) | HTTP and WS | no, on the Docker network |
 | cloudflared | Hub | `HUB_PORT` (14223) | HTTP and WS | no, as configured in Zero Trust |
-| Hub | Node | `NODE_PORT` (8001) | HTTP and WS | no, on the LAN |
+| Hub | Node | `NODE_PORT` (8001) | HTTPS and WSS | internal Cluster CA, plus `NODE_AUTH_TOKEN` Bearer auth |
+| Agent | Caddy → Hub | 443 | HTTPS | pinned Caddy cert fingerprint, plus per-node Bearer token |
+| Hub | Agent | 8443 | HTTPS | pinned agent cert fingerprint, plus per-node Bearer token |
 | Node (LLM) | llama-server | `LLAMA_SERVER_PORT` (8080) | HTTP | no, on the node machine |
 | Caddy admin API | Caddy | 2019, localhost only | HTTP | no |
 
@@ -172,11 +177,11 @@ The LLM websocket stays up for streaming replies. If it drops, in-flight streams
 | voice cache | `HEAD` / `PUT` / `DELETE /voices/{id}` | The hub pushes wavs to the TTS node; the node never calls back |
 | `download` | `GET /downloads/...` | The hub pulls generated images (and model files) off the node |
 | capabilities | `GET /capabilities` | When a node connects, after a reconnect, and every 30 s |
-| log level | `PUT /log-level/{level}` | Sets that node's log level. The hub calls it for each connected node after the log level is changed on the hub's Logs page (and when a node connects), it has no login and is meant for the local network |
+| log level | `PUT /log-level/{level}` | Sets that node's log level. The hub calls it for each connected node after the log level is changed on the hub's Logs page (and when a node connects), over HTTPS with `NODE_AUTH_TOKEN` |
 
 A longer `/decide` text is cut to the first and last parts (about 4000 characters, with `…` in the middle) before it is sent. If Laya is down, callers continue without it: tool detection still uses each tool's `text_score` (for example the URL regex on `fetch_url`).
 
-The node websocket has no auth either. Node HTTP is bound on the host's `NODE_PORT`. These ports are meant to stay on your network, not on the public internet. The node's `GET /downloads/...` is limited to `/node/images` and `/node/models` and also has no auth. The comment in that handler notes that `/node/config` (which can contain the tunnel token) is not served.
+Hub-to-node HTTP and WebSocket (`/ws`) traffic is encrypted with TLS using certificates signed by the hub's internal ECDSA P-256 Cluster CA (`config/cluster-ca.crt` on the hub, `config/node-tls.crt` and `config/node-tls.key.pem` on each node, with the node's LAN IP, hostname, and container names as SANs) and authenticated with `Authorization: Bearer <NODE_AUTH_TOKEN>` on every route except `GET /health`. The node's `GET /downloads/...` is limited to `/node/images` and `/node/models` and requires the same Bearer token. Agent-to-hub heartbeats, desired-stack delivery, and `/api/cluster/local-source/{token}` downloads go over pinned HTTPS through Caddy on port 443 using each node's per-node Bearer token (existing paired agents on HTTP port 14223 are upgraded automatically on their next heartbeat once Caddy TLS verification succeeds), and hub-to-agent calls on port 8443 use pinned HTTPS with each agent's self-signed certificate fingerprint and per-node Bearer token.
 
 ## Capabilities
 

@@ -18,6 +18,14 @@
 
 namespace rueckgrat::agent {
 
+namespace {
+HubClient::HeartbeatResponse makeErrorResponse(std::string error) {
+    HubClient::HeartbeatResponse res;
+    res.error = std::move(error);
+    return res;
+}
+} // namespace
+
 HubClient::HubClient(const AgentState& state, const NodeIdentity& identity)
     : m_state(state),
       m_identity(identity) {}
@@ -34,7 +42,7 @@ HubClient::HeartbeatResponse HubClient::sendHeartbeat(
 
     const ParsedUrl parsed = parseUrl(hubUrl);
     if (!parsed.valid) {
-        return {false, 0, "Invalid hub_url", std::nullopt, std::nullopt};
+        return makeErrorResponse("Invalid hub_url");
     }
 
     nlohmann::json containerArray = nlohmann::json::array();
@@ -64,7 +72,7 @@ HubClient::HeartbeatResponse HubClient::sendHeartbeat(
 
     if (parsed.isHttps) {
         if (expectedFp.size() != 64) {
-            return {false, 0, "Missing or invalid pinned hub_cert_fingerprint", std::nullopt, std::nullopt};
+            return makeErrorResponse("Missing or invalid pinned hub_cert_fingerprint");
         }
         return sendPinnedHttpsPost(parsed, endpoint, token, expectedFp, body);
     }
@@ -76,7 +84,7 @@ HubClient::HeartbeatResponse HubClient::sendHeartbeat(
     httplib::Headers headers = {{"Authorization", "Bearer " + token}};
     const auto res = client.Post(endpoint, headers, body, "application/json");
     if (!res) {
-        return {false, 0, "HTTP request to Hub failed", std::nullopt, std::nullopt};
+        return makeErrorResponse("HTTP request to Hub failed");
     }
     return parseHeartbeatResponse(res->body, res->status);
 }
@@ -164,6 +172,16 @@ HubClient::HeartbeatResponse HubClient::parseHeartbeatResponse(const std::string
         }
     }
 
+    if (data.contains("hub_endpoint") && data["hub_endpoint"].is_object()) {
+        const auto& epJson = data["hub_endpoint"];
+        HubEndpoint ep;
+        ep.hubUrl = epJson.value("hub_url", std::string{});
+        ep.hubCertFingerprint = toLowerHex(epJson.value("hub_cert_fingerprint", std::string{}));
+        if (!ep.hubUrl.empty() && ep.hubCertFingerprint.size() == 64) {
+            result.hubEndpoint = std::move(ep);
+        }
+    }
+
     result.ok = true;
     return result;
 }
@@ -243,7 +261,7 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
     addrinfo* addrs = nullptr;
     const std::string portStr = std::to_string(url.port);
     if (::getaddrinfo(url.host.c_str(), portStr.c_str(), &hints, &addrs) != 0 || addrs == nullptr) {
-        return {false, 0, "Failed to resolve Hub host: " + url.host, std::nullopt, std::nullopt};
+        return makeErrorResponse("Failed to resolve Hub host: " + url.host);
     }
 
     int sock = -1;
@@ -266,7 +284,7 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
     ::freeaddrinfo(addrs);
 
     if (sock < 0) {
-        return {false, 0, "Failed to connect to Hub", std::nullopt, std::nullopt};
+        return makeErrorResponse("Failed to connect to Hub");
     }
 
     using SslCtxPtr = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
@@ -276,13 +294,13 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
     SslCtxPtr ctx(SSL_CTX_new(TLS_client_method()), &SSL_CTX_free);
     if (!ctx) {
         ::close(sock);
-        return {false, 0, "Failed to create TLS context", std::nullopt, std::nullopt};
+        return makeErrorResponse("Failed to create TLS context");
     }
 
     SslPtr ssl(SSL_new(ctx.get()), &SSL_free);
     if (!ssl) {
         ::close(sock);
-        return {false, 0, "Failed to create SSL handle", std::nullopt, std::nullopt};
+        return makeErrorResponse("Failed to create SSL handle");
     }
 
     SSL_set_tlsext_host_name(ssl.get(), url.host.c_str());
@@ -290,14 +308,14 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
 
     if (SSL_connect(ssl.get()) != 1) {
         ::close(sock);
-        return {false, 0, "TLS handshake with Hub failed", std::nullopt, std::nullopt};
+        return makeErrorResponse("TLS handshake with Hub failed");
     }
 
     X509Ptr peerCert(SSL_get1_peer_certificate(ssl.get()), &X509_free);
     if (!peerCert) {
         SSL_shutdown(ssl.get());
         ::close(sock);
-        return {false, 0, "Hub presented no TLS certificate", std::nullopt, std::nullopt};
+        return makeErrorResponse("Hub presented no TLS certificate");
     }
 
     const std::string actualFp = NodeIdentity::computeCertFingerprint(peerCert.get());
@@ -329,7 +347,7 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
         if (written <= 0) {
             SSL_shutdown(ssl.get());
             ::close(sock);
-            return {false, 0, "Failed to write heartbeat request", std::nullopt, std::nullopt};
+            return makeErrorResponse("Failed to write heartbeat request");
         }
         totalSent += static_cast<size_t>(written);
     }
@@ -350,7 +368,7 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
 
     const auto headerEnd = rawResp.find("\r\n\r\n");
     if (headerEnd == std::string::npos) {
-        return {false, 0, "Malformed HTTP response from Hub", std::nullopt, std::nullopt};
+        return makeErrorResponse("Malformed HTTP response from Hub");
     }
 
     const auto firstLineEnd = rawResp.find("\r\n");
@@ -362,6 +380,74 @@ HubClient::HeartbeatResponse HubClient::sendPinnedHttpsPost(
 
     const std::string respBody = rawResp.substr(headerEnd + 4);
     return parseHeartbeatResponse(respBody, statusCode);
+}
+
+bool HubClient::verifyPinnedHttpsEndpoint(const std::string& hubUrl,
+                                          const std::string& expectedFingerprint) const {
+    const ParsedUrl parsed = parseUrl(hubUrl);
+    const std::string expected = toLowerHex(expectedFingerprint);
+    if (!parsed.valid || !parsed.isHttps || expected.size() != 64) {
+        return false;
+    }
+
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    addrinfo* addrs = nullptr;
+    const std::string portStr = std::to_string(parsed.port);
+    if (::getaddrinfo(parsed.host.c_str(), portStr.c_str(), &hints, &addrs) != 0 || addrs == nullptr) {
+        return false;
+    }
+
+    int sock = -1;
+    for (addrinfo* rp = addrs; rp != nullptr; rp = rp->ai_next) {
+        sock = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sock < 0) {
+            continue;
+        }
+        timeval tv{};
+        tv.tv_sec = 5;
+        ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (::connect(sock, rp->ai_addr, rp->ai_addrlen) == 0) {
+            break;
+        }
+        ::close(sock);
+        sock = -1;
+    }
+    ::freeaddrinfo(addrs);
+    if (sock < 0) {
+        return false;
+    }
+
+    using SslCtxPtr = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
+    using SslPtr = std::unique_ptr<SSL, decltype(&SSL_free)>;
+    using X509Ptr = std::unique_ptr<X509, decltype(&X509_free)>;
+
+    SslCtxPtr ctx(SSL_CTX_new(TLS_client_method()), &SSL_CTX_free);
+    if (!ctx) {
+        ::close(sock);
+        return false;
+    }
+    SslPtr ssl(SSL_new(ctx.get()), &SSL_free);
+    if (!ssl) {
+        ::close(sock);
+        return false;
+    }
+    SSL_set_tlsext_host_name(ssl.get(), parsed.host.c_str());
+    SSL_set_fd(ssl.get(), sock);
+
+    bool matched = false;
+    if (SSL_connect(ssl.get()) == 1) {
+        X509Ptr peerCert(SSL_get1_peer_certificate(ssl.get()), &X509_free);
+        if (peerCert) {
+            matched = (NodeIdentity::computeCertFingerprint(peerCert.get()) == expected);
+        }
+        SSL_shutdown(ssl.get());
+    }
+    ::close(sock);
+    return matched;
 }
 
 } // namespace rueckgrat::agent

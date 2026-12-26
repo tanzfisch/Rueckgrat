@@ -1647,21 +1647,398 @@
     }
   },
   "camera-detection": {
-    "description": "#273 the camera detection on the cpu: D-FINE-S person and animal detection (#304, was YOLOX-S), YuNet face detection, SFace face features (OpenCV Zoo)",
+    "description": "#315 the camera detection on the cpu: D-FINE-S person and animal detection (the default) (COCO, 80 COCO classes, 640 x 640)",
     "type": "detection",
-    "compatibility": ["CameraDetector"],
-    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-S (ustc-community/dfine-small-coco as ONNX from onnx-community/dfine_s_coco-ONNX, pinned to its commit, the node checks its sha256 cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238, PersonDetector.MODEL_SHA256) and SFace Apache-2.0, YuNet MIT",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-S, trained on COCO, as ONNX from onnx-community/dfine_s_coco-ONNX, pinned to its commit, the node checks its sha256 cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238",
     "files": [
-      { "source": "https://huggingface.co/onnx-community/dfine_s_coco-ONNX/resolve/a3cf03147a9b86c78475139115c8ac142577352d/onnx/model.onnx", "path": "" },
+      { "source": "https://huggingface.co/onnx-community/dfine_s_coco-ONNX/resolve/a3cf03147a9b86c78475139115c8ac142577352d/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/detection",
+    "resources": {
+      "file_size_bytes": 41535197,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-n": {
+    "description": "#315 the camera detection on the cpu: D-FINE-N person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-N, trained on COCO, as ONNX from onnx-community/dfine_n_coco-ONNX, pinned to its commit, the node checks its sha256 0f684f409618ee8a822410e754a29caa817d1aa16283ce89cad936d0a48e2f35 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "0f684f409618ee8a822410e754a29caa817d1aa16283ce89cad936d0a48e2f35",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_n_coco-ONNX/resolve/380d2839c327efaf65dd0fe0c2c10ab7fadd5473/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-n",
+    "resources": {
+      "file_size_bytes": 15258358,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-nano": {
+    "description": "#315 the camera detection on the cpu: D-FINE-Nano person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-Nano, trained on COCO, as ONNX from onnx-community/dfine-nano-coco-ONNX, pinned to its commit, the node checks its sha256 f7febe9695cd6f71120abbeb0642d3d6b6c6bcc36f0ba1d79b66d302b5860814 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "f7febe9695cd6f71120abbeb0642d3d6b6c6bcc36f0ba1d79b66d302b5860814",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine-nano-coco-ONNX/resolve/89df95b0e8575ff9879f13351bafe69bbe8e6823/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-nano",
+    "resources": {
+      "file_size_bytes": 15434994,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-s-obj2coco": {
+    "description": "#315 the camera detection on the cpu: D-FINE-S (Objects365 + COCO) person and animal detection (Objects365 then COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-S (Objects365 + COCO), trained on Objects365 then COCO, as ONNX from onnx-community/dfine_s_obj2coco-ONNX, pinned to its commit, the node checks its sha256 b9e2e76610053aeeac3b2f1f685d8f9a1182a93a338f624b6c8cb7fb390cb532 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "b9e2e76610053aeeac3b2f1f685d8f9a1182a93a338f624b6c8cb7fb390cb532",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_s_obj2coco-ONNX/resolve/f69c4ca98cba7ca58aa15b3d4600867808fecf1b/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-s-obj2coco",
+    "resources": {
+      "file_size_bytes": 41535197,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-m": {
+    "description": "#315 the camera detection on the cpu: D-FINE-M person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-M, trained on COCO, as ONNX from onnx-community/dfine_m_coco-ONNX, pinned to its commit, the node checks its sha256 70aaa837978a06ba44ad17398c7079ae5a1a7b1a9032b5d7053981e1ada02d6b (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "70aaa837978a06ba44ad17398c7079ae5a1a7b1a9032b5d7053981e1ada02d6b",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_m_coco-ONNX/resolve/489756db2825cb068a588fe930af239a656d1fe1/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-m",
+    "resources": {
+      "file_size_bytes": 78624257,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-m-obj2coco": {
+    "description": "#315 the camera detection on the cpu: D-FINE-M (Objects365 + COCO) person and animal detection (Objects365 then COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-M (Objects365 + COCO), trained on Objects365 then COCO, as ONNX from onnx-community/dfine_m_obj2coco-ONNX, pinned to its commit, the node checks its sha256 347f2faba93248c2e7500c9e604317fb391706c58a04802dd908573376dc1323 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "347f2faba93248c2e7500c9e604317fb391706c58a04802dd908573376dc1323",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_m_obj2coco-ONNX/resolve/a2e1133c83887da7d5a000a025594b9d69fef5c2/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-m-obj2coco",
+    "resources": {
+      "file_size_bytes": 78624257,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-l": {
+    "description": "#315 the camera detection on the cpu: D-FINE-L person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-L, trained on COCO, as ONNX from onnx-community/dfine_l_coco-ONNX, pinned to its commit, the node checks its sha256 d678f3baebfb909d3a20f21d1d807544d0172ed47fa1ab88e7fcdec7e365b236 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "d678f3baebfb909d3a20f21d1d807544d0172ed47fa1ab88e7fcdec7e365b236",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_l_coco-ONNX/resolve/e09b218185400510b68d067bbd0c9379d905ffcd/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-l",
+    "resources": {
+      "file_size_bytes": 125348332,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.1,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-l-obj2coco": {
+    "description": "#315 the camera detection on the cpu: D-FINE-L (Objects365 + COCO) person and animal detection (Objects365 then COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-L (Objects365 + COCO), trained on Objects365 then COCO, as ONNX from onnx-community/dfine_l_obj2coco_e25-ONNX, pinned to its commit, the node checks its sha256 76e521ed66874590456f9eeb89c2adf33f0599778cd33b1b614f3090f95845b9 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "76e521ed66874590456f9eeb89c2adf33f0599778cd33b1b614f3090f95845b9",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_l_obj2coco_e25-ONNX/resolve/60e6123fe13da26a6e1dafc9d608ddeb5c393dcc/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-l-obj2coco",
+    "resources": {
+      "file_size_bytes": 125348332,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.1,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-x": {
+    "description": "#315 the camera detection on the cpu: D-FINE-X person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-X, trained on COCO, as ONNX from onnx-community/dfine_x_coco-ONNX, pinned to its commit, the node checks its sha256 644fb5124c9c035a6082f23419da693c19ac857bd984ab7af5e353779368a03b (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "644fb5124c9c035a6082f23419da693c19ac857bd984ab7af5e353779368a03b",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_x_coco-ONNX/resolve/b67b16d98f1f95e2af0b6d0b8f74ad956557fe8c/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-x",
+    "resources": {
+      "file_size_bytes": 251138448,
+      "disk_gb": 0.3,
+      "vram_gb": 0.1,
+      "ram_gb": 1.6,
+      "estimated": true
+    }
+  },
+  "camera-detection-dfine-x-obj2coco": {
+    "description": "#315 the camera detection on the cpu: D-FINE-X (Objects365 + COCO) person and animal detection (Objects365 then COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. D-FINE-X (Objects365 + COCO), trained on Objects365 then COCO, as ONNX from onnx-community/dfine_x_obj2coco-ONNX, pinned to its commit, the node checks its sha256 486ee1cba40b25f3ea8d6783f664eca88b7c12d01078984834d36834d9b2c802 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "486ee1cba40b25f3ea8d6783f664eca88b7c12d01078984834d36834d9b2c802",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/dfine_x_obj2coco-ONNX/resolve/4d3a85a6c29f55a5346fabaf9728f5f3751f947a/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-dfine-x-obj2coco",
+    "resources": {
+      "file_size_bytes": 251138448,
+      "disk_gb": 0.3,
+      "vram_gb": 0.1,
+      "ram_gb": 1.6,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetr-r18": {
+    "description": "#315 the camera detection on the cpu: RT-DETR R18 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETR R18, trained on COCO, as ONNX from onnx-community/rtdetr_r18vd, pinned to its commit, the node checks its sha256 11843b02455cc24009aed24d4c40db721b1093be5ccd6bbe7b9c441abb1d0558 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "11843b02455cc24009aed24d4c40db721b1093be5ccd6bbe7b9c441abb1d0558",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_r18vd/resolve/f2bee7444f4c29003df7e9ef07c4c1c6632eca6f/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetr-r18",
+    "resources": {
+      "file_size_bytes": 82572357,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetr-r18-o365": {
+    "description": "#315 the camera detection on the cpu: RT-DETR R18 (Objects365 + COCO) person and animal detection (Objects365 then COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETR R18 (Objects365 + COCO), trained on Objects365 then COCO, as ONNX from onnx-community/rtdetr_r18vd_coco_o365, pinned to its commit, the node checks its sha256 6c74a62251534f427294342508a162a7cd142418b4dd6222d0d0198851724bfa (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "6c74a62251534f427294342508a162a7cd142418b4dd6222d0d0198851724bfa",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_r18vd_coco_o365/resolve/37122d8b9b89eb8384fba4d688d05051eaf7bb78/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetr-r18-o365",
+    "resources": {
+      "file_size_bytes": 82572357,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetr-r34": {
+    "description": "#315 the camera detection on the cpu: RT-DETR R34 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETR R34, trained on COCO, as ONNX from onnx-community/rtdetr_r34vd, pinned to its commit, the node checks its sha256 dae61195a44fbd0a68a1d80afa43fac057b24ac14affdcb93c9c615ef99cb119 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "dae61195a44fbd0a68a1d80afa43fac057b24ac14affdcb93c9c615ef99cb119",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_r34vd/resolve/39f1800a8db5bc1dd0d91423721c282f8b7878f5/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetr-r34",
+    "resources": {
+      "file_size_bytes": 128224503,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.1,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetr-r50": {
+    "description": "#315 the camera detection on the cpu: RT-DETR R50 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETR R50, trained on COCO, as ONNX from onnx-community/rtdetr_r50vd, pinned to its commit, the node checks its sha256 b1a6aa26c56b7838b02c2b5fa66d312deee1295095ea5e85f5679a6f41eee855 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "b1a6aa26c56b7838b02c2b5fa66d312deee1295095ea5e85f5679a6f41eee855",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_r50vd/resolve/b5266597ef253407995497df94da34f244bbec05/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetr-r50",
+    "resources": {
+      "file_size_bytes": 175421119,
+      "disk_gb": 0.2,
+      "vram_gb": 0.1,
+      "ram_gb": 1.3,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetr-r50-o365": {
+    "description": "#315 the camera detection on the cpu: RT-DETR R50 (Objects365 + COCO) person and animal detection (Objects365 then COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETR R50 (Objects365 + COCO), trained on Objects365 then COCO, as ONNX from onnx-community/rtdetr_r50vd_coco_o365, pinned to its commit, the node checks its sha256 505f5560d880430212f1730b21084103bedb41d9ea1347d516b8cfa09cf4a9e2 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "505f5560d880430212f1730b21084103bedb41d9ea1347d516b8cfa09cf4a9e2",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_r50vd_coco_o365/resolve/c24553bcd0d5974f3beda1f62f22030033a533ec/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetr-r50-o365",
+    "resources": {
+      "file_size_bytes": 175421119,
+      "disk_gb": 0.2,
+      "vram_gb": 0.1,
+      "ram_gb": 1.3,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetr-r101": {
+    "description": "#315 the camera detection on the cpu: RT-DETR R101 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETR R101, trained on COCO, as ONNX from onnx-community/rtdetr_r101vd, pinned to its commit, the node checks its sha256 685d7909bafb80d4d2719503e3411109e033de6e0a5ef0f828a9c5069a5e76db (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "685d7909bafb80d4d2719503e3411109e033de6e0a5ef0f828a9c5069a5e76db",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_r101vd/resolve/49ddd6129152589e4e9f9e81d1e3fdea097bc9e3/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetr-r101",
+    "resources": {
+      "file_size_bytes": 310602755,
+      "disk_gb": 0.3,
+      "vram_gb": 0.1,
+      "ram_gb": 1.8,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetr-r101-o365": {
+    "description": "#315 the camera detection on the cpu: RT-DETR R101 (Objects365 + COCO) person and animal detection (Objects365 then COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETR R101 (Objects365 + COCO), trained on Objects365 then COCO, as ONNX from onnx-community/rtdetr_r101vd_coco_o365, pinned to its commit, the node checks its sha256 3099076fc54acd5b0c43b23326ddf13e5289c3d4b9220ab025f47e98c7126306 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "3099076fc54acd5b0c43b23326ddf13e5289c3d4b9220ab025f47e98c7126306",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_r101vd_coco_o365/resolve/92d3c14c10e0e16baf31251d11065a72774e368e/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetr-r101-o365",
+    "resources": {
+      "file_size_bytes": 310602755,
+      "disk_gb": 0.3,
+      "vram_gb": 0.1,
+      "ram_gb": 1.8,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetrv2-r18": {
+    "description": "#315 the camera detection on the cpu: RT-DETRv2 R18 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETRv2 R18, trained on COCO, as ONNX from onnx-community/rtdetr_v2_r18vd-ONNX, pinned to its commit, the node checks its sha256 583a236ac21c95a7fd94f284fc21485e42355bfef82c27011ba78fbc09ee87e2 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "583a236ac21c95a7fd94f284fc21485e42355bfef82c27011ba78fbc09ee87e2",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_v2_r18vd-ONNX/resolve/936f90b6a476c6da4dfe053fc521af55285976ba/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetrv2-r18",
+    "resources": {
+      "file_size_bytes": 81057510,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.0,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetrv2-r34": {
+    "description": "#315 the camera detection on the cpu: RT-DETRv2 R34 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETRv2 R34, trained on COCO, as ONNX from onnx-community/rtdetr_v2_r34vd-ONNX, pinned to its commit, the node checks its sha256 63e74b5185eb6d510ef68aaeff31deb110e7b6943e1e6b615080974aae015133 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "63e74b5185eb6d510ef68aaeff31deb110e7b6943e1e6b615080974aae015133",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_v2_r34vd-ONNX/resolve/2c67bebb4849274f93c82397b5663d299c7247d1/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetrv2-r34",
+    "resources": {
+      "file_size_bytes": 126176121,
+      "disk_gb": 0.1,
+      "vram_gb": 0.1,
+      "ram_gb": 1.1,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetrv2-r50": {
+    "description": "#315 the camera detection on the cpu: RT-DETRv2 R50 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETRv2 R50, trained on COCO, as ONNX from onnx-community/rtdetr_v2_r50vd-ONNX, pinned to its commit, the node checks its sha256 d6d5ce9f633189539bc892c70b6a60120a32a9799798811daeb8456f9b9e2c15 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "d6d5ce9f633189539bc892c70b6a60120a32a9799798811daeb8456f9b9e2c15",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_v2_r50vd-ONNX/resolve/1699ea019e5570bb7283d80ee9a9e42d6245436f/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetrv2-r50",
+    "resources": {
+      "file_size_bytes": 172305665,
+      "disk_gb": 0.2,
+      "vram_gb": 0.1,
+      "ram_gb": 1.3,
+      "estimated": true
+    }
+  },
+  "camera-detection-rtdetrv2-r101": {
+    "description": "#315 the camera detection on the cpu: RT-DETRv2 R101 person and animal detection (COCO, 80 COCO classes, 640 x 640)",
+    "type": "detection",
+    "compatibility": ["PersonDetector"],
+    "comment": "installed by the camera relay the first time it looks at a moving frame. RT-DETRv2 R101, trained on COCO, as ONNX from onnx-community/rtdetr_v2_r101vd-ONNX, pinned to its commit, the node checks its sha256 238e94ddfdf6b478968e9bb4157bb49456bf384e61ad284646820fd06f650be2 (the entry's sha256). picked on the hub's Cluster page (CAMERA_DETECTION_MODEL)",
+    "sha256": "238e94ddfdf6b478968e9bb4157bb49456bf384e61ad284646820fd06f650be2",
+    "files": [
+      { "source": "https://huggingface.co/onnx-community/rtdetr_v2_r101vd-ONNX/resolve/20760ebd6e97f223ce139bcf9c30ba993dfe953b/onnx/model.onnx", "path": "" }
+    ],
+    "install_path": "cameras/camera-detection-rtdetrv2-r101",
+    "resources": {
+      "file_size_bytes": 307282575,
+      "disk_gb": 0.3,
+      "vram_gb": 0.1,
+      "ram_gb": 1.8,
+      "estimated": true
+    }
+  },
+  "camera-faces": {
+    "description": "#273 the camera face detection on the cpu: YuNet face detection, SFace face features (OpenCV Zoo), kept apart from the person and animal detector (#315)",
+    "type": "detection",
+    "compatibility": ["FaceDetector"],
+    "comment": "installed by the camera relay the first time it looks at a person. SFace Apache-2.0, YuNet MIT. kept in cameras/detection where camera-detection installed them before #315",
+    "files": [
       { "source": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx", "path": "" },
       { "source": "https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx", "path": "" }
     ],
     "install_path": "cameras/detection",
     "resources": {
-      "file_size_bytes": 80464139,
+      "file_size_bytes": 38928942,
       "disk_gb": 0.1,
       "vram_gb": 0.1,
-      "ram_gb": 1.0,
+      "ram_gb": 0.5,
       "estimated": true
     }
   },

@@ -687,10 +687,11 @@ const ROLE_DESCRIPTIONS = {
   cameras: "IP camera ingestion, detection & alerts (host network)",
   llama: "Primary LLM inference server (llama.cpp)",
   instruct_llama: "Secondary instruct LLM server (llama.cpp)",
+  sandbox: "Isolated per-contact Docker containers for code & files (assign one or more nodes)",
 };
 
 const dirtyNodes = new Set();
-const VALID_ROLE_ORDER = ["hub", "image_gen", "tts", "stt", "embedding", "decision", "cameras", "llama", "instruct_llama"];
+const VALID_ROLE_ORDER = ["hub", "image_gen", "tts", "stt", "embedding", "decision", "cameras", "llama", "instruct_llama", "sandbox"];
 
 let setupDirty = false;
 let nomadDirty = false;
@@ -779,7 +780,7 @@ function findModelChoice(slot, modelId) {
 
 function readSelectedModels() {
   const out = Object.assign({}, selectedModels);
-  ["llama", "instruct_llama", "tts", "image_sfw", "image_nsfw"].forEach(slot => {
+  ["llama", "instruct_llama", "tts", "image_sfw", "image_nsfw", "camera_detection"].forEach(slot => {
     const sel = document.getElementById("model_" + slot);
     if (sel && sel.value) out[slot] = sel.value;
   });
@@ -858,6 +859,14 @@ function renderServiceModels(roleId, checked, models) {
       '</div>'
     );
   }
+  if (roleId === "cameras") {
+    return (
+      '<div class="service-models">' +
+        renderModelSelect("camera_detection", tr("cluster.model"), models.camera_detection || "", !checked, false) +
+        ((modelChoices.camera_detection || []).length ? infoHintHtml(tr("cluster.camera_detection_model_help")) : "") +
+      '</div>'
+    );
+  }
   if (roleId === "stt") {
     return '<div class="service-models">' + renderServiceAdvancedToggle(roleId) + '</div>';
   }
@@ -886,11 +895,16 @@ function updateSetupResourceHints() {
 function readSetupState() {
   const state = {};
   document.querySelectorAll("#setupFeatures .tree-child").forEach(row => {
-    const nodeSel = row.querySelector("select.node-select");
-    state[row.getAttribute("data-role")] = {
-      checked: row.querySelector('input[type="checkbox"]').checked,
-      node: nodeSel ? nodeSel.value : "",
-    };
+    const rid = row.getAttribute("data-role");
+    const checked = row.querySelector(':scope > input[type="checkbox"]').checked;
+    const multi = row.querySelector(".node-multi-select");
+    if (multi) {
+      const selected = Array.from(multi.querySelectorAll("input.node-multi-cb:checked")).map(cb => cb.value);
+      state[rid] = { checked: checked, node: selected, multi: true };
+    } else {
+      const nodeSel = row.querySelector("select.node-select");
+      state[rid] = { checked: checked, node: nodeSel ? nodeSel.value : "", multi: false };
+    }
   });
   return state;
 }
@@ -1083,18 +1097,38 @@ function renderSetup(features, nodes, activeRoles) {
     const services = featureServices(f);
     const children = services.map(sv => {
       const rid = escapeHtml(sv.id);
+      const isMulti = Boolean(sv.multi_node || sv.id === "sandbox");
       let checked, target;
       if (draft && draft[sv.id]) {
         checked = draft[sv.id].checked;
         target = draft[sv.id].node;
       } else {
         checked = Object.prototype.hasOwnProperty.call(activeRoleAssignments, sv.id);
-        target = activeRoleAssignments[sv.id] || "";
+        target = activeRoleAssignments[sv.id] || (isMulti ? [] : "");
       }
-      if (target && !nodes.some(n => n.node_id === target)) target = "";
-      const opts = '<option value="">' + escapeHtml(tr("cluster.select_node")) + '</option>' + nodes.map(n =>
-        '<option value="' + escapeHtml(n.node_id) + '"' + (n.node_id === target ? " selected" : "") + '>' + escapeHtml(nodeOptionLabel(n)) + '</option>'
-      ).join("");
+      let nodeControl;
+      let nodeSubrow = "";
+      if (isMulti) {
+        const chosen = new Set((Array.isArray(target) ? target : (target ? [target] : [])).filter(id => nodes.some(n => n.node_id === id)));
+        const chips = nodes.map(n =>
+          '<label class="node-chip">' +
+            '<input type="checkbox" class="node-multi-cb" data-role="' + rid + '" value="' + escapeHtml(n.node_id) + '"' +
+              (chosen.has(n.node_id) ? " checked" : "") + (checked ? "" : " disabled") + '>' +
+            '<span>' + escapeHtml(nodeOptionLabel(n)) + '</span>' +
+          '</label>'
+        ).join("");
+        // #245 the node chips sit in a full-width sub-row under the service row (like the model rows),
+        // so the service row stays one line high and aligned with the tree elbow
+        nodeControl = "";
+        nodeSubrow = '<div class="node-multi-select service-models" id="svcnode_' + rid + '" data-role="' + rid + '">' + chips + '</div>';
+      } else {
+        if (Array.isArray(target)) target = target[0] || "";
+        if (target && !nodes.some(n => n.node_id === target)) target = "";
+        const opts = '<option value="">' + escapeHtml(tr("cluster.select_node")) + '</option>' + nodes.map(n =>
+          '<option value="' + escapeHtml(n.node_id) + '"' + (n.node_id === target ? " selected" : "") + '>' + escapeHtml(nodeOptionLabel(n)) + '</option>'
+        ).join("");
+        nodeControl = '<select class="node-select" id="svcnode_' + rid + '" data-role="' + rid + '" ' + (checked ? "" : "disabled") + '>' + opts + '</select>';
+      }
       return (
         '<div class="tree-item">' +
         '<div class="tree-child" data-role="' + rid + '" data-feature="' + fid + '">' +
@@ -1102,8 +1136,9 @@ function renderSetup(features, nodes, activeRoles) {
           '<label class="service-name" for="svc_' + rid + '"><span class="role-dot" style="background:' + roleColor(sv.id) + '"></span>' + escapeHtml(serviceLabel(sv.id)) +
           (serviceDescription(sv) ? ' ' + infoHintHtml(serviceDescription(sv)) : "") + '</label>' +
           '<span class="resource-hint">' + escapeHtml(roleResourceHint(sv.id, estimates)) + '</span>' +
-          '<select class="node-select" id="svcnode_' + rid + '" data-role="' + rid + '" ' + (checked ? "" : "disabled") + '>' + opts + '</select>' +
+          nodeControl +
           renderServiceModels(sv.id, checked, draftModels) +
+          nodeSubrow +
         '</div>' +
         renderServiceAdvancedPanel(sv.id) +
         '</div>'
@@ -1144,8 +1179,17 @@ function refreshSetupTree() {
       summary.textContent = "";
       return;
     }
-    const targets = Array.from(new Set(checkedServices.map(sv => state[sv.id].node).filter(Boolean)));
-    const missing = checkedServices.some(sv => !state[sv.id].node);
+    const allTargets = [];
+    checkedServices.forEach(sv => {
+      const val = state[sv.id].node;
+      if (Array.isArray(val)) val.forEach(id => { if (id) allTargets.push(id); });
+      else if (val) allTargets.push(val);
+    });
+    const targets = Array.from(new Set(allTargets));
+    const missing = checkedServices.some(sv => {
+      const val = state[sv.id].node;
+      return Array.isArray(val) ? val.length === 0 : !val;
+    });
     let text;
     if (!targets.length) text = tr("cluster.no_node_chosen");
     else if (targets.length === 1) text = nodeName(targets[0]) + (missing ? " " + tr("cluster.unassigned_suffix") : "");
@@ -1170,7 +1214,8 @@ function plannedRolesByNode() {
     roles[n.node_id] = new Set((n.mode === "hub" || (n.roles || []).includes("hub")) ? ["hub"] : []);
   });
   Object.entries(plannedRoleAssignments()).forEach(([role, target]) => {
-    if (target && roles[target]) roles[target].add(role);
+    const list = Array.isArray(target) ? target : (target ? [target] : []);
+    list.forEach(nid => { if (nid && roles[nid]) roles[nid].add(role); });
   });
   const out = {};
   Object.keys(roles).forEach(nid => { out[nid] = VALID_ROLE_ORDER.filter(r => roles[nid].has(r)); });
@@ -1604,13 +1649,18 @@ document.getElementById("setupSection").addEventListener("change", e => {
   setupDirty = true;
   if (t.classList.contains("feature-check")) {
     const branch = t.closest(".tree-branch");
-    branch.querySelectorAll('.tree-child input[type="checkbox"]').forEach(cb => {
+    branch.querySelectorAll('.tree-child > input[type="checkbox"]').forEach(cb => {
       cb.checked = t.checked;
-      cb.closest(".tree-child").querySelectorAll("select").forEach(sel => { sel.disabled = !t.checked; });
+      const row = cb.closest(".tree-child");
+      row.querySelectorAll("select").forEach(sel => { sel.disabled = !t.checked; });
+      row.querySelectorAll(".node-multi-cb").forEach(ncb => { ncb.disabled = !t.checked; });
     });
-  } else if (t.type === "checkbox") {
+  } else if (t.type === "checkbox" && !t.classList.contains("node-multi-cb")) {
     const row = t.closest(".tree-child");
-    if (row) row.querySelectorAll("select").forEach(sel => { sel.disabled = !t.checked; });
+    if (row) {
+      row.querySelectorAll("select").forEach(sel => { sel.disabled = !t.checked; });
+      row.querySelectorAll(".node-multi-cb").forEach(ncb => { ncb.disabled = !t.checked; });
+    }
   }
   const msg = document.getElementById("setupMsg");
   msg.className = "msg";
@@ -1684,8 +1734,14 @@ document.getElementById("setupSuggestBtn").addEventListener("click", async () =>
       body: JSON.stringify({ roles: checked, models: readSelectedModels() }),
     });
     Object.entries(plan.role_assignments || {}).forEach(([rid, nid]) => {
-      const sel = document.getElementById("svcnode_" + rid);
-      if (sel && nid) sel.value = nid;
+      const el = document.getElementById("svcnode_" + rid);
+      if (!el) return;
+      if (el.classList.contains("node-multi-select")) {
+        const chosen = new Set(Array.isArray(nid) ? nid : (nid ? [nid] : []));
+        el.querySelectorAll("input.node-multi-cb").forEach(cb => { cb.checked = chosen.has(cb.value); });
+      } else if (nid) {
+        el.value = Array.isArray(nid) ? (nid[0] || "") : nid;
+      }
     });
     setupDirty = true;
     refreshSetupTree();
@@ -1705,7 +1761,10 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
   const msg = document.getElementById("setupMsg");
   msg.className = "msg";
   const assignments = plannedRoleAssignments();
-  const missing = Object.keys(assignments).filter(rid => !assignments[rid]);
+  const missing = Object.keys(assignments).filter(rid => {
+    const val = assignments[rid];
+    return Array.isArray(val) ? val.length === 0 : !val;
+  });
   if (missing.length) {
     msg.className = "msg err";
     msg.textContent = tr("cluster.choose_node_for", { services: missing.map(serviceLabel).join(", ") });

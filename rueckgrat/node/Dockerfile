@@ -97,6 +97,14 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       chmod 755 /usr/local/bin/go2rtc; \
     fi
 
+ARG INSTALL_SANDBOX=false
+ENV USE_SANDBOX=$INSTALL_SANDBOX
+COPY requirements_sandbox.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$INSTALL_SANDBOX" = "true" ]; then \
+      pip install -r requirements_sandbox.txt; \
+    fi
+
 COPY app app
 COPY data data
 
@@ -105,4 +113,4 @@ RUN mkdir -p /node/app/config && chown -R nodeuser:nodeuser /node/app/config
 USER nodeuser
 
 EXPOSE ${NODE_PORT}
-CMD ["sh", "-c", "exec python -u -m uvicorn app.main:app --host 0.0.0.0 --port ${NODE_PORT}"]
+CMD ["sh", "-c", "TLS_ARGS=''; if [ -n \"${NODE_TLS_CERT:-}\" ] && [ -n \"${NODE_TLS_KEY:-}\" ] && [ -f \"${NODE_TLS_CERT}\" ] && [ -f \"${NODE_TLS_KEY}\" ]; then TLS_ARGS=\"--ssl-certfile ${NODE_TLS_CERT} --ssl-keyfile ${NODE_TLS_KEY}\"; fi; exec python -u -m uvicorn app.main:app --host 0.0.0.0 --port ${NODE_PORT} $TLS_ARGS"]

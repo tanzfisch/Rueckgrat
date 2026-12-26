@@ -453,6 +453,7 @@
   "cluster.camera_detection": "Detecção de câmeras",
   "cluster.go2rtc_port": "Porta da API go2rtc",
   "cluster.camera_detection_help": "Detecção de câmeras: ativa ou desativa a detecção de movimento, pessoas e rostos nas câmeras.",
+  "cluster.camera_detection_model_help": "Modelo: o modelo que encontra pessoas e animais nas imagens das câmeras, executado na CPU do nó. Modelos maiores são mais precisos, mas mais lentos. A detecção de rostos, sons, fogo e fumaça sempre usa seus próprios modelos fixos. Aplicado na próxima implantação.",
   "cluster.go2rtc_port_help": "Porta da API go2rtc: o go2rtc é o serviço que retransmite os streams das câmeras.",
   "cluster.nomad_url": "Host / URL do NOMAD",
   "cluster.nomad_url_placeholder": "192.168.2.158 ou http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "Blocos de mapa",
   "debug.job_retention": "Retenção de armazenamento",
   "debug.detail_kinds": "tipos",
-  "debug.detail_removed": "removidos"
+  "debug.detail_removed": "removidos",
+  "catalog.feature.sandbox": "Sandboxes de agente",
+  "catalog.feature_desc.sandbox": "Contêineres Docker isolados por contato para código e arquivos (podem rodar em um ou mais nós)",
+  "catalog.role.sandbox": "Sandboxes de agente",
+  "catalog.role_desc.sandbox": "Contêineres Docker isolados por contato para código e arquivos. Atribua um ou mais nós; os contatos são distribuídos entre eles e permanecem fixados ao seu nó."
 }

@@ -23,6 +23,7 @@ from app.common import get_logger, set_log_level, ChatRequestLlama, DownloadQueu
 logger = get_logger()
 
 INFRASTRUCTURE_CONFIG_PATH = Path("/hub/config/infrastructure.json")
+CLUSTER_CA_CERT_PATH = Path("/hub/config/cluster-ca.crt")
 LONG_REPLY_SHARE = 0.5          # of a llama slot's context for a long reply (tool setup, code, job), the rest is the prompt
 MIN_LONG_REPLY_TOKENS = 4096    # also when the context is unknown
 DECIDE_BATCH = 64               # questions per /decide request, the node's MAX_DECIDE_QUESTIONS
@@ -41,6 +42,7 @@ CAPABILITY_SERVICES = {
     "decision": "text_to_decision",
     "cameras": "camera_relay",              # #273 camera discovery and the go2rtc relay (CameraBroker)
     "embedding": "text_to_embedding",
+    "sandbox": "sandbox",                   # #245 remote agent sandboxes
 }
 INTERNET = "internet"               # the capability of the tools that fetch from the web, the hub probes it
 LIBRARY = "library"                 # the offline library (Project NOMAD's kiwix), the fallback of the web lookups
@@ -73,15 +75,24 @@ class StatusResult:
     nodes : list[ServerResult]
 
 class WebSocketClientNode(WebSocketClient):
-    def __init__(self, addr: str, port: int):
+    def __init__(self, addr: str, port: int, *, tls: bool = False, ca_cert: Optional[str] = None, node_id: Optional[str] = None):
         self.addr = addr
         self.port = port
-        self.uri = f"ws://{self.addr}:{self.port}/ws"
+        self.node_id = (str(node_id).strip() if node_id else "") or f"{addr}:{port}"
+        self.tls = bool(tls)
+        self.ca_cert = ca_cert if self.tls else None
+        self.http_base = f"https://{self.addr}:{self.port}" if self.tls else f"http://{self.addr}:{self.port}"
+        self.uri = f"wss://{self.addr}:{self.port}/ws" if self.tls else f"ws://{self.addr}:{self.port}/ws"
         logger.debug(f"connecting to node at {self.uri}")
-        super().__init__(self.uri)
+        super().__init__(self.uri, server_cert=self.ca_cert)
         # the node's GET /capabilities: service type -> its module is loaded. None: not asked yet or an older node
         # without it, then its configured services count as loaded
         self.services: Optional[dict[str, bool]] = None
+
+    def verify_arg(self) -> str | bool:
+        if self.tls and self.ca_cert:
+            return self.ca_cert
+        return True
 
     @staticmethod
     def _auth_headers() -> dict[str, str]:
@@ -92,11 +103,10 @@ class WebSocketClientNode(WebSocketClient):
         """asks the node which of its modules can serve now. the node does not know the hub, the hub asks.
         not reachable or an error: the last answer stays, the websocket tells whether the node is there"""
         try:
-            response = requests.get(
-                f"http://{self.addr}:{self.port}/capabilities",
-                headers=self._auth_headers(),
-                timeout=CAPABILITY_TIMEOUT,
-            )
+            req_kw: dict = {"headers": self._auth_headers(), "timeout": CAPABILITY_TIMEOUT}
+            if self.tls:
+                req_kw["verify"] = self.verify_arg()
+            response = requests.get(f"{self.http_base}/capabilities", **req_kw)
             if response.status_code == 404:
                 self.services = None    # an older node
             elif response.status_code == 200:
@@ -125,6 +135,14 @@ class Infrastructure:
     _simulated_offline = False          # the hub setting SIMULATE_OFFLINE, read by refresh_settings
     _log_level = ""                     # #281 the hub setting LOG_LEVEL last applied to the hub, "" none yet
     _log_level_nodes: set = set()       # the (addr, port) of the nodes that have _log_level, a node that comes (back) gets it when it connects
+    _ca_cert_path: Optional[str] = None
+    _sandbox_nodes: list = []
+
+    def _resolve_ca_cert(self) -> Optional[str]:
+        for candidate in (self._ca_cert_path, os.environ.get("CLUSTER_CA_CERT", "").strip(), str(CLUSTER_CA_CERT_PATH)):
+            if candidate and Path(candidate).is_file():
+                return str(candidate)
+        return None
 
     @staticmethod
     def _node_auth_token() -> str:
@@ -142,6 +160,38 @@ class Infrastructure:
     def _node_header_kw(cls, extra: Optional[dict[str, str]] = None) -> dict:
         headers = cls._node_headers(extra)
         return {"headers": headers} if headers else {}
+
+    @staticmethod
+    def _node_http_base(node) -> str:
+        base = getattr(node, "http_base", None)
+        if base:
+            return base
+        scheme = "https" if getattr(node, "tls", False) else "http"
+        return f"{scheme}://{node.addr}:{node.port}"
+
+    @classmethod
+    def _node_request_kw(cls, node: Optional[WebSocketClientNode], extra: Optional[dict[str, str]] = None) -> dict:
+        kw = cls._node_header_kw(extra)
+        if node is not None and getattr(node, "tls", False):
+            kw["verify"] = node.verify_arg()
+        return kw
+
+    def sandbox_nodes(self) -> list[WebSocketClientNode]:
+        """#245 All configured nodes serving the sandbox role."""
+        return list(self._sandbox_nodes)
+
+    def sandbox_node(self, node_id: str) -> Optional[WebSocketClientNode]:
+        """#245 Looks up a configured sandbox node by its stable node_id."""
+        target = str(node_id or "").strip()
+        for node in self._sandbox_nodes:
+            if node.node_id == target:
+                return node
+        return None
+
+    def has_remote_sandbox_nodes(self) -> bool:
+        """#245 True when at least one configured sandbox node is on a host other than the hub."""
+        local_addrs = {"host.docker.internal", "127.0.0.1", "localhost", "::1"}
+        return any(str(node.addr).strip().lower() not in local_addrs for node in self._sandbox_nodes)
 
     @staticmethod
     def slot_context() -> Optional[int]:
@@ -164,6 +214,7 @@ class Infrastructure:
     def __init__(self):
         self.node_by_type: dict[str, WebSocketClientNode] = {}
         self.nodes: list[WebSocketClientNode] = []
+        self._sandbox_nodes: list[WebSocketClientNode] = []
         self._capability_state: dict = {}
         self._watch_stop = threading.Event()
         self._settings = HubSettings()
@@ -181,6 +232,7 @@ class Infrastructure:
         self.hosts = data["hosts"]
         self.nodes: list[WebSocketClientNode] = []
         self.node_by_type: dict[str, WebSocketClientNode] = {}
+        self._sandbox_nodes: list[WebSocketClientNode] = []
 
         self.download_queue = DownloadQueue()
 
@@ -189,7 +241,9 @@ class Infrastructure:
         for host in self.hosts:
             if "node" in host:
                 node = host["node"]
-                websocket_node = WebSocketClientNode(host["addr"], node["port"])
+                node_tls = bool(node.get("tls", False)) or str(node.get("scheme", "")).strip().lower() == "https"
+                ca_cert = self._resolve_ca_cert() if node_tls else None
+                websocket_node = WebSocketClientNode(host["addr"], node["port"], tls=node_tls, ca_cert=ca_cert, node_id=host.get("node_id"))
                 self.nodes.append(websocket_node)
                 # non-blocking: connects whenever the node comes up, reconnects if it restarts
                 if connect:
@@ -200,6 +254,8 @@ class Infrastructure:
                     services = node["services"]
                     for service in services:
                         self.node_by_type[service["type"]] = websocket_node
+                        if service["type"] == "sandbox" and websocket_node not in self._sandbox_nodes:
+                            self._sandbox_nodes.append(websocket_node)
                         logger.debug(f"found service {service['type']} on node {host['addr']}:{node['port']}")
 
                 if "modules" in node:
@@ -276,7 +332,7 @@ class Infrastructure:
         if not level or (node.addr, node.port) in self._log_level_nodes:
             return
         try:
-            if requests.put(f"http://{node.addr}:{node.port}/log-level/{level}", **self._node_header_kw(), timeout=5).status_code == 200:
+            if requests.put(f"{self._node_http_base(node)}/log-level/{level}", **self._node_request_kw(node), timeout=5).status_code == 200:
                 self._log_level_nodes.add((node.addr, node.port))
             else:
                 logger.error(f"failed to set the log level of the node {node.addr}:{node.port}")
@@ -402,27 +458,40 @@ class Infrastructure:
             for node in self.nodes
         ])
 
-    def _is_node_url(self, url) -> bool:
-        """#331 True when url is http(s) on a cluster node (its address and port from the infrastructure config), the
-        only places that expect NODE_AUTH_TOKEN. Model files come from a node (/downloads/models/...) or straight from
-        their source (e.g. huggingface.co), which must never get the token"""
+    def _find_node_for_url(self, url) -> Optional[WebSocketClientNode]:
+        """Returns the matching WebSocketClientNode when url targets a cluster node's address and port."""
         try:
             parsed = urlparse(str(url))
             port = parsed.port
         except ValueError:
-            return False
+            return None
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return False
+            return None
         host = parsed.hostname.strip().lower()
         if port is None:
             port = 443 if parsed.scheme == "https" else 80
-        return any(str(node.addr).strip().lower().strip("[]") == host and int(node.port) == port for node in self.nodes)
+        for node in self.nodes:
+            if str(node.addr).strip().lower().strip("[]") == host and int(node.port) == port:
+                return node
+        return None
+
+    def _is_node_url(self, url) -> bool:
+        """#331 True when url is http(s) on a cluster node (its address and port from the infrastructure config), the
+        only places that expect NODE_AUTH_TOKEN. Model files come from a node (/downloads/models/...) or straight from
+        their source (e.g. huggingface.co), which must never get the token"""
+        return self._find_node_for_url(url) is not None
 
     def _download_file(self, url, filepath) -> int:
         if os.path.exists(filepath):
             return
         
-        r = requests.get(url, **(self._node_header_kw() if self._is_node_url(url) else {}), stream=True)
+        target_node = self._find_node_for_url(url)
+        req_kw = self._node_request_kw(target_node) if target_node is not None else {}
+        if target_node is not None and str(url).lower().startswith("https://") and "verify" not in req_kw:
+            ca_cert = self._resolve_ca_cert()
+            if ca_cert:
+                req_kw["verify"] = ca_cert
+        r = requests.get(url, **req_kw, stream=True)
         r.raise_for_status()
 
         total_size = int(r.headers.get("content-length", 0))
@@ -466,13 +535,13 @@ class Infrastructure:
             return None
         
         node = self.node_by_type["text_to_image"]
-        url_image_request = f"http://{node.addr}:{node.port}/image"
+        url_image_request = f"{self._node_http_base(node)}/image"
 
         try:
             response = requests.post(
                 url_image_request,
                 json=self._image_payload(image_request),
-                **self._node_header_kw(),
+                **self._node_request_kw(node),
                 timeout=480,
             )
         
@@ -504,7 +573,9 @@ class Infrastructure:
             kwargs = dict(kwargs); h = self._node_headers(kwargs.get("headers"));
             if h:
                 kwargs["headers"] = h
-            return requests.request(method, f"http://{node.addr}:{node.port}{route}", timeout=timeout, **kwargs)
+            if getattr(node, "tls", False) and "verify" not in kwargs:
+                kwargs["verify"] = node.verify_arg()
+            return requests.request(method, f"{self._node_http_base(node)}{route}", timeout=timeout, **kwargs)
         except Exception as e:
             logger.error(f"camera relay {method} {route} failed: {type(e).__name__}")
         return None
@@ -524,15 +595,15 @@ class Infrastructure:
             return None
 
         node = self.node_by_type["text_to_speech"]
-        base = f"http://{node.addr}:{node.port}"
-        if voice and not self._push_voice(base, voice):
+        base = self._node_http_base(node)
+        if voice and not self._push_voice(base, voice, node=node):
             logger.warning(f"voice {voice} not available on the tts node, using default voice")
         url = f"{base}/tts"
         payload = {"text": text, "voice": voice, "language": language, "priority": "background" if background else "chat"}
         deadline = time.monotonic() + (TTS_BACKGROUND_TIMEOUT if background else TTS_TIMEOUT)
         try:
             while True:
-                response = requests.post(url, json=payload, **self._node_header_kw(), timeout=max(1.0, deadline - time.monotonic()))
+                response = requests.post(url, json=payload, **self._node_request_kw(node), timeout=max(1.0, deadline - time.monotonic()))
                 wait = self._tts_busy(response)
                 if wait is None or not background or time.monotonic() + wait >= deadline:
                     break
@@ -567,13 +638,13 @@ class Infrastructure:
             return None
 
         node = self.node_by_type["speech_to_text"]
-        url = f"http://{node.addr}:{node.port}/stt"
+        url = f"{self._node_http_base(node)}/stt"
         try:
             response = requests.post(
                 url,
                 params={"kind": kind, "language": language, **({"vad": "true"} if vad else {})},
                 data=pcm16,
-                headers=self._node_headers({"Content-Type": "application/octet-stream"}),
+                **self._node_request_kw(node, {"Content-Type": "application/octet-stream"}),
                 timeout=120,
             )
             if response.status_code != 200:
@@ -591,9 +662,9 @@ class Infrastructure:
             return None    # not configured: warned once at startup, down: the capability watcher logs it
 
         node = self.node_by_type["text_to_embedding"]
-        url = f"http://{node.addr}:{node.port}/embed"
+        url = f"{self._node_http_base(node)}/embed"
         try:
-            response = requests.post(url, json={"texts": texts, "query": query}, **self._node_header_kw(), timeout=30)
+            response = requests.post(url, json={"texts": texts, "query": query}, **self._node_request_kw(node), timeout=30)
             if response.status_code != 200:
                 logger.error(f"failed embed request: {response.status_code} {response.reason}")
                 return None
@@ -644,9 +715,9 @@ class Infrastructure:
     def _decide_batch(self, state: str, questions: dict, whole: list) -> Optional[Tuple[dict, dict]]:
         """one /decide request, at most DECIDE_BATCH questions (the node's limit): (answers, whole_answers)"""
         node = self.node_by_type["text_to_decision"]
-        url = f"http://{node.addr}:{node.port}/decide"
+        url = f"{self._node_http_base(node)}/decide"
         try:
-            response = requests.post(url, json={"state": state, "questions": questions, "whole": whole}, **self._node_header_kw(), timeout=30)
+            response = requests.post(url, json={"state": state, "questions": questions, "whole": whole}, **self._node_request_kw(node), timeout=30)
             if response.status_code != 200:
                 logger.error(f"failed decide request: {response.status_code} {response.reason}")
                 return None
@@ -662,7 +733,7 @@ class Infrastructure:
             return False  # no tts node right now, nothing to clean up
         node = self.node_by_type["text_to_speech"]
         try:
-            response = requests.delete(f"http://{node.addr}:{node.port}/voices/{voice}", **self._node_header_kw(), timeout=10)
+            response = requests.delete(f"{self._node_http_base(node)}/voices/{voice}", **self._node_request_kw(node), timeout=10)
             if response.status_code != 200:
                 logger.warning(f"failed dropping voice {voice} on tts node: {response.status_code} {response.reason}")
                 return False
@@ -672,18 +743,18 @@ class Infrastructure:
             return False
 
     @classmethod
-    def _push_voice(cls, base: str, voice: str) -> bool:
+    def _push_voice(cls, base: str, voice: str, *, node: Optional[WebSocketClientNode] = None) -> bool:
         """makes sure the node has the voice wav. hub to node only, the node never calls back"""
         path = Path("/hub/voices") / f"{voice}.wav"
         if not path.exists():
             return False  # not a hub stored voice, the node decides what to do with it
         try:
-            if requests.head(f"{base}/voices/{voice}", **cls._node_header_kw(), timeout=10).status_code == 200:
+            if requests.head(f"{base}/voices/{voice}", **cls._node_request_kw(node), timeout=10).status_code == 200:
                 return True  # already cached on the node
             response = requests.put(
                 f"{base}/voices/{voice}",
                 data=path.read_bytes(),
-                headers=cls._node_headers({"Content-Type": "audio/wav"}),
+                **cls._node_request_kw(node, {"Content-Type": "audio/wav"}),
                 timeout=60,
             )
             if response.status_code != 200:
@@ -827,13 +898,13 @@ class Infrastructure:
                     raise
                 return chat_request.stream_id
             else:
-                url = f"http://{node.addr}:{node.port}/chat"
+                url = f"{self._node_http_base(node)}/chat"
                 started = time.monotonic()
                 with get_llm_telemetry().track(llm):
                     response = requests.post(
                         url,
                         json=chat_request.model_dump(),
-                        **self._node_header_kw(),
+                        **self._node_request_kw(node),
                         timeout=CHAT_TIMEOUT if timeout is None else timeout + 15,     # the node times out first and says so
                     )
 
@@ -854,12 +925,14 @@ class Infrastructure:
 
     def download(self, source_path: str, download_path: str, asynchronous: bool = True, callback=None, max_retry: int = 5, force_download: bool=False):
         node = self.node_by_type["text_to_image"] # not sure about this. how do we know from which node to download?
-        url = f"http://{node.addr}:{node.port}/downloads/{source_path}"
+        url = f"{self._node_http_base(node)}/downloads/{source_path}"
+        server_cert = getattr(node, "ca_cert", None) or ""
         if asynchronous:
             self.download_queue.add(
                 url=url, 
                 download_path=download_path,
                 access_token=self._node_auth_token(),
+                server_cert=server_cert,
                 max_retry=max_retry,
                 force_download=force_download,
                 callback=callback)
@@ -868,17 +941,18 @@ class Infrastructure:
                 url=url, 
                 download_path=download_path, 
                 access_token=self._node_auth_token(),
+                server_cert=server_cert,
                 force_download=force_download)    
 
     def get_model_url(self, model_name) -> Response:
         node = self._get_any_node()
-        url = f"http://{node.addr}:{node.port}/models/{model_name}/url"
+        url = f"{self._node_http_base(node)}/models/{model_name}/url"
         logger.debug(f"get model urls for {model_name} from {url}")
         
         try:
             response = requests.get(
                 url,
-                **self._node_header_kw(),
+                **self._node_request_kw(node),
                 timeout=30,
             )
 
@@ -906,11 +980,11 @@ class Infrastructure:
 
     def get_registered_models(self) -> list:
         node = self._get_any_node()
-        url = f"http://{node.addr}:{node.port}/models/registered"
+        url = f"{self._node_http_base(node)}/models/registered"
         logger.debug(f"get registered models from {url}")
 
         try:
-            response = requests.get(url, **self._node_header_kw(), timeout=30)
+            response = requests.get(url, **self._node_request_kw(node), timeout=30)
             if response.status_code == 200:
                 return response.json().get("models", [])
             logger.error(f"failed to get registered models {response.status_code} {response.reason}")
@@ -921,11 +995,11 @@ class Infrastructure:
     def get_model(self, model_name: str) -> Optional[dict]:
         """model info from a node. {} if the node doesn't know it, None if no node is reachable (yet)"""
         node = self._get_any_node()
-        url = f"http://{node.addr}:{node.port}/models/{model_name}"
+        url = f"{self._node_http_base(node)}/models/{model_name}"
         logger.debug(f"get model for {model_name} from {url}")
 
         try:
-            response = requests.get(url, **self._node_header_kw(), timeout=30)
+            response = requests.get(url, **self._node_request_kw(node), timeout=30)
             if response.status_code == 200:
                 return response.json()
             logger.error(f"failed to get model info {response.status_code} {response.reason}")

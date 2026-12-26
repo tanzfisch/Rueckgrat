@@ -43,11 +43,12 @@ class CameraDetector:
                  audio: AudioDetector | None = None, audio_grabber=AudioGrabber, fire: FireNet | None = None):
         """rtsp_url: a go2rtc stream's loopback url (Go2rtcProcess.rtsp_url), sharp_frame: a camera's main stream frame
         (CameraRelay.frame) for the faces. grabber, audio_grabber, clock, start_threads: for tests"""
-        models = models or DetectionModels()
         self._rtsp_url = rtsp_url
         self._sharp_frame = sharp_frame
-        self._person = person or PersonDetector(models)
-        self._face = face or FaceDetector(models)
+        person_models = models or DetectionModels(registry_name=DetectionModels.person_model())
+        face_models = models or DetectionModels(registry_name=DetectionModels.FACES_REGISTRY_NAME)
+        self._person = person or PersonDetector(person_models)
+        self._face = face or FaceDetector(face_models)
         self._audio = audio or AudioDetector(DetectionModels(registry_name=AudioDetector.REGISTRY_NAME))
         self._fire = fire or FireNet(DetectionModels(registry_name=FireNet.REGISTRY_NAME))
         self._audio_grabber = audio_grabber

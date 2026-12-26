@@ -23,6 +23,7 @@ class StackRenderer:
         "cameras",
         "llama",
         "instruct_llama",
+        "sandbox",
     )
     NODE_ROLES = (
         "image_gen",
@@ -33,6 +34,7 @@ class StackRenderer:
         "cameras",
         "llama",
         "instruct_llama",
+        "sandbox",
     )
     VALID_GPU_BACKENDS = ("cpu", "nvidia", "amd")
     DEFAULT_TORCH_CUDA_INDEX = "cu128"
@@ -48,13 +50,14 @@ class StackRenderer:
         "tts": "chatterbox_multilingual",
         "image_sfw": "DreamShaperXL_Turbo_V2-SFW",
         "image_nsfw": "lustifyNSFWCheckpoint_zenithV9",
+        "camera_detection": "camera-detection",     # #315 the person and animal detector, D-FINE-S
     }
 
     ROLE_FIXED_MODELS = {
         "stt": ("faster-whisper-medium", "faster-whisper-small"),
         "embedding": ("bge-small-en-v1.5",),
         "decision": ("laya",),
-        "cameras": ("camera-detection", "camera-audio", "camera-fire"),
+        "cameras": ("camera-faces", "camera-audio", "camera-fire"),   # #315 the faces apart from the chosen detector
     }
     FACEID_ADAPTER_MODEL = "faceid-plusv2-sdxl"
     HF_HOST = "huggingface.co"
@@ -206,6 +209,8 @@ class StackRenderer:
             requested.append(resolved_models["instruct_llama"])
         if "tts" in role_set:
             requested.append(resolved_models["tts"])
+        if "cameras" in role_set:
+            requested.append(resolved_models["camera_detection"])
         if "image_gen" in role_set:
             img_models = [resolved_models["image_sfw"], resolved_models["image_nsfw"]]
             requested.extend(img_models)
@@ -600,6 +605,9 @@ class StackRenderer:
         current_node_id: str = "",
         caddy_cert_pem: str = "",
         caddy_key_pem: str = "",
+        cluster_ca_cert_pem: str = "",
+        node_tls_cert_pem: str = "",
+        node_tls_key_pem: str = "",
         cuda_version: str = "",
         amd_gfx: str = "",
         gpus: list[dict] | None = None,
@@ -619,8 +627,14 @@ class StackRenderer:
         has_hub = "hub" in clean_roles
         has_node = any(role in self.NODE_ROLES for role in clean_roles)
         has_cameras = "cameras" in clean_roles
+        has_sandbox = "sandbox" in clean_roles
         has_llama = "llama" in clean_roles
         has_instruct = "instruct_llama" in clean_roles
+        any_cluster_sandbox = has_sandbox or any(
+            "sandbox" in [str(r).strip().lower() for r in (p.get("roles") or [])]
+            for p in (cluster_nodes or [])
+        )
+        hub_local_sandbox = has_hub and (has_sandbox or not any_cluster_sandbox)
 
         services: list[str] = []
         volumes: list[str] = []
@@ -643,11 +657,12 @@ class StackRenderer:
             if has_caddy:
                 services.append(self._render_caddy_service())
                 volumes.extend(["caddy_data", "caddy_config"])
-            services.append(self._render_hub_service())
+            services.append(self._render_hub_service(include_docker=not any_cluster_sandbox))
             volumes.extend(["hub_db", "hub_images", "hub_voices", "hub_files", "hub_smb"])
-            # the image of the contacts' sandbox containers: built on every hub deploy, never started (scale 0)
-            services.append(self._render_sandbox_image_service())
-            if str(resolved_adv.get("file_share", "none")).lower() == "smb":
+            if hub_local_sandbox:
+                # the image of the contacts' sandbox containers: built on deploy, never started (scale 0)
+                services.append(self._render_sandbox_image_service())
+            if str(resolved_adv.get("file_share", "none")).lower() == "smb" and hub_local_sandbox:
                 services.append(self._render_smb_service())
             if has_cloudflare:
                 services.append(self._render_cloudflared_service(on_hub=True, has_caddy=has_caddy))
@@ -656,10 +671,13 @@ class StackRenderer:
             services.append(self._render_node_service(
                 backend=backend,
                 host_network=has_cameras,
+                has_sandbox=has_sandbox,
                 torch_cuda_index=self.torch_cuda_index(cuda_version),
                 torch_rocm_index=self.torch_rocm_index(amd_gfx, gpus),
             ))
             volumes.extend(["node_images", "node_voices"])
+            if has_sandbox and not hub_local_sandbox:
+                services.append(self._render_sandbox_image_service())
 
         if has_llama:
             services.append(self._render_llama_service(backend=backend, instruct=False))
@@ -692,6 +710,8 @@ class StackRenderer:
             cluster_nodes=cluster_nodes,
             torch_cuda_index=self.torch_cuda_index(cuda_version),
             torch_rocm_index=self.torch_rocm_index(amd_gfx, gpus),
+            has_cluster_ca=bool(cluster_ca_cert_pem),
+            has_node_tls=bool(node_tls_cert_pem and node_tls_key_pem),
         )
         extra_files = self._render_extra_files(
             has_hub=has_hub,
@@ -706,6 +726,9 @@ class StackRenderer:
             roles=clean_roles,
             caddy_cert_pem=caddy_cert_pem,
             caddy_key_pem=caddy_key_pem,
+            cluster_ca_cert_pem=cluster_ca_cert_pem,
+            node_tls_cert_pem=node_tls_cert_pem,
+            node_tls_key_pem=node_tls_key_pem,
         )
 
         return {
@@ -861,7 +884,12 @@ class StackRenderer:
             "}\n"
         )
 
-    def _render_hub_service(self) -> str:
+    def _render_hub_service(self, *, include_docker: bool = True) -> str:
+        docker_vol = "      - /var/run/docker.sock:/var/run/docker.sock\n" if include_docker else ""
+        docker_grp = (
+            "    group_add:\n"
+            "      - \"${HOST_DOCKER_GID:-989}\"\n"
+        ) if include_docker else ""
         return (
             "  hub:\n"
             "    container_name: rueckgrat_hub\n"
@@ -882,14 +910,14 @@ class StackRenderer:
             "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/client_common/rueckgrat_client/common:/hub/app/common\n"
             "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/node/data/registry.json:/app/data/registry.json:ro\n"
             "      - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models\n"
-            "      - /var/run/docker.sock:/var/run/docker.sock\n"
-            "    group_add:\n"
-            "      - \"${HOST_DOCKER_GID:-989}\"\n"
-            "    environment:\n"
+            + docker_vol
+            + docker_grp
+            + "    environment:\n"
             "      SIGNUP_MODE: ${SIGNUP_MODE:-invite}\n"
             "      HUB_PORT: ${HUB_PORT:-14223}\n"
             "      HUB_SECRET_KEY: ${HUB_SECRET_KEY:-}\n"
             "      NODE_AUTH_TOKEN: ${NODE_AUTH_TOKEN:-}\n"
+            "      CLUSTER_CA_CERT: ${CLUSTER_CA_CERT:-/hub/config/cluster-ca.crt}\n"
             "      RUECKGRAT_CLUSTER_NAME: ${RUECKGRAT_CLUSTER_NAME}\n"
             "      HUB_DOCS: ${HUB_DOCS:-false}\n"
             "      HUB_FILE_SHARE: ${HUB_FILE_SHARE:-none}\n"
@@ -924,7 +952,7 @@ class StackRenderer:
         )
 
     def _render_node_service(
-        self, *, backend: str, host_network: bool, torch_cuda_index: str, torch_rocm_index: str
+        self, *, backend: str, host_network: bool, has_sandbox: bool = False, torch_cuda_index: str, torch_rocm_index: str
     ) -> str:
         lines = [
             "  node:",
@@ -941,6 +969,7 @@ class StackRenderer:
             "        INSTALL_CAMERAS: ${INSTALL_CAMERAS:-false}",
             "        INSTALL_LLAMA: ${INSTALL_LLAMA:-false}",
             "        INSTALL_INSTRUCT_LLAMA: ${INSTALL_INSTRUCT_LLAMA:-false}",
+            "        INSTALL_SANDBOX: ${INSTALL_SANDBOX:-false}",
             "        TORCH_BACKEND: ${TORCH_BACKEND:-cpu}",
             f"        TORCH_CUDA_INDEX: ${{TORCH_CUDA_INDEX:-{torch_cuda_index}}}",
             f"        TORCH_ROCM_INDEX: ${{TORCH_ROCM_INDEX:-{torch_rocm_index}}}",
@@ -960,9 +989,15 @@ class StackRenderer:
             "      - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/node/models",
             "      - node_voices:/node/voices",
             "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/client_common/rueckgrat_client/common:/node/app/common",
+        ])
+        if has_sandbox:
+            lines.append("      - /var/run/docker.sock:/var/run/docker.sock")
+        lines.extend([
             "    environment:",
             "      NODE_PORT: ${NODE_PORT:-8001}",
             "      NODE_AUTH_TOKEN: ${NODE_AUTH_TOKEN:-}",
+            "      NODE_TLS_CERT: ${NODE_TLS_CERT:-}",
+            "      NODE_TLS_KEY: ${NODE_TLS_KEY:-}",
             "      LLAMA_API_KEY: ${LLAMA_API_KEY:-}",
             "      LLAMA_SERVER_HOST: " + ("127.0.0.1" if host_network else "llama-server"),
             "      INSTRUCT_SERVER_HOST: " + ("127.0.0.1" if host_network else "instruct-server"),
@@ -972,8 +1007,15 @@ class StackRenderer:
             "      TTS_MODEL: ${TTS_MODEL:-chatterbox_multilingual}",
             "      STT_WORKERS: ${STT_WORKERS:-4}",
             "      CAMERA_DETECTION: ${CAMERA_DETECTION:-true}",
+            "      CAMERA_DETECTION_MODEL: ${CAMERA_DETECTION_MODEL:-camera-detection}",
             "      GO2RTC_API_PORT: ${GO2RTC_API_PORT:-1984}",
         ])
+        if has_sandbox:
+            lines.extend([
+                "      HUB_SANDBOX_RUNTIME: ${HUB_SANDBOX_RUNTIME:-runsc}",
+                "      HUB_SANDBOX_IDLE_MINUTES: ${HUB_SANDBOX_IDLE_MINUTES:-1440}",
+                "      HUB_SANDBOX_BACKUP_MAX_MB: ${HUB_SANDBOX_BACKUP_MAX_MB:-0}",
+            ])
 
         if backend == "nvidia":
             lines.extend([
@@ -989,17 +1031,27 @@ class StackRenderer:
                 "              capabilities: [gpu]",
             ])
         elif backend == "amd":
+            amd_groups = [
+                "      - \"${HOST_AMD_VIDEO:-video}\"",
+                "      - \"${HOST_AMD_RENDER:-render}\"",
+            ]
+            if has_sandbox:
+                amd_groups.append("      - \"${HOST_DOCKER_GID:-989}\"")
             lines.extend([
                 "      PYTORCH_HIP_ALLOC_CONF: expandable_segments:True",
                 "    devices:",
                 "      - /dev/kfd",
                 "      - /dev/dri",
                 "    group_add:",
-                "      - \"${HOST_AMD_VIDEO:-video}\"",
-                "      - \"${HOST_AMD_RENDER:-render}\"",
+                *amd_groups,
                 "    ipc: host",
                 "    security_opt:",
                 "      - seccomp:unconfined",
+            ])
+        if has_sandbox and backend != "amd":
+            lines.extend([
+                "    group_add:",
+                "      - \"${HOST_DOCKER_GID:-989}\"",
             ])
 
         lines.extend([
@@ -1090,6 +1142,8 @@ class StackRenderer:
         cluster_nodes: list[dict] | None,
         torch_cuda_index: str,
         torch_rocm_index: str,
+        has_cluster_ca: bool = False,
+        has_node_tls: bool = False,
     ) -> str:
         torch_backend = {"nvidia": "cuda", "amd": "rocm", "cpu": "cpu"}[backend]
         llama_backend = {"nvidia": "cuda", "amd": "rocm", "cpu": "cpu"}[backend]
@@ -1131,6 +1185,7 @@ class StackRenderer:
             self._env_line("INSTALL_CAMERAS", "true" if "cameras" in role_set else "false"),
             self._env_line("INSTALL_LLAMA", "true" if "llama" in role_set else "false"),
             self._env_line("INSTALL_INSTRUCT_LLAMA", "true" if "instruct_llama" in role_set else "false"),
+            self._env_line("INSTALL_SANDBOX", "true" if "sandbox" in role_set else "false"),
             self._env_line("LLAMA_SERVER_MODEL", llama_model_path),
             self._env_line("LLAMA_SERVER_MAX_CONTEXT", llama_tuning["max_context"]),
             self._env_line("LLAMA_SERVER_GPU_LAYERS", llama_tuning["gpu_layers"]),
@@ -1146,6 +1201,7 @@ class StackRenderer:
             self._env_line("INSTRUCT_SERVER_N_PARALLEL", instruct_tuning["n_parallel"]),
             self._env_line("INSTRUCT_SERVER_EXTRA_ARGS", instruct_tuning["extra_args"]),
             self._env_line("TTS_MODEL", models["tts"]),
+            self._env_line("CAMERA_DETECTION_MODEL", models["camera_detection"]),
             self._env_line("STT_WORKERS", node_runtime["stt_workers"]),
             self._env_line("IMAGE_MODEL_SFW", models["image_sfw"]),
             self._env_line("IMAGE_MODEL_NSFW", models["image_nsfw"]),
@@ -1161,6 +1217,11 @@ class StackRenderer:
         if "hub" in role_set or any(r in self.NODE_ROLES for r in role_set):
             if cluster_advanced.get("node_auth_token"):
                 flags.append(self._env_line("NODE_AUTH_TOKEN", cluster_advanced["node_auth_token"]))
+        if any(r in self.NODE_ROLES for r in role_set) and has_node_tls:
+            flags.append(self._env_line("NODE_TLS_CERT", "/node/config/node-tls.crt"))
+            flags.append(self._env_line("NODE_TLS_KEY", "/node/config/node-tls.key.pem"))
+        if "hub" in role_set and has_cluster_ca:
+            flags.append(self._env_line("CLUSTER_CA_CERT", "/hub/config/cluster-ca.crt"))
         if any(r in self.NODE_ROLES for r in role_set) or "llama" in role_set or "instruct_llama" in role_set:
             if cluster_advanced.get("llama_api_key"):
                 flags.append(self._env_line("LLAMA_API_KEY", cluster_advanced["llama_api_key"]))
@@ -1189,6 +1250,12 @@ class StackRenderer:
                 self._env_line("HUB_SANDBOX_IDLE_MINUTES", cluster_advanced["sandbox_idle_minutes"]),
                 self._env_line("HUB_SANDBOX_BACKUP_MAX_MB", cluster_advanced["sandbox_backup_max_mb"]),
                 self._env_line("HUB_INDEX_MAX_KB", cluster_advanced["index_max_kb"]),
+            ])
+        if "sandbox" in role_set and "hub" not in role_set:
+            flags.extend([
+                self._env_line("HUB_SANDBOX_RUNTIME", cluster_advanced["sandbox_runtime"]),
+                self._env_line("HUB_SANDBOX_IDLE_MINUTES", cluster_advanced["sandbox_idle_minutes"]),
+                self._env_line("HUB_SANDBOX_BACKUP_MAX_MB", cluster_advanced["sandbox_backup_max_mb"]),
             ])
         return "\n".join(flags) + "\n"
 
@@ -1241,6 +1308,8 @@ class StackRenderer:
             services.append({"type": "text_to_decision"})
         if "cameras" in role_set:
             services.append({"type": "camera_relay"})
+        if "sandbox" in role_set:
+            services.append({"type": "sandbox"})
         return services
 
     def _render_extra_files(
@@ -1258,13 +1327,17 @@ class StackRenderer:
         roles: list[str],
         caddy_cert_pem: str = "",
         caddy_key_pem: str = "",
+        cluster_ca_cert_pem: str = "",
+        node_tls_cert_pem: str = "",
+        node_tls_key_pem: str = "",
     ) -> dict[str, str]:
         if not has_hub and not has_node:
             return {}
         parsed = urlparse(hub_url) if hub_url else None
         hub_host = (parsed.hostname if parsed and parsed.hostname else "host.docker.internal")
-        hub_port = (parsed.port if parsed and parsed.port else int(cluster_advanced["hub_port"]))
+        hub_port = int(cluster_advanced["hub_port"])
         signup_mode = cluster_advanced["signup_mode"]
+        node_tls_enabled = bool(cluster_ca_cert_pem or (node_tls_cert_pem and node_tls_key_pem))
 
         hosts: list[dict] = []
         if cluster_nodes:
@@ -1285,16 +1358,21 @@ class StackRenderer:
                     "addr": addr,
                     "models_dir": peer_runtime["host_models_dir"],
                 }
+                if peer.get("node_id"):
+                    host_entry["node_id"] = str(peer["node_id"])
                 if peer_has_hub:
                     host_entry["hub"] = {
                         "port": hub_port,
                         "signup_mode": signup_mode,
                     }
                 if peer_node_roles:
-                    host_entry["node"] = {
+                    node_entry: dict = {
                         "port": int(peer_runtime["node_port"]),
                         "services": self._build_node_services(peer_node_roles, models, peer_settings, peer_runtime, cluster_advanced),
                     }
+                    if node_tls_enabled:
+                        node_entry["tls"] = True
+                    host_entry["node"] = node_entry
                 hosts.append(host_entry)
         else:
             host_entry = {
@@ -1307,10 +1385,13 @@ class StackRenderer:
             node_roles = [r for r in roles if r in self.NODE_ROLES]
             if node_roles:
                 host_entry["models_dir"] = node_runtime["host_models_dir"]
-                host_entry["node"] = {
+                node_entry = {
                     "port": int(node_runtime["node_port"]),
                     "services": self._build_node_services(node_roles, models, node_settings, node_runtime, cluster_advanced),
                 }
+                if node_tls_enabled:
+                    node_entry["tls"] = True
+                host_entry["node"] = node_entry
             hosts.append(host_entry)
 
         infra = {"hosts": hosts}
@@ -1326,4 +1407,9 @@ class StackRenderer:
                 files["caddy/certs/rueckgrat-caddy.cert"] = caddy_cert_pem
             if caddy_key_pem:
                 files["caddy/certs/rueckgrat-caddy.key"] = caddy_key_pem
+        if has_hub and cluster_ca_cert_pem:
+            files["config/cluster-ca.crt"] = cluster_ca_cert_pem
+        if has_node and node_tls_cert_pem and node_tls_key_pem:
+            files["config/node-tls.crt"] = node_tls_cert_pem
+            files["config/node-tls.key.pem"] = node_tls_key_pem
         return files

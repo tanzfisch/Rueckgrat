@@ -151,16 +151,27 @@ class SandboxSmb(FileShare):
         port = os.environ.get(PORT_ENV, "").strip()
         return int(port) if port.isdigit() and 0 < int(port) < 65536 else PORT
 
+    @staticmethod
+    def _is_local_volume(volume: SandboxVolume) -> bool:
+        return not (hasattr(volume, "is_remote_host") and volume.is_remote_host())
+
     def _shared(self, user: dict, contacts: list[dict]) -> list[dict]:
-        """the contacts with a volume (a share once the user has a login)"""
-        shared = {volume.contact_id for volume in self._volumes() if volume.user_id == int(user["id"])}
+        """the contacts with a local volume on the hub host (a share once the user has a login)"""
+        shared = {
+            volume.contact_id
+            for volume in self._volumes()
+            if volume.user_id == int(user["id"]) and self._is_local_volume(volume)
+        }
         return [contact for contact in contacts if int(contact["id"]) in shared]
 
     def _notes(self, user: dict) -> list[str]:
-        """a user without a login yet logs in once"""
+        """a user without a login yet logs in once; note when remote sandbox nodes are active"""
         with self._lock:
             logins, _ = self._logins(self._read_users())
-        return [] if int(user["id"]) in logins else ["No SMB login yet: log out and in again in the app once."]
+        notes = [] if int(user["id"]) in logins else ["No SMB login yet: log out and in again in the app once."]
+        if SandboxVolume.router().has_remote_hosts():
+            notes.append("SMB only serves sandboxes on the hub host; use WebDAV to access contacts on remote sandbox nodes.")
+        return notes
 
     def _address(self, host: str, name: str, contact_id: int) -> str:
         """the share's smb:// URL on host (the app's address of the hub), the port unless 445"""
@@ -182,7 +193,8 @@ class SandboxSmb(FileShare):
             names.update({(user_id, int(contact["id"])): contact.get("name") for contact in self._db.get_contacts(user_id)})
         shares = [(self.share_name(names[(volume.user_id, volume.contact_id)], volume.contact_id),
                    f"{VOLUMES}/{volume.name}/_data", volume.user_id)
-                  for volume in self._volumes() if (volume.user_id, volume.contact_id) in names]
+                  for volume in self._volumes()
+                  if (volume.user_id, volume.contact_id) in names and self._is_local_volume(volume)]
         return sorted(shares, key=lambda share: share[0].lower())
 
     # ---------------------------------------------------------------- the files

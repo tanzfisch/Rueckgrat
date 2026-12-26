@@ -123,6 +123,22 @@ void Agent::performHeartbeatTick() {
     }
     m_pairingManager.recordHeartbeatSuccess();
 
+    if (response.hubEndpoint.has_value()) {
+        const auto& ep = *response.hubEndpoint;
+        const bool changed = (ep.hubUrl != m_state.getHubUrl()
+            || ep.hubCertFingerprint != m_state.getHubCertFingerprint());
+        if (changed && ep.hubUrl.rfind("https://", 0) == 0 && ep.hubCertFingerprint.size() == 64) {
+            if (m_hubClient.verifyPinnedHttpsEndpoint(ep.hubUrl, ep.hubCertFingerprint)) {
+                m_state.setHubEndpoint(ep.hubUrl, ep.hubCertFingerprint);
+                m_state.save();
+                std::cout << "[rueckgrat-agent] Switched Hub endpoint to pinned HTTPS: " << ep.hubUrl << "\n";
+            } else {
+                std::cerr << "[rueckgrat-agent] Deferred Hub HTTPS switch (TLS verification failed for "
+                          << ep.hubUrl << ")\n";
+            }
+        }
+    }
+
     if (response.updateDirective.has_value()) {
         const auto updRes = m_selfUpdater.downloadAndApply(
             *response.updateDirective, RUECKGRAT_AGENT_VERSION, true);

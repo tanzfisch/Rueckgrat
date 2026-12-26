@@ -331,12 +331,11 @@ class HubShell:
   .tree-child {
     position: relative;
     display: grid;
-    grid-template-columns: 16px minmax(150px, 200px) minmax(0, 1fr) minmax(245px, 300px);
+    grid-template-columns: 16px max-content minmax(0, 1fr) minmax(245px, 300px);
     grid-template-areas:
       "check name hint node"
       ". desc desc desc"
       ". models models models";
-    grid-template-columns: 16px minmax(150px, 200px) minmax(0, 1fr) minmax(245px, 300px);
     /* checkbox, name, resource hint and node select share the first row and are vertically centred on it */
     align-items: center;
     column-gap: .65rem;
@@ -450,9 +449,41 @@ class HubShell:
   }
   .tree-child:hover { background: #161a22; }
   .tree-child > input[type="checkbox"] { grid-area: check; }
-  .tree-child > .service-name { grid-area: name; }
+  .tree-child > .service-name {
+    grid-area: name;
+    /* keep the label and its info icon on one line; the name column grows with the label */
+    white-space: nowrap;
+  }
   .tree-child > .resource-hint { grid-area: hint; }
   .tree-child > select.node-select { grid-area: node; width: 100%; min-width: 245px; }
+  /* #245 sandbox node chips: a full-width sub-row under the service row, like .service-models */
+  .tree-child > .node-multi-select {
+    grid-area: models;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem .5rem;
+    align-items: center;
+    margin-top: .3rem;
+    min-width: 0;
+  }
+  .node-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .28rem .55rem;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-size: .82rem;
+    cursor: pointer;
+    user-select: none;
+  }
+  .node-chip:has(input:checked) {
+    border-color: var(--accent);
+    background: rgba(59, 130, 246, .14);
+  }
+  .node-chip:has(input:disabled) { opacity: .45; cursor: default; }
+  .node-chip input[type="checkbox"] { width: 14px; height: 14px; margin: 0; }
   .tree-child select:disabled { opacity: .45; }
   .service-name { font-size: .9rem; cursor: pointer; }
   .service-desc {
@@ -471,7 +502,8 @@ class HubShell:
         "check name"
         ". desc"
         ". hint"
-        ". node";
+        ". node"
+        ". models";
     }
     .resource-hint { text-align: left; }
     .tree-parent { grid-template-columns: 20px auto 1fr; }
@@ -695,6 +727,7 @@ const ROLE_COLORS = {
   tts: "#f59e0b",
   stt: "#22c55e",
   cameras: "#f97316",
+  sandbox: "#10b981",
 };
 
 function roleColor(role) { return ROLE_COLORS[role] || "#3b82f6"; }
