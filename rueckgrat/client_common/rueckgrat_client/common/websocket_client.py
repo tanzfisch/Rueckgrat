@@ -22,6 +22,7 @@ class WebSocketClient:
         self._lost = False  # an established connection dropped and is not back yet
         self._supervisor_task: Optional[asyncio.Task] = None
         self.token: Optional[str] = None    # used on every (re)connect
+        self._extra_headers: List[tuple] = []    # sent on every (re)connect besides the token, see set_extra_headers
         self._stopped = False
         self.server_cert = server_cert
         self.uri = uri
@@ -31,6 +32,10 @@ class WebSocketClient:
 
         self._receive_task = None
         self._send_task = None
+
+    def set_extra_headers(self, headers: dict):
+        """headers sent with every (re)connect, e.g. what this app is (Dashboard: clients online)"""
+        self._extra_headers = [(str(k), str(v)) for k, v in headers.items() if v]
 
     def is_connected(self):
         return (
@@ -84,6 +89,7 @@ class WebSocketClient:
         while True:
             try:
                 headers = [("Authorization", f"Bearer {token}")] if token else []
+                headers.extend(self._extra_headers)
                 if token:
                     # the user's local clock, so the hub's current_time knows the user's time without a place
                     headers.append(("X-UTC-Offset", str(int(datetime.now().astimezone().utcoffset().total_seconds() // 60))))

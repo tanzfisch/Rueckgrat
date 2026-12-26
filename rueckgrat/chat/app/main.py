@@ -424,7 +424,7 @@ def main():
         f"platform: {platform.system()}"
     )
 
-    Hub.init(config)
+    Hub.init(config, app="chat")
 
     if sys.platform != "android":
         atexit.register(Text_To_Speech.kill_current_speech)

@@ -714,5 +714,17 @@
   "debug.detail_volumes": "卷",
   "protocols.kind_job": "作业",
   "protocols.kind_task": "任务",
-  "protocols.kind_companion": "陪伴"
+  "protocols.kind_companion": "陪伴",
+  "dash.clients_online": "在线客户端",
+  "dash.loading_clients": "正在加载客户端...",
+  "dash.no_clients_online": "没有在线客户端",
+  "dash.unknown_client": "未知客户端",
+  "dash.client_chat": "聊天",
+  "dash.client_surveillance": "监控",
+  "dash.client_user": "用户",
+  "dash.client_platform": "平台",
+  "dash.client_ip": "IP",
+  "dash.connected_since": "连接时间",
+  "dash.last_seen": "最后活动",
+  "dash.platform_unknown": "未知"
 }
