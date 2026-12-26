@@ -192,6 +192,48 @@ class HubShell:
   .msg.err { color: var(--err); }
   .msg.ok { color: var(--ok); }
   .hidden { display: none !important; }
+  /* shared info icon: a small muted (i) button next to a label; its text opens in one shared popover bubble */
+  button.info-hint {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    width: 1.15em;
+    height: 1.15em;
+    margin: 0 0 0 .3em;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    font-size: .95em;
+    font-weight: 400;
+    line-height: 1;
+    cursor: pointer;
+  }
+  button.info-hint:hover, button.info-hint[aria-expanded="true"] { background: transparent; color: var(--text); }
+  button.info-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .info-hint-text { display: none; }
+  /* keeps the icon on the label line of column-flex fields */
+  .field-label-line { display: inline; }
+  .info-popover {
+    position: fixed;
+    z-index: 1000;
+    box-sizing: border-box;
+    max-width: min(26rem, calc(100vw - 16px));
+    padding: .5rem .7rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+    font-size: .82rem;
+    font-weight: 400;
+    line-height: 1.4;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   #loginBox { max-width: 380px; margin: 4rem auto; }
   .tabs { display: flex; gap: .4rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); }
   .tabs button {
@@ -511,7 +553,7 @@ class HubShell:
         <input id="loginUser" autocomplete="username" required>
       </label>
       <label class="field">{{i18n:auth.password}}
-        <input id="loginPass" type="password" autocomplete="current-password" required>
+        <input id="loginPass" type="password" autocomplete="current-password">
       </label>
       <div class="row">
         <button id="loginSubmitBtn" type="submit">{{i18n:auth.sign_in}}</button>
@@ -536,6 +578,8 @@ function translateApiDetail(detail) {
     "Username already exists": "api.username_exists",
     "username already exists": "api.username_exists",
     "Password must not be empty": "api.password_empty",
+    "A user without a password cannot be an admin": "users.no_password_admin_lock",
+    "You cannot remove your own password": "users.cannot_remove_own_password",
     "Username must not be empty": "api.username_empty",
     "User not found": "api.user_not_found",
     "No permission given": "api.no_permission",
@@ -993,6 +1037,87 @@ function fmtNodeContainers(list) {
   return '<span title="' + escapeHtml(tip) + '">' +
     escapeHtml(tr("nodes.containers_count", { running: running, total: list.length })) + '</span>';
 }
+
+// Shared info icon (i) next to a label: the button holds its translated text in .info-hint-text.
+// For markup built in JS: infoHintHtml(tr("key")). One popover for the whole page; click again,
+// click outside or Escape closes it.
+function infoHintHtml(text) {
+  const t = escapeHtml(text);
+  return '<button type="button" class="info-hint" aria-expanded="false" aria-label="' + t + '">' +
+    '<span aria-hidden="true">&#9432;</span><span class="info-hint-text">' + t + '</span></button>';
+}
+
+const InfoHintPopover = {
+  pop: null,
+  button: null,
+
+  element() {
+    if (!this.pop) {
+      this.pop = document.createElement("div");
+      this.pop.className = "info-popover hidden";
+      this.pop.setAttribute("role", "tooltip");
+      document.body.appendChild(this.pop);
+    }
+    return this.pop;
+  },
+
+  close() {
+    if (this.button) this.button.setAttribute("aria-expanded", "false");
+    this.button = null;
+    if (this.pop) this.pop.classList.add("hidden");
+  },
+
+  open(button) {
+    const pop = this.element();
+    this.close();
+    const text = button.querySelector(".info-hint-text");
+    pop.textContent = text ? text.textContent : (button.getAttribute("aria-label") || "");
+    pop.classList.remove("hidden");
+    this.button = button;
+    button.setAttribute("aria-expanded", "true");
+    this.place();
+  },
+
+  // Below the icon, or above it when there is no room; always kept inside the viewport.
+  place() {
+    if (!this.button || !this.pop) return;
+    if (!this.button.isConnected) { this.close(); return; }
+    const margin = 8;
+    const r = this.button.getBoundingClientRect();
+    const w = this.pop.offsetWidth;
+    const h = this.pop.offsetHeight;
+    let left = r.left + r.width / 2 - w / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - w - margin));
+    let top = r.bottom + 6;
+    if (top + h > window.innerHeight - margin && r.top - 6 - h >= margin) top = r.top - 6 - h;
+    top = Math.max(margin, Math.min(top, window.innerHeight - h - margin));
+    this.pop.style.left = Math.round(left) + "px";
+    this.pop.style.top = Math.round(top) + "px";
+  },
+};
+
+document.addEventListener("click", (e) => {
+  const button = e.target.closest ? e.target.closest("button.info-hint") : null;
+  if (button) {
+    // inside a <label>, the click must not toggle or focus the labelled input
+    e.preventDefault();
+    e.stopPropagation();
+    if (InfoHintPopover.button === button) InfoHintPopover.close();
+    else InfoHintPopover.open(button);
+    return;
+  }
+  if (InfoHintPopover.pop && InfoHintPopover.pop.contains(e.target)) return;
+  InfoHintPopover.close();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && InfoHintPopover.button) {
+    const button = InfoHintPopover.button;
+    InfoHintPopover.close();
+    button.focus();
+  }
+});
+window.addEventListener("resize", () => InfoHintPopover.place());
+window.addEventListener("scroll", () => InfoHintPopover.place(), true);
 
 // Errors that are neither agent self-update nor stack failures stay visible on their own line.
 function renderNodeOtherError(n) {

@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from .agent_client import AgentClient, AgentClientError
+from app.utils.storage_retention import STORAGE_SETTING_KEYS, StoragePolicy
 from .stack_renderer import StackRenderer
 
 
@@ -127,6 +128,7 @@ class ClusterManager:
         self._agent_binary_probe_lock = threading.Lock()
         self._init_tables()
         self._ensure_default_settings()
+        self._migrate_legacy_storage_settings()
         self._bootstrap_local_hub_node()
 
     def _init_tables(self) -> None:
@@ -213,6 +215,19 @@ class ClusterManager:
             )
             conn.commit()
         return value
+
+    def _migrate_legacy_storage_settings(self) -> None:
+        raw_adv = self._parse_json_dict(self._raw_settings_map().get("advanced_json"))
+        migrated, changed = StoragePolicy.migrate_legacy_camera_days(raw_adv)
+        if not changed:
+            return
+        with self._db.get_connection() as conn:
+            conn.execute(
+                "INSERT INTO cluster_settings (key, value) VALUES ('advanced_json', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(migrated),),
+            )
+            conn.commit()
 
     def _ensure_default_settings(self) -> None:
         defaults = {
@@ -306,11 +321,14 @@ class ClusterManager:
         cloudflare_tunnel_token_set: bool = False,
         caddy_cert_fingerprint: str = "",
     ) -> dict:
+        migrated_raw, _ = StoragePolicy.migrate_legacy_camera_days(raw_advanced)
         merged = dict(StackRenderer.CLUSTER_ADVANCED_DEFAULTS)
+        if "storage_camera_days" not in migrated_raw:
+            merged["storage_camera_days"] = StoragePolicy.env_camera_days_fallback()
         for key, default_val in StackRenderer.CLUSTER_ADVANCED_DEFAULTS.items():
-            if key not in raw_advanced:
+            if key not in migrated_raw:
                 continue
-            val = raw_advanced[key]
+            val = migrated_raw[key]
             if val is None or (isinstance(val, str) and val.strip() == ""):
                 continue
             if isinstance(default_val, int):
@@ -582,7 +600,8 @@ class ClusterManager:
 
     def _normalize_advanced(self, incoming: dict, existing: dict) -> tuple[dict, str | None, str | None]:
         """Normalizes cluster-level advanced settings; returns (cleaned_dict, next_hf_token, next_cf_token)."""
-        cleaned = dict(existing)
+        cleaned, _ = StoragePolicy.migrate_legacy_camera_days(existing)
+        incoming, _ = StoragePolicy.migrate_legacy_camera_days(incoming)
         next_hf_token: str | None = None
         if incoming.get("clear_hf_token"):
             next_hf_token = ""
@@ -618,6 +637,11 @@ class ClusterManager:
                         )
                     if parsed < 1 or parsed > 65535:
                         raise ClusterError(f"{key} must be between 1 and 65535", status_code=400)
+                if key in STORAGE_SETTING_KEYS:
+                    if parsed < 0:
+                        raise ClusterError(f"{key} must be 0 or greater", status_code=400)
+                    if key == "storage_warn_free_pct" and parsed > 100:
+                        raise ClusterError("storage_warn_free_pct must be between 0 and 100", status_code=400)
                 cleaned[key] = parsed
             else:
                 text = str(val).strip()
@@ -1371,7 +1395,9 @@ class ClusterManager:
                     k for k in set(next_adv) | set(before_adv_raw)
                     if next_adv.get(k) != before_adv_raw.get(k)
                 }
-                affected_roles.add("hub")
+                # #300 storage retention settings are read live from the hub DB and need no redeploy
+                if changed_keys - set(STORAGE_SETTING_KEYS):
+                    affected_roles.add("hub")
                 if changed_keys & set(self.NODE_ADVANCED_KEYS):
                     affected_roles.update(StackRenderer.NODE_ROLES)
             if next_hf is not None and next_hf != before_hf:

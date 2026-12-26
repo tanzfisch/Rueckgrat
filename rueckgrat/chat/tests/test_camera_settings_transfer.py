@@ -1,4 +1,5 @@
-"""export and import of the surveillance settings as a json file: the menu items (managers only), the warning about
+"""export and import of the surveillance settings and known people as a .tar.gz file (#329, older json files still
+import): the menu items (managers only), the warning about
 the cameras' passwords, the hub calls and the confirmation before an import. no window, the hub is a stand-in"""
 import asyncio
 import json
@@ -15,6 +16,23 @@ from tests.test_camera_timeline import managed, page  # noqa: F401  (the page fi
 DATA = {"version": 1, "exported_at": "2026-12-19T00:00:00+00:00",
         "cameras": [{"uid": "a", "host": "1", "password": "pw"}, {"uid": "b", "host": "2"}],
         "people_groups": [{"name": "Family"}], "alarm_rules": [{}, {}, {}], "categories": {}, "camera_map": {}}
+
+
+def make_archive() -> bytes:
+    import tarfile
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for name, content in (("settings.json", {**DATA, "version": 2}),
+                              ("people.json", {"version": 2, "model": "m", "people": [{"name": "Ann", "samples": []}] })):
+            raw = json.dumps(content).encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
+    return out.getvalue()
+
+
+import io
+ARCHIVE = make_archive()
 
 
 def menu_texts(cameras) -> list:
@@ -65,7 +83,7 @@ def test_managers_have_export_and_import_in_the_menu_viewers_not(page, monkeypat
 def test_the_export_warns_about_the_camera_passwords_before_saving(page, monkeypatch):
     dialogs = Dialogs(page, monkeypatch)
     calls = []
-    monkeypatch.setattr(Hub, "export_camera_settings", lambda: calls.append("export") or DATA)
+    monkeypatch.setattr(Hub, "export_camera_settings", lambda: calls.append("export") or ARCHIVE)
     Picker.saved = []
     monkeypatch.setattr(ft, "FilePicker", Picker)
     written = {}
@@ -76,19 +94,19 @@ def test_the_export_warns_about_the_camera_passwords_before_saving(page, monkeyp
     cameras._export_settings_clicked(None)
     dialog = dialogs.shown[-1]
     assert isinstance(dialog, CameraSettingsExportDialog)
-    assert ("The exported JSON file contains your camera passwords in plain text. Store it securely and don't share it "
-            "publicly.") in texts(dialog)
-    assert set(buttons(dialog)) == {"Cancel", "Export JSON"} and calls == [] and Picker.saved == []
-    asyncio.run(buttons(dialog)["Export JSON"].on_click(None))
+    assert ("The exported file contains your camera passwords in plain text and biometric data (the known people's faces "
+            "and face features). Store it securely and don't share it publicly.") in texts(dialog)
+    assert set(buttons(dialog)) == {"Cancel", "Export"} and calls == [] and Picker.saved == []
+    asyncio.run(buttons(dialog)["Export"].on_click(None))
     assert calls == ["export"] and len(Picker.saved) == 1
-    assert Picker.saved[0]["file_name"].startswith("surveillance_settings_") and Picker.saved[0]["file_name"].endswith(".json")
-    assert json.loads(Picker.saved[0]["src_bytes"]) == DATA
+    assert Picker.saved[0]["file_name"].startswith("surveillance_settings_") and Picker.saved[0]["file_name"].endswith(".tar.gz")
+    assert Picker.saved[0]["src_bytes"] == ARCHIVE
 
 
 def test_cancelling_the_export_warning_exports_nothing(page, monkeypatch):
     dialogs = Dialogs(page, monkeypatch)
     calls = []
-    monkeypatch.setattr(Hub, "export_camera_settings", lambda: calls.append("export") or DATA)
+    monkeypatch.setattr(Hub, "export_camera_settings", lambda: calls.append("export") or ARCHIVE)
     cameras = managed(page)
     cameras._export_settings_clicked(None)
     buttons(dialogs.shown[-1])["Cancel"].on_click(None)
@@ -110,7 +128,7 @@ def test_the_import_shows_what_is_in_the_file_and_imports_it_on_import(page, mon
     assert isinstance(dialog, CameraSettingsImportDialog)
     assert "2 cameras, 1 group of people, 3 alarm rules" in texts(dialog) and imported == []
     asyncio.run(buttons(dialog)["Import"].on_click(None))
-    assert imported == [DATA]
+    assert imported == [json.dumps(DATA).encode()]
 
 
 def test_a_file_that_is_not_a_settings_export_is_not_offered_for_import(page, monkeypatch):
@@ -131,16 +149,44 @@ def test_the_hub_client_calls_the_export_and_import_routes(monkeypatch):
 
     def get(url, **kwargs):
         calls.append(("GET", url))
-        return SimpleNamespace(status_code=200, json=lambda: DATA)
+        return SimpleNamespace(status_code=200, content=ARCHIVE)
 
     def post(url, **kwargs):
-        calls.append(("POST", url, kwargs["json"]))
+        calls.append(("POST", url, kwargs["data"]))
         return SimpleNamespace(status_code=400, reason="Bad Request", json=lambda: {"detail": "unknown version 2"})
 
     monkeypatch.setattr(Hub, "url", "https://hub", raising=False)
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(requests, "post", post)
-    assert Hub.export_camera_settings() == DATA
+    assert Hub.export_camera_settings() == ARCHIVE
     assert calls[0] == ("GET", f"{Hub.url}/cameras/settings/export")
-    assert Hub.import_camera_settings(DATA) == (None, "unknown version 2")
-    assert calls[1] == ("POST", f"{Hub.url}/cameras/settings/import", DATA)
+    assert Hub.import_camera_settings(ARCHIVE) == (None, "unknown version 2")
+    assert calls[1] == ("POST", f"{Hub.url}/cameras/settings/import", ARCHIVE)
+
+
+def test_the_tar_gz_export_is_read_for_import_and_shows_its_known_people(page, monkeypatch):
+    dialogs = Dialogs(page, monkeypatch)
+    imported = []
+    monkeypatch.setattr(Hub, "import_camera_settings", lambda data: imported.append(data) or (
+        {"cameras": 2, "people_groups": 1, "alarm_rules": 3, "people_added": 1}, ""))
+    monkeypatch.setattr(Hub, "get_cameras", lambda: ([], True))
+    Picker.files = [SimpleNamespace(name="settings.tar.gz", bytes=ARCHIVE, path=None)]
+    monkeypatch.setattr(ft, "FilePicker", Picker)
+    cameras = managed(page)
+    asyncio.run(cameras._import_settings_clicked(None))
+    dialog = dialogs.shown[-1]
+    assert isinstance(dialog, CameraSettingsImportDialog)
+    assert "2 cameras, 1 group of people, 3 alarm rules, 1 known person" in texts(dialog)
+    asyncio.run(buttons(dialog)["Import"].on_click(None))
+    assert imported == [ARCHIVE]
+
+
+def test_the_export_warning_is_translated_in_every_language():
+    import json as j
+    from pathlib import Path
+    locales = Path(__file__).resolve().parents[2] / "client_common" / "rueckgrat_client" / "common" / "locales"
+    files = sorted(locales.glob("*.json"))
+    assert len(files) == 11
+    for f in files:
+        catalog = j.loads(f.read_text())
+        assert catalog["camera_transfer.export_warning"].strip() and catalog["camera_transfer.export_btn"].strip(), f.name

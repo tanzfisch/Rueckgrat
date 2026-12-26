@@ -603,5 +603,7 @@
   "settings.preferences.github_token_configured": "Токен GitHub настроен на Hub",
   "settings.preferences.github_token_none": "Токен GitHub не настроен",
   "settings.preferences.github_token_clear": "удалить токен",
-  "settings.preferences.github_token_not_saved": "Токен GitHub не сохранён"
+  "settings.preferences.github_token_not_saved": "Токен GitHub не сохранён",
+  "camera_transfer.export_warning": "Экспортированный файл содержит пароли ваших камер в открытом виде и биометрические данные (лица и черты лиц известных людей). Храните его в надёжном месте и не публикуйте.",
+  "camera_transfer.export_btn": "Экспортировать"
 }

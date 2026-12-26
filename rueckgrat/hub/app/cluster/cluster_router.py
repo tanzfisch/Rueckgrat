@@ -111,7 +111,8 @@ class SetupAdminRequest(BaseModel):
 
 class CreateUserRequest(BaseModel):
     username: str
-    password: str
+    password: str = ""
+    no_password: bool = False       # the admin chose "No password": the user logs in with the username only
     nsfw_allowed: bool = False
     cameras_allowed: bool = False
     surveillance_allowed: bool = False
@@ -120,7 +121,8 @@ class CreateUserRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    password: str
+    password: str = ""
+    no_password: bool = False       # the admin chose "No password" instead of a new password
 
 
 class UpdatePermissionsRequest(BaseModel):
@@ -172,6 +174,7 @@ class ClusterRouter:
     # the user permission columns the Users page sets (user create / user modify), and their ChatDB setters
     _USER_PERMISSIONS = ("nsfw_allowed", "cameras_allowed", "surveillance_allowed", "surveillance_manage_allowed")
     _ADMIN_PERMISSION = "is_admin"     # #326 may open Hub Management
+    _NO_PASSWORD_ADMIN = "A user without a password cannot be an admin"
     # #326 invite permissions of the Invites API (allow_*) -> their invites columns
     _INVITE_PERMISSIONS = {"allow_nsfw": "nsfw_allowed", "allow_cameras": "cameras_allowed",
                            "allow_surveillance": "surveillance_allowed",
@@ -194,6 +197,7 @@ class ClusterRouter:
         self._get_current_user = get_current_user
         self._page = page or ClusterPage()
         self._dashboard_page = dashboard_page or DashboardPage()
+        self._fallback_storage = None
         self._logs_page = LogsPage()
         self._debug_page = DebugPage()
         self._protocols_page = ProtocolsPage()
@@ -367,10 +371,28 @@ class ClusterRouter:
         from app.utils.infrastructure import SIMULATE_OFFLINE
         return HubSettings(SETTINGS_PATH).get(SIMULATE_OFFLINE) == "1"
 
+    def _storage_manager(self, request: Request, db=None):
+        storage = getattr(request.app.state, "storage", None)
+        if storage is not None:
+            return storage
+        if self._fallback_storage is None:
+            from app.utils.storage_retention import StorageManager
+            target_db = db if db is not None else getattr(request.app.state, "db", None) or self._get_manager()._db
+            self._fallback_storage = StorageManager(target_db, image_store=getattr(request.app.state, "image_store", None))
+        return self._fallback_storage
+
+    def _storage_snapshot(self, request: Request, nodes: list[dict]) -> dict:
+        try:
+            return self._storage_manager(request).dashboard_snapshot(nodes)
+        except Exception as e:
+            logger.debug(f"dashboard storage snapshot failed: {e!r}")
+            return {"kinds": [], "total_bytes": 0, "warn_free_pct": 10, "warn_free_gb": 20, "nodes": [], "has_low_disk": False}
+
     def _maintenance_tasks(self, request: Request, db) -> list:
-        """the hub's maintenance jobs (summaries, files), with the running hub's infrastructure when there is one"""
+        """the hub's maintenance jobs (summaries, retention), with the running hub's infrastructure when there is one"""
         from app.maintenance import maintenance_tasks
-        return maintenance_tasks(db, getattr(request.app.state, "infrastructure", None))
+        return maintenance_tasks(db, getattr(request.app.state, "infrastructure", None),
+                                 storage_manager=self._storage_manager(request, db))
 
     def _maintenance_sweeper(self, request: Request, db, tasks):
         """the running hub's MaintenanceSweeper (waits while a reply is being made, uses the hub's nodes), else one like
@@ -387,7 +409,7 @@ class ClusterRouter:
             infrastructure = Infrastructure()
             asyncio.run(infrastructure.connect_nodes(connect=False))
         return MaintenanceSweeper(db, getattr(request.app.state, "task_queue", None) or TaskQueue(),
-                                  maintenance_tasks(db, infrastructure))
+                                  maintenance_tasks(db, infrastructure, storage_manager=self._storage_manager(request, db)))
 
     def _services(self, nodes: list[dict], models: dict) -> list[dict]:
         """One row per enabled service: the node hosting it and the selected model(s)."""
@@ -528,6 +550,7 @@ class ClusterRouter:
                 user = {k: row[k] for k in ("id", "username", "created_at")}
                 user.update({k: bool(row[k]) for k in self._USER_PERMISSIONS})
                 user[self._ADMIN_PERMISSION] = bool(row[self._ADMIN_PERMISSION])
+                user["no_password"] = bool(row["no_password"])
                 user["admin_count"] = sum(1 for r in db_rows if r[self._ADMIN_PERMISSION])
                 user["is_self"] = row["username"] == username
                 users.append(user)
@@ -539,29 +562,47 @@ class ClusterRouter:
             name = payload.username.strip()
             if not name:
                 raise HTTPException(status_code=400, detail="Username must not be empty")
-            if not payload.password:
+            if payload.no_password:
+                if payload.is_admin:
+                    raise HTTPException(status_code=400, detail=self._NO_PASSWORD_ADMIN)
+            elif not payload.password:
                 raise HTTPException(status_code=400, detail="Password must not be empty")
             if db.get_user(name) is not None:
                 raise HTTPException(status_code=409, detail="Username already exists")
-            # same as the former hub management's "user create": argon2 hash and the chosen permissions
-            user_id = db.create_user(name, self._hash_user_password(payload.password), payload.nsfw_allowed,
+            # same as the former hub management's "user create": argon2 hash and the chosen permissions.
+            # no_password: no hash at all, the explicit flag lets the user log in with the username only
+            stored = None if payload.no_password else self._hash_user_password(payload.password)
+            user_id = db.create_user(name, stored, payload.nsfw_allowed,
                                      payload.cameras_allowed, payload.surveillance_allowed,
-                                     payload.surveillance_manage_allowed, is_admin=payload.is_admin)
+                                     payload.surveillance_manage_allowed, is_admin=payload.is_admin,
+                                     no_password=payload.no_password)
             if not user_id:
                 raise HTTPException(status_code=409, detail="Username already exists")
             if self._on_user_created is not None:
                 self._on_user_created(user_id)     # #279 the default contact a signup gets
-            if self._on_password_set is not None:
+            if self._on_password_set is not None and not payload.no_password:
                 self._on_password_set(name, payload.password)
             return {"ok": True, "user_id": user_id, "username": name}
 
         @router.post("/api/cluster/users/{user_id}/password")
         def reset_user_password(user_id: int, payload: ResetPasswordRequest, request: Request, _username: str = user_dep):
             db = self._users_db(request)
+            user = self._find_user(db, user_id)
+            if payload.no_password:
+                # the user logs in with the username only from now on. never an admin, and not your own account
+                if user[self._ADMIN_PERMISSION]:
+                    raise HTTPException(status_code=409, detail=self._NO_PASSWORD_ADMIN)
+                if user["username"] == _username:
+                    raise HTTPException(status_code=409, detail="You cannot remove your own password")
+                if not db.set_no_password(user_id):
+                    raise HTTPException(status_code=500, detail="Failed to set the password")
+                db.delete_refresh_tokens(user_id)
+                if self._on_password_set is not None:
+                    self._on_password_set(user["username"], "")     # the file share (SMB) drops its login
+                return {"ok": True}
             if not payload.password:
                 raise HTTPException(status_code=400, detail="Password must not be empty")
-            user = self._find_user(db, user_id)
-            if not db.update_password(user_id, self._hash_user_password(payload.password)):
+            if not db.update_password(user_id, self._hash_user_password(payload.password)):    # a user without a password gets one
                 raise HTTPException(status_code=500, detail="Failed to set the password")
             db.delete_refresh_tokens(user_id)      # like a password change in the app: stay-logged-in sessions end
             if self._on_password_set is not None:
@@ -583,6 +624,8 @@ class ClusterRouter:
             changes = payload.model_dump(exclude_none=True)
             if not changes:
                 raise HTTPException(status_code=400, detail="No permission given")
+            if changes.get(self._ADMIN_PERMISSION) and user["no_password"]:
+                raise HTTPException(status_code=409, detail=self._NO_PASSWORD_ADMIN)
             if changes.get(self._ADMIN_PERMISSION) is False and user[self._ADMIN_PERMISSION]:
                 if user["username"] == _username:
                     raise HTTPException(status_code=409, detail="You cannot remove your own admin access")
@@ -985,7 +1028,7 @@ class ClusterRouter:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 
         @router.put("/api/cluster/settings")
-        def update_cluster_settings(payload: UpdateSettingsRequest, _username: str = user_dep):
+        def update_cluster_settings(payload: UpdateSettingsRequest, request: Request, _username: str = user_dep):
             manager = self._get_manager()
             try:
                 kwargs = payload.model_dump()
@@ -994,7 +1037,11 @@ class ClusterRouter:
                 setup_draft = kwargs.pop("setup_role_assignments", None)
                 if setup_draft is not None:
                     manager.set_setup_draft(setup_draft)
-                return manager.update_settings(**kwargs)
+                result = manager.update_settings(**kwargs)
+                storage = getattr(request.app.state, "storage", None) or self._fallback_storage
+                if storage is not None:
+                    storage.invalidate_cache()
+                return result
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 
@@ -1089,6 +1136,7 @@ class ClusterRouter:
                 "simulate_offline": self._simulate_offline(),
                 "gpu_telemetry": manager.get_gpu_telemetry(),
                 "llm_telemetry": self._llm_telemetry(request, nodes),
+                "storage": self._storage_snapshot(request, nodes),
                 "updates": self._updates().get_cached(),
             }
 

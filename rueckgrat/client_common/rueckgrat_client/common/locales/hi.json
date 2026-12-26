@@ -603,5 +603,7 @@
   "settings.preferences.github_token_configured": "Hub पर GitHub टोकन कॉन्फ़िगर किया गया है",
   "settings.preferences.github_token_none": "कोई GitHub टोकन कॉन्फ़िगर नहीं है",
   "settings.preferences.github_token_clear": "टोकन हटाएँ",
-  "settings.preferences.github_token_not_saved": "GitHub टोकन सहेजा नहीं गया"
+  "settings.preferences.github_token_not_saved": "GitHub टोकन सहेजा नहीं गया",
+  "camera_transfer.export_warning": "निर्यात की गई फ़ाइल में आपके कैमरों के पासवर्ड सादे टेक्स्ट में और बायोमेट्रिक डेटा (ज्ञात लोगों के चेहरे और चेहरे की विशेषताएँ) होते हैं। इसे सुरक्षित रखें और सार्वजनिक रूप से साझा न करें।",
+  "camera_transfer.export_btn": "निर्यात करें"
 }

@@ -138,9 +138,17 @@ async def lifespan(app: FastAPI):
         file_share.start()
         logger.info(f"the contacts' files are shared over {FileShare.kind()}")
 
+    # #300 storage measurement (cached for Dashboard) and retention pruning across all hub data kinds
+    from app.utils.storage_retention import StorageManager
+    app.state.storage = StorageManager(app.state.db, image_store=app.state.image_store)
+
     # nightly maintenance in each user's quiet hours (HUB_MAINTENANCE_START/END), waits while a reply is being made
-    app.state.maintenance = MaintenanceSweeper(app.state.db, app.state.task_queue, maintenance_tasks(app.state.db, app.state.infrastructure),
-                                               is_busy=lambda: app.state.turns.any_busy() or not app.state.task_queue.queue.empty())
+    app.state.maintenance = MaintenanceSweeper(
+        app.state.db,
+        app.state.task_queue,
+        maintenance_tasks(app.state.db, app.state.infrastructure, storage_manager=app.state.storage),
+        is_busy=lambda: app.state.turns.any_busy() or not app.state.task_queue.queue.empty(),
+    )
     app.state.maintenance.start()
 
     # the contacts' sandbox containers: stopped when idle, those of an older sandbox image removed (made again on use)
@@ -282,13 +290,25 @@ def verify_password(password: str, hashed: str) -> bool:
     except InvalidHashError:
         return False
 
+def password_accepted(user: dict, password: str) -> bool:
+    """whether password logs the user in. a user an admin made without a password (users.no_password) logs in with an
+    empty password only, any other password is refused. every other user needs their password: an empty one never
+    logs them in, even if their stored password were empty"""
+    if user["no_password"]:
+        verify_password(password or "", _DUMMY_PASSWORD_HASH)     # same time as a wrong password
+        return not password
+    if not password:
+        verify_password(password, _DUMMY_PASSWORD_HASH)
+        return False
+    return verify_password(password, user["password"])
+
 def verified_user_id(username: str, password: str) -> int | None:
     """the id of the user when the password is theirs, else None (WebDAV's login)"""
     user = app.state.db.get_user(username or "")
     if not user:
         verify_password(password or "", _DUMMY_PASSWORD_HASH)
         return None
-    return user["id"] if verify_password(password or "", user["password"]) else None
+    return user["id"] if password_accepted(user, password or "") else None
 
 def password_given(username: str, password: str):
     """the user signed up, logged in or set a new password with this one: the file share takes it (SMB's login)"""
@@ -512,7 +532,7 @@ def login(data: LoginRequest, request: Request):
         login_rate_limiter.record_failure(client_ip, data.user_name)
         raise HTTPException(status_code=401)
 
-    if not verify_password(data.user_passwd or "", user["password"]):
+    if not password_accepted(user, data.user_passwd or ""):
         login_rate_limiter.record_failure(client_ip, data.user_name)
         raise HTTPException(status_code=401)
 
@@ -584,7 +604,7 @@ def change_password(request: ChangePasswordRequest, username: str = Depends(get_
     user = app.state.db.get_user(username) if username else None
     if not user:
         raise HTTPException(status_code=401)
-    if not verify_password(request.current_passwd, user["password"]):
+    if not password_accepted(user, request.current_passwd or ""):
         raise HTTPException(status_code=403, detail="current password is wrong")
     if not app.state.db.update_password(user["id"], hash_password(request.new_passwd)):
         raise HTTPException(status_code=500, detail="failed to change password")
@@ -1991,24 +2011,28 @@ def update_camera_alarm_rules(request: CameraAlarmRulesRequest, username: str = 
 
 @app.get("/cameras/settings/export")
 def export_camera_settings(username: str = Depends(get_surveillance_manager)):
-    """the surveillance settings as one json object: {version, exported_at, cameras (with their logins in plain text),
-    camera_map (with the background image), people_groups, categories, alarm_rules}"""
+    """#329 the surveillance settings and the known people as one .tar.gz: settings.json {version 2, exported_at,
+    cameras (with their logins in plain text), camera_map (with the background image), people_groups, categories,
+    alarm_rules}, people.json (the known people with their face features) and crops/ (their face pictures)"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
-        return app.state.cameras.export_settings()
+        from datetime import datetime
+        archive = app.state.cameras.export_archive()
+        name = f"surveillance_settings_{datetime.now().strftime('%Y-%m-%d')}.tar.gz"
+        return Response(content=archive, media_type="application/gzip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.post("/cameras/settings/import")
 async def import_camera_settings(request: Request, username: str = Depends(get_surveillance_manager)):
-    """stores exported surveillance settings (the body of GET /cameras/settings/export): {cameras, cameras_added,
-    people_groups, alarm_rules}. 400 (nothing stored) for a file that is not valid"""
+    """stores an exported surveillance file (the body of GET /cameras/settings/export): the .tar.gz with the settings
+    and the known people (#329, merged: people and samples added, nobody deleted), or an older settings json.
+    {cameras, cameras_added, people_groups, alarm_rules, people_added, samples_added}. 400 (nothing stored) for a file
+    that is not valid"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
-        try:
-            data = await request.json()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="not a surveillance settings file")
-        result, problem = app.state.cameras.import_settings(user_id, data)
+        raw = await request.body()      # #329 the .tar.gz, or an older settings json
+        result, problem = await run_in_threadpool(app.state.cameras.import_archive, user_id, raw)
         if problem is not None:
             raise HTTPException(status_code=400, detail=problem)
         return result

@@ -603,5 +603,7 @@
   "settings.preferences.github_token_configured": "Token GitHub skonfigurowany na Hubie",
   "settings.preferences.github_token_none": "Brak skonfigurowanego tokenu GitHub",
   "settings.preferences.github_token_clear": "usuń token",
-  "settings.preferences.github_token_not_saved": "Nie zapisano tokenu GitHub"
+  "settings.preferences.github_token_not_saved": "Nie zapisano tokenu GitHub",
+  "camera_transfer.export_warning": "Wyeksportowany plik zawiera hasła kamer w postaci zwykłego tekstu oraz dane biometryczne (twarze i cechy twarzy znanych osób). Przechowuj go bezpiecznie i nie udostępniaj publicznie.",
+  "camera_transfer.export_btn": "Eksportuj"
 }

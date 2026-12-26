@@ -6,7 +6,7 @@ from app.tasks.task_queue import Task
 from app.utils.embeddings import embed_text
 from app.utils.clock import to_db
 from .sweeper import MaintenanceTask
-from .conversation_volumes import ConversationVolumeMaintenanceTask
+from .retention import RetentionMaintenanceTask
 from . import prompts
 
 from app.common import get_logger
@@ -34,11 +34,14 @@ class ConversationSummaryMaintenanceTask(MaintenanceTask):
     def status(self):
         return self.db.summary_status()
 
-def maintenance_tasks(db, infrastructure) -> list[MaintenanceTask]:
+def maintenance_tasks(db, infrastructure, storage_manager=None) -> list[MaintenanceTask]:
     """the hub's maintenance tasks in run order, for the nightly sweeper and Hub Management. a new task goes here"""
+    if storage_manager is None:
+        from app.utils.storage_retention import StorageManager
+        storage_manager = StorageManager(db)
     return [
         ConversationSummaryMaintenanceTask(db, infrastructure),
-        ConversationVolumeMaintenanceTask(db),
+        RetentionMaintenanceTask(storage_manager),
     ]
 
 class ConversationSummaryTask(Task):

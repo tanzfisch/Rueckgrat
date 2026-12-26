@@ -9,6 +9,23 @@ from app.utils.db import ChatDB
 from app.common.camera_alarm_rules import CameraAlarmRules
 
 
+def exported(client):
+    """#329 the settings json inside the exported .tar.gz"""
+    import io
+    import json
+    import tarfile
+    r = client.get("/cameras/settings/export")
+    assert r.status_code == 200
+    with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
+        return json.loads(tar.extractfile("settings.json").read())
+
+
+def posted(data):
+    """a settings object as an older json export file"""
+    import json
+    return {"content": json.dumps(data).encode()}
+
+
 def defaults(db):
     return [(r["kinds"], r["category"], r["color"]) for r in db.get_camera_alarm_rules()]
 
@@ -68,10 +85,8 @@ def fill(client):
 
 def test_the_settings_export_has_everything_and_is_for_managers_only(client):
     a, b, group, png = fill(client)
-    r = client.get("/cameras/settings/export")
-    assert r.status_code == 200
-    data = r.json()
-    assert data["version"] == 1 and data["exported_at"]
+    data = exported(client)
+    assert data["version"] == 2 and data["exported_at"]
     assert set(data) >= {"version", "exported_at", "cameras", "camera_map", "people_groups", "categories", "alarm_rules"}
     front = next(c for c in data["cameras"] if c["id"] == a)
     assert (front["label"], front["username"], front["password"], front["uid"]) == ("Front door", "admin", "s3cret!", "urn:a")
@@ -92,12 +107,12 @@ def test_the_settings_export_has_everything_and_is_for_managers_only(client):
     client.db.create_user("viewer", "x", surveillance_allowed=True)
     client.user["name"] = "viewer"
     assert client.get("/cameras/settings/export").status_code == 403
-    assert client.post("/cameras/settings/import", json=data).status_code == 403
+    assert client.post("/cameras/settings/import", **posted(data)).status_code == 403
 
 
 def test_the_settings_import_into_a_fresh_db_restores_them_with_new_ids(client, tmp_path):
     a, b, group, png = fill(client)
-    data = client.get("/cameras/settings/export").json()
+    data = exported(client)
     exported_rules = client.db.get_camera_alarm_rules()
 
     # a fresh hub whose ids differ: another camera and group first
@@ -114,7 +129,7 @@ def test_the_settings_import_into_a_fresh_db_restores_them_with_new_ids(client, 
     broker = CameraBroker(fresh, client.infrastructure, ImageStore(fresh, client.infrastructure, str(tmp_path / "fresh_images")))
     hub.app.state.db, hub.app.state.cameras = fresh, broker
 
-    r = client.post("/cameras/settings/import", json=data)
+    r = client.post("/cameras/settings/import", **posted(data))
     assert r.status_code == 200, r.text
     assert r.json() == {"cameras": 2, "cameras_added": 2, "people_groups": 1, "alarm_rules": 3, "alarm_situations": 3}
 
@@ -142,18 +157,18 @@ def test_the_settings_import_into_a_fresh_db_restores_them_with_new_ids(client, 
     assert rules[2]["camera_ids"] == [] and rules[2]["group_id"] is None
 
     # again: the same cameras are updated, not added twice
-    again = client.post("/cameras/settings/import", json=data).json()
+    again = client.post("/cameras/settings/import", **posted(data)).json()
     assert again["cameras_added"] == 0 and len(fresh.get_cameras()) == 3
 
 
 def test_legacy_single_kind_and_camera_export_still_imports_cleanly(client):
     fill(client)
-    data = client.get("/cameras/settings/export").json()
+    data = exported(client)
     data["alarm_rules"] = [
         {"enabled": True, "kind": "unknown_face", "camera_id": 999, "camera_uid": "urn:b", "camera_name": "Door",
          "category": "critical", "color": "#D32F2F"},
     ]
-    r = client.post("/cameras/settings/import", json=data)
+    r = client.post("/cameras/settings/import", **posted(data))
     assert r.status_code == 200, r.text
     door = next(c for c in client.db.get_cameras() if c["host"] == "10.0.0.6")
     rules = client.db.get_camera_alarm_rules()
@@ -162,10 +177,10 @@ def test_legacy_single_kind_and_camera_export_still_imports_cleanly(client):
 
 def test_an_invalid_settings_file_is_refused_and_changes_nothing(client):
     fill(client)
-    before = client.get("/cameras/settings/export").json()
+    before = exported(client)
     good = before
     bad_files = [
-        {**good, "version": 2},
+        {**good, "version": 3},
         {k: v for k, v in good.items() if k != "version"},
         {**good, "cameras": "none"},
         {**good, "cameras": [{"host": "1.2.3.4"}]},
@@ -177,9 +192,9 @@ def test_an_invalid_settings_file_is_refused_and_changes_nothing(client):
         [1, 2],
     ]
     for bad in bad_files:
-        assert client.post("/cameras/settings/import", json=bad).status_code == 400, bad
+        assert client.post("/cameras/settings/import", **posted(bad)).status_code == 400, bad
     assert client.post("/cameras/settings/import", content=b"not json").status_code == 400
-    after = client.get("/cameras/settings/export").json()
+    after = exported(client)
     for key in ("cameras", "people_groups", "categories", "alarm_rules"):
         assert after[key] == before[key]
 
