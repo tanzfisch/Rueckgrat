@@ -714,5 +714,17 @@
   "debug.detail_volumes": "ভলিউম",
   "protocols.kind_job": "জব",
   "protocols.kind_task": "টাস্ক",
-  "protocols.kind_companion": "সঙ্গী"
+  "protocols.kind_companion": "সঙ্গী",
+  "dash.clients_online": "অনলাইন ক্লায়েন্ট",
+  "dash.loading_clients": "ক্লায়েন্ট লোড হচ্ছে...",
+  "dash.no_clients_online": "কোনো ক্লায়েন্ট অনলাইন নেই",
+  "dash.unknown_client": "অজানা ক্লায়েন্ট",
+  "dash.client_chat": "চ্যাট",
+  "dash.client_surveillance": "নজরদারি",
+  "dash.client_user": "ব্যবহারকারী",
+  "dash.client_platform": "প্ল্যাটফর্ম",
+  "dash.client_ip": "IP",
+  "dash.connected_since": "সংযুক্ত হয়েছে",
+  "dash.last_seen": "সর্বশেষ দেখা",
+  "dash.platform_unknown": "অজানা"
 }

@@ -714,5 +714,17 @@
   "debug.detail_volumes": "volúmenes",
   "protocols.kind_job": "trabajo",
   "protocols.kind_task": "tarea",
-  "protocols.kind_companion": "compañero"
+  "protocols.kind_companion": "compañero",
+  "dash.clients_online": "Clientes en línea",
+  "dash.loading_clients": "Cargando clientes...",
+  "dash.no_clients_online": "No hay clientes en línea",
+  "dash.unknown_client": "Cliente desconocido",
+  "dash.client_chat": "Chat",
+  "dash.client_surveillance": "Vigilancia",
+  "dash.client_user": "Usuario",
+  "dash.client_platform": "Plataforma",
+  "dash.client_ip": "IP",
+  "dash.connected_since": "Conectado desde",
+  "dash.last_seen": "Visto por última vez",
+  "dash.platform_unknown": "Desconocida"
 }

@@ -35,6 +35,10 @@ class DashboardPage:
   .dash-node-grid { display: grid; gap: .9rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .dash-node-grid > p { grid-column: 1 / -1; }
   .dash-node { margin-bottom: 0; }
+  .dash-client .meta-line { margin-bottom: .3rem; }
+  .dash-client .meta-line:last-child { margin-bottom: 0; }
+  .dash-client-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .6rem; row-gap: .15rem; font-size: .85rem; }
+  .dash-client-rows .access-url { font-variant-numeric: tabular-nums; }
   .dash-node .meta-line { margin-bottom: .5rem; }
   table.svc-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
   table.svc-table th {
@@ -159,6 +163,13 @@ class DashboardPage:
         <a class="manage-link" href="/cluster">{{i18n:dash.manage_in_cluster}}</a>
       </div>
       <div id="dashNodeGrid" class="dash-node-grid"><p class="muted">{{i18n:dash.loading_nodes}}</p></div>
+    </section>
+
+    <section id="dashClients">
+      <div class="section-head">
+        <h2>{{i18n:dash.clients_online}}</h2>
+      </div>
+      <div id="dashClientGrid" class="dash-node-grid"><p class="muted">{{i18n:dash.loading_clients}}</p></div>
     </section>
 
     <section id="dashLlmTelemetry">
@@ -815,6 +826,51 @@ function renderDashNodes(nodes, gpuTelemetry) {
   updateDeployElapsed();
 }
 
+function dashClientApp(app) {
+  if (app === "chat") return tr("dash.client_chat");
+  if (app === "surveillance") return tr("dash.client_surveillance");
+  return tr("dash.unknown_client");
+}
+
+function dashClientPlatform(platform) {
+  const names = { linux: "Linux", windows: "Windows", android: "Android", macos: "macOS", ios: "iOS" };
+  return names[platform] || tr("dash.platform_unknown");
+}
+
+function dashClientRow(label, value) {
+  return '<span class="access-key">' + escapeHtml(label) + '</span><span class="access-url">' + escapeHtml(value) + '</span>';
+}
+
+function renderDashClients(clients) {
+  const grid = document.getElementById("dashClientGrid");
+  if (!grid) return;
+  if (!clients.length) {
+    grid.innerHTML = '<p class="muted">' + escapeHtml(tr("dash.no_clients_online")) + '</p>';
+    return;
+  }
+  if (hasSelectionInside(grid)) return;
+  grid.innerHTML = clients.map(c => {
+    const version = c.version ? ' <span class="muted">' + escapeHtml(c.version) + '</span>' : '';
+    return (
+      '<div class="node-card dash-node dash-client">' +
+        '<div class="node-head">' +
+          '<div>' +
+            '<span class="status-dot dot-ok"></span>' +
+            '<strong>' + escapeHtml(dashClientApp(c.app)) + '</strong>' + version +
+          '</div>' +
+        '</div>' +
+        '<div class="dash-client-rows">' +
+          dashClientRow(tr("dash.client_user"), c.username || "-") +
+          dashClientRow(tr("dash.client_platform"), dashClientPlatform(c.platform)) +
+          (c.ip ? dashClientRow(tr("dash.client_ip"), c.ip) : '') +
+          dashClientRow(tr("dash.connected_since"), dashLlmSeen(c.connected_since)) +
+          dashClientRow(tr("dash.last_seen"), dashLlmSeen(c.last_seen)) +
+        '</div>' +
+      '</div>'
+    );
+  }).join('');
+}
+
 function activityItem(label, value, sub) {
   return (
     '<div class="activity-item">' +
@@ -854,6 +910,7 @@ function renderDashboard(data) {
   const simulated = document.getElementById("dashSimulatedOffline");
   if (simulated) simulated.classList.toggle("hidden", !data.simulate_offline);
   renderDashNodes(data.nodes || [], data.gpu_telemetry || []);
+  renderDashClients(Array.isArray(data.clients) ? data.clients : []);
   renderDashLlmTelemetry(data.llm_telemetry);
   renderDashActivity(data.stats || {});
 }

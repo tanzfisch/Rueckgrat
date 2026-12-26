@@ -714,5 +714,17 @@
   "debug.detail_volumes": "वॉल्यूम",
   "protocols.kind_job": "जॉब",
   "protocols.kind_task": "कार्य",
-  "protocols.kind_companion": "साथी"
+  "protocols.kind_companion": "साथी",
+  "dash.clients_online": "ऑनलाइन क्लाइंट",
+  "dash.loading_clients": "क्लाइंट लोड हो रहे हैं...",
+  "dash.no_clients_online": "कोई क्लाइंट ऑनलाइन नहीं",
+  "dash.unknown_client": "अज्ञात क्लाइंट",
+  "dash.client_chat": "चैट",
+  "dash.client_surveillance": "निगरानी",
+  "dash.client_user": "उपयोगकर्ता",
+  "dash.client_platform": "प्लेटफ़ॉर्म",
+  "dash.client_ip": "IP",
+  "dash.connected_since": "इस समय से कनेक्टेड",
+  "dash.last_seen": "अंतिम बार देखा गया",
+  "dash.platform_unknown": "अज्ञात"
 }

@@ -69,6 +69,8 @@ class CamerasPage(ft.Container):
         self._cameras: list[dict] = []
         self._single: dict | None = None
         self._single_tile: CameraTile | None = None
+        self._single_content: ft.Control | None = None   # the single-camera view while it is the body, else None
+        self._user_left_single = False    # the user clicked Back from the camera on its own: a late save keeps the grid
         self._talk: TalkButton | None = None
         self._mute = ft.IconButton(ft.Icons.VOLUME_OFF, tooltip=t("cameras.listen"), on_click=self._mute_clicked)
         # #309 the optical zoom of the camera on its own, a slider from wide to tele, shown only when it has one (ONVIF PTZ zoom)
@@ -256,7 +258,7 @@ class CamerasPage(ft.Container):
         elif self._mode == self.MAP:
             self.show_map()
         else:
-            single = self._single if keep_view else None
+            single = self._single if keep_view and self._single_view_showing() else None
             fresh = next((c for c in cameras if single is not None and c.get("id") == single.get("id")), None)
             if fresh is not None:
                 self._show_single(fresh)
@@ -295,12 +297,29 @@ class CamerasPage(ft.Container):
                           snapshot=lambda: Hub.get_camera_snapshot(camera["id"]), on_click=on_click, status=status,
                           software_video_rendering=self._software_video_rendering)
 
+    def _single_view_showing(self) -> bool:
+        """whether the camera on its own is what Live shows now, and the user did not click Back from it"""
+        return (self._single is not None and self._single_content is not None
+                and self._body.content is self._single_content and not self._user_left_single)
+
+    def _back_to_grid(self):
+        """the Back arrow of the camera on its own: all cameras. a save of that camera still on its way does not open it
+        again when it finishes"""
+        self._user_left_single = True
+        self._show_grid()
+
+    def _open_single(self, camera: dict):
+        """the user clicked a camera in the grid: it on its own"""
+        self._user_left_single = False
+        self._show_single(camera)
+
     def _show_grid(self):
         self._single = None
+        self._single_content = None
         self._single_tile = None
         self._talk = None       # unmounted with the single view: it stops talking itself
         self._show_zoom(None)
-        self._live_tiles = [(camera["id"], self._tile(camera, "sub", lambda e, c=camera: self._show_single(c)))
+        self._live_tiles = [(camera["id"], self._tile(camera, "sub", lambda e, c=camera: self._open_single(c)))
                             for camera in self._cameras]
         self._body.content = self._live_grid()
         if not self._cameras:
@@ -462,6 +481,7 @@ class CamerasPage(ft.Container):
         if self._modes is not None:
             self._modes.selected = [self.LIVE]
         self._show_reload()
+        self._user_left_single = False
         self._show_single(camera)
 
     def show_timeline(self, list_view: bool = False):
@@ -864,7 +884,7 @@ class CamerasPage(ft.Container):
         self._talk = TalkButton(camera["id"], self._single_tile, self._show_info, on_error=self._show_error) if enabled else None
         self._show_mute()
         self._show_zoom(None)
-        controls = [ft.IconButton(ft.Icons.ARROW_BACK, tooltip=t("cameras.all_cameras"), on_click=lambda e: self._show_grid()),
+        controls = [ft.IconButton(ft.Icons.ARROW_BACK, tooltip=t("cameras.all_cameras"), on_click=lambda e: self._back_to_grid()),
                     ft.Text(camera.get("name", ""), size=18), ft.Container(expand=True)]
         if enabled:
             controls += [self._zoom_wide, self._zoom_slider, self._zoom_tele, self._mute, self._talk]
@@ -872,7 +892,8 @@ class CamerasPage(ft.Container):
             controls.append(ft.IconButton(ft.Icons.EDIT, tooltip=t("cameras.name_and_login"), on_click=lambda e: self._edit(camera)))
         bar = ft.Row(controls)
         self._single_tile.expand = True
-        self._body.content = ft.Column([bar, self._zoomable(self._single_tile)], expand=True)
+        self._single_content = ft.Column([bar, self._zoomable(self._single_tile)], expand=True)
+        self._body.content = self._single_content
         self._update()
         try:
             page = self.page
