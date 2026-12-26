@@ -118,7 +118,8 @@ def test_list_users_shows_permissions_without_password_hashes(client, db):
     assert users["martin"]["surveillance_manage_allowed"] is True
     assert users["guest"]["nsfw_allowed"] is False and users["guest"]["cameras_allowed"] is False
     assert users["guest"]["created_at"]
-    assert "password" not in res.text and "$argon2" not in res.text
+    assert '"password"' not in res.text and "$argon2" not in res.text
+    assert users["guest"]["no_password"] is False
     for user in data["users"]:
         assert "password" not in user
 
@@ -444,7 +445,8 @@ def test_invites_section_on_users_page_with_auto_saving_permissions(client, tmp_
                    "/api/cluster/invites", '"/permissions"', "only shown once"):
         assert marker in html, marker
     # the Invites section comes below the Users table
-    assert html.index('id="usersSection"') < html.index('id="createInviteSection"') < html.index('id="invitesSection"')
+    # the invite creation is part of the "Create user or invite" section at the top, the Invites list stays below the Users table
+    assert html.index('id="createInviteForm"') < html.index('id="usersSection"') < html.index('id="invitesSection"')
     script = script_of(html)
     change = script[script.index('document.getElementById("invitesBody").addEventListener("change"'):]
     change = change[:change.index("});") + 3]

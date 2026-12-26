@@ -603,5 +603,7 @@
   "settings.preferences.github_token_configured": "Jeton GitHub configuré sur le Hub",
   "settings.preferences.github_token_none": "Aucun jeton GitHub configuré",
   "settings.preferences.github_token_clear": "supprimer le jeton",
-  "settings.preferences.github_token_not_saved": "Jeton GitHub non enregistré"
+  "settings.preferences.github_token_not_saved": "Jeton GitHub non enregistré",
+  "camera_transfer.export_warning": "Le fichier exporté contient les mots de passe de vos caméras en clair et des données biométriques (les visages et les caractéristiques faciales des personnes connues). Conservez-le en lieu sûr et ne le partagez pas publiquement.",
+  "camera_transfer.export_btn": "Exporter"
 }

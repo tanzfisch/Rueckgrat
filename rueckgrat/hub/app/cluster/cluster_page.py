@@ -23,10 +23,10 @@ class ClusterPage:
             </div>
             <span class="muted source-branch-hint hidden">{{i18n:cluster.branch_picker_unavailable}}</span>
           </label>
-          <label class="field">{{i18n:cluster.local_source_node}}
+          <label class="field"><span class="field-label-line">{{i18n:cluster.local_source_node}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.local_source_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.local_source_help}}</span></button></span>
             <select id="setLocalSourceNodeId"></select>
           </label>
-          <label class="field">{{i18n:cluster.local_source_dir}}
+          <label class="field"><span class="field-label-line">{{i18n:cluster.local_source_dir}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.local_source_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.local_source_help}}</span></button></span>
             <div class="row" style="gap:.4rem;align-items:center">
               <input id="setLocalSourceDir" placeholder="/path/to/Rueckgrat" style="flex:1">
               <button id="clearLocalSourceBtn" type="button" class="secondary hidden" onclick="clearLocalSourceDir()">{{i18n:common.clear}}</button>
@@ -34,12 +34,6 @@ class ClusterPage:
           </label>
         </div>
         <div id="localSourceBadge" class="msg ok hidden" style="margin-top:.5rem"></div>
-        <h2 style="margin-top:1.1rem">{{i18n:cluster.agent_self_update}}</h2>
-        <div class="row" style="margin-top:.6rem;gap:.6rem;align-items:center">
-          <span class="muted">{{i18n:cluster.agent_self_update_hint}}</span>
-          <button id="updateAllAgentsBtn" type="button" class="secondary" onclick="updateAgents()">{{i18n:dash.update_all_agents}}</button>
-          <span id="agentUpdateMsg" class="msg" style="margin:0"></span>
-        </div>
         <details class="adv-group">
           <summary>{{i18n:cluster.group_hub_access}}</summary>
           <div class="adv-grid adv-grid-access">
@@ -68,10 +62,9 @@ class ClusterPage:
           <div class="adv-check">
             <label class="adv-check-row" for="advAllowInternetHubManager">
               <input id="advAllowInternetHubManager" type="checkbox">
-              <span>{{i18n:cluster.allow_internet_hub_mgr}}</span>
+              <span>{{i18n:cluster.allow_internet_hub_mgr}}</span> <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.allow_internet_hub_mgr_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.allow_internet_hub_mgr_help}}</span></button>
               <span id="internetHubManagerMsg" class="msg autosave-msg" style="margin:0"></span>
             </label>
-            <span class="muted adv-check-help">{{i18n:cluster.allow_internet_hub_mgr_help}}</span>
           </div>
         </details>
 
@@ -111,19 +104,19 @@ class ClusterPage:
             <label class="field">{{i18n:cluster.maint_end}}
               <input id="advMaintEnd" placeholder="05:00">
             </label>
-            <label class="field">{{i18n:cluster.maint_batch}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.maint_batch}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.maint_batch_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.maint_batch_help}}</span></button></span>
               <input id="advMaintBatch" type="number" min="1" placeholder="50">
             </label>
-            <label class="field">{{i18n:cluster.maint_interval}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.maint_interval}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.maint_daytime_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.maint_daytime_help}}</span></button></span>
               <input id="advMaintInterval" type="number" min="0" placeholder="15">
             </label>
-            <label class="field">{{i18n:cluster.maint_small_batch}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.maint_small_batch}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.maint_daytime_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.maint_daytime_help}}</span></button></span>
               <input id="advMaintSmallBatch" type="number" min="1" placeholder="10">
             </label>
             <label class="field">{{i18n:cluster.tasks_max}}
               <input id="advTasksMax" type="number" min="1" placeholder="20">
             </label>
-            <label class="field">{{i18n:cluster.tasks_min_interval}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.tasks_min_interval}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.tasks_min_interval_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.tasks_min_interval_help}}</span></button></span>
               <input id="advTasksMinInterval" type="number" min="1" placeholder="15">
             </label>
           </div>
@@ -132,7 +125,7 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_file_sharing}}</summary>
           <div class="adv-grid">
-            <label class="field">{{i18n:cluster.file_share_kind}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.file_share_kind}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.file_share_kind_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.file_share_kind_help}}</span></button></span>
               <select id="advFileShare">
                 <option value="none">{{i18n:common.opt_none}}</option>
                 <option value="webdav">webdav</option>
@@ -151,15 +144,15 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_jobs}}</summary>
           <div class="adv-grid">
-            <label class="field">{{i18n:cluster.job_max_calls}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.job_max_calls}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.job_limits_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.job_limits_help}}</span></button></span>
               <input id="advJobCalls" type="number" min="1" placeholder="1000">
             </label>
-            <label class="field">{{i18n:cluster.job_max_minutes}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.job_max_minutes}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.job_limits_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.job_limits_help}}</span></button></span>
               <input id="advJobMinutes" type="number" min="1" placeholder="480">
             </label>
-            <label class="field">{{i18n:cluster.job_json_mode}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.job_json_mode}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.job_json_mode_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.job_json_mode_help}}</span></button></span>
               <select id="advJobJson">
-                <option value="true">{{i18n:common.opt_true}}</option>
+                <option value="true">{{i18n:cluster.job_json_true}}</option>
                 <option value="false">{{i18n:common.opt_false}}</option>
               </select>
             </label>
@@ -169,13 +162,13 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_sandbox}}</summary>
           <div class="adv-grid">
-            <label class="field">{{i18n:cluster.sandbox_runtime}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.sandbox_runtime}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.sandbox_runtime_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.sandbox_runtime_help}}</span></button></span>
               <input id="advSandboxRuntime" placeholder="runsc">
             </label>
-            <label class="field">{{i18n:cluster.sandbox_idle}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.sandbox_idle}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.sandbox_idle_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.sandbox_idle_help}}</span></button></span>
               <input id="advSandboxIdle" type="number" min="1" placeholder="1440">
             </label>
-            <label class="field">{{i18n:cluster.sandbox_backup_mb}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.sandbox_backup_mb}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.sandbox_backup_mb_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.sandbox_backup_mb_help}}</span></button></span>
               <input id="advSandboxBackupMb" type="number" min="0" placeholder="0">
             </label>
           </div>
@@ -193,18 +186,107 @@ class ClusterPage:
         <details class="adv-group">
           <summary>{{i18n:cluster.group_cameras}}</summary>
           <div class="adv-grid">
-            <label class="field">{{i18n:cluster.camera_event_days}}
-              <input id="advCamEventDays" type="number" min="1" placeholder="14">
-            </label>
-            <label class="field">{{i18n:cluster.camera_detection}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.camera_detection}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.camera_detection_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.camera_detection_help}}</span></button></span>
               <select id="advCamDetection">
                 <option value="true">{{i18n:common.opt_true}}</option>
                 <option value="false">{{i18n:common.opt_false}}</option>
               </select>
             </label>
-            <label class="field">{{i18n:cluster.go2rtc_port}}
+            <label class="field"><span class="field-label-line">{{i18n:cluster.go2rtc_port}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.go2rtc_port_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.go2rtc_port_help}}</span></button></span>
               <input id="advGo2rtcPort" type="number" min="1" max="65535" placeholder="1984">
             </label>
+          </div>
+        </details>
+
+        <details class="adv-group">
+          <summary>{{i18n:cluster.group_storage}}</summary>
+          <div class="storage-limits">
+            <div class="storage-limits-head" aria-hidden="true">
+              <span></span>
+              <span>{{i18n:cluster.storage_col_days}}</span>
+              <span>{{i18n:cluster.storage_col_mb}}</span>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_camera}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_camera_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_camera_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorCamDays" type="number" min="0" placeholder="14">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorCamMb" type="number" min="0" placeholder="20480">
+              </label>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_chats}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_chats_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_chats_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorChatsDays" type="number" min="0" placeholder="365">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorChatsMb" type="number" min="0" placeholder="10240">
+              </label>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_transcripts}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_transcripts_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_transcripts_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorTranscriptsDays" type="number" min="0" placeholder="365">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorTranscriptsMb" type="number" min="0" placeholder="2048">
+              </label>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_analytics}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_analytics_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_analytics_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorAnalyticsDays" type="number" min="0" placeholder="90">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorAnalyticsMb" type="number" min="0" placeholder="200">
+              </label>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_calendar}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_calendar_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_calendar_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorCalendarDays" type="number" min="0" placeholder="90">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorCalendarMb" type="number" min="0" placeholder="50">
+              </label>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_memories}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_memories_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_memories_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorMemoriesDays" type="number" min="0" placeholder="3650">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorMemoriesMb" type="number" min="0" placeholder="500">
+              </label>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_sandbox}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_sandbox_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_sandbox_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorSandboxDays" type="number" min="0" placeholder="30">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorSandboxMb" type="number" min="0" placeholder="5120">
+              </label>
+            </div>
+            <div class="storage-limits-row">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_map_tiles}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_map_tiles_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_map_tiles_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_days}}</span>
+                <input id="advStorMapTilesDays" type="number" min="0" placeholder="30">
+              </label>
+              <label class="field"><span class="storage-limits-label">{{i18n:cluster.storage_col_mb}}</span>
+                <input id="advStorMapTilesMb" type="number" min="0" placeholder="500">
+              </label>
+            </div>
+            <div class="storage-limits-row storage-limits-warn">
+              <span class="storage-limits-topic field-label-line">{{i18n:cluster.storage_row_warn}} <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.storage_warn_help}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.storage_warn_help}}</span></button></span>
+              <label class="field"><span class="storage-limits-label storage-limits-unit">{{i18n:cluster.storage_warn_pct}}</span>
+                <input id="advStorWarnPct" type="number" min="0" max="100" placeholder="10">
+              </label>
+              <label class="field"><span class="storage-limits-label storage-limits-unit">{{i18n:cluster.storage_warn_gb}}</span>
+                <input id="advStorWarnGb" type="number" min="0" placeholder="20">
+              </label>
+            </div>
           </div>
         </details>
 
@@ -242,8 +324,7 @@ class ClusterPage:
       <div id="setupNomad" class="nomad-setup" style="margin-top:.9rem;padding:.7rem .9rem;border:1px solid var(--border, #334155);border-radius:8px">
         <div class="row" style="gap:.5rem;align-items:center">
           <input type="checkbox" id="nomadEnabled" style="width:auto">
-          <label for="nomadEnabled" style="font-weight:600">{{i18n:cluster.nomad_title}}</label>
-          <span class="muted" style="font-size:.85rem">{{i18n:cluster.nomad_desc}}</span>
+          <label for="nomadEnabled" style="font-weight:600">{{i18n:cluster.nomad_title}}</label> <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.nomad_desc}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.nomad_desc}}</span></button>
         </div>
         <div id="nomadFields" class="nomad-fields hidden">
           <label class="field nomad-url-field">{{i18n:cluster.nomad_url}}
@@ -258,8 +339,7 @@ class ClusterPage:
       <div id="setupCloudflare" class="nomad-setup" style="margin-top:.9rem;padding:.7rem .9rem;border:1px solid var(--border, #334155);border-radius:8px">
         <div class="row" style="gap:.5rem;align-items:center">
           <input type="checkbox" id="advCfEnabled" style="width:auto">
-          <label for="advCfEnabled" style="font-weight:600">{{i18n:cluster.cloudflare_title}}</label>
-          <span class="muted" style="font-size:.85rem">{{i18n:cluster.cloudflare_desc}}</span>
+          <label for="advCfEnabled" style="font-weight:600">{{i18n:cluster.cloudflare_title}}</label> <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.cloudflare_desc}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.cloudflare_desc}}</span></button>
         </div>
         <div id="cfFields" class="nomad-fields hidden">
           <label class="field cf-host-field">{{i18n:cluster.public_hostname}}
@@ -393,7 +473,6 @@ async function doSaveClusterName() {
 }
 
 async function updateAgents(nodeId) {
-  const msg = document.getElementById("agentUpdateMsg");
   if (!nodeId && !confirm(tr("dash.confirm_update_agents"))) return;
   try {
     const res = await apiFetch("/api/cluster/agents/update", {
@@ -404,9 +483,9 @@ async function updateAgents(nodeId) {
     const text = nodes.length
       ? tr("cluster.agent_update_queued", { version: nodes[0].version, nodes: nodes.map(n => n.hostname || n.node_id).join(", ") })
       : tr("cluster.no_nodes_to_update");
-    if (msg) { msg.className = "msg ok"; msg.textContent = text; } else { alert(text); }
+    alert(text);
   } catch (err) {
-    if (msg) { msg.className = "msg err"; msg.textContent = err.message; } else { alert(tr("cluster.agent_update_failed", { err: err.message })); }
+    alert(tr("cluster.agent_update_failed", { err: err.message }));
   }
 }
 let hfTokenSet = false;
@@ -516,9 +595,26 @@ function renderSettings(s) {
   setVal("advSandboxIdle", adv.sandbox_idle_minutes ?? 1440);
   setVal("advSandboxBackupMb", adv.sandbox_backup_max_mb ?? 0);
   setVal("advIndexMaxKb", adv.index_max_kb ?? 256);
-  setVal("advCamEventDays", adv.camera_event_days ?? 14);
   setVal("advCamDetection", adv.camera_detection || "true");
   setVal("advGo2rtcPort", adv.go2rtc_api_port ?? 1984);
+  setVal("advStorCamDays", adv.storage_camera_days ?? 14);
+  setVal("advStorCamMb", adv.storage_camera_max_mb ?? 20480);
+  setVal("advStorChatsDays", adv.storage_chats_days ?? 365);
+  setVal("advStorChatsMb", adv.storage_chats_max_mb ?? 10240);
+  setVal("advStorTranscriptsDays", adv.storage_transcripts_days ?? 365);
+  setVal("advStorTranscriptsMb", adv.storage_transcripts_max_mb ?? 2048);
+  setVal("advStorAnalyticsDays", adv.storage_analytics_days ?? 90);
+  setVal("advStorAnalyticsMb", adv.storage_analytics_max_mb ?? 200);
+  setVal("advStorCalendarDays", adv.storage_calendar_days ?? 90);
+  setVal("advStorCalendarMb", adv.storage_calendar_max_mb ?? 50);
+  setVal("advStorMemoriesDays", adv.storage_memories_days ?? 3650);
+  setVal("advStorMemoriesMb", adv.storage_memories_max_mb ?? 500);
+  setVal("advStorSandboxDays", adv.storage_sandbox_days ?? 30);
+  setVal("advStorSandboxMb", adv.storage_sandbox_max_mb ?? 5120);
+  setVal("advStorMapTilesDays", adv.storage_map_tiles_days ?? 30);
+  setVal("advStorMapTilesMb", adv.storage_map_tiles_max_mb ?? 500);
+  setVal("advStorWarnPct", adv.storage_warn_free_pct ?? 10);
+  setVal("advStorWarnGb", adv.storage_warn_free_gb ?? 20);
 }
 
 function renderPeerCard(peer, prefix) {
@@ -1003,8 +1099,8 @@ function renderSetup(features, nodes, activeRoles) {
         '<div class="tree-item">' +
         '<div class="tree-child" data-role="' + rid + '" data-feature="' + fid + '">' +
           '<input type="checkbox" id="svc_' + rid + '" data-role="' + rid + '" ' + (checked ? "checked" : "") + '>' +
-          '<label class="service-name" for="svc_' + rid + '"><span class="role-dot" style="background:' + roleColor(sv.id) + '"></span>' + escapeHtml(serviceLabel(sv.id)) + '</label>' +
-          '<span class="service-desc" title="' + escapeHtml(serviceDescription(sv)) + '">' + escapeHtml(serviceDescription(sv)) + '</span>' +
+          '<label class="service-name" for="svc_' + rid + '"><span class="role-dot" style="background:' + roleColor(sv.id) + '"></span>' + escapeHtml(serviceLabel(sv.id)) +
+          (serviceDescription(sv) ? ' ' + infoHintHtml(serviceDescription(sv)) : "") + '</label>' +
           '<span class="resource-hint">' + escapeHtml(roleResourceHint(sv.id, estimates)) + '</span>' +
           '<select class="node-select" id="svcnode_' + rid + '" data-role="' + rid + '" ' + (checked ? "" : "disabled") + '>' + opts + '</select>' +
           renderServiceModels(sv.id, checked, draftModels) +
@@ -1022,7 +1118,7 @@ function renderSetup(features, nodes, activeRoles) {
           '<input type="checkbox" class="feature-check" id="feat_' + fid + '" data-feature="' + fid + '">' +
           '<span class="tree-title">' +
             '<label class="feature-name" for="feat_' + fid + '">' + escapeHtml(featureLabel(f)) + '</label>' +
-            '<span class="role-desc">' + escapeHtml(featureDescription(f)) + '</span>' +
+            (featureDescription(f) ? infoHintHtml(featureDescription(f)) : "") +
           '</span>' +
           '<span class="tree-summary" id="featsum_' + fid + '"></span>' +
         '</div>' +
@@ -2005,9 +2101,26 @@ async function doSaveAdvancedSettings() {
     sandbox_idle_minutes: val("advSandboxIdle"),
     sandbox_backup_max_mb: val("advSandboxBackupMb"),
     index_max_kb: val("advIndexMaxKb"),
-    camera_event_days: val("advCamEventDays"),
     camera_detection: val("advCamDetection"),
     go2rtc_api_port: val("advGo2rtcPort"),
+    storage_camera_days: val("advStorCamDays"),
+    storage_camera_max_mb: val("advStorCamMb"),
+    storage_chats_days: val("advStorChatsDays"),
+    storage_chats_max_mb: val("advStorChatsMb"),
+    storage_transcripts_days: val("advStorTranscriptsDays"),
+    storage_transcripts_max_mb: val("advStorTranscriptsMb"),
+    storage_analytics_days: val("advStorAnalyticsDays"),
+    storage_analytics_max_mb: val("advStorAnalyticsMb"),
+    storage_calendar_days: val("advStorCalendarDays"),
+    storage_calendar_max_mb: val("advStorCalendarMb"),
+    storage_memories_days: val("advStorMemoriesDays"),
+    storage_memories_max_mb: val("advStorMemoriesMb"),
+    storage_sandbox_days: val("advStorSandboxDays"),
+    storage_sandbox_max_mb: val("advStorSandboxMb"),
+    storage_map_tiles_days: val("advStorMapTilesDays"),
+    storage_map_tiles_max_mb: val("advStorMapTilesMb"),
+    storage_warn_free_pct: val("advStorWarnPct"),
+    storage_warn_free_gb: val("advStorWarnGb"),
     caddy_enabled: val("advCaddyEnabled"),
     caddy_https_port: val("advCaddyHttpsPort"),
     caddy_http_port: val("advCaddyHttpPort"),
@@ -2172,11 +2285,26 @@ setInterval(updateDeployElapsed, 1000);
   .adv-grid > .field > input, .adv-grid > .field > select { width: 100%; box-sizing: border-box; }
   .adv-grid > .field-span2 { grid-column: span 2; }
   @media (max-width: 560px) { .adv-grid > .field-span2 { grid-column: auto; } }
+  /* Storage & retention: one row per topic, the topic name beside its age and size inputs in two shared columns */
+  .storage-limits { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: .55rem 1rem; align-items: center; margin-top: .65rem; }
+  .storage-limits-head, .storage-limits-row { display: contents; }
+  .storage-limits-head > span { font-size: .82rem; color: var(--muted); }
+  .storage-limits-topic { font-size: .88rem; color: var(--text); }
+  .storage-limits-row > .field > input { width: 100%; box-sizing: border-box; }
+  /* column headers name the inputs on wide screens; each input keeps its own label for narrow screens and screen readers */
+  .storage-limits-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .storage-limits-unit { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .storage-limits-warn { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: end; margin-top: .35rem; padding-top: .8rem; border-top: 1px solid var(--border); }
+  @media (max-width: 720px) {
+    .storage-limits { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .storage-limits-head { display: none; }
+    .storage-limits-topic { grid-column: 1 / -1; }
+    .storage-limits-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+  }
   /* checkbox option on its own full-width row below the inputs */
   .adv-check { margin-top: .9rem; display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
   .adv-check-row { display: flex; flex-direction: row; align-items: center; gap: .45rem; font-size: .9rem; color: var(--text); cursor: pointer; }
   .adv-check-row > input[type=checkbox] { width: auto; margin: 0; }
-  .adv-check-help { font-size: .82rem; padding-left: 1.45rem; }
   a.peer-url { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   a.peer-url:hover { color: var(--text); }
   /* the source URL shares its row with the branch picker, so it gets the full row and the URL stays readable */

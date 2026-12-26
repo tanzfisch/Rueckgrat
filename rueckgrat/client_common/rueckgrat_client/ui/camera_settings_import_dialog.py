@@ -1,3 +1,7 @@
+import io
+import json
+import tarfile
+
 import flet as ft
 from ..common.i18n import t
 
@@ -42,8 +46,33 @@ class CameraSettingsImportDialog(AppDialog):
         def count(key, one, many):
             n = len(data.get(key) or []) if isinstance(data.get(key) or [], list) else 0
             return f"{n} {one if n == 1 else many}"
-        return ", ".join([count("cameras", "camera", "cameras"), count("people_groups", "group of people", "groups of people"),
-                          count("alarm_rules", "alarm rule", "alarm rules")])
+        parts = [count("cameras", "camera", "cameras"), count("people_groups", "group of people", "groups of people"),
+                 count("alarm_rules", "alarm rule", "alarm rules")]
+        if "people" in data:     # #329 the .tar.gz with the known people
+            parts.append(count("people", "known person", "known people"))
+        return ", ".join(parts)
+
+    @staticmethod
+    def read(raw: bytes) -> tuple[dict | None, bytes | None]:
+        """#329 a chosen file: (what is in it, the bytes to send to the hub). the .tar.gz export: its settings.json with
+        the known people of people.json under "people"; an older json export: the json. (None, None) if it is neither"""
+        if raw[:2] == b"\x1f\x8b":
+            try:
+                with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+                    names = tar.getnames()
+                    if "settings.json" not in names:
+                        return None, None
+                    data = json.loads(tar.extractfile("settings.json").read().decode("utf-8"))
+                    if "people.json" in names and isinstance(data, dict):
+                        people = json.loads(tar.extractfile("people.json").read().decode("utf-8"))
+                        data["people"] = people.get("people") if isinstance(people, dict) else []
+            except (tarfile.TarError, OSError, EOFError, ValueError, UnicodeDecodeError, AttributeError):
+                return None, None
+            return data, raw
+        try:
+            return json.loads(raw.decode("utf-8")), raw
+        except (ValueError, UnicodeDecodeError):
+            return None, None
 
     @staticmethod
     def problem(data) -> str | None:

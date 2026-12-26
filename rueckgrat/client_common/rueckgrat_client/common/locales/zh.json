@@ -603,5 +603,7 @@
   "settings.preferences.github_token_configured": "已在 Hub 上配置 GitHub 令牌",
   "settings.preferences.github_token_none": "未配置 GitHub 令牌",
   "settings.preferences.github_token_clear": "移除令牌",
-  "settings.preferences.github_token_not_saved": "GitHub 令牌未保存"
+  "settings.preferences.github_token_not_saved": "GitHub 令牌未保存",
+  "camera_transfer.export_warning": "导出的文件包含明文的摄像头密码以及生物识别数据（已知人员的面部和面部特征）。请妥善保管，不要公开分享。",
+  "camera_transfer.export_btn": "导出"
 }

@@ -109,8 +109,40 @@ class DashboardPage:
   .update-row-actions { flex: 0 0 auto; display: flex; align-items: center; gap: .5rem; }
   .update-row-actions button { padding: .42rem .9rem; font-size: .86rem; white-space: nowrap; }
   .update-row-actions button:disabled { opacity: .6; cursor: default; }
+  .storage-card.has-warning { border-color: #92681a; background: rgba(245, 158, 11, .06); }
+  .storage-warn-banner {
+    margin-bottom: .75rem; padding: .5rem .75rem; border-radius: 8px;
+    border: 1px solid #92681a; background: rgba(245, 158, 11, .12);
+    color: #fbbf24; font-size: .86rem;
+  }
+  table.storage-table th.num, table.storage-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .storage-nodes {
+    margin-top: .85rem; padding-top: .75rem; border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content max-content;
+    column-gap: .6rem; row-gap: .45rem; align-items: center; font-size: .84rem;
+  }
+  .storage-node-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
+  .storage-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; max-width: 160px; }
+  .storage-node-status { white-space: nowrap; }
+  .storage-node-val { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .storage-low-pill {
+    display: inline-block; padding: .08rem .45rem; border-radius: 999px;
+    font-size: .74rem; border: 1px solid #92681a; color: #fbbf24; background: rgba(245, 158, 11, .15);
+  }
   @media (max-width: 900px) {
     .dash-node-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 720px) {
+    .storage-nodes { grid-template-columns: minmax(0, 1fr); row-gap: .6rem; }
+    .storage-node-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "name status" "bar bar" "val val";
+      row-gap: .25rem;
+    }
+    .storage-node-name { grid-area: name; max-width: none; }
+    .storage-node-row > .gpu-bar { grid-area: bar; }
+    .storage-node-val { grid-area: val; text-align: left; }
+    .storage-node-status { grid-area: status; justify-self: end; }
   }
 """
 
@@ -163,6 +195,14 @@ class DashboardPage:
         <a class="manage-link" href="/cluster">{{i18n:dash.manage_in_cluster}}</a>
       </div>
       <div id="dashNodeGrid" class="dash-node-grid"><p class="muted">{{i18n:dash.loading_nodes}}</p></div>
+    </section>
+
+    <section id="dashStorage" class="storage-card">
+      <div class="section-head">
+        <h2>{{i18n:dash.storage}}</h2>
+        <a class="manage-link" href="/cluster#advanced">{{i18n:dash.storage_configure}}</a>
+      </div>
+      <div id="dashStorageBody"><p class="muted">{{i18n:dash.loading_storage}}</p></div>
     </section>
 
     <section id="dashClients">
@@ -899,6 +939,118 @@ function renderDashActivity(stats) {
     activityItem(escapeHtml(tr("dash.memory_summaries")), memValue, memSub);
 }
 
+
+function fmtStorageBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  if (n < 1024) return Math.round(n) + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+  return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+}
+
+function fmtStorageLimitMb(mb) {
+  const n = Number(mb || 0);
+  if (n <= 0) return "";
+  if (n >= 1024 && n % 1024 === 0) return (n / 1024) + " GB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " GB";
+  return n + " MB";
+}
+
+function fmtStorageDate(epoch) {
+  if (epoch === null || epoch === undefined || !Number.isFinite(Number(epoch))) return "—";
+  try {
+    return new Date(Number(epoch) * 1000).toISOString().slice(0, 10);
+  } catch (_) {
+    return "—";
+  }
+}
+
+function fmtStorageLimits(k) {
+  const parts = [];
+  if (k.limit_days > 0) parts.push(tr("dash.storage_days_short", { days: k.limit_days }));
+  if (k.limit_max_mb > 0) {
+    let sz = fmtStorageLimitMb(k.limit_max_mb);
+    if (k.scope === "per_user") sz = tr("dash.storage_per_user", { size: sz });
+    else if (k.scope === "per_contact") sz = tr("dash.storage_per_contact", { size: sz });
+    parts.push(sz);
+  }
+  return parts.length ? parts.join(" · ") : tr("dash.storage_no_limit");
+}
+
+function renderDashStorage(storage) {
+  const card = document.getElementById("dashStorage");
+  const body = document.getElementById("dashStorageBody");
+  if (!card || !body) return;
+  if (!storage || !Array.isArray(storage.kinds)) {
+    card.classList.remove("has-warning");
+    body.innerHTML = '<p class="muted">' + escapeHtml(tr("dash.storage_unavailable")) + "</p>";
+    return;
+  }
+  const hasWarn = Boolean(storage.has_low_disk);
+  card.classList.toggle("has-warning", hasWarn);
+
+  const parts = [];
+  const lowNodes = (storage.nodes || []).filter(n => n.low_disk);
+  if (lowNodes.length) {
+    const names = lowNodes.map(n => {
+      const free = n.disk_free_gb !== null && n.disk_free_gb !== undefined ? fmtGb(n.disk_free_gb) + " GB" : "—";
+      const pct = n.disk_free_pct !== null && n.disk_free_pct !== undefined ? (n.disk_free_pct + "%") : "";
+      return n.hostname + " (" + free + (pct ? ", " + pct : "") + ")";
+    }).join(", ");
+    parts.push('<div class="storage-warn-banner">' + escapeHtml(tr("dash.storage_low_disk_warn", { nodes: names })) + "</div>");
+  }
+
+  const rows = storage.kinds.map(k => (
+    "<tr>" +
+      "<td>" + escapeHtml(tr("dash.storage_kind_" + k.kind)) + "</td>" +
+      '<td class="num">' + escapeHtml(fmtStorageBytes(k.bytes)) + "</td>" +
+      '<td class="num">' + escapeHtml(String(k.items ?? 0)) + "</td>" +
+      '<td class="num muted">' + escapeHtml(fmtStorageDate(k.oldest_at)) + "</td>" +
+      '<td class="muted">' + escapeHtml(fmtStorageLimits(k)) + "</td>" +
+    "</tr>"
+  )).join("");
+
+  parts.push(
+    '<table class="svc-table storage-table">' +
+      "<thead><tr>" +
+        "<th>" + escapeHtml(tr("dash.storage_col_kind")) + "</th>" +
+        '<th class="num">' + escapeHtml(tr("dash.storage_col_size")) + "</th>" +
+        '<th class="num">' + escapeHtml(tr("dash.storage_col_items")) + "</th>" +
+        '<th class="num">' + escapeHtml(tr("dash.storage_col_oldest")) + "</th>" +
+        "<th>" + escapeHtml(tr("dash.storage_col_limits")) + "</th>" +
+      "</tr></thead>" +
+      "<tbody>" + rows + "</tbody>" +
+    "</table>"
+  );
+
+  const nodes = Array.isArray(storage.nodes) ? storage.nodes : [];
+  if (nodes.length) {
+    const nodeRows = nodes.map(n => {
+      const hasDisk = n.disk_total_gb !== null && n.disk_total_gb !== undefined && n.disk_free_gb !== null && n.disk_free_gb !== undefined && n.disk_total_gb > 0;
+      const usedPct = hasDisk ? Math.max(0, Math.min(100, ((n.disk_total_gb - n.disk_free_gb) / n.disk_total_gb) * 100)) : null;
+      const bar = usedPct === null
+        ? '<div class="gpu-bar"></div>'
+        : '<div class="gpu-bar"><span class="' + (n.low_disk || usedPct >= 90 ? "hot" : "") + '" style="width:' + usedPct.toFixed(1) + '%"></span></div>';
+      const val = hasDisk
+        ? escapeHtml(tr("dash.storage_node_free", { free: fmtGb(n.disk_free_gb), total: fmtGb(n.disk_total_gb), pct: n.disk_free_pct }))
+        : '<span class="muted">&mdash;</span>';
+      const status = n.low_disk ? '<span class="storage-low-pill">' + escapeHtml(tr("dash.storage_low_badge")) + "</span>" : "";
+      return (
+        '<div class="storage-node-row">' +
+          '<div class="storage-node-name" title="' + escapeHtml(n.hostname) + '">' + escapeHtml(n.hostname) + "</div>" +
+          bar +
+          '<div class="storage-node-val">' + val + "</div>" +
+          '<div class="storage-node-status">' + status + "</div>" +
+        "</div>"
+      );
+    }).join("");
+    parts.push('<div class="storage-nodes">' + nodeRows + "</div>");
+  }
+
+  body.innerHTML = parts.join("");
+}
+
 function renderDashboard(data) {
   dashData = data;
   const cname = (data.cluster && data.cluster.name) || "";
@@ -910,6 +1062,7 @@ function renderDashboard(data) {
   const simulated = document.getElementById("dashSimulatedOffline");
   if (simulated) simulated.classList.toggle("hidden", !data.simulate_offline);
   renderDashNodes(data.nodes || [], data.gpu_telemetry || []);
+  renderDashStorage(data.storage || null);
   renderDashClients(Array.isArray(data.clients) ? data.clients : []);
   renderDashLlmTelemetry(data.llm_telemetry);
   renderDashActivity(data.stats || {});

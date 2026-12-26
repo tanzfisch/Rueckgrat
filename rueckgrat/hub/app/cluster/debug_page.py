@@ -60,11 +60,10 @@ class DebugPage:
 
     _CONTENT = r"""    <section id="debugOffline">
       <div class="dbg-head"><h2>{{i18n:debug.offline_title}}</h2><span class="dbg-state" id="offlineState"></span></div>
-      <p class="dbg-hint">{{i18n:debug.offline_hint}}</p>
       <label class="dbg-switch">
         <input type="checkbox" id="offlineToggle" disabled>
         <span class="track"></span>
-        <span id="offlineLabel">{{i18n:debug.offline_label}}</span>
+        <span id="offlineLabel">{{i18n:debug.offline_label}}</span> <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:debug.offline_hint}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:debug.offline_hint}}</span></button>
       </label>
     </section>
 
@@ -198,6 +197,9 @@ function maintCounts(status) {
   if ("stale" in status) {
     const volumes = status.volumes || 0;
     return { done: String(Math.max(0, volumes - (status.stale || 0))), waiting: String(status.stale || 0), details: details };
+  }
+  if ("kinds" in status) {
+    return { done: dbgDash(status.removed), waiting: dbgDash(status.kinds), details: details };
   }
   return { done: "-", waiting: "-", details: details };
 }
