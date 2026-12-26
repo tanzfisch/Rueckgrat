@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.59.0
+------
+
+- Hub Management Dashboard: the "Clients Online" card is now a compact table with one row per connected app: status dot, client, user, IP, connected since and last seen, in the order the apps connected. On narrow screens the two time columns are hidden. Each app (Chat, Surveillance) now sends the hub one identifying string on its websocket connection, for example `Chat 0.58.0 | Linux (Debian 13) | devbox` (app, release, operating system and hostname), and the hub stores and shows that string as it is without interpreting it. Every connection is its own row, so Chat and Surveillance on the same computer show as two rows. Apps from older releases that do not send the string are shown as "Unknown client". The node agents do not use this connection (they report with heartbeats) and are not listed here; they stay on the node cards
+
 0.58.0
 ------
 
