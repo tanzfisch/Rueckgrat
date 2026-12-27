@@ -82,6 +82,11 @@ async def lifespan(app: FastAPI):
     
     app.state.db = ChatDB(DB_PATH)
     app.state.cluster = ClusterManager(app.state.db)
+    SandboxVolume.configure(
+        app.state.db,
+        app.state.infrastructure,
+        headroom_provider=app.state.cluster.get_sandbox_node_headroom,
+    )
     # #326 usage analytics: logs every finished LLM inference (LlmTelemetry listener) with the cluster's GPU utilization
     app.state.usage_analytics = UsageAnalytics(app.state.db, app.state.cluster.get_gpu_utilization_pct,
                                                app.state.cluster.get_host_resource_usage)
@@ -151,9 +156,11 @@ async def lifespan(app: FastAPI):
     )
     app.state.maintenance.start()
 
-    # the contacts' sandbox containers: stopped when idle, those of an older sandbox image removed (made again on use)
-    app.state.sandboxes = SandboxReaper()
-    app.state.sandboxes.start()
+    # the contacts' sandbox containers: stopped when idle, those of an older sandbox image removed (made again on use).
+    # When sandbox nodes are configured in Infrastructure, each sandbox node runs its own SandboxReaper.
+    app.state.sandboxes = None if app.state.infrastructure.sandbox_nodes() else SandboxReaper()
+    if app.state.sandboxes is not None:
+        app.state.sandboxes.start()
 
     # the exchange rates for conversions without the internet: right away when none are saved (first start), then daily
     app.state.rates = RateRefresher(app.state.infrastructure)
@@ -175,7 +182,8 @@ async def lifespan(app: FastAPI):
     app.state.companion.stop()
     app.state.cameras.stop()
     app.state.maintenance.stop()
-    app.state.sandboxes.stop()
+    if app.state.sandboxes is not None:
+        app.state.sandboxes.stop()
     if file_share is not None:
         file_share.stop()
     app.state.rates.stop()

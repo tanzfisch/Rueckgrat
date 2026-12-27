@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from .agent_client import AgentClient, AgentClientError
+from .cluster_ca import ClusterCa, ClusterCaError
 from app.utils.storage_retention import STORAGE_SETTING_KEYS, StoragePolicy
 from .stack_renderer import StackRenderer
 
@@ -86,6 +87,7 @@ class ClusterManager:
         "tts": ("tts", "hub"),
         "image_sfw": ("image_gen", "hub"),
         "image_nsfw": ("image_gen", "hub"),
+        "camera_detection": ("cameras", "hub"),
     }
     NODE_ADVANCED_KEYS = ("hf_token", "camera_detection", "go2rtc_api_port")
 
@@ -113,6 +115,7 @@ class ClusterManager:
         self._db = db
         self._renderer = renderer or StackRenderer()
         self._agent_client = agent_client or AgentClient()
+        self._ca = ClusterCa(self._db)
         self._lock = threading.Lock()
         self._agent_release_cache: dict[tuple[str, str], dict] = {}
         self._discovered_peers: dict[str, tuple[float, dict]] = {}
@@ -130,6 +133,11 @@ class ClusterManager:
         self._ensure_default_settings()
         self._migrate_legacy_storage_settings()
         self._bootstrap_local_hub_node()
+        if ClusterCa.DEFAULT_CA_PATH.parent.is_dir():
+            self._ca.sync_ca_file()
+
+    def get_cluster_ca(self) -> ClusterCa:
+        return self._ca
 
     def _init_tables(self) -> None:
         with self._db.get_connection() as conn:
@@ -435,8 +443,8 @@ class ClusterManager:
             conn.commit()
         return clean
 
-    def get_setup_draft(self) -> dict[str, str] | None:
-        """Cluster Setup selection (ticked services -> chosen node, "" if none) saved on change but not applied yet."""
+    def get_setup_draft(self) -> dict[str, str | list[str]] | None:
+        """Cluster Setup selection (ticked services -> chosen node(s), ""/[] if none) saved on change but not applied yet."""
         raw = self._raw_settings_map().get(self.SETUP_DRAFT_KEY)
         if raw is None:
             return None
@@ -446,22 +454,30 @@ class ClusterManager:
             return None
         if not isinstance(parsed, dict):
             return None
-        return {
-            role: str(node or "")
-            for role, node in parsed.items()
-            if isinstance(role, str) and role in StackRenderer.VALID_ROLES and role != "hub"
-        }
+        out: dict[str, str | list[str]] = {}
+        for role, node in parsed.items():
+            if not (isinstance(role, str) and role in StackRenderer.VALID_ROLES and role != "hub"):
+                continue
+            if isinstance(node, list):
+                out[role] = [str(n).strip() for n in node if str(n or "").strip()]
+            else:
+                out[role] = str(node or "")
+        return out
 
-    def set_setup_draft(self, assignments: dict) -> dict[str, str]:
+    def set_setup_draft(self, assignments: dict) -> dict[str, str | list[str]]:
         """Auto-saves the Cluster Setup selection without deploying; Apply & Deploy or an import replaces it."""
         if not isinstance(assignments, dict):
             raise ClusterError("cluster.setup_role_assignments must be an object", status_code=400)
         clean_roles = self._normalize_enabled_roles(list(assignments.keys()))
         node_ids = {n["node_id"] for n in self.list_nodes()}
-        draft: dict[str, str] = {}
+        draft: dict[str, str | list[str]] = {}
         for role in clean_roles:
-            node = str(assignments.get(role) or "").strip()
-            draft[role] = node if node in node_ids else ""
+            raw_val = assignments.get(role)
+            if isinstance(raw_val, list):
+                draft[role] = [str(n).strip() for n in raw_val if str(n or "").strip() in node_ids]
+            else:
+                node = str(raw_val or "").strip()
+                draft[role] = node if node in node_ids else ""
         with self._db.get_connection() as conn:
             conn.execute(
                 "INSERT INTO cluster_settings (key, value) VALUES (?, ?) "
@@ -1633,6 +1649,15 @@ class ClusterManager:
         response: dict = {"ok": True}
         settings = self.get_settings()
 
+        resolved_hub_url = self.resolve_hub_url(settings)
+        if resolved_hub_url.startswith("https://"):
+            hub_fp = self.resolve_hub_cert_fingerprint(settings)
+            if len(hub_fp) == 64:
+                response["hub_endpoint"] = {
+                    "hub_url": resolved_hub_url,
+                    "hub_cert_fingerprint": hub_fp,
+                }
+
         canceled_revision = int(row["canceled_revision"] or 0) if "canceled_revision" in row.keys() else 0
         if canceled_revision > 0:
             response["cancel_revision"] = canceled_revision
@@ -2087,18 +2112,43 @@ class ClusterManager:
         except AgentClientError as exc:
             raise ClusterError(str(exc), status_code=502) from exc
 
+    def resolve_hub_cert_fingerprint(self, settings: dict | None = None, nodes: list[dict] | None = None) -> str:
+        """Normalized 64-char lowercase hex SHA-256 fingerprint of the Hub's TLS cert (Caddy when enabled)."""
+        cfg = settings if settings is not None else self.get_settings()
+        adv = cfg.get("advanced") or {}
+        caddy_enabled = str(adv.get("caddy_enabled", "true")).lower() == "true"
+        if caddy_enabled:
+            fp = ClusterCa.normalize_fingerprint(str(adv.get("caddy_cert_fingerprint") or ""))
+            if len(fp) != 64:
+                try:
+                    node_list = nodes if nodes is not None else self.list_nodes()
+                    _, _, raw_fp = self._ensure_caddy_cert(settings=cfg, nodes=node_list)
+                    fp = ClusterCa.normalize_fingerprint(raw_fp)
+                except ClusterError:
+                    fp = ""
+            if len(fp) == 64:
+                return fp
+        return ClusterCa.normalize_fingerprint(str(cfg.get("hub_cert_fingerprint") or ""))
+
     def resolve_hub_url(self, settings: dict | None = None, fallback: str = "") -> str:
-        """Hub URL worker agents use: the Hub node's LAN IP + Hub port, else RUECKGRAT_HUB_URL / the stored
-        hub_url / the given fallback (e.g. the request's base URL)."""
+        """Hub URL worker agents use: HTTPS via Caddy on the Hub node's LAN IP when Caddy is enabled,
+        else HTTP on the Hub port, else RUECKGRAT_HUB_URL / stored hub_url / fallback."""
         cfg = settings if settings is not None else self.get_settings()
         lan_ip = self._renderer.hub_lan_address(self.list_nodes(), "")
         if lan_ip:
             adv = cfg.get("advanced") or {}
+            host = f"[{lan_ip}]" if ":" in lan_ip and not lan_ip.startswith("[") else lan_ip
+            caddy_enabled = str(adv.get("caddy_enabled", "true")).lower() == "true"
+            if caddy_enabled:
+                try:
+                    https_port = int(adv.get("caddy_https_port") or 443)
+                except (TypeError, ValueError):
+                    https_port = 443
+                return f"https://{host}" if https_port == 443 else f"https://{host}:{https_port}"
             try:
                 port = int(adv.get("hub_port") or os.environ.get("HUB_PORT") or 14223)
             except (TypeError, ValueError):
                 port = 14223
-            host = f"[{lan_ip}]" if ":" in lan_ip and not lan_ip.startswith("[") else lan_ip
             return f"http://{host}:{port}"
         for candidate in (
             os.environ.get("RUECKGRAT_HUB_URL", "").strip(),
@@ -2134,7 +2184,7 @@ class ClusterManager:
         pair_payload = {
             "pairing_code": code,
             "hub_url": resolved_hub_url,
-            "hub_cert_fingerprint": settings["hub_cert_fingerprint"],
+            "hub_cert_fingerprint": self.resolve_hub_cert_fingerprint(settings),
             "auth_token": auth_token,
             "cluster_id": settings["cluster_id"],
             "cluster_name": settings["cluster_name"],
@@ -2401,6 +2451,29 @@ class ClusterManager:
             cert_pem, key_pem, _ = self._ensure_caddy_cert(settings=settings, nodes=nodes)
             caddy_cert_pem = cert_pem
             caddy_key_pem = key_pem if include_secrets else "# redacted in preview\n"
+        cluster_ca_cert_pem = ""
+        node_tls_cert_pem = ""
+        node_tls_key_pem = ""
+        try:
+            cluster_ca_cert_pem = self._ca.get_ca_cert_pem()
+            if any(r in self._renderer.NODE_ROLES for r in roles):
+                node_ip = self._extract_host(row["agent_url"])
+                node_hostname = str(row["hostname"] or "").strip()
+                is_hub_node = "hub" in roles or (row["mode"] == "hub")
+                node_sans = ClusterCa.collect_node_sans(
+                    ip=node_ip,
+                    hostname=node_hostname,
+                    is_hub_node=is_hub_node,
+                )
+                n_cert, n_key = self._ca.ensure_node_cert(
+                    row["node_id"],
+                    node_sans,
+                    common_name=node_hostname or row["node_id"],
+                )
+                node_tls_cert_pem = n_cert
+                node_tls_key_pem = n_key if include_secrets else "# redacted in preview\n"
+        except ClusterCaError as exc:
+            raise ClusterError(str(exc), status_code=500) from exc
         return self._renderer.render(
             revision=revision,
             roles=roles,
@@ -2416,6 +2489,9 @@ class ClusterManager:
             current_node_id=row["node_id"],
             caddy_cert_pem=caddy_cert_pem,
             caddy_key_pem=caddy_key_pem,
+            cluster_ca_cert_pem=cluster_ca_cert_pem,
+            node_tls_cert_pem=node_tls_cert_pem,
+            node_tls_key_pem=node_tls_key_pem,
             cuda_version=str(hardware.get("cuda_version") or ""),
             amd_gfx=str(hardware.get("amd_gfx") or ""),
             gpus=hardware.get("gpus") if isinstance(hardware.get("gpus"), list) else None,
@@ -2859,6 +2935,24 @@ class ClusterManager:
             for gpu in node["gpus"] if gpu["utilization_pct"] is not None
         ]
         return max(values) if values else None
+
+    def get_sandbox_node_headroom(self, contact_counts: dict[str, int]) -> dict[str, dict]:
+        """#245 Computes remaining RAM/disk headroom per cluster node for sandbox contact placement,
+        reserving resources for all configured services (running or idle)."""
+        from .cluster_planner import ClusterPlanner
+
+        planner = ClusterPlanner()
+        models = self.get_settings().get("models")
+        estimates = planner.role_estimates_for(models) if models else None
+        out: dict[str, dict] = {}
+        for node in self.list_nodes():
+            nid = node["node_id"]
+            out[nid] = planner.sandbox_node_headroom(
+                node,
+                assigned_contacts=int(contact_counts.get(nid, 0)),
+                role_estimates=estimates,
+            )
+        return out
 
     def get_host_resource_usage(self) -> list[dict]:
         """latest GPU, CPU and RAM utilization of every online paired node, from its last heartbeat (usage analytics

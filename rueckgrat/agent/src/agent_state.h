@@ -35,6 +35,7 @@ public:
 
     std::string getAppliedRevision() const;
     void setAppliedRevision(std::string revision);
+    void setHubEndpoint(std::string hubUrl, std::string hubCertFingerprint);
 
     void configureAsHub(std::string clusterId,
                         std::string clusterName,

@@ -15,12 +15,18 @@ namespace rueckgrat::agent {
 
 class HubClient {
 public:
+    struct HubEndpoint {
+        std::string hubUrl;
+        std::string hubCertFingerprint;
+    };
+
     struct HeartbeatResponse {
         bool ok = false;
         int httpStatus = 0;
         std::string error;
         std::optional<StackManager::StackFiles> desiredStack;
         std::optional<SelfUpdater::UpdateDirective> updateDirective;
+        std::optional<HubEndpoint> hubEndpoint;
         int cancelRevision = 0;
         bool certMismatch = false;
     };
@@ -33,6 +39,8 @@ public:
         const std::vector<LanDiscovery::Peer>& discoveredPeers = {},
         const StackManager::DeployProgress& deploy = {},
         const std::string& lastError = {}) const;
+
+    bool verifyPinnedHttpsEndpoint(const std::string& hubUrl, const std::string& expectedFingerprint) const;
 
     static HeartbeatResponse parseHeartbeatResponse(const std::string& body, int httpStatus);
 

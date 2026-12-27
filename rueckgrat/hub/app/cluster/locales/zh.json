@@ -453,6 +453,7 @@
   "cluster.camera_detection": "摄像头检测",
   "cluster.go2rtc_port": "go2rtc API 端口",
   "cluster.camera_detection_help": "摄像头检测：开启或关闭摄像头上的移动、人物和人脸检测。",
+  "cluster.camera_detection_model_help": "模型：在摄像头画面中查找人和动物的模型，在节点的 CPU 上运行。较大的模型更准确，但速度较慢。人脸、声音、火焰和烟雾检测始终使用各自固定的模型。在下次部署时生效。",
   "cluster.go2rtc_port_help": "go2rtc API 端口：go2rtc 是转发摄像头视频流的服务。",
   "cluster.nomad_url": "NOMAD 主机 / URL",
   "cluster.nomad_url_placeholder": "192.168.2.158 或 http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "地图瓦片",
   "debug.job_retention": "存储保留",
   "debug.detail_kinds": "类别",
-  "debug.detail_removed": "已移除"
+  "debug.detail_removed": "已移除",
+  "catalog.feature.sandbox": "代理沙箱",
+  "catalog.feature_desc.sandbox": "按联系人隔离的 Docker 代码与文件容器（可在一个或多个节点上运行）",
+  "catalog.role.sandbox": "代理沙箱",
+  "catalog.role_desc.sandbox": "按联系人隔离的 Docker 代码与文件容器。可分配一个或多个节点；联系人会分布在所选节点上并固定在各自节点。"
 }

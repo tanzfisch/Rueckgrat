@@ -94,9 +94,7 @@ class WebSocketClient:
                     # the user's local clock, so the hub's current_time knows the user's time without a place
                     headers.append(("X-UTC-Offset", str(int(datetime.now().astimezone().utcoffset().total_seconds() // 60))))
                 if self.uri.startswith("wss://"):
-                    ssl_context = ssl.create_default_context()
-                    if self.server_cert:
-                        ssl_context.load_verify_locations(self.server_cert)
+                    ssl_context = ssl.create_default_context(cafile=self.server_cert) if self.server_cert else ssl.create_default_context()
                     self.ws = await websockets.connect(self.uri, ssl=ssl_context, additional_headers=headers, ping_interval=30, ping_timeout=60)
                 else:
                     self.ws = await websockets.connect(self.uri, additional_headers=headers, ping_interval=30, ping_timeout=60)

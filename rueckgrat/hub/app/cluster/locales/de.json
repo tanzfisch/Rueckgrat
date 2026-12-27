@@ -453,6 +453,7 @@
   "cluster.camera_detection": "Kameraerkennung",
   "cluster.go2rtc_port": "go2rtc-API-Port",
   "cluster.camera_detection_help": "Kameraerkennung: schaltet die Erkennung von Bewegung, Personen und Gesichtern auf den Kameras ein oder aus.",
+  "cluster.camera_detection_model_help": "Modell: das Modell, das Personen und Tiere in den Kamerabildern findet; es läuft auf der CPU des Knotens. Größere Modelle sind genauer, aber langsamer. Gesichts-, Geräusch-, Feuer- und Raucherkennung verwenden immer ihre eigenen festen Modelle. Wird beim nächsten Deploy übernommen.",
   "cluster.go2rtc_port_help": "go2rtc-API-Port: go2rtc ist der Dienst, der die Kamerastreams weiterleitet.",
   "cluster.nomad_url": "NOMAD-Host / URL",
   "cluster.nomad_url_placeholder": "192.168.2.158 oder http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "Kartenkacheln",
   "debug.job_retention": "Speicheraufbewahrung",
   "debug.detail_kinds": "Arten",
-  "debug.detail_removed": "entfernt"
+  "debug.detail_removed": "entfernt",
+  "catalog.feature.sandbox": "Agent-Sandboxen",
+  "catalog.feature_desc.sandbox": "Isolierte Docker-Container pro Kontakt für Code & Dateien (auf einem oder mehreren Knoten ausführbar)",
+  "catalog.role.sandbox": "Agent-Sandboxen",
+  "catalog.role_desc.sandbox": "Isolierte Docker-Container pro Kontakt für Code & Dateien. Einen oder mehrere Knoten zuweisen; Kontakte werden darauf verteilt und bleiben ihrem Knoten zugeordnet."
 }
