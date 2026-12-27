@@ -453,6 +453,7 @@
   "cluster.camera_detection": "Détection caméra",
   "cluster.go2rtc_port": "Port API go2rtc",
   "cluster.camera_detection_help": "Détection caméra : active ou désactive la détection de mouvement, de personnes et de visages sur les caméras.",
+  "cluster.camera_detection_model_help": "Modèle : le modèle qui repère les personnes et les animaux dans les images des caméras, exécuté sur le processeur du nœud. Les modèles plus grands sont plus précis mais plus lents. La détection des visages, des sons, du feu et de la fumée utilise toujours ses propres modèles fixes. Appliqué au prochain déploiement.",
   "cluster.go2rtc_port_help": "Port API go2rtc : go2rtc est le service qui relaie les flux des caméras.",
   "cluster.nomad_url": "Hôte / URL NOMAD",
   "cluster.nomad_url_placeholder": "192.168.2.158 ou http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "Tuiles de carte",
   "debug.job_retention": "Rétention stockage",
   "debug.detail_kinds": "types",
-  "debug.detail_removed": "supprimés"
+  "debug.detail_removed": "supprimés",
+  "catalog.feature.sandbox": "Sandboxes d'agent",
+  "catalog.feature_desc.sandbox": "Conteneurs Docker isolés par contact pour le code et les fichiers (exécutables sur un ou plusieurs nœuds)",
+  "catalog.role.sandbox": "Sandboxes d'agent",
+  "catalog.role_desc.sandbox": "Conteneurs Docker isolés par contact pour le code et les fichiers. Attribuez un ou plusieurs nœuds ; les contacts y sont répartis et restent attachés à leur nœud."
 }

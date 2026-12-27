@@ -453,6 +453,7 @@
   "cluster.camera_detection": "Camera detection",
   "cluster.go2rtc_port": "go2rtc API port",
   "cluster.camera_detection_help": "Camera detection: turns movement, people and face detection on the cameras on or off.",
+  "cluster.camera_detection_model_help": "Model: the model that finds people and animals in the camera pictures, running on the node's cpu. Larger models are more accurate but slower. Face, sound, fire and smoke detection always use their own fixed models. Applied on the next deploy.",
   "cluster.go2rtc_port_help": "go2rtc API port: go2rtc is the service that relays the camera streams.",
   "cluster.nomad_url": "NOMAD host / URL",
   "cluster.nomad_url_placeholder": "192.168.2.158 or http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "Map tiles",
   "debug.job_retention": "Storage retention",
   "debug.detail_kinds": "kinds",
-  "debug.detail_removed": "removed"
+  "debug.detail_removed": "removed",
+  "catalog.feature.sandbox": "Agent Sandboxes",
+  "catalog.feature_desc.sandbox": "Isolated per-contact Docker containers for code & files (can run on one or more nodes)",
+  "catalog.role.sandbox": "Agent sandboxes",
+  "catalog.role_desc.sandbox": "Isolated per-contact Docker containers for code & files. Assign one or more nodes; contacts are spread across them and stay pinned to their node."
 }

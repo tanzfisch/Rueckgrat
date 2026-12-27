@@ -62,13 +62,13 @@ class PlanRequest(BaseModel):
     features: list[str] | None = None
     feature_assignments: dict[str, str] | None = None
     roles: list[str] | None = None
-    role_assignments: dict[str, str] | None = None
+    role_assignments: dict[str, str | list[str]] | None = None
     models: dict[str, str] | None = None
 
 
 class PlanApplyRequest(BaseModel):
     feature_assignments: dict[str, str] | None = None
-    role_assignments: dict[str, str] | None = None
+    role_assignments: dict[str, str | list[str]] | None = None
     models: dict[str, str] | None = None
     nomad: dict | None = None
     service_settings: dict | None = None
@@ -100,7 +100,7 @@ class UpdateSettingsRequest(BaseModel):
     # auto-save: store the settings without deploying; Apply & Deploy pushes them later
     defer_deploy: bool = False
     # auto-save: Cluster Setup selection (ticked service -> chosen node) not applied yet
-    setup_role_assignments: dict[str, str] | None = None
+    setup_role_assignments: dict[str, str | list[str]] | None = None
     service_settings: dict | None = None
 
 
@@ -266,14 +266,14 @@ class ClusterRouter:
         return advanced
 
     @staticmethod
-    def _with_enabled_roles(assignments: dict[str, str], enabled_roles: list[str]) -> dict[str, str]:
+    def _with_enabled_roles(assignments: dict[str, str | list[str]], enabled_roles: list[str]) -> dict[str, str | list[str]]:
         """Enabled services without a node stay ticked in Cluster Setup with no node selected."""
         merged = dict(assignments)
         for role in enabled_roles:
-            merged.setdefault(role, "")
+            merged.setdefault(role, [] if role in ClusterPlanner.MULTI_NODE_ROLES else "")
         return merged
 
-    def _setup_selection(self, manager: ClusterManager, nodes: list[dict]) -> dict[str, str]:
+    def _setup_selection(self, manager: ClusterManager, nodes: list[dict]) -> dict[str, str | list[str]]:
         """What Cluster Setup shows ticked: a selection auto-saved on change but not applied yet, otherwise the
         services assigned to nodes plus the stored selection."""
         draft = manager.get_setup_draft()
@@ -418,6 +418,7 @@ class ClusterRouter:
             "instruct_llama": ("instruct_llama",),
             "tts": ("tts",),
             "image_gen": ("image_sfw", "image_nsfw"),
+            "cameras": ("camera_detection",),
         }
         labels = {"hub": "Hub"}
         for role, meta in ClusterPlanner.ROLE_META.items():

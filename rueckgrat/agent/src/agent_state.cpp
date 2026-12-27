@@ -146,6 +146,12 @@ void AgentState::setAppliedRevision(std::string revision) {
     m_appliedRevision = std::move(revision);
 }
 
+void AgentState::setHubEndpoint(std::string hubUrl, std::string hubCertFingerprint) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_hubUrl = std::move(hubUrl);
+    m_hubCertFingerprint = std::move(hubCertFingerprint);
+}
+
 void AgentState::configureAsHub(std::string clusterId,
                                 std::string clusterName,
                                 std::string hubUrl,

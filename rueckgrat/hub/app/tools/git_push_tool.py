@@ -177,25 +177,37 @@ class GitPushTool(Tool):
             'branch=$(git -C "$repo" symbolic-ref --short -q HEAD 2>/dev/null || true); '
             'printf "%s\n%s\n" "$url" "$branch"'
         )
-        container = docker_client().containers.create(
-            SANDBOX_IMAGE,
-            ["sh", "-c", script, "sh", repo_abs, remote],
-            mounts=[volume.mount(read_only=True)],
-            user=SANDBOX_USER,
-            network_disabled=True,
-            cap_drop=["ALL"],
-            mem_limit="128m",
-            labels={LABEL: "git_push_inspect"},
-        )
-        try:
-            container.start()
-            status = container.wait(timeout=self.INSPECT_TIMEOUT)
-            stdout = container.logs(stdout=True, stderr=False).decode("utf-8", errors="replace")
-            stderr = container.logs(stdout=False, stderr=True).decode("utf-8", errors="replace").strip()
-            if status.get("StatusCode"):
-                raise ValueError(stderr or "could not inspect git repository")
-        finally:
-            container.remove(force=True)
+        if volume.is_remote():
+            code, stdout, stderr = volume.run_helper(
+                ["sh", "-c", script, "sh", repo_abs, remote],
+                read_only=True,
+                network_disabled=True,
+                mem_limit="128m",
+                timeout=self.INSPECT_TIMEOUT,
+                label="git_push_inspect",
+            )
+            if code:
+                raise ValueError(stderr.strip() or "could not inspect git repository")
+        else:
+            container = docker_client().containers.create(
+                SANDBOX_IMAGE,
+                ["sh", "-c", script, "sh", repo_abs, remote],
+                mounts=[volume.mount(read_only=True)],
+                user=SANDBOX_USER,
+                network_disabled=True,
+                cap_drop=["ALL"],
+                mem_limit="128m",
+                labels={LABEL: "git_push_inspect"},
+            )
+            try:
+                container.start()
+                status = container.wait(timeout=self.INSPECT_TIMEOUT)
+                stdout = container.logs(stdout=True, stderr=False).decode("utf-8", errors="replace")
+                stderr = container.logs(stdout=False, stderr=True).decode("utf-8", errors="replace").strip()
+                if status.get("StatusCode"):
+                    raise ValueError(stderr or "could not inspect git repository")
+            finally:
+                container.remove(force=True)
         lines = stdout.splitlines()
         remote_url = lines[0].strip() if lines else ""
         current_branch = lines[1].strip() if len(lines) > 1 else ""
@@ -211,6 +223,17 @@ class GitPushTool(Tool):
             "GIT_CONFIG_KEY_0": "http.https://github.com/.extraHeader",
             "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
         }
+        if volume.is_remote():
+            code, raw_stdout, raw_stderr = volume.run_helper(
+                ["git", "-C", repo_abs, "push", "--", remote, refspec],
+                read_only=False,
+                network_disabled=False,
+                mem_limit="256m",
+                timeout=self.PUSH_TIMEOUT,
+                environment=env,
+                label="git_push",
+            )
+            return code, self.scrub_secret(raw_stdout, token), self.scrub_secret(raw_stderr, token)
         container = docker_client().containers.create(
             SANDBOX_IMAGE,
             ["git", "-C", repo_abs, "push", "--", remote, refspec],

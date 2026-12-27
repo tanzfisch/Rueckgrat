@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 from pathlib import Path
@@ -7,12 +8,16 @@ logger = get_logger()
 
 
 class DetectionModels:
-    """#273 the files of the camera detection's models (registry entry REGISTRY_NAME: the person detector and the face
-    detector and recognizer of the OpenCV Zoo), installed through the ModelRegistry the first time a detector needs one.
+    """#273 the files of the camera detection's models (registry entry REGISTRY_NAME: the person and animal detector,
+    #315 picked on the hub's Cluster page and passed as CAMERA_DETECTION_MODEL; the face detector and recognizer of the
+    OpenCV Zoo are FACES_REGISTRY_NAME), installed through the ModelRegistry the first time a detector needs one.
     a failed install is tried again after RETRY_SECONDS, until then path() answers None and the detection goes on without
     that stage (the motion gate needs no model)"""
 
-    REGISTRY_NAME = "camera-detection"
+    REGISTRY_NAME = "camera-detection"      # D-FINE-S, the default person and animal detector
+    FACES_REGISTRY_NAME = "camera-faces"   # #315 YuNet and SFace, in cameras/detection where camera-detection kept them
+    MODEL_ENV = "CAMERA_DETECTION_MODEL"
+    PERSON_DETECTOR = "PersonDetector"     # the registry compatibility of the person and animal detectors
     RETRY_SECONDS = 600
 
     def __init__(self, registry=None, base_dir: Path | None = None, registry_name: str = REGISTRY_NAME):
@@ -24,6 +29,35 @@ class DetectionModels:
         self._lock = threading.Lock()
         self._dir: Path | None = None
         self._failed_at = 0.0
+
+    @classmethod
+    def person_model(cls, registry=None) -> str:
+        """#315 the registry entry of the person and animal detector: CAMERA_DETECTION_MODEL, REGISTRY_NAME without it
+        or when it is not a registry entry for the PersonDetector"""
+        name = os.environ.get(cls.MODEL_ENV, "").strip()
+        if not name or name == cls.REGISTRY_NAME:
+            return cls.REGISTRY_NAME
+        try:
+            if registry is None:
+                from .registry import ModelRegistry
+                registry = ModelRegistry()
+            entry = registry.get_model(name) if registry.has_model(name) else None
+        except Exception as e:
+            logger.warning(f"{cls.MODEL_ENV} {name} not checked against the registry: {e!r}")
+            return name
+        if not entry or cls.PERSON_DETECTOR not in (entry.get("compatibility") or []):
+            logger.warning(f"unknown {cls.MODEL_ENV} {name}, using {cls.REGISTRY_NAME}")
+            return cls.REGISTRY_NAME
+        return name
+
+    def sha256(self) -> str:
+        """#315 the sha256 the registry entry expects of its model file, "" if it names none"""
+        try:
+            entry = self._get_registry().get_model(self._name) or {}
+        except Exception as e:
+            logger.error(f"{self._name} not read from the registry: {e!r}")
+            return ""
+        return str(entry.get("sha256") or "")
 
     def path(self, file_name: str) -> Path | None:
         """the model file file_name, installed now if it is not yet. None if it can't be (logged once per try)"""

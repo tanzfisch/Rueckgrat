@@ -725,6 +725,8 @@ class ChatDB:
         added += [("user_settings", "location", "TEXT DEFAULT NULL"),
                   ("user_settings", "device_location", "TEXT DEFAULT NULL"),
                   ("user_settings", "github_token", "TEXT DEFAULT NULL")]
+        # #245 per-contact pinned sandbox node id (multi-node sandbox spread)
+        added += [("contacts", "sandbox_node_id", "TEXT DEFAULT NULL")]
         for table, column, definition in added:
             if column not in {row["name"] for row in cursor.execute(f"PRAGMA table_info({table})")}:
                 cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
@@ -1211,6 +1213,34 @@ class ChatDB:
         with self.get_connection() as conn:
             row = conn.execute(f"{self._SUMMARY} WHERE p.user_id = ? AND p.job_id = ?", (user_id, job_id)).fetchone()
         return self._summary(row) if row else None
+
+    def get_contact_sandbox_node(self, contact_id: int) -> str | None:
+        """#245 Returns the pinned sandbox node_id for contact_id, or None if unassigned."""
+        with self.get_connection() as conn:
+            row = conn.execute("SELECT sandbox_node_id FROM contacts WHERE id = ?", (int(contact_id),)).fetchone()
+            val = row["sandbox_node_id"] if row else None
+            return str(val).strip() if val else None
+
+    def set_contact_sandbox_node(self, contact_id: int, node_id: str | None) -> bool:
+        """#245 Persists the pinned sandbox node_id for contact_id."""
+        cleaned = str(node_id).strip() if node_id else None
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE contacts SET sandbox_node_id = ? WHERE id = ?",
+                (cleaned, int(contact_id)),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def count_contacts_by_sandbox_node(self) -> dict[str, int]:
+        """#245 Returns {sandbox_node_id: contact_count} for load-balanced per-contact placement."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT sandbox_node_id, COUNT(*) AS cnt FROM contacts "
+                "WHERE sandbox_node_id IS NOT NULL AND sandbox_node_id != '' "
+                "GROUP BY sandbox_node_id"
+            ).fetchall()
+            return {str(row["sandbox_node_id"]): int(row["cnt"]) for row in rows}
 
     def contact_name(self, contact_id: int) -> str | None:
         with self.get_connection() as conn:

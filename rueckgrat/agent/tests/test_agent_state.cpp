@@ -1,4 +1,5 @@
 #include "agent_state.h"
+#include "hub_client.h"
 #include "test_helpers.h"
 
 #include <sys/stat.h>
@@ -34,6 +35,21 @@ int main() {
     EXPECT_EQ(reloaded.getHubCertFingerprint(), "deadbeef");
     EXPECT_EQ(reloaded.getAuthToken(), "secret-token");
     EXPECT_EQ(reloaded.getAppliedRevision(), "rev-42");
+
+    const std::string fp64(64, 'a');
+    reloaded.setHubEndpoint("https://192.168.2.39", fp64);
+    EXPECT_TRUE(reloaded.save());
+    AgentState upgraded(stateFile);
+    EXPECT_TRUE(upgraded.load());
+    EXPECT_EQ(upgraded.getHubUrl(), "https://192.168.2.39");
+    EXPECT_EQ(upgraded.getHubCertFingerprint(), fp64);
+
+    const std::string hbBody = std::string("{\"ok\":true,\"hub_endpoint\":{\"hub_url\":\"https://192.168.2.39\",\"hub_cert_fingerprint\":\"") + std::string(64, 'B') + "\"}}";
+    const auto hb = HubClient::parseHeartbeatResponse(hbBody, 200);
+    EXPECT_TRUE(hb.ok);
+    EXPECT_TRUE(hb.hubEndpoint.has_value());
+    EXPECT_EQ(hb.hubEndpoint->hubUrl, "https://192.168.2.39");
+    EXPECT_EQ(hb.hubEndpoint->hubCertFingerprint, std::string(64, 'b'));
 
     reloaded.resetToUnpaired();
     EXPECT_TRUE(reloaded.getMode() == AgentState::Mode::Unpaired);

@@ -376,7 +376,7 @@ def test_planner_features_and_placeholder_estimates():
 
     planner = ClusterPlanner()
     features = {f["id"]: f for f in planner.get_features()}
-    assert list(features) == ALL_FEATURES
+    assert list(features) == ALL_FEATURES + ["sandbox"]
     assert features["chat"]["roles"] == ["llama", "embedding", "decision", "instruct_llama"]
     assert features["voice"]["roles"] == ["stt", "tts"]
     assert features["image_gen"]["roles"] == ["image_gen"]
@@ -530,7 +530,7 @@ def test_cluster_plan_api_and_apply(client, db):
     assert client.post("/api/cluster/plan/apply", json={"feature_assignments": {}}).status_code == 401
 
     listed = client.get("/api/cluster/nodes", headers=headers).json()
-    assert [f["id"] for f in listed["features"]] == ALL_FEATURES
+    assert [f["id"] for f in listed["features"]] == ALL_FEATURES + ["sandbox"]
     assert listed["estimates_are_placeholder"] is False
     assert listed["estimates_source"] == "registry.json"
     assert "llama" in listed["role_estimates"]
@@ -611,14 +611,14 @@ def test_planner_loads_registry_estimates():
     assert estimates["hub"] == {"ram_gb": 1.0, "vram_gb": 0.0, "disk_gb": 2.0, "models": [], "file_size_bytes": 0}
     for role, entry in estimates.items():
         assert entry["models"] == list(ClusterPlanner.ROLE_DEFAULT_MODELS[role])
-        if role == "hub":
+        if role in ("hub", "sandbox"):
             continue
         resources = [registry[model]["resources"] for model in entry["models"]]
         assert entry["file_size_bytes"] == sum(r["file_size_bytes"] for r in resources)
         for field in ("disk_gb", "vram_gb", "ram_gb"):
             assert entry[field] == round(sum(r[field] for r in resources), 2)
     assert estimates["stt"]["models"] == ["faster-whisper-medium", "faster-whisper-small"]
-    assert estimates["cameras"]["models"] == ["camera-detection", "camera-audio", "camera-fire"]
+    assert estimates["cameras"]["models"] == ["camera-detection", "camera-faces", "camera-audio", "camera-fire"]
 
     # Default lookup finds the repo's registry.json as well
     assert ClusterPlanner().get_estimates_source() == "registry.json"
@@ -719,7 +719,8 @@ def test_planner_role_bin_packing_fallback_and_overrides():
     plan = planner.plan(nodes, selected_roles=planner.get_service_roles())
     assert set(plan["role_assignments"]) == set(planner.get_service_roles())
     assert plan["role_assignments"]["llama"] == "devbox"
-    assert set(plan["role_assignments"].values()) <= {"devbox", "chatterbox"}
+    assigned_nodes = {nid for val in plan["role_assignments"].values() for nid in (val if isinstance(val, list) else [val])}
+    assert assigned_nodes <= {"devbox", "chatterbox"}
 
     # Manual override wins over the suggestion
     plan = planner.plan(nodes, selected_roles=CHAT_ROLES, role_assignments={"instruct_llama": "devbox"})
@@ -1059,7 +1060,7 @@ def test_planner_model_choices_and_dynamic_role_estimates():
     planner = ClusterPlanner(registry_path)
 
     choices = planner.get_model_choices()
-    assert set(choices) == {"llama", "instruct_llama", "tts", "image_sfw", "image_nsfw"}
+    assert set(choices) == {"llama", "instruct_llama", "tts", "image_sfw", "image_nsfw", "camera_detection"}
     llm_ids = {m["id"] for m in choices["llama"]}
     assert "cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q6_K_L" in llm_ids
     assert "cognitivecomputations_Dolphin-Mistral-24B-Venice-Edition-Q4_K_L" in llm_ids
@@ -3336,8 +3337,9 @@ def test_hub_url_derived_from_hub_node_lan_ip(client, manager, fake_agent, monke
         conn.commit()
     fake_agent.probes["https://192.168.2.177:8443"]["mode"] = "unpaired"
     manager.pair_node("https://192.168.2.177:8443", "654321", hub_url="http://fallback:14223")
-    assert fake_agent.pair_calls[-1][2]["hub_url"] == "http://192.168.2.39:14223"
-    assert manager.resolve_hub_url() == "http://192.168.2.39:14223"
+    assert fake_agent.pair_calls[-1][2]["hub_url"] == "https://192.168.2.39"
+    assert len(fake_agent.pair_calls[-1][2]["hub_cert_fingerprint"]) == 64
+    assert manager.resolve_hub_url() == "https://192.168.2.39"
 
 
 def test_cluster_page_without_manual_agent_and_hub_url_fields():

@@ -10,7 +10,8 @@ logger = get_logger()
 class PersonDetector:
     """#273 the second stage of the camera detection, only for frames the MotionGate found moving: people (and animals)
     in the frame. #304 D-FINE-S trained on COCO (ustc-community/dfine-small-coco, Apache-2.0, 640 x 640), as ONNX from
-    onnx-community/dfine_s_coco-ONNX, checked against MODEL_SHA256 and run by onnxruntime on the cpu. the frame goes in
+    onnx-community/dfine_s_coco-ONNX, checked against the sha256 of its registry entry (#315 the entry picked by
+    CAMERA_DETECTION_MODEL, another D-FINE, RT-DETR or RT-DETRv2 export of the same format) and run by onnxruntime on the cpu. the frame goes in
     stretched to INPUT x INPUT, RGB 0..1 (pixel_values). the net gives 300 queries, each with the logits of the 80 COCO
     classes (logits) and a box (pred_boxes: cx, cy, w, h, 0..1 of the frame), no non maximum suppression needed. a query
     is of the class with its highest logit, its score that logit's sigmoid: the boxes of class PERSON from the confidence
@@ -20,7 +21,6 @@ class PersonDetector:
     motion only. one frame at a time, all cameras share it"""
 
     MODEL_FILE = "model.onnx"        # the registry keeps the file's name from its source
-    MODEL_SHA256 = "cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238"
     INPUT = 640
     PERSON = 0          # the COCO class
     ANIMALS = {14: "bird", 15: "cat", 16: "dog", 17: "horse", 18: "sheep", 19: "cow", 21: "bear"}
@@ -66,13 +66,14 @@ class PersonDetector:
             return False                                    # not installed (yet), DetectionModels tries again later
         try:
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            if digest != self.MODEL_SHA256:
+            expected = self._models.sha256()
+            if not expected or digest != expected:
                 raise RuntimeError(f"{path.name} is not the expected file (sha256 {digest})")
             import onnxruntime
             session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
             name = session.get_inputs()[0].name
             self._net = lambda pixels: session.run(None, {name: pixels})
-            logger.info("person detection loaded (D-FINE-S)")
+            logger.info(f"person detection loaded ({path.parent.name})")
             return True
         except Exception as e:
             self._failed = True

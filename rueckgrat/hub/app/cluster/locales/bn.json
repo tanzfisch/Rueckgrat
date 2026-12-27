@@ -453,6 +453,7 @@
   "cluster.camera_detection": "ক্যামেরা শনাক্তকরণ",
   "cluster.go2rtc_port": "go2rtc API পোর্ট",
   "cluster.camera_detection_help": "ক্যামেরা শনাক্তকরণ: ক্যামেরায় নড়াচড়া, মানুষ ও মুখ শনাক্তকরণ চালু বা বন্ধ করে।",
+  "cluster.camera_detection_model_help": "মডেল: যে মডেলটি ক্যামেরার ছবিতে মানুষ ও প্রাণী খুঁজে পায় এবং নোডের CPU-তে চলে। বড় মডেল বেশি নির্ভুল কিন্তু ধীর। মুখ, শব্দ, আগুন ও ধোঁয়া শনাক্তকরণ সবসময় নিজস্ব নির্দিষ্ট মডেল ব্যবহার করে। পরবর্তী ডিপ্লয়ে প্রয়োগ হয়।",
   "cluster.go2rtc_port_help": "go2rtc API পোর্ট: go2rtc হলো সেই পরিষেবা যা ক্যামেরার স্ট্রিম পাঠায়।",
   "cluster.nomad_url": "NOMAD হোস্ট / URL",
   "cluster.nomad_url_placeholder": "192.168.2.158 বা http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "ম্যাপ টাইল",
   "debug.job_retention": "স্টোরেজ সংরক্ষণ",
   "debug.detail_kinds": "ধরন",
-  "debug.detail_removed": "মুছে ফেলা"
+  "debug.detail_removed": "মুছে ফেলা",
+  "catalog.feature.sandbox": "এজেন্ট স্যান্ডবক্স",
+  "catalog.feature_desc.sandbox": "কোড ও ফাইলের জন্য প্রতি-কন্টাক্ট বিচ্ছিন্ন Docker কন্টেইনার (এক বা একাধিক নোডে চলতে পারে)",
+  "catalog.role.sandbox": "এজেন্ট স্যান্ডবক্স",
+  "catalog.role_desc.sandbox": "কোড ও ফাইলের জন্য প্রতি-কন্টাক্ট বিচ্ছিন্ন Docker কন্টেইনার। এক বা একাধিক নোড নির্ধারণ করুন; কন্টাক্টগুলো সেগুলোর মধ্যে ভাগ হয়ে যায় এবং নিজ নিজ নোডে স্থির থাকে।"
 }

@@ -453,6 +453,7 @@
   "cluster.camera_detection": "Phát hiện camera",
   "cluster.go2rtc_port": "Cổng API go2rtc",
   "cluster.camera_detection_help": "Phát hiện camera: bật hoặc tắt phát hiện chuyển động, người và khuôn mặt trên các camera.",
+  "cluster.camera_detection_model_help": "Mô hình: mô hình tìm người và động vật trong hình ảnh camera, chạy trên CPU của nút. Mô hình lớn hơn chính xác hơn nhưng chậm hơn. Phát hiện khuôn mặt, âm thanh, lửa và khói luôn dùng các mô hình cố định riêng. Được áp dụng ở lần triển khai tiếp theo.",
   "cluster.go2rtc_port_help": "Cổng API go2rtc: go2rtc là dịch vụ chuyển tiếp luồng camera.",
   "cluster.nomad_url": "Máy / URL NOMAD",
   "cluster.nomad_url_placeholder": "192.168.2.158 hoặc http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "Ô bản đồ",
   "debug.job_retention": "Lưu giữ lưu trữ",
   "debug.detail_kinds": "loại",
-  "debug.detail_removed": "đã xóa"
+  "debug.detail_removed": "đã xóa",
+  "catalog.feature.sandbox": "Sandbox tác tử",
+  "catalog.feature_desc.sandbox": "Container Docker tách biệt theo từng liên hệ cho mã nguồn và tệp (có thể chạy trên một hoặc nhiều nút)",
+  "catalog.role.sandbox": "Sandbox tác tử",
+  "catalog.role_desc.sandbox": "Container Docker tách biệt theo từng liên hệ cho mã nguồn và tệp. Gán một hoặc nhiều nút; các liên hệ được phân bổ giữa chúng và giữ cố định trên nút của mình."
 }

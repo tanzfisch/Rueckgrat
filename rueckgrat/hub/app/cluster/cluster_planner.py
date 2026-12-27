@@ -227,7 +227,19 @@ class ClusterPlanner:
             "description": "IP camera ingestion, detection & alerts (host network)",
             "roles": ("cameras",),
         },
+        {
+            "id": "sandbox",
+            "label": "Agent Sandboxes",
+            "description": "Isolated per-contact Docker containers for code & files (can run on multiple nodes)",
+            "roles": ("sandbox",),
+            "multi_node": True,
+        },
     )
+
+    MULTI_NODE_ROLES = frozenset({"sandbox"})
+    # Per-contact resource allowance subtracted from remaining node headroom when placing new sandboxes.
+    SANDBOX_CONTACT_RAM_GB = 2.0
+    SANDBOX_CONTACT_DISK_GB = 2.0
 
     # Roles whose presence on a node marks the feature as currently active there.
     PRIMARY_ROLES = {
@@ -235,6 +247,7 @@ class ClusterPlanner:
         "voice": ("stt", "tts"),
         "image_gen": ("image_gen",),
         "cameras": ("cameras",),
+        "sandbox": ("sandbox",),
     }
 
     # Fallback values used when registry.json is missing or unreadable.
@@ -248,6 +261,7 @@ class ClusterPlanner:
         "embedding": {"ram_gb": 1.0, "vram_gb": 1.0, "disk_gb": 1.5},
         "decision": {"ram_gb": 1.0, "vram_gb": 1.0, "disk_gb": 1.5},
         "cameras": {"ram_gb": 2.0, "vram_gb": 1.5, "disk_gb": 10.0},
+        "sandbox": {"ram_gb": 2.0, "vram_gb": 0.0, "disk_gb": 10.0},
     }
 
     IMAGE_GEN_SECOND_GPU_MIN_VRAM_GB = 8.0
@@ -262,6 +276,7 @@ class ClusterPlanner:
         "stt": {"label": "STT (Speech-to-Text)", "description": "Speech transcription"},
         "image_gen": {"label": "Image generation", "description": "Local diffusion image generation"},
         "cameras": {"label": "Camera detection & alerts", "description": "IP camera ingestion, detection & alerts (host network)"},
+        "sandbox": {"label": "Agent sandboxes", "description": "Isolated per-contact Docker containers for code & files (assign one or more nodes)"},
     }
 
     # Display order of child services inside each feature's tree branch.
@@ -270,6 +285,7 @@ class ClusterPlanner:
         "voice": ("tts", "stt"),
         "image_gen": ("image_gen",),
         "cameras": ("cameras",),
+        "sandbox": ("sandbox",),
     }
 
     # Default registry.json model(s) behind each role's estimate (hub is a plain container, not a model).
@@ -282,7 +298,8 @@ class ClusterPlanner:
         "stt": ("faster-whisper-medium", "faster-whisper-small"),
         "embedding": ("bge-small-en-v1.5",),
         "decision": ("laya",),
-        "cameras": ("camera-detection", "camera-audio", "camera-fire"),
+        "cameras": ("camera-detection", "camera-faces", "camera-audio", "camera-fire"),
+        "sandbox": (),
     }
 
     DEFAULT_MODELS = dict(StackRenderer.DEFAULT_MODELS)
@@ -422,11 +439,14 @@ class ClusterPlanner:
         instruct_llms: list[dict] = []
         tts: list[dict] = []
         images: list[dict] = []
+        camera_detection: list[dict] = []
         for name, entry in self._registry.items():
             if not isinstance(entry, dict):
                 continue
             mtype = str(entry.get("type") or "").strip().lower()
-            if mtype not in ("llm", "instruct_llm", "tts", "image"):
+            # #315 the person and animal detectors: the registry entries for the node's PersonDetector
+            person_detector = "PersonDetector" in (entry.get("compatibility") or [])
+            if mtype not in ("llm", "instruct_llm", "tts", "image") and not person_detector:
                 continue
             resources = self._model_resources(self._registry, name) or {
                 "file_size_bytes": 0,
@@ -454,6 +474,8 @@ class ClusterPlanner:
                 tts.append(item)
             elif mtype == "image":
                 images.append(item)
+            elif person_detector:
+                camera_detection.append(item)
         return {
             "llama": llms,
             # a custom/test registry without any instruct_llm entry still offers its chat LLMs for the instruct slot
@@ -461,6 +483,7 @@ class ClusterPlanner:
             "tts": tts,
             "image_sfw": images,
             "image_nsfw": copy.deepcopy(images),
+            "camera_detection": camera_detection,
         }
 
     def get_sdxl_config_disk_gb(self) -> float:
@@ -528,6 +551,7 @@ class ClusterPlanner:
                     "id": role,
                     "label": self.ROLE_META.get(role, {}).get("label", role),
                     "description": self.ROLE_META.get(role, {}).get("description", ""),
+                    "multi_node": role in self.MULTI_NODE_ROLES,
                 }
                 for role in order
             ]
@@ -765,14 +789,48 @@ class ClusterPlanner:
         budget["vram"] -= est["vram_gb"]
         budget["disk"] -= est["disk_gb"]
 
+    def sandbox_node_headroom(
+        self,
+        node: dict,
+        *,
+        assigned_contacts: int = 0,
+        role_estimates: dict[str, dict] | None = None,
+    ) -> dict[str, float | bool]:
+        """Remaining RAM & disk headroom on node for agent sandboxes after reserving all configured services
+        (whether currently running or idle) plus an allowance for already-assigned contacts."""
+        configured = [
+            str(r).strip().lower()
+            for r in (node.get("roles") or [])
+            if str(r).strip().lower() != "sandbox"
+        ]
+        if self._node_keeps_hub(node) and "hub" not in configured:
+            configured.insert(0, "hub")
+        usage = self.estimate_node_usage(node, configured, role_estimates=role_estimates)
+        count = max(0, int(assigned_contacts))
+        ram_total = float(usage["ram_total_gb"])
+        disk_total = float(usage["disk_free_gb"])
+        ram_reserved = float(usage["ram_used_gb"]) + count * self.SANDBOX_CONTACT_RAM_GB
+        disk_reserved = float(usage["disk_used_gb"]) + count * self.SANDBOX_CONTACT_DISK_GB
+        ram_headroom = (ram_total - ram_reserved) if ram_total > 0 else (-count * self.SANDBOX_CONTACT_RAM_GB)
+        disk_headroom = (disk_total - disk_reserved) if disk_total > 0 else (-count * self.SANDBOX_CONTACT_DISK_GB)
+        ram_ok = ram_total <= 0 or ram_headroom >= self.SANDBOX_CONTACT_RAM_GB - 1e-6
+        disk_ok = disk_total <= 0 or disk_headroom >= self.SANDBOX_CONTACT_DISK_GB - 1e-6
+        return {
+            "ram_headroom_gb": round(ram_headroom, 2),
+            "disk_headroom_gb": round(disk_headroom, 2),
+            "has_headroom": bool(ram_ok and disk_ok),
+        }
+
     def suggest_role_assignments(
         self,
         nodes: list[dict],
         selected_roles: list[str],
         *,
         role_estimates: dict[str, dict] | None = None,
-    ) -> dict[str, str]:
-        """VRAM-aware first-fit-decreasing bin packing of individual services onto nodes."""
+    ) -> dict[str, str | list[str]]:
+        """VRAM-aware first-fit-decreasing bin packing of individual services onto nodes.
+        For multi-node roles like 'sandbox', automatically suggests all nodes with spare headroom
+        after reserving all other configured services."""
         wanted = {self._check_role(r) for r in (selected_roles or [])}
         order = [r for r in self.get_service_roles() if r in wanted]
         if not nodes or not order:
@@ -780,8 +838,10 @@ class ClusterPlanner:
 
         budgets = self._baseline_budgets(nodes, role_estimates=role_estimates)
         has_gpu = any(self.get_node_vram_gb(n) > 0 for n in nodes)
+        non_multi = [r for r in order if r not in self.MULTI_NODE_ROLES]
+        multi = [r for r in order if r in self.MULTI_NODE_ROLES]
         ordered_roles = sorted(
-            order,
+            non_multi,
             key=lambda r: (
                 -self._role_estimate(r, role_estimates)["vram_gb"],
                 -self._role_estimate(r, role_estimates)["ram_gb"],
@@ -789,7 +849,7 @@ class ClusterPlanner:
             ),
         )
 
-        assignments: dict[str, str] = {}
+        assignments: dict[str, str | list[str]] = {}
         for role in ordered_roles:
             fitting = [n for n in nodes if self._role_fits_budget(budgets[n["node_id"]], role, role_estimates)]
             if fitting:
@@ -810,46 +870,105 @@ class ClusterPlanner:
             assignments[role] = target["node_id"]
             self._deduct_role(budgets[target["node_id"]], self._role_estimate(role, role_estimates))
 
+        for role in multi:
+            fitting = [n for n in nodes if self._role_fits_budget(budgets[n["node_id"]], role, role_estimates)]
+            if fitting:
+                chosen = sorted(
+                    fitting,
+                    key=lambda n: (
+                        -budgets[n["node_id"]]["ram"],
+                        -budgets[n["node_id"]]["disk"],
+                        nodes.index(n),
+                    ),
+                )
+            else:
+                best = max(
+                    nodes,
+                    key=lambda n: (
+                        budgets[n["node_id"]]["ram"],
+                        budgets[n["node_id"]]["disk"],
+                        1 if self._node_keeps_hub(n) else 0,
+                        -nodes.index(n),
+                    ),
+                )
+                chosen = [best]
+            assignments[role] = [n["node_id"] for n in chosen]
+            est = self._role_estimate(role, role_estimates)
+            for n in chosen:
+                self._deduct_role(budgets[n["node_id"]], est)
+
         return {role: assignments[role] for role in order}
 
+    @staticmethod
+    def _normalize_target_nodes(value: str | list[str] | None) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            v = value.strip()
+            return [v] if v else []
+        if isinstance(value, (list, tuple, set)):
+            out: list[str] = []
+            for item in value:
+                v = str(item or "").strip()
+                if v and v not in out:
+                    out.append(v)
+            return out
+        return []
+
     def build_node_roles_from_role_assignments(
-        self, nodes: list[dict], role_assignments: dict[str, str]
+        self, nodes: list[dict], role_assignments: dict[str, str | list[str]]
     ) -> dict[str, list[str]]:
         node_ids = {n["node_id"] for n in nodes}
         role_sets: dict[str, set[str]] = {}
         for node in nodes:
             role_sets[node["node_id"]] = {"hub"} if self._node_keeps_hub(node) else set()
 
-        for role, node_id in (role_assignments or {}).items():
+        for role, target in (role_assignments or {}).items():
             name = self._check_role(role)
-            if not node_id:
+            targets = self._normalize_target_nodes(target)
+            if not targets:
                 continue
-            if node_id not in node_ids:
-                raise ValueError(f"Unknown node: {node_id}")
-            role_sets[node_id].add(name)
+            if name not in self.MULTI_NODE_ROLES and len(targets) > 1:
+                targets = targets[:1]
+            for node_id in targets:
+                if node_id not in node_ids:
+                    raise ValueError(f"Unknown node: {node_id}")
+                role_sets[node_id].add(name)
 
         return {
             node_id: [role for role in StackRenderer.VALID_ROLES if role in roles]
             for node_id, roles in role_sets.items()
         }
 
-    def infer_active_role_assignments(self, nodes: list[dict]) -> dict[str, str]:
-        assignments: dict[str, str] = {}
+    def infer_active_role_assignments(self, nodes: list[dict]) -> dict[str, str | list[str]]:
+        assignments: dict[str, str | list[str]] = {}
         for role in self.get_service_roles():
-            for node in nodes:
-                if role in {str(r).strip().lower() for r in (node.get("roles") or [])}:
-                    assignments[role] = node["node_id"]
-                    break
+            matched = [
+                node["node_id"]
+                for node in nodes
+                if role in {str(r).strip().lower() for r in (node.get("roles") or [])}
+            ]
+            if not matched:
+                continue
+            if role in self.MULTI_NODE_ROLES:
+                assignments[role] = matched
+            else:
+                assignments[role] = matched[0]
         return assignments
 
-    def _feature_assignments_from_roles(self, role_assignments: dict[str, str]) -> dict[str, str]:
+    def _feature_assignments_from_roles(self, role_assignments: dict[str, str | list[str]]) -> dict[str, str]:
         """Feature -> node for compatibility; a split feature reports the node of its first placed service."""
         assignments: dict[str, str] = {}
         for feature in self.FEATURES:
             order = self.FEATURE_SERVICE_ORDER.get(feature["id"], feature["roles"])
             for role in order:
-                if role_assignments.get(role):
-                    assignments[feature["id"]] = role_assignments[role]
+                target = role_assignments.get(role)
+                if isinstance(target, list):
+                    if target:
+                        assignments[feature["id"]] = target[0]
+                        break
+                elif target:
+                    assignments[feature["id"]] = target
                     break
         return assignments
 
@@ -857,22 +976,27 @@ class ClusterPlanner:
         self,
         nodes: list[dict],
         selected_roles: list[str] | None,
-        role_assignments: dict[str, str] | None,
+        role_assignments: dict[str, str | list[str]] | None,
         role_estimates: dict[str, dict] | None = None,
-    ) -> tuple[dict[str, str], dict[str, list[str]]]:
+    ) -> tuple[dict[str, str | list[str]], dict[str, list[str]]]:
         if selected_roles is None:
             selected = [self._check_role(r) for r in (role_assignments or {}).keys()]
         else:
             selected = [self._check_role(r) for r in selected_roles]
-        assignments = self.suggest_role_assignments(nodes, selected, role_estimates=role_estimates)
+        assignments: dict[str, str | list[str]] = self.suggest_role_assignments(nodes, selected, role_estimates=role_estimates)
         selected_set = set(selected)
         node_ids = {n["node_id"] for n in nodes}
-        for role, node_id in (role_assignments or {}).items():
+        for role, target in (role_assignments or {}).items():
             name = self._check_role(role)
-            if node_id and node_id not in node_ids:
-                raise ValueError(f"Unknown node: {node_id}")
+            targets = self._normalize_target_nodes(target)
+            for node_id in targets:
+                if node_id not in node_ids:
+                    raise ValueError(f"Unknown node: {node_id}")
             if name in selected_set:
-                assignments[name] = node_id or ""
+                if name in self.MULTI_NODE_ROLES:
+                    assignments[name] = targets
+                else:
+                    assignments[name] = targets[0] if targets else ""
         order = self.get_service_roles()
         assignments = {r: assignments[r] for r in order if r in assignments}
         return assignments, self.build_node_roles_from_role_assignments(nodes, assignments)

@@ -58,6 +58,10 @@ def _camera_relay():
     from app.utils.camera_relay import CameraRelay
     return CameraRelay()
 
+def _sandbox():
+    from app.utils.sandbox_service import SandboxService
+    return SandboxService()
+
 # the modules of a node: (service type the hub knows it by, the env flag that installs it, how it is made)
 MODULES = [
     ("text_to_text", "USE_LLAMA", _llama),
@@ -68,6 +72,7 @@ MODULES = [
     ("text_to_embedding", "USE_EMBEDDING", _embedder),
     ("text_to_decision", "USE_DECISION", _decision),
     ("camera_relay", "USE_CAMERAS", _camera_relay),     # #273 camera discovery and the go2rtc relay
+    ("sandbox", "USE_SANDBOX", _sandbox),               # #245 remote agent sandboxes
 ]
 
 @asynccontextmanager
@@ -86,6 +91,7 @@ async def lifespan(app: FastAPI):
     app.state.embedder = modules.get("text_to_embedding")
     app.state.decision = modules.get("text_to_decision")
     app.state.cameras = modules.get("camera_relay")
+    app.state.sandbox = modules.get("sandbox")
 
     # keep image cache clean
     app.state.cleanup_worker = CleanupWorker(folder="/node/images")
@@ -105,10 +111,15 @@ async def lifespan(app: FastAPI):
     app.state.cleanup_worker.stop()
     if app.state.cameras:
         app.state.cameras.stop()
+    if app.state.sandbox:
+        app.state.sandbox.stop()
     
     logger.info("node shut down")
 
+from app.utils.sandbox_service import create_sandbox_router
+
 app = FastAPI(lifespan=lifespan)
+app.include_router(create_sandbox_router())
 node_auth = NodeAuth()
 
 @app.middleware("http")

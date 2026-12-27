@@ -453,6 +453,7 @@
   "cluster.camera_detection": "Wykrywanie kamer",
   "cluster.go2rtc_port": "Port API go2rtc",
   "cluster.camera_detection_help": "Wykrywanie kamer: włącza lub wyłącza wykrywanie ruchu, osób i twarzy na kamerach.",
+  "cluster.camera_detection_model_help": "Model: model, który znajduje osoby i zwierzęta na obrazach z kamer i działa na procesorze węzła. Większe modele są dokładniejsze, ale wolniejsze. Wykrywanie twarzy, dźwięków, ognia i dymu zawsze używa własnych stałych modeli. Zostanie zastosowany przy następnym wdrożeniu.",
   "cluster.go2rtc_port_help": "Port API go2rtc: go2rtc to usługa, która przekazuje strumienie z kamer.",
   "cluster.nomad_url": "Host / URL NOMAD",
   "cluster.nomad_url_placeholder": "192.168.2.158 lub http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "Kafelki mapy",
   "debug.job_retention": "Przechowywanie danych",
   "debug.detail_kinds": "typy",
-  "debug.detail_removed": "usunięto"
+  "debug.detail_removed": "usunięto",
+  "catalog.feature.sandbox": "Piaskownice agenta",
+  "catalog.feature_desc.sandbox": "Izolowane kontenery Docker dla każdego kontaktu na kod i pliki (mogą działać na jednym lub wielu węzłach)",
+  "catalog.role.sandbox": "Piaskownice agenta",
+  "catalog.role_desc.sandbox": "Izolowane kontenery Docker dla każdego kontaktu na kod i pliki. Przypisz jeden lub więcej węzłów; kontakty są rozdzielane między nimi i pozostają przypisane do swojego węzła."
 }

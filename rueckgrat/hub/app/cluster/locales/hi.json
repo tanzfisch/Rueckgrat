@@ -453,6 +453,7 @@
   "cluster.camera_detection": "कैमरा पहचान",
   "cluster.go2rtc_port": "go2rtc API पोर्ट",
   "cluster.camera_detection_help": "कैमरा पहचान: कैमरों पर गति, लोगों और चेहरों की पहचान चालू या बंद करता है।",
+  "cluster.camera_detection_model_help": "मॉडल: वह मॉडल जो कैमरा चित्रों में लोगों और जानवरों को ढूँढता है और नोड के CPU पर चलता है। बड़े मॉडल अधिक सटीक होते हैं लेकिन धीमे होते हैं। चेहरा, ध्वनि, आग और धुआँ पहचान हमेशा अपने स्वयं के निश्चित मॉडल का उपयोग करती है। अगले डिप्लॉय पर लागू होता है।",
   "cluster.go2rtc_port_help": "go2rtc API पोर्ट: go2rtc वह सेवा है जो कैमरा स्ट्रीम आगे भेजती है।",
   "cluster.nomad_url": "NOMAD होस्ट / URL",
   "cluster.nomad_url_placeholder": "192.168.2.158 या http://192.168.2.158:8080",
@@ -794,5 +795,9 @@
   "dash.storage_kind_map_tiles": "मैप टाइल्स",
   "debug.job_retention": "स्टोरेज प्रतिधारण",
   "debug.detail_kinds": "प्रकार",
-  "debug.detail_removed": "हटाए गए"
+  "debug.detail_removed": "हटाए गए",
+  "catalog.feature.sandbox": "एजेंट सैंडबॉक्स",
+  "catalog.feature_desc.sandbox": "कोड और फ़ाइलों के लिए प्रति-संपर्क अलग Docker कंटेनर (एक या अधिक नोड्स पर चल सकते हैं)",
+  "catalog.role.sandbox": "एजेंट सैंडबॉक्स",
+  "catalog.role_desc.sandbox": "कोड और फ़ाइलों के लिए प्रति-संपर्क अलग Docker कंटेनर। एक या अधिक नोड चुनें; संपर्क उनके बीच बाँटे जाते हैं और अपने नोड से जुड़े रहते हैं।"
 }
