@@ -1,7 +1,7 @@
 Changelog
 =========
 
-0.61.1
+0.62.0
 ------
 
 - Agent jobs (#264): when an agent job starts, its worker can now read the task and inspect existing project context first, and ask the user to clarify genuine ambiguities before committing to a direction — preferring the existing poll tool whenever there are concrete options and falling back to a short open-ended question (`ask_user`) otherwise. Asking pauses the job in a persisted waiting state until the user submits the poll or replies in the same conversation, then resumes seamlessly with the answer in context
