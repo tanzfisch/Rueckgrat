@@ -125,14 +125,6 @@ class StackRenderer:
         "cloudflare_hostname": "",
         # node that runs cloudflared; "" (or the hub node's id) means the hub node
         "cloudflare_node_id": "",
-        # #339 the self-hosted Matrix homeserver (Tuwunel) next to the hub, and the port Matrix clients reach it on
-        "matrix_enabled": "false",
-        "matrix_server_name": "rueckgrat.local",
-        "matrix_port": 6167,
-        # #338 Proton Mail Bridge next to the hub (IMAP/SMTP bound to 127.0.0.1 on host; hub uses protonmail_bridge:143/25)
-        "protonmail_enabled": "false",
-        "protonmail_imap_port": 1143,
-        "protonmail_smtp_port": 1025,
     }
 
     AGENT_RESERVED_PORT = 8443
@@ -472,7 +464,6 @@ class StackRenderer:
             out["service_settings"] = ov["service_settings"]
         out["hf_token"] = str(ov.get("hf_token") or "").strip()
         out["cloudflare_tunnel_token"] = self.extract_cloudflare_tunnel_token(ov.get("cloudflare_tunnel_token"))
-        out["matrix_registration_token"] = str(ov.get("matrix_registration_token") or "").strip()
         out["hub_secret_key"] = str(ov.get("hub_secret_key") or "").strip()
         out["node_auth_token"] = str(ov.get("node_auth_token") or "").strip()
         out["llama_api_key"] = str(ov.get("llama_api_key") or "").strip()
@@ -675,12 +666,6 @@ class StackRenderer:
                 services.append(self._render_smb_service())
             if has_cloudflare:
                 services.append(self._render_cloudflared_service(on_hub=True, has_caddy=has_caddy))
-            if str(resolved_adv.get("matrix_enabled", "false")).lower() == "true":
-                services.append(self._render_matrix_service())
-                volumes.append("matrix_data")
-            if str(resolved_adv.get("protonmail_enabled", "false")).lower() == "true":
-                services.append(self._render_protonmail_service())
-                volumes.append("protonmail_data")
 
         if has_node:
             services.append(self._render_node_service(
@@ -859,48 +844,6 @@ class StackRenderer:
             "    restart: unless-stopped\n"
         )
 
-    def _render_matrix_service(self) -> str:
-        """#339 the self-hosted Matrix homeserver (Tuwunel) next to the hub: its database in the volume matrix_data, its
-        client port published for Matrix clients (Element), the hub reaches it as http://matrix:6167. registration only
-        with the registration token. stop_grace_period: an upgrade's database migration must not be killed"""
-        return (
-            '  # the self-hosted Matrix homeserver (#339)\n'
-            '  matrix:\n'
-            '    container_name: rueckgrat_matrix\n'
-            '    image: ghcr.io/matrix-construct/tuwunel:latest\n'
-            '    ports:\n'
-            '      - "0.0.0.0:${MATRIX_PORT:-6167}:6167"\n'
-            '    volumes:\n'
-            '      - matrix_data:/var/lib/tuwunel\n'
-            '    environment:\n'
-            '      TUWUNEL_SERVER_NAME: ${MATRIX_SERVER_NAME:-rueckgrat.local}\n'
-            '      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel\n'
-            '      TUWUNEL_ADDRESS: 0.0.0.0\n'
-            '      TUWUNEL_PORT: 6167\n'
-            '      TUWUNEL_ALLOW_REGISTRATION: "true"\n'
-            '      TUWUNEL_REGISTRATION_TOKEN: ${MATRIX_REGISTRATION_TOKEN:-}\n'
-            '      TUWUNEL_ALLOW_FEDERATION: "false"\n'
-            '    stop_grace_period: 30m\n'
-            '    restart: unless-stopped\n'
-        )
-
-    def _render_protonmail_service(self) -> str:
-        """#338 Proton Mail Bridge (shenxn/protonmail-bridge) next to the hub: account state in protonmail_data (/root),
-        socat inside the container exposes IMAP on 143 and SMTP on 25 on the compose network (protonmail_bridge:143/25).
-        Host ports bind to 127.0.0.1 only for safety."""
-        return (
-            '  # Proton Mail Bridge (#338)\n'
-            '  protonmail_bridge:\n'
-            '    container_name: rueckgrat_protonmail_bridge\n'
-            '    image: shenxn/protonmail-bridge:latest\n'
-            '    ports:\n'
-            '      - "127.0.0.1:${PROTONMAIL_IMAP_PORT:-1143}:143/tcp"\n'
-            '      - "127.0.0.1:${PROTONMAIL_SMTP_PORT:-1025}:25/tcp"\n'
-            '    volumes:\n'
-            '      - protonmail_data:/root\n'
-            '    restart: unless-stopped\n'
-        )
-
     def _render_cloudflared_service(self, *, on_hub: bool, has_caddy: bool) -> str:
         lines = [
             "  cloudflared:\n",
@@ -986,13 +929,6 @@ class StackRenderer:
             "      HUB_FETCH_ALLOW: ${HUB_FETCH_ALLOW:-}\n"
             "      NOMAD_URL: ${NOMAD_URL:-}\n"
             "      NOMAD_MEILISEARCH_PORT: ${NOMAD_MEILISEARCH_PORT:-}\n"
-            '      MATRIX_ENABLED: ${MATRIX_ENABLED:-false}\n'
-            '      MATRIX_SERVER_NAME: ${MATRIX_SERVER_NAME:-rueckgrat.local}\n'
-            '      MATRIX_PORT: ${MATRIX_PORT:-6167}\n'
-            '      MATRIX_REGISTRATION_TOKEN: ${MATRIX_REGISTRATION_TOKEN:-}\n'
-            '      PROTONMAIL_ENABLED: ${PROTONMAIL_ENABLED:-false}\n'
-            '      PROTONMAIL_IMAP_PORT: ${PROTONMAIL_IMAP_PORT:-1143}\n'
-            '      PROTONMAIL_SMTP_PORT: ${PROTONMAIL_SMTP_PORT:-1025}\n'
             "      HUB_MAINTENANCE_START: ${HUB_MAINTENANCE_START:-02:00}\n"
             "      HUB_MAINTENANCE_END: ${HUB_MAINTENANCE_END:-05:00}\n"
             "      HUB_MAINTENANCE_BATCH: ${HUB_MAINTENANCE_BATCH:-50}\n"
@@ -1303,13 +1239,6 @@ class StackRenderer:
                 self._env_line("HUB_FETCH_ALLOW", cluster_advanced["hub_fetch_allow"]),
                 self._env_line("NOMAD_URL", cluster_advanced["nomad_url"]),
                 self._env_line("NOMAD_MEILISEARCH_PORT", cluster_advanced["nomad_meilisearch_port"]),
-                self._env_line("MATRIX_ENABLED", "true" if str(cluster_advanced.get("matrix_enabled", "false")).lower() == "true" else "false"),
-                self._env_line("MATRIX_SERVER_NAME", cluster_advanced["matrix_server_name"]),
-                self._env_line("MATRIX_PORT", cluster_advanced["matrix_port"]),
-                self._env_line("MATRIX_REGISTRATION_TOKEN", cluster_advanced.get("matrix_registration_token", "")),
-                self._env_line("PROTONMAIL_ENABLED", "true" if str(cluster_advanced.get("protonmail_enabled", "false")).lower() == "true" else "false"),
-                self._env_line("PROTONMAIL_IMAP_PORT", cluster_advanced["protonmail_imap_port"]),
-                self._env_line("PROTONMAIL_SMTP_PORT", cluster_advanced["protonmail_smtp_port"]),
                 self._env_line("HUB_MAINTENANCE_START", cluster_advanced["maintenance_start"]),
                 self._env_line("HUB_MAINTENANCE_END", cluster_advanced["maintenance_end"]),
                 self._env_line("HUB_MAINTENANCE_BATCH", cluster_advanced["maintenance_batch"]),

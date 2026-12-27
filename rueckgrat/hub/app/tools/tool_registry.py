@@ -38,8 +38,6 @@ from .join_files_tool import JoinFilesTool
 from .make_pdf_tool import MakePdfTool
 from .notes_tool import NotesTool
 from .print_tool import PrintTool
-from .matrix_tool import MatrixTool
-from .email_tool import EmailTool
 
 from app.common import get_logger, Utils, MessageQueue
 logger = get_logger()
@@ -54,7 +52,6 @@ class ToolRegistry:
         ("calculate", "reset_sandbox", "bash", "project", "read_file", "edit_file", "git_push", "share_file"),    # share_file in bash's round: it runs after the calls that make the files
         ("show_map", "poll", "write_file", "generate_image", "take_photo", "remember", "notes"),
         ("text_to_speech", "make_pdf", "print"),   # after write_file and bash: they speak or print the files those wrote
-        ("matrix", "email"),    # #339 Matrix rooms, #338 per-contact Proton Mail
         "join_files",       # after text_to_speech: it joins the audio files it made
     ]
 
@@ -132,8 +129,6 @@ class ToolRegistry:
         self._register_tool(MakePdfTool)
         self._register_tool(NotesTool)
         self._register_tool(PrintTool)
-        self._register_tool(MatrixTool)
-        self._register_tool(EmailTool)
 
         temp = ", ".join(self._registered)
         logger.debug(f"registered tools: {temp}")

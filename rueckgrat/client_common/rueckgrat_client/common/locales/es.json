@@ -633,17 +633,5 @@
   "notes.content": "Escribe algo...",
   "notes.add_item": "Añade un elemento y pulsa Intro",
   "notes.remove_item": "quitar el elemento",
-  "notes.tags": "Etiquetas",
-  "profile.email_heading": "Proton Mail",
-  "profile.email_address": "Correo del contacto",
-  "profile.email_password": "Contraseña de Bridge",
-  "profile.email_password_saved": "Guardado — deja vacío para mantener",
-  "profile.email_test": "Probar conexión de correo",
-  "profile.email_saved": "Ajustes de correo guardados.",
-  "profile.email_save_failed": "No se pudieron guardar los ajustes de correo.",
-  "profile.email_checking": "Comprobando Proton Mail Bridge…",
-  "profile.email_connected": "Conectado como {address} ({messages} mensajes, {unread} sin leer).",
-  "profile.email_not_connected": "Sin conexión: {error}",
-  "profile.email_allowed_senders": "Contactos de correo permitidos (lista blanca)",
-  "profile.email_allowed_senders_hint": "alice@example.com, bob@example.com (vacío bloquea a todos)"
+  "notes.tags": "Etiquetas"
 }

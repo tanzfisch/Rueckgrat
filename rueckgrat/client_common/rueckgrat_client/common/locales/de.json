@@ -633,17 +633,5 @@
   "notes.content": "Schreib etwas...",
   "notes.add_item": "Eintrag hinzufügen und Enter drücken",
   "notes.remove_item": "Eintrag entfernen",
-  "notes.tags": "Schlagwörter",
-  "profile.email_heading": "Proton Mail",
-  "profile.email_address": "E-Mail-Adresse des Kontakts",
-  "profile.email_password": "Bridge-Passwort",
-  "profile.email_password_saved": "Gespeichert — leer lassen zum Behalten",
-  "profile.email_test": "E-Mail-Verbindung testen",
-  "profile.email_saved": "E-Mail-Einstellungen gespeichert.",
-  "profile.email_save_failed": "E-Mail-Einstellungen konnten nicht gespeichert werden.",
-  "profile.email_checking": "Prüfe Proton Mail Bridge…",
-  "profile.email_connected": "Verbunden als {address} ({messages} Nachrichten, {unread} ungelesen).",
-  "profile.email_not_connected": "Nicht verbunden: {error}",
-  "profile.email_allowed_senders": "Erlaubte E-Mail-Kontakte (Whitelist)",
-  "profile.email_allowed_senders_hint": "alice@example.com, bob@example.com (leer blockiert alle)"
+  "notes.tags": "Schlagwörter"
 }

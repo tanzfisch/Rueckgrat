@@ -71,22 +71,6 @@ class DashboardPage:
   .access-url { overflow-wrap: anywhere; }
   .llm-live-head { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: .8rem; }
   .llm-live-chart { margin-top: 1rem; }
-  .blocked-senders-card { border-color: #6b4f12; }
-  .blocked-badge {
-    display: inline-block;
-    font-size: .72rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-    padding: .15rem .5rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--panel-alt);
-  }
-  .blocked-badge.email { color: #38bdf8; border-color: #0369a1; }
-  .blocked-badge.matrix { color: #a78bfa; border-color: #6d28d9; }
-  .blocked-actions { display: flex; gap: .4rem; justify-content: flex-end; white-space: nowrap; }
-  .blocked-actions button { padding: .28rem .65rem; font-size: .8rem; }
   .llm-live-chart-title { font-size: .78rem; margin-bottom: .3rem; }
   .llm-live-chart svg { display: block; width: 100%; height: auto; }
   .llm-stats { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 1rem; }
@@ -197,15 +181,6 @@ class DashboardPage:
         </div>
       </div>
       <div id="dashUpdateActionMsg" class="msg hidden"></div>
-    </section>
-
-    <section id="dashBlockedSenders" class="hidden blocked-senders-card">
-      <div class="section-head">
-        <h2>{{i18n:dash.blocked_senders_title}}</h2>
-      </div>
-      <p class="muted" style="margin:.15rem 0 .65rem;font-size:.85rem">{{i18n:dash.blocked_senders_desc}}</p>
-      <div id="dashBlockedSendersBody" class="clients-table-wrap"></div>
-      <div id="dashBlockedSendersMsg" class="msg hidden"></div>
     </section>
 
     <div id="dashSummary" class="stat-grid">
@@ -1067,94 +1042,6 @@ function renderDashStorage(storage) {
   body.innerHTML = parts.join("");
 }
 
-let blockedSendersCache = [];
-
-function setBlockedSendersMsg(text, kind) {
-  const el = document.getElementById("dashBlockedSendersMsg");
-  if (!el) return;
-  if (!text) {
-    el.textContent = "";
-    el.className = "msg hidden";
-    return;
-  }
-  el.textContent = text;
-  el.className = "msg" + (kind ? (" " + kind) : "");
-}
-
-function fmtBlockedTime(ts) {
-  if (typeof ts !== "number" || !isFinite(ts) || ts <= 0) return "—";
-  const d = new Date(ts * 1000);
-  return isNaN(d) ? "—" : d.toLocaleString(RG_LANG);
-}
-
-function renderDashBlockedSenders(items) {
-  blockedSendersCache = Array.isArray(items) ? items : [];
-  const card = document.getElementById("dashBlockedSenders");
-  const body = document.getElementById("dashBlockedSendersBody");
-  if (!card || !body) return;
-  if (!blockedSendersCache.length) {
-    card.classList.add("hidden");
-    body.innerHTML = "";
-    return;
-  }
-  card.classList.remove("hidden");
-  const rows = blockedSendersCache.map(item => {
-    const ch = String(item.channel || "").toLowerCase();
-    const badgeLabel = ch === "matrix" ? tr("dash.blocked_channel_matrix") : tr("dash.blocked_channel_email");
-    const targetParts = [];
-    if (item.contact_name) targetParts.push("<strong>" + escapeHtml(item.contact_name) + "</strong>");
-    if (item.context) targetParts.push(escapeHtml(item.context));
-    const targetHtml = targetParts.length ? targetParts.join(' <span class="muted">&middot;</span> ') : '<span class="muted">&mdash;</span>';
-    const idNum = Number(item.id);
-    return (
-      '<tr data-blocked-id="' + idNum + '">' +
-        '<td><span class="blocked-badge ' + escapeHtml(ch) + '">' + escapeHtml(badgeLabel) + "</span></td>" +
-        '<td class="client-ident"><code>' + escapeHtml(item.sender || "") + "</code></td>" +
-        "<td>" + targetHtml + "</td>" +
-        '<td class="num">' + escapeHtml(String(item.count || 1)) + "</td>" +
-        '<td class="nowrap muted">' + escapeHtml(fmtBlockedTime(item.last_seen)) + "</td>" +
-        '<td class="blocked-actions">' +
-          '<button type="button" onclick="whitelistBlockedSender(' + idNum + ')">' + escapeHtml(tr("dash.blocked_whitelist")) + "</button>" +
-          '<button type="button" class="secondary" onclick="dismissBlockedSender(' + idNum + ')">' + escapeHtml(tr("dash.blocked_dismiss")) + "</button>" +
-        "</td>" +
-      "</tr>"
-    );
-  }).join("");
-  body.innerHTML =
-    '<table class="svc-table">' +
-      "<thead><tr>" +
-        "<th>" + escapeHtml(tr("dash.blocked_col_channel")) + "</th>" +
-        "<th>" + escapeHtml(tr("dash.blocked_col_sender")) + "</th>" +
-        "<th>" + escapeHtml(tr("dash.blocked_col_context")) + "</th>" +
-        '<th class="num">' + escapeHtml(tr("dash.blocked_col_count")) + "</th>" +
-        "<th>" + escapeHtml(tr("dash.blocked_col_last_seen")) + "</th>" +
-        "<th></th>" +
-      "</tr></thead>" +
-      "<tbody>" + rows + "</tbody>" +
-    "</table>";
-}
-
-async function whitelistBlockedSender(id) {
-  setBlockedSendersMsg("", "");
-  try {
-    const res = await apiFetch("/api/cluster/blocked-senders/" + encodeURIComponent(id) + "/whitelist", { method: "POST" });
-    renderDashBlockedSenders(blockedSendersCache.filter(item => Number(item.id) !== Number(id)));
-    setBlockedSendersMsg(tr("dash.blocked_whitelisted", { sender: (res && res.sender) || "" }), "ok");
-  } catch (err) {
-    setBlockedSendersMsg(err.message, "err");
-  }
-}
-
-async function dismissBlockedSender(id) {
-  setBlockedSendersMsg("", "");
-  try {
-    await apiFetch("/api/cluster/blocked-senders/" + encodeURIComponent(id), { method: "DELETE" });
-    renderDashBlockedSenders(blockedSendersCache.filter(item => Number(item.id) !== Number(id)));
-  } catch (err) {
-    setBlockedSendersMsg(err.message, "err");
-  }
-}
-
 function renderDashboard(data) {
   dashData = data;
   const cname = (data.cluster && data.cluster.name) || "";
@@ -1177,16 +1064,10 @@ async function loadDashboard() {
   dashLoading = true;
   const errBox = document.getElementById("dashError");
   try {
-    const [data, blocked] = await Promise.all([
-      apiFetch("/api/dashboard"),
-      apiFetch("/api/cluster/blocked-senders").catch(() => null),
-    ]);
+    const data = await apiFetch("/api/dashboard");
     showApp();
     errBox.classList.add("hidden");
     renderDashboard(data);
-    if (blocked && Array.isArray(blocked.blocked_senders)) {
-      renderDashBlockedSenders(blocked.blocked_senders);
-    }
   } catch (err) {
     if (err.message !== "Unauthorized") {
       errBox.classList.remove("hidden");

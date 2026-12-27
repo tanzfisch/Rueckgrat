@@ -633,17 +633,5 @@
   "notes.content": "Napisz coś...",
   "notes.add_item": "Dodaj pozycję i naciśnij Enter",
   "notes.remove_item": "usuń pozycję",
-  "notes.tags": "Tagi",
-  "profile.email_heading": "Proton Mail",
-  "profile.email_address": "Adres e-mail kontaktu",
-  "profile.email_password": "Hasło Bridge",
-  "profile.email_password_saved": "Zapisano — pozostaw puste, aby zachować",
-  "profile.email_test": "Testuj połączenie e-mail",
-  "profile.email_saved": "Zapisano ustawienia e-mail.",
-  "profile.email_save_failed": "Nie udało się zapisać ustawień e-mail.",
-  "profile.email_checking": "Sprawdzanie Proton Mail Bridge…",
-  "profile.email_connected": "Połączono jako {address} ({messages} wiadomości, {unread} nieprzeczytanych).",
-  "profile.email_not_connected": "Brak połączenia: {error}",
-  "profile.email_allowed_senders": "Dozwolone kontakty e-mail (biała lista)",
-  "profile.email_allowed_senders_hint": "alice@example.com, bob@example.com (puste blokuje wszystkich)"
+  "notes.tags": "Tagi"
 }

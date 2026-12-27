@@ -633,17 +633,5 @@
   "notes.content": "Напишите что-нибудь...",
   "notes.add_item": "Добавьте пункт и нажмите Enter",
   "notes.remove_item": "удалить пункт",
-  "notes.tags": "Теги",
-  "profile.email_heading": "Proton Mail",
-  "profile.email_address": "Email контакта",
-  "profile.email_password": "Пароль Bridge",
-  "profile.email_password_saved": "Сохранено — оставьте пустым, чтобы не менять",
-  "profile.email_test": "Проверить подключение",
-  "profile.email_saved": "Настройки почты сохранены.",
-  "profile.email_save_failed": "Не удалось сохранить настройки почты.",
-  "profile.email_checking": "Проверка Proton Mail Bridge…",
-  "profile.email_connected": "Подключено как {address} (писем: {messages}, непрочитанных: {unread}).",
-  "profile.email_not_connected": "Нет подключения: {error}",
-  "profile.email_allowed_senders": "Разрешённые email-контакты (белый список)",
-  "profile.email_allowed_senders_hint": "alice@example.com, bob@example.com (пусто — блокировать всех)"
+  "notes.tags": "Теги"
 }

@@ -57,7 +57,7 @@ WORKER_PROMPT = """You are the {role}, an agent that works in the background in 
 
 YOUR GOAL:
 {task}
-{check}{notes}
+{check}{notes}{clarify}
 - Facts come only from tool results and from your goal.
 - One reply holds at most about {reply_chars} characters: write or change a bigger file in parts.
 - Call finish when your goal is reached.
@@ -68,6 +68,33 @@ THE TOOLS:
 Reply with json only, a short note (what you learned, what you do next) and your calls:
 {{"note": "...", "calls": [{{"tool": "...", ...}}]}}
 """
+
+WORKER_CLARIFY_PART = """
+CLARIFYING AMBIGUITIES:
+- Read your goal and inspect any existing project files, notes or index you need first to understand the task.
+- If the goal is clear enough to proceed safely, just do the work without asking unnecessary questions.
+- If something is genuinely ambiguous or needs a user decision that materially changes the outcome, ask the user before committing to the wrong direction:
+  - Prefer the poll tool whenever there are concrete options to choose from (2 to 8 short options, single or multi choice).
+  - Use ask_user only when the answer is open-ended and cannot be expressed as a few concrete options.
+  - Keep questions short and direct. Calling poll or ask_user pauses the job until the user answers; their answer comes back as the tool result and you continue from there.
+"""
+
+ASK_USER_TOOL_PART = """
+ASK_USER:
+Use when something in the goal is genuinely ambiguous or needs an open-ended decision from the user that cannot be given as concrete options in a poll. Prefer the poll tool whenever there are concrete choices. Calling ask_user pauses the job until the user replies; their answer comes back as this call's result.
+
+Parameters:
+- question (string, required): one short, direct question for the user
+
+Example:
+{"tool": "ask_user", "question": "Which output file name and format would you like?"}
+"""
+
+CLARIFY_POLL_MESSAGE = "Quick question before I continue:"
+WORKER_ASK_EMPTY_PART = "ask_user requires a non-empty question"
+WORKER_USER_ANSWERED_PART = "User answered: {answer}"
+WORKER_WAIT_CANCELLED_PART = "waiting for the user was cancelled"
+WORKER_POLL_INVALID_PART = "the poll was invalid (needs a short question and 2 to 8 options), no poll was shown"
 WORKER_CHECK_PART = "\nTHE CHECK: after you finish, the job runs `{check}` in {folder}/ in a clean shell (HOME is the sandbox home, so ~/... works; no saved variables), with the check you give in finish. Only they decide whether your goal is reached.\n"
 WORKER_NOTES_PART = """
 YOUR NOTES in {notes}/, your memory between turns and between jobs on this folder (the user does not see them):

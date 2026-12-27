@@ -1,10 +1,11 @@
 import re
 import threading
 import time
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from uuid import uuid4
 from .tool import Tool
 from . import prompts
+from app.agent_jobs import prompts as job_prompts
 from app.agent_jobs.agent_job import AgentJob, DEFAULT_TIME_LIMIT
 from app.agent_jobs.controller import Controller, short_name
 from app.agent_jobs.protocol import Protocol, ProtocolStore
@@ -108,7 +109,8 @@ class SpawnAgentJobTool(Tool):
                                                              conversation_id=self.get_conversation_id(), message_id=self.message_id,
                                                              time_limit=DEFAULT_TIME_LIMIT))
                     self.controller = Controller(prompt, job_id, infrastructure=self.infrastructure, progress=self._progress, tool_context=tool_context,
-                                                 protocol=protocol, continue_job=continue_job, project=project, repo=repo)
+                                                 protocol=protocol, continue_job=continue_job, project=project, repo=repo,
+                                                 on_ask_user=self._on_ask_user, on_user_replied=self._on_user_replied)
                     self.running[job_id] = self
         if current is not None:
             # the user's message is in its inbox already (main.py, add_message), the job's next review reads it
@@ -227,6 +229,51 @@ class SpawnAgentJobTool(Tool):
     def _running_in(cls, user_id: int, conversation_id: int):
         """the running job of the conversation or None. with running_lock held"""
         return next((tool for tool in cls.running.values() if tool.get_user_id() == user_id and tool.get_conversation_id() == conversation_id), None)
+
+    def _on_ask_user(self, question: str, poll: Optional[Dict[str, Any]] = None) -> Optional[int]:
+        """#264 posts a clarifying question or poll into the conversation and persists the job's waiting state"""
+        turns = AgentJob.get_turns()
+        while turns and turns.busy(self.get_conversation_id()):
+            if self.cancelled or self.controller.stopped():
+                return None
+            time.sleep(0.1)
+        if self.cancelled or self.controller.stopped():
+            return None
+        contact = self.db.get_contact_by_id(self.contact_id)
+        name = Utils.get_nested_value(contact, ["identity", "name"], "")
+        text = job_prompts.CLARIFY_POLL_MESSAGE if poll is not None else question
+        message_id, pushed = AgentJob.post_message(self.db, self.get_user_id(), self.get_conversation_id(), text, name)
+        if poll is not None and self.tool_registry is not None:
+            self.tool_registry.show_held(self.db, self.get_user_id(), self.get_conversation_id(), message_id, {"poll": poll}, push=pushed)
+        waiting_state = {"waiting_for_user": True, "question": question, "message_id": message_id,
+                         **({"poll": poll} if poll is not None else {})}
+        self.db.set_job(self.job_id, "running", waiting_state)
+        if AgentJob.user_connected(self.get_user_id()) and not (turns and turns.busy(self.get_conversation_id())):
+            MessageQueue().set_status("done", user_id=self.get_user_id(), conversation_id=self.get_conversation_id())
+        logger.info(f"job {self.job_id}: waiting for user in conversation {self.get_conversation_id()} (message {message_id})")
+        return message_id
+
+    def _on_user_replied(self, answer: str) -> None:
+        """#264 clears persisted waiting state once the user's answer resumes the job"""
+        self.db.set_job(self.job_id, "running")
+        logger.info(f"job {self.job_id}: resumed with user answer in conversation {self.get_conversation_id()}")
+
+    @classmethod
+    def resume_waiting(cls, user_id: int, conversation_id: int, text: str,
+                       poll_answer: Optional[Dict[str, Any]] = None) -> bool:
+        """#264 delivers the user's clarifying answer (poll submission or chat reply) to a waiting job in this
+        conversation. False if no job is waiting there or poll_answer targets a different poll"""
+        poll_message_id = None
+        if isinstance(poll_answer, dict) and poll_answer.get("message_id") is not None:
+            try:
+                poll_message_id = int(poll_answer["message_id"])
+            except (TypeError, ValueError):
+                poll_message_id = None
+        with cls.running_lock:
+            tool = cls._running_in(user_id, conversation_id)
+            if tool is None:
+                return False
+            return tool.controller.deliver_user_answer(text, poll_message_id=poll_message_id)
 
     @classmethod
     def add_message(cls, user_id: int, conversation_id: int, text: str) -> bool:

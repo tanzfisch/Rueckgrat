@@ -54,9 +54,13 @@ class Controller(AgentJob):
 
     def __init__(self, prompt: str, job_id: Optional[str] = None, time_limit: float = DEFAULT_TIME_LIMIT,
                  infrastructure=None, progress: Optional[Callable[[str, int, int], None]] = None, tool_context: Optional[Dict[str, Any]] = None,
-                 protocol: Optional[Protocol] = None, continue_job: str = "", project: str = "", repo: str = ""):
+                 protocol: Optional[Protocol] = None, continue_job: str = "", project: str = "", repo: str = "",
+                 on_ask_user: Optional[Callable[[str, Optional[Dict[str, Any]]], Optional[int]]] = None,
+                 on_user_replied: Optional[Callable[[str], None]] = None):
         super().__init__("controller", prompt, job_id, time_limit, infrastructure, tool_context)
         self.progress = progress        # callback(name, step, total): 0, 0 before the worker, then 1, 1
+        self._on_ask_user = on_ask_user
+        self._on_user_replied = on_user_replied
         self.name = short_name(prompt)
         self.workers: List[Worker] = []     # every worker it started, the retried one too
         self.current: Optional[Worker] = None   # the running worker
@@ -87,6 +91,8 @@ class Controller(AgentJob):
         self.workers.append(worker)
         worker.protocol, worker.plan_step, worker.plan_task, worker.attempt = self.protocol, step, task, attempt
         worker.set_folder(self.folder())
+        if self._on_ask_user is not None:
+            worker.set_clarify_handlers(self._on_ask_user, self._on_user_replied)
         worker.check = Check(check, self.prompt, worker.folder()).command()
         self.trace("spawned", step=step, task=task, worker_id=worker.job_id, role=role, attempt=attempt if attempt > 1 else None,
                    prompt=prompt, check=worker.check or None)
@@ -271,6 +277,20 @@ class Controller(AgentJob):
             passed, output = "error" not in result, str(result.get("error") or "")
         self.trace("check", ok=passed, step=worker.plan_step, task=worker.plan_task, command=worker.check or None, output=output or None)
         return passed, output
+
+    def is_waiting_for_user(self) -> bool:
+        """#264 True while the running worker is paused waiting for the user's answer to a clarifying question or poll"""
+        with self._lock:
+            return self.current is not None and self.current.is_waiting_for_user()
+
+    def deliver_user_answer(self, text: str, poll_message_id: Optional[int] = None) -> bool:
+        """#264 resumes the paused worker with the user's answer (thread-safe). Also kept in _messages for retries"""
+        with self._lock:
+            if self.current is None or not self.current.deliver_user_answer(str(text), poll_message_id=poll_message_id):
+                return False
+            self._messages.append(str(text))
+        self.trace("user_message", step=1, text=str(text))
+        return True
 
     def add_message(self, text: str):
         """a user message for the running job (thread-safe): the running worker's next turn gets it, a retry too"""

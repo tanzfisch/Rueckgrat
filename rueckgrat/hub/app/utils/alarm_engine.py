@@ -30,7 +30,6 @@ class AlarmEngine:
         alarm_seconds: float = 3600.0,
         script_runner: Optional[AlarmScriptRunner] = None,
         clip_player: Optional[WarningClipPlayer] = None,
-        send_email_alert: Optional[Callable[[dict, dict], None]] = None,
     ):
         self._db = db
         self._send_to_users = send_to_users
@@ -38,7 +37,6 @@ class AlarmEngine:
         self._alarm_seconds = float(alarm_seconds)
         self._scripts = script_runner or AlarmScriptRunner()
         self._clips = clip_player or WarningClipPlayer(talk_start, talk_send)
-        self._send_email_alert = send_email_alert
         self._lock = threading.Lock()
         # (camera_id, category) -> {"first_seen": float, "last_seen": float, "event_ids": set[int]}
         self._persistence: dict[tuple[int, str], dict] = {}
@@ -295,21 +293,6 @@ class AlarmEngine:
         script = actions.get("script") or ""
         if script:
             self._scripts.run(script, payload)
-
-        # 5. #338 Hub-level email notification (when configured in Cluster Setup)
-        if self._send_email_alert is not None:
-            threading.Thread(
-                target=self._send_email_alert_safe,
-                args=(event, payload),
-                daemon=True,
-                name=f"alarm-email-{camera_id}",
-            ).start()
-
-    def _send_email_alert_safe(self, event: dict, payload: dict) -> None:
-        try:
-            self._send_email_alert(event, payload)
-        except Exception as e:
-            logger.warning(f"surveillance alarm email callback failed: {e!r}")
 
     def _trigger_deterrence_safe(self, camera_id: int, spotlight: bool, siren: bool) -> None:
         try:

@@ -129,6 +129,7 @@ class HubShell:
     font-weight: 500;
   }
   button:hover { background: var(--accent-hover); }
+  button:disabled, button:disabled:hover { opacity: 0.45; cursor: not-allowed; }
   button.secondary { background: transparent; border-color: var(--border); color: var(--text); }
   button.secondary:hover { background: #202531; }
   button.danger { background: transparent; border-color: #5c2329; color: #f87171; }

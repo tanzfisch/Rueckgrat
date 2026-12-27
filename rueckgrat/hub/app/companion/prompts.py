@@ -280,24 +280,3 @@ def user_task_prompt(values: dict, result: str = "") -> str:
     """the user prompt of a user's task that is due (TaskJob)"""
     prompt = TASK_RUN_PROMPT + (LOOKUP_RESULT if result else "")
     return prompt.format(**values, silent=TASK_SILENT, result=result).strip()
-
-
-# ---------------------------------------------------------------- #338/#339 a new email or Matrix message arrived (IncomingJob)
-# the companion hears of it at once (EmailWatcher, MatrixWatcher) and decides itself whether it tells the user.
-# placeholders: name, user_name, local_time, weekday, timezone, incoming (IncomingJob.incoming_text), what ("email" or
-# "Matrix message"), tool ("email" or "matrix")
-INCOMING_PROMPT = """
-You are {name}. A new {what} arrived for you:
-{incoming}
-NOW: {local_time} ({weekday}, {timezone})
-INSTRUCTIONS:
-- decide whether this is worth telling {user_name} now. Tell {user_name} briefly if it matters to them: someone they know writes, something is asked of you or {user_name}, or it needs an answer or action
-- newsletters, advertising, automatic notifications and spam are nothing to tell: reply with exactly {silent} and nothing else
-- when you tell {user_name}, write a short chat message about it in your own voice: who it is from and what it is about, never invent details that are not above
-- you can read more or answer with your {tool} tool when {user_name} asks you to
-"""
-
-
-def incoming_prompt(values: dict) -> str:
-    """the user prompt of a new email or Matrix message for the companion (IncomingJob)"""
-    return INCOMING_PROMPT.format(**values, silent=TASK_SILENT).strip()

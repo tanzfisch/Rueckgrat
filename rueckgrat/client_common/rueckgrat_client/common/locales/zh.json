@@ -633,17 +633,5 @@
   "notes.content": "写点什么...",
   "notes.add_item": "添加一项并按回车",
   "notes.remove_item": "移除该项",
-  "notes.tags": "标签",
-  "profile.email_heading": "Proton Mail",
-  "profile.email_address": "联系人邮箱地址",
-  "profile.email_password": "Bridge 密码",
-  "profile.email_password_saved": "已保存 — 留空则保持不变",
-  "profile.email_test": "测试邮箱连接",
-  "profile.email_saved": "邮箱设置已保存。",
-  "profile.email_save_failed": "无法保存邮箱设置。",
-  "profile.email_checking": "正在检查 Proton Mail Bridge…",
-  "profile.email_connected": "已连接 {address}（{messages} 封邮件，{unread} 封未读）。",
-  "profile.email_not_connected": "未连接：{error}",
-  "profile.email_allowed_senders": "允许的邮件联系人（白名单）",
-  "profile.email_allowed_senders_hint": "alice@example.com, bob@example.com（留空将阻止所有人）"
+  "notes.tags": "标签"
 }

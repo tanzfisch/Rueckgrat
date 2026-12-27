@@ -5,7 +5,6 @@ from .companion_job import CompanionJob, short
 from .outreach import Outreach
 from .task_job import TaskJob
 from .surveillance_job import SurveillanceJob
-from .incoming_job import IncomingJob
 from app.utils import clock
 from app.utils.clock import to_db, from_db, user_timezone, next_occurrence, last_occurrence, at_local
 from app.agent_jobs.protocol import Protocol, ProtocolStore
@@ -139,8 +138,6 @@ class CompanionScheduler:
             job = TaskJob(row, self.db, self.infrastructure, self.tool_registry, tz, now, occurrence)
         elif row["kind"] == self.db.SURVEILLANCE_KIND:
             job = SurveillanceJob(row, self.db, self.infrastructure, self.tool_registry, tz, now)
-        elif row["kind"] in (self.db.EMAIL_KIND, self.db.MATRIX_KIND):
-            job = IncomingJob(row, self.db, self.infrastructure, self.tool_registry, tz, now)
         else:
             job = CompanionJob(row, self.db, self.infrastructure, self.tool_registry, tz, now)
         self._watch(job, row, occurrence)

@@ -10,7 +10,7 @@ UPDATE_INTERVAL = 1.0   # seconds: a job's job_update at most this often, a stat
 LINES_INTERVAL = 0.5    # seconds: a watched protocol's new lines go out in a protocol_lines this often
 LINES_BATCH = 200       # lines per protocol_lines at most, the rest follow in the next ones
 TICK = 0.1              # seconds between the flusher's rounds
-IMMEDIATE = ("job_started", "step_started", "plan", "review", "retry", "cancelled", "timed_out", "job_finished", "pass_started", "pass_finished")
+IMMEDIATE = ("job_started", "step_started", "plan", "review", "retry", "waiting_for_user", "resumed", "cancelled", "timed_out", "job_finished", "pass_started", "pass_finished")
 WORKER_END = {"done", "timed_out", "failed"}
 DONE_STATES = ("done", JOB_DONE_WITH_WARNINGS)     # a job that finished its work, the second with warnings (#227)
 
@@ -59,6 +59,7 @@ class RunningJob:
         self._workers = {}              # worker id -> its key in _current
         self._last_action = ""
         self._report_message_id = None
+        self._waiting_for_user = False
 
     def job_id(self) -> str:
         return self._job_id
@@ -104,6 +105,10 @@ class RunningJob:
             key = line.get("task") or data["worker_id"]
             self._current[key] = {"task": line.get("task"), "role": data.get("role"), "state": "running", "attempt": data.get("attempt") or 1}
             self._workers[data["worker_id"]] = key
+        elif action == "waiting_for_user":
+            self._waiting_for_user = True
+        elif action == "resumed":
+            self._waiting_for_user = False
         elif action in WORKER_END and line["agent_id"] in self._workers:
             entry = self._current.get(self._workers[line["agent_id"]])
             if entry is not None:
@@ -117,6 +122,7 @@ class RunningJob:
 
     def finish(self, state: str):
         self._state = state
+        self._waiting_for_user = False
         self._finished_at = utc_now()
         if state in DONE_STATES:
             self._percent = 100
@@ -133,7 +139,8 @@ class RunningJob:
                 "current": [dict(entry) for entry in self._current.values()],
                 "started_at": self._started_at, "finished_at": self._finished_at,
                 "elapsed": seconds_between(self._started_at, self._finished_at), "time_limit": self._time_limit,
-                "last_action": self._last_action, "cancellable": self.cancel_callback() is not None,
+                "last_action": self._last_action, "waiting_for_user": self._waiting_for_user,
+                "cancellable": self.cancel_callback() is not None,
                 "seq": self._protocol.seq() if self._protocol is not None else 0}
 
 

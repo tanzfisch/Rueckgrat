@@ -29,8 +29,6 @@ from .join_files_tool import JoinFilesTool
 from .make_pdf_tool import MakePdfTool
 from .notes_tool import NotesTool
 from .print_tool import PrintTool
-from .matrix_tool import MatrixTool
-from .email_tool import EmailTool
 
 __all__ = [
     "ToolRegistry",
@@ -64,6 +62,4 @@ __all__ = [
     "MakePdfTool",
     "NotesTool",
     "PrintTool",
-    "MatrixTool",
-    "EmailTool",
 ]

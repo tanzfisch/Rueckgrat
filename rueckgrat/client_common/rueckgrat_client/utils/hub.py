@@ -1472,57 +1472,6 @@ class Hub:
         return False
 
     @classmethod
-    def get_contact_email(cls, contact_id: int) -> dict | None:
-        """#338 returns the contact's public Proton Mail account settings (without password)"""
-        try:
-            response = requests.get(
-                f"{cls.url}/contacts/{contact_id}/email",
-                headers={"Authorization": f"Bearer {cls.access_token}"},
-                timeout=10,
-                verify=cls.server_cert,
-            )
-            if response.status_code == 200:
-                return response.json()
-            logger.error(f"get contact email - {response.status_code} {response.reason}")
-        except Exception as e:
-            logger.error(f"failed to get_contact_email {repr(e)}")
-        return None
-
-    @classmethod
-    def set_contact_email(cls, contact_id: int, values: dict) -> dict | None:
-        """#338 saves the contact's Proton Mail address and/or Bridge password"""
-        try:
-            response = requests.put(
-                f"{cls.url}/contacts/{contact_id}/email",
-                json=values,
-                headers={"Authorization": f"Bearer {cls.access_token}"},
-                timeout=10,
-                verify=cls.server_cert,
-            )
-            if response.status_code == 200:
-                return response.json()
-            logger.error(f"set contact email - {response.status_code} {response.reason}")
-        except Exception as e:
-            logger.error(f"failed to set_contact_email {repr(e)}")
-        return None
-
-    @classmethod
-    def test_contact_email(cls, contact_id: int) -> dict:
-        """#338 tests IMAP/SMTP connectivity for the contact's Proton Mail account"""
-        try:
-            response = requests.post(
-                f"{cls.url}/contacts/{contact_id}/email/test",
-                headers={"Authorization": f"Bearer {cls.access_token}"},
-                timeout=20,
-                verify=cls.server_cert,
-            )
-            if response.status_code == 200:
-                return response.json()
-            return {"ok": False, "error": f"{response.status_code} {response.reason}"}
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
-
-    @classmethod
     def get_contact(cls, contact_id: int):
         url = f"{cls.url}/contact/{contact_id}"
 

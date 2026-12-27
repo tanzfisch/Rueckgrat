@@ -104,29 +104,6 @@ class UpdateSettingsRequest(BaseModel):
     service_settings: dict | None = None
 
 
-class ProtonmailAccountRequest(BaseModel):
-    """#338 hub-level Proton Mail Bridge settings & Rueckgrat's own email account; blank password keeps stored one"""
-    imap_host: str | None = None
-    imap_port: int | None = None
-    smtp_host: str | None = None
-    smtp_port: int | None = None
-    hub_address: str | None = None
-    hub_password: str | None = None
-    clear_hub_password: bool = False
-    alert_recipient: str | None = None
-
-
-class MatrixAccountRequest(BaseModel):
-    """#339 the Matrix account settings; a blank password or access token keeps the stored one"""
-    homeserver_url: str | None = None
-    user: str | None = None
-    password: str | None = None
-    access_token: str | None = None
-    clear_password: bool = False
-    clear_access_token: bool = False
-    allowed_users: str | None = None
-
-
 class SetupAdminRequest(BaseModel):
     username: str
     password: str
@@ -241,9 +218,6 @@ class ClusterRouter:
         self._register_user_routes()
         self._register_invite_routes()
         self._register_debug_routes()
-        self._register_matrix_routes()
-        self._register_protonmail_routes()
-        self._register_blocked_sender_routes()
         self._register_analytics_routes()
 
     def _enforce_hub_manager_access(self, request: Request) -> None:
@@ -1370,104 +1344,3 @@ class ClusterRouter:
             if range not in UsageAnalytics.get_ranges():
                 raise HTTPException(status_code=400, detail="range must be one of " + ", ".join(UsageAnalytics.get_ranges()))
             return self._usage_analytics(request).get_analytics(range)
-
-    def _register_matrix_routes(self) -> None:
-        """#339 the Matrix account the hub uses (hub settings, read live) and a connection test, for the Cluster Setup
-        Matrix block. the self-hosted homeserver itself is switched on with the cluster settings (matrix_enabled)"""
-        router = self._router
-        user_dep = Depends(self._get_admin_user())
-
-        @router.get("/api/cluster/matrix")
-        def get_matrix(_username: str = user_dep):
-            from app.utils.matrix_client import MatrixSettings
-            return MatrixSettings().public()
-
-        @router.put("/api/cluster/matrix")
-        def put_matrix(payload: MatrixAccountRequest, _username: str = user_dep):
-            from app.utils.matrix_client import MatrixError, MatrixSettings
-            settings = MatrixSettings()
-            try:
-                settings.save(payload.model_dump(exclude_unset=True))
-            except MatrixError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return settings.public()
-
-        @router.post("/api/cluster/matrix/test")
-        def test_matrix(_username: str = user_dep):
-            from app.utils.matrix_client import MatrixClient
-            return MatrixClient().status()
-
-    def _register_protonmail_routes(self) -> None:
-        """#338 hub-level Proton Mail Bridge settings & Rueckgrat's own email account (hub settings, read live)"""
-        router = self._router
-        user_dep = Depends(self._get_admin_user())
-
-        @router.get("/api/cluster/protonmail")
-        def get_protonmail(_username: str = user_dep):
-            from app.utils.email_client import HubEmailSettings
-            return HubEmailSettings().public()
-
-        @router.put("/api/cluster/protonmail")
-        def put_protonmail(payload: ProtonmailAccountRequest, _username: str = user_dep):
-            from app.utils.email_client import EmailError, HubEmailSettings
-            settings = HubEmailSettings()
-            try:
-                settings.save(payload.model_dump(exclude_unset=True))
-            except EmailError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return settings.public()
-
-        @router.post("/api/cluster/protonmail/test")
-        def test_protonmail(_username: str = user_dep):
-            from app.utils.email_client import HubMailer
-            return HubMailer().status()
-
-    def _register_blocked_sender_routes(self) -> None:
-        """#338 #339 pending non-whitelisted email/Matrix senders for admin review in Hub Management"""
-        router = self._router
-        user_dep = Depends(self._get_admin_user())
-
-        @router.get("/api/cluster/blocked-senders")
-        def list_blocked_senders(request: Request, _username: str = user_dep):
-            db = self._users_db(request)
-            return {"blocked_senders": db.list_blocked_senders()}
-
-        @router.post("/api/cluster/blocked-senders/{entry_id}/whitelist")
-        def whitelist_blocked_sender(entry_id: int, request: Request, _username: str = user_dep):
-            from app.utils.email_client import EmailError, format_allowed_senders, parse_allowed_senders
-            from app.utils.matrix_client import MatrixError, MatrixSettings, format_allowed_matrix_users
-            db = self._users_db(request)
-            entry = db.get_blocked_sender(entry_id)
-            if not entry:
-                raise HTTPException(status_code=404, detail="blocked sender entry not found")
-            channel = entry["channel"]
-            sender = entry["sender"]
-            try:
-                if channel == "email":
-                    contact_id = entry["contact_id"]
-                    if contact_id is None:
-                        raise HTTPException(status_code=400, detail="blocked email entry has no contact_id")
-                    row = db.get_contact_email_account(contact_id)
-                    if not row:
-                        raise HTTPException(status_code=404, detail="contact email account not found")
-                    existing = list(parse_allowed_senders(row.get("allowed_senders") or "", strict=False))
-                    merged = format_allowed_senders([*existing, sender])
-                    db.set_contact_email_account(contact_id, {"allowed_senders": merged})
-                elif channel == "matrix":
-                    settings = MatrixSettings()
-                    merged = format_allowed_matrix_users([*settings.allowed_users(), sender])
-                    settings.save({"allowed_users": merged})
-                else:
-                    raise HTTPException(status_code=400, detail=f"unsupported channel: {channel}")
-            except (EmailError, MatrixError) as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            db.delete_blocked_sender(entry_id)
-            return {"status": "whitelisted", "id": entry_id, "channel": channel, "sender": sender}
-
-        @router.delete("/api/cluster/blocked-senders/{entry_id}")
-        def dismiss_blocked_sender(entry_id: int, request: Request, _username: str = user_dep):
-            db = self._users_db(request)
-            if not db.delete_blocked_sender(entry_id):
-                raise HTTPException(status_code=404, detail="blocked sender entry not found")
-            return {"status": "dismissed", "id": entry_id}
-

@@ -348,8 +348,6 @@ class ClusterManager:
                     pass
             else:
                 merged[key] = str(val).strip()
-        # #339 shown in Cluster Setup: accounts on the self-hosted Matrix homeserver register with it
-        merged["matrix_registration_token"] = str(migrated_raw.get("matrix_registration_token") or "").strip()
         merged["hf_token_set"] = hf_token_set
         merged["cloudflare_tunnel_token_set"] = cloudflare_tunnel_token_set
         merged["caddy_cert_fingerprint"] = caddy_cert_fingerprint
@@ -592,18 +590,6 @@ class ClusterManager:
         adv.pop("cloudflare_tunnel_token_set", None)
         adv.pop("caddy_cert_fingerprint", None)
         adv[self.SERVICE_SETTINGS_KEY] = self._effective_service_settings(raw_advanced)
-        # #339 a Matrix homeserver switched on without a registration token (e.g. imported settings) gets one before it is rendered
-        if (include_secrets and str(adv.get("matrix_enabled", "false")).lower() == "true"
-                and not str(raw_advanced.get("matrix_registration_token") or "").strip()):
-            raw_advanced["matrix_registration_token"] = secrets.token_urlsafe(18)
-            with self._db.get_connection() as conn:
-                conn.execute(
-                    "INSERT INTO cluster_settings (key, value) VALUES ('advanced_json', ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (json.dumps(raw_advanced),),
-                )
-                conn.commit()
-            adv["matrix_registration_token"] = raw_advanced["matrix_registration_token"]
         if include_secrets:
             raw_map = self._raw_settings_map()
             adv["hf_token"] = (raw_map.get("hf_token") or "").strip()
@@ -681,7 +667,7 @@ class ClusterManager:
                     continue
                 if key == "file_share" and text not in ("none", "webdav", "smb"):
                     continue
-                if key in ("hub_docs", "job_worker_json", "camera_detection", "caddy_enabled", "cloudflare_enabled", "matrix_enabled", "protonmail_enabled"):
+                if key in ("hub_docs", "job_worker_json", "camera_detection", "caddy_enabled", "cloudflare_enabled"):
                     text = "true" if text.lower() in ("true", "1", "yes", "on") else "false"
                 cleaned[key] = text
                 if key == "nomad_url":
@@ -695,14 +681,6 @@ class ClusterManager:
                     if not text.isdigit() or not 1 <= int(text) <= 65535:
                         raise ClusterError("nomad_meilisearch_port must be between 1 and 65535", status_code=400)
                     cleaned[key] = str(int(text))
-                if key == "matrix_server_name" and not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?", text):
-                    raise ClusterError("matrix_server_name must be a host name like rueckgrat.local", status_code=400)
-            if key == "matrix_port" and key in cleaned and cleaned[key] != default_val:
-                if not 1 <= int(cleaned[key]) <= 65535 or int(cleaned[key]) == StackRenderer.AGENT_RESERVED_PORT:
-                    raise ClusterError("matrix_port must be between 1 and 65535", status_code=400)
-            if key in ("protonmail_imap_port", "protonmail_smtp_port") and key in cleaned and cleaned[key] != default_val:
-                if not 1 <= int(cleaned[key]) <= 65535 or int(cleaned[key]) == StackRenderer.AGENT_RESERVED_PORT:
-                    raise ClusterError(f"{key} must be between 1 and 65535", status_code=400)
         # the Advanced tab's NOMAD URL keeps working on its own: a url typed there switches NOMAD on,
         # clearing it there switches NOMAD off
         legacy_node = (
@@ -1445,11 +1423,6 @@ class ClusterManager:
                 affected_roles.update(StackRenderer.VALID_ROLES)
             if next_cf is not None and next_cf != before_cf:
                 updates["cloudflare_tunnel_token"] = next_cf
-                affected_roles.add("hub")
-            # #339 the self-hosted Matrix homeserver lets accounts register with a token only: make one when it is switched on
-            if str(next_adv.get("matrix_enabled", "false")).lower() == "true" and not str(next_adv.get("matrix_registration_token") or "").strip():
-                next_adv["matrix_registration_token"] = secrets.token_urlsafe(18)
-                updates["advanced_json"] = json.dumps(next_adv)
                 affected_roles.add("hub")
 
         if changed_services:

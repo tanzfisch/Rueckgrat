@@ -47,8 +47,8 @@ def test_cluster_page_loads_state_without_undefined_helpers(tmp_path):
     assert "setVal is not defined" not in out["NODES_AFTER_LOAD"]
     assert "is not defined" not in out["NODES_AFTER_LOAD"]
     assert "No paired nodes yet" in out["NODES_AFTER_LOAD"]
-    # the Proton Mail setup rendering ran and filled its fields through the shared setVal helper
-    assert out["PROTON_IMAP"] == "1143"
+    # renderSettings filled the advanced fields through the shared setVal helper
+    assert out["ADV_HUB_PORT"] == "14223"
 
 
 def test_paired_discovered_node_leaves_pairing_list(tmp_path):
@@ -220,11 +220,11 @@ function rows() { return document.getElementById("peersList").querySelectorAll("
 function pairCalls() { return __calls.filter(function(c) { return c.indexOf("POST /api/cluster/nodes/pair") === 0; }).length; }
 (async function() {
   await settle();
-  // loading cluster state renders settings incl. the Proton Mail block without ReferenceError
+  // loading cluster state renders settings without ReferenceError
   await loadState();
   await settle();
   print("NODES_AFTER_LOAD=" + document.getElementById("nodesList").innerHTML);
-  print("PROTON_IMAP=" + document.getElementById("protonmailImapPort").value);
+  print("ADV_HUB_PORT=" + document.getElementById("advHubPort").value);
   // the discovered node shows up via "Search for existing nodes"
   await searchExistingNodes();
   await settle();
@@ -388,3 +388,218 @@ function nodeCalls() { return __calls.filter(function(c) { return c.indexOf("GET
   }
 })().catch(function(e) { print("ERR=" + e + " " + (e.stack || "")); });
 """
+
+
+# ---- auto-refresh after Apply & Deploy -----------------------------------------------------------
+
+_DEPLOY_STUB = r"""
+var __reloads = 0;
+window.location.reload = function() { __reloads++; };
+var __now = 1000000;
+Date.now = function() { return __now; };
+var __applyUpdated = [];
+var __deployNodes = [];
+var __deployFail = false;
+var __fetchBeforeDeploy = fetch;
+fetch = function(url, opts) {
+  opts = opts || {};
+  if (url.indexOf("/api/cluster/plan/apply") === 0) {
+    __calls.push("POST " + url);
+    return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(JSON.stringify({ updated_nodes: __applyUpdated, nodes: __deployNodes })); } });
+  }
+  if (url.indexOf("/api/cluster/nodes") === 0 && (opts.method || "GET") === "GET" && url.indexOf("/pair") < 0) {
+    __calls.push("GET " + url);
+    if (__deployFail) return Promise.reject(new TypeError("Failed to fetch"));
+    var data = { nodes: __deployNodes, settings: { advanced: {} }, discovered_peers: [] };
+    return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(JSON.stringify(data)); } });
+  }
+  return __fetchBeforeDeploy(url, opts);
+};
+async function settle() { for (var i = 0; i < 40; i++) await Promise.resolve(); }
+async function clickApply() {
+  var btn = document.getElementById("setupApplyBtn");
+  for (var i = 0; i < (btn.listeners.click || []).length; i++) await btn.listeners.click[i]({});
+  await settle();
+}
+async function poll() { await loadState(true); await settle(); }
+function hubNode(applied, status, state) {
+  return { node_id: "hub1", hostname: "hub", mode: "hub", roles: ["hub"], online: true, gpu_backend: "cpu", settings: {},
+           desired_revision: "rev-5", applied_revision: applied, deploy_status: status, deploy: { state: state || "idle" } };
+}
+function workerNode(applied, status, state) {
+  return { node_id: "w1", hostname: "worker", mode: "worker", roles: ["chat"], online: true, gpu_backend: "cpu", settings: {},
+           desired_revision: "rev-3", applied_revision: applied, deploy_status: status, deploy: { state: state || "idle" } };
+}
+(async function() {
+  await settle();
+  await loadState();
+  await settle();
+  var s = __scenario;
+  if (s === "nochange") {
+    __applyUpdated = [];
+    __deployNodes = [hubNode("rev-4", "Synced")];
+    await clickApply();
+    await poll();
+    print("RELOADS=" + __reloads + " ARMED=" + (postDeployRefresh !== null));
+    return;
+  }
+  if (s === "nopoll") {
+    // deploy finished, but nothing was applied from this page: background polls never reload
+    __deployNodes = [hubNode("rev-5", "Synced")];
+    await poll();
+    await poll();
+    print("RELOADS=" + __reloads);
+    return;
+  }
+  if (s === "worker") {
+    __applyUpdated = [workerNode("rev-2", "Pending")];
+    __deployNodes = [hubNode("rev-4", "Synced"), workerNode("rev-2", "Pending")];
+    await clickApply();
+    print("MSG=" + document.getElementById("setupMsg").textContent);
+    await poll();
+    print("RELOADS_PENDING=" + __reloads);
+    __deployNodes = [hubNode("rev-4", "Synced"), workerNode("rev-2", "Building", "building")];
+    await poll();
+    print("RELOADS_BUILDING=" + __reloads);
+    // hub not queued: reload as soon as the worker caught up
+    __deployNodes = [hubNode("rev-4", "Synced"), workerNode("rev-3", "Synced")];
+    await poll();
+    print("RELOADS_DONE=" + __reloads + " ARMED=" + (postDeployRefresh !== null));
+    await poll();
+    print("RELOADS_AGAIN=" + __reloads);
+    return;
+  }
+  if (s === "hubrestart") {
+    __applyUpdated = [hubNode("rev-4", "Pending")];
+    __deployNodes = [hubNode("rev-4", "Pending")];
+    await clickApply();
+    // hub reports the revision, then its container restarts and polls fail
+    __deployNodes = [hubNode("rev-5", "Synced")];
+    await poll();
+    print("RELOADS_BEFORE_RESTART=" + __reloads);
+    __deployFail = true;
+    await poll();
+    await poll();
+    await poll();
+    await poll();
+    print("RELOADS_WHILE_DOWN=" + __reloads + " ARMED=" + (postDeployRefresh !== null));
+    __deployFail = false;
+    await poll();
+    print("RELOADS_BACK=" + __reloads);
+    return;
+  }
+  if (s === "hubsettle") {
+    // hub queued but no failed poll seen: wait the settle time before reloading
+    __applyUpdated = [hubNode("rev-4", "Pending")];
+    __deployNodes = [hubNode("rev-5", "Synced")];
+    await clickApply();
+    await poll();
+    print("RELOADS_EARLY=" + __reloads);
+    __now += 16000;
+    await poll();
+    print("RELOADS_SETTLED=" + __reloads);
+    return;
+  }
+  if (s === "failed" || s === "canceled") {
+    __applyUpdated = [workerNode("rev-2", "Pending")];
+    __deployNodes = [workerNode("rev-2", "Pending")];
+    await clickApply();
+    __deployNodes = [s === "failed" ? workerNode("rev-2", "Failed", "failed") : workerNode("rev-2", "Canceled", "canceled")];
+    await poll();
+    // even if the node later catches up, the stopped watch does not reload
+    __deployNodes = [workerNode("rev-3", "Synced")];
+    await poll();
+    print("RELOADS=" + __reloads + " ARMED=" + (postDeployRefresh !== null));
+    return;
+  }
+  if (s === "timeout") {
+    __applyUpdated = [workerNode("rev-2", "Pending")];
+    __deployNodes = [workerNode("rev-2", "Pending")];
+    await clickApply();
+    __now += 11 * 60 * 1000;
+    await poll();
+    print("ARMED_AFTER_TIMEOUT=" + (postDeployRefresh !== null));
+    __deployNodes = [workerNode("rev-3", "Synced")];
+    await poll();
+    print("RELOADS=" + __reloads);
+    return;
+  }
+})().catch(function(e) { print("ERR=" + e + " " + (e.stack || "")); });
+"""
+
+
+def _run_deploy_scenario(tmp_path, scenario: str) -> dict[str, str]:
+    gjs = shutil.which("gjs")
+    if not gjs:
+        pytest.skip("gjs is not installed")
+    script = tmp_path / "cluster_deploy.js"
+    script.write_text(
+        _DOM_STUB
+        + "var __scenario = " + repr(scenario).replace("'", '"') + ";\n"
+        + _FETCH_STUB
+        + _page_script()
+        + _DEPLOY_STUB
+    )
+    proc = subprocess.run([gjs, str(script)], capture_output=True, text=True, timeout=60)
+    out: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if "=" not in line or line.startswith("ERR="):
+            continue
+        for part in re.split(r" (?=[A-Z_]+=)", line):
+            key, value = part.split("=", 1)
+            out[key] = value
+    assert "ERR=" not in proc.stdout, proc.stdout
+    assert proc.returncode == 0, proc.stderr
+    return out
+
+
+def test_no_refresh_without_apply_deploy(tmp_path):
+    assert _run_deploy_scenario(tmp_path, "nopoll")["RELOADS"] == "0"
+
+
+def test_apply_without_queued_nodes_does_not_arm_refresh(tmp_path):
+    out = _run_deploy_scenario(tmp_path, "nochange")
+    assert out["ARMED"] == "false"
+    assert out["RELOADS"] == "0"
+
+
+def test_refresh_once_when_queued_worker_deploy_finishes(tmp_path):
+    out = _run_deploy_scenario(tmp_path, "worker")
+    assert "refreshes automatically" in out["MSG"]
+    assert out["RELOADS_PENDING"] == "0"
+    assert out["RELOADS_BUILDING"] == "0"
+    assert out["RELOADS_DONE"] == "1"
+    assert out["ARMED"] == "false"
+    assert out["RELOADS_AGAIN"] == "1"
+
+
+def test_refresh_waits_for_hub_restart_and_survives_failed_polls(tmp_path):
+    out = _run_deploy_scenario(tmp_path, "hubrestart")
+    assert out["RELOADS_BEFORE_RESTART"] == "0"
+    assert out["RELOADS_WHILE_DOWN"] == "0"
+    assert out["ARMED"] == "true"
+    assert out["RELOADS_BACK"] == "1"
+
+
+def test_hub_deploy_without_observed_restart_reloads_after_settle(tmp_path):
+    out = _run_deploy_scenario(tmp_path, "hubsettle")
+    assert out["RELOADS_EARLY"] == "0"
+    assert out["RELOADS_SETTLED"] == "1"
+
+
+def test_deploy_failure_stops_waiting_without_reload(tmp_path):
+    out = _run_deploy_scenario(tmp_path, "failed")
+    assert out["RELOADS"] == "0"
+    assert out["ARMED"] == "false"
+
+
+def test_canceled_deploy_stops_waiting_without_reload(tmp_path):
+    out = _run_deploy_scenario(tmp_path, "canceled")
+    assert out["RELOADS"] == "0"
+    assert out["ARMED"] == "false"
+
+
+def test_refresh_watch_expires_after_timeout(tmp_path):
+    out = _run_deploy_scenario(tmp_path, "timeout")
+    assert out["ARMED_AFTER_TIMEOUT"] == "false"
+    assert out["RELOADS"] == "0"

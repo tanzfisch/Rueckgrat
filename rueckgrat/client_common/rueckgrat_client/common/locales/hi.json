@@ -633,17 +633,5 @@
   "notes.content": "कुछ लिखें...",
   "notes.add_item": "एक आइटम जोड़ें और Enter दबाएँ",
   "notes.remove_item": "आइटम हटाएँ",
-  "notes.tags": "टैग",
-  "profile.email_heading": "Proton Mail",
-  "profile.email_address": "संपर्क का ईमेल पता",
-  "profile.email_password": "Bridge पासवर्ड",
-  "profile.email_password_saved": "सहेजा गया — रखने के लिए खाली छोड़ें",
-  "profile.email_test": "ईमेल कनेक्शन जांचें",
-  "profile.email_saved": "ईमेल सेटिंग्स सहेजी गईं।",
-  "profile.email_save_failed": "ईमेल सेटिंग्स सहेजी नहीं जा सकीं।",
-  "profile.email_checking": "Proton Mail Bridge जाँच रहा है…",
-  "profile.email_connected": "{address} के रूप में जुड़ा ({messages} संदेश, {unread} अपठित)।",
-  "profile.email_not_connected": "जुड़ा नहीं है: {error}",
-  "profile.email_allowed_senders": "अनुमत ईमेल संपर्क (श्वेतसूची)",
-  "profile.email_allowed_senders_hint": "alice@example.com, bob@example.com (खाली होने पर सभी ब्लॉक)"
+  "notes.tags": "टैग"
 }

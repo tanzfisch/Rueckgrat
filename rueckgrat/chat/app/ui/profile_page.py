@@ -269,44 +269,6 @@ class ProfilePage(BasePage):
             self.circumstances,
             ft.Button(t("profile.add_circumstance"), on_click=lambda e: self.add_circumstance(), style=theme.STYLES["button"]["style"]),
         ]
-        # #338 per-contact Proton Mail account (auto-saves on blur/submit for existing contacts, no Save button)
-        self.email_address = ft.TextField(
-            label=t("profile.email_address"),
-            on_blur=self._on_email_autosave,
-            on_submit=self._on_email_autosave,
-        )
-        self.email_password = ft.TextField(
-            label=t("profile.email_password"),
-            password=True,
-            can_reveal_password=True,
-            on_blur=self._on_email_autosave,
-            on_submit=self._on_email_autosave,
-        )
-        self.email_password_set = False
-        self.email_allowed_senders = ft.TextField(
-            label=t("profile.email_allowed_senders"),
-            hint_text=t("profile.email_allowed_senders_hint"),
-            multiline=True,
-            min_lines=1,
-            max_lines=3,
-            on_blur=self._on_email_autosave,
-            on_submit=self._on_email_autosave,
-        )
-        self.email_status = ft.Text("", size=12, color=theme.TEXT_MUTED)
-        self.email_test_btn = ft.Button(
-            t("profile.email_test"),
-            on_click=self._on_email_test,
-            style=theme.STYLES["button"]["style"],
-            visible=False,
-        )
-        profile_controls += [
-            ft.Text(t("profile.email_heading"), style=theme.STYLES["section_heading"]),
-            self.email_address,
-            self.email_password,
-            self.email_allowed_senders,
-            self.email_test_btn,
-            self.email_status,
-        ]
         self.file_picker = ft.FilePicker()
 
         # the contact's current profile image, a tap on it or on the pen changes it. hidden for a new contact
@@ -391,13 +353,6 @@ class ProfilePage(BasePage):
         self.profile_image.visible = False
         self.companion_switch.value = self.companion_loaded = False
         self.companion_settings.visible = False
-        self.email_address.value = ""
-        self.email_password.value = ""
-        self.email_password.hint_text = ""
-        self.email_password_set = False
-        self.email_allowed_senders.value = ""
-        self.email_status.value = ""
-        self.email_test_btn.visible = False
         self.update()
 
     def fill_form(self, contact):
@@ -431,70 +386,6 @@ class ProfilePage(BasePage):
         self._show_companion_settings()
         self.profile_image.visible = True
         self.profile_image.show(Contact(contact or {}).get_latest_profile_image_name())
-        self._load_contact_email()
-
-
-    def _load_contact_email(self):
-        if self.contact_id is None or self.contact_id == -1:
-            return
-        info = Hub.get_contact_email(self.contact_id) or {}
-        self.email_address.value = info.get("address") or ""
-        self.email_password.value = ""
-        self.email_password_set = bool(info.get("password_set"))
-        self.email_password.hint_text = t("profile.email_password_saved") if self.email_password_set else ""
-        self.email_allowed_senders.value = info.get("allowed_senders") or ""
-        self.email_test_btn.visible = bool(self.email_address.value and self.email_password_set)
-        self.email_status.value = ""
-        self.update()
-
-    def _persist_contact_email(self, silent: bool = False):
-        if self.contact_id is None or self.contact_id == -1:
-            return
-        addr = (self.email_address.value or "").strip()
-        pwd = self.email_password.value or ""
-        allowed = (self.email_allowed_senders.value or "").strip()
-        if not addr and not pwd and not self.email_password_set and not allowed:
-            return
-        payload = {"address": addr, "allowed_senders": allowed}
-        if pwd:
-            payload["password"] = pwd
-        saved = Hub.set_contact_email(self.contact_id, payload)
-        if saved is None:
-            if not silent:
-                self.email_status.value = t("profile.email_save_failed")
-                self.update()
-            return
-        self.email_password.value = ""
-        self.email_password_set = bool(saved.get("password_set"))
-        self.email_password.hint_text = t("profile.email_password_saved") if self.email_password_set else ""
-        self.email_allowed_senders.value = saved.get("allowed_senders") or ""
-        self.email_test_btn.visible = bool((saved.get("address") or "") and self.email_password_set)
-        if not silent:
-            self.email_status.value = t("profile.email_saved")
-            self.update()
-
-    def _on_email_autosave(self, e=None):
-        """#338 auto-saves per-contact Proton Mail credentials on blur/submit without a Save button"""
-        if self.contact_id is None or self.contact_id == -1:
-            return
-        self._persist_contact_email(silent=False)
-
-    def _on_email_test(self, e=None):
-        if self.contact_id is None or self.contact_id == -1:
-            return
-        self.email_status.value = t("profile.email_checking")
-        self.update()
-        res = Hub.test_contact_email(self.contact_id)
-        if res.get("ok"):
-            self.email_status.value = t(
-                "profile.email_connected",
-                address=res.get("address", ""),
-                messages=res.get("messages", 0),
-                unread=res.get("unread", 0),
-            )
-        else:
-            self.email_status.value = t("profile.email_not_connected", error=res.get("error", ""))
-        self.update()
 
     def _show_companion_settings(self):
         """the companion settings only while the switch is on. hidden fields keep their values, they are saved either way"""
@@ -547,7 +438,6 @@ class ProfilePage(BasePage):
         data = self.get_data()
         _set_nested_value(data["profile"], ["tts_parameters", "voice_id"], self._resolve_voice_id())
         Hub.update_contact(self.contact_id, data)
-        self._persist_contact_email(silent=True)
 
         enabled = bool(self.companion_switch.value)
         if enabled != self.companion_loaded:

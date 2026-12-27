@@ -353,62 +353,6 @@ class ClusterPage:
           </label>
         </div>
       </div>
-      <div id="setupMatrix" class="nomad-setup" style="margin-top:.9rem;padding:.7rem .9rem;border:1px solid var(--border, #334155);border-radius:8px">
-        <div class="row" style="gap:.5rem;align-items:center">
-          <input type="checkbox" id="matrixEnabled" style="width:auto">
-          <label for="matrixEnabled" style="font-weight:600">{{i18n:cluster.matrix_title}}</label> <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.matrix_desc}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.matrix_desc}}</span></button>
-        </div>
-        <div id="matrixFields" class="nomad-fields">
-          <label class="field matrix-name-field">{{i18n:cluster.matrix_server_name}}
-            <input id="matrixServerName" placeholder="rueckgrat.local">
-          </label>
-          <label class="field nomad-port-field">{{i18n:cluster.matrix_port}}
-            <input id="matrixPort" type="number" min="1" max="65535" placeholder="6167">
-          </label>
-          <label class="field matrix-name-field">{{i18n:cluster.matrix_homeserver_url}}
-            <input id="matrixHomeserver" placeholder="{{i18n:cluster.matrix_homeserver_placeholder}}">
-          </label>
-          <label class="field matrix-name-field">{{i18n:cluster.matrix_user}}
-            <input id="matrixUser" autocomplete="off" placeholder="rueckgrat">
-          </label>
-          <label class="field matrix-name-field">{{i18n:cluster.matrix_password}}
-            <input id="matrixPassword" type="password" autocomplete="new-password">
-          </label>
-          <label class="field matrix-name-field">{{i18n:cluster.matrix_access_token}}
-            <input id="matrixAccessToken" type="password" autocomplete="new-password" placeholder="{{i18n:cluster.matrix_access_token_placeholder}}">
-          </label>
-          <label class="field" style="grid-column:1 / -1">{{i18n:cluster.matrix_allowed_users}}
-            <input id="matrixAllowedUsers" autocomplete="off" placeholder="{{i18n:cluster.matrix_allowed_users_placeholder}}">
-          </label>
-          <div class="field" style="grid-column:1 / -1"><span id="matrixInfo" class="muted" style="font-size:.85rem"></span></div>
-          <div class="field" style="grid-column:1 / -1"><span id="matrixStatus" class="muted" style="font-size:.85rem"></span></div>
-        </div>
-      </div>
-      <div id="setupProtonmail" class="nomad-setup" style="margin-top:.9rem;padding:.7rem .9rem;border:1px solid var(--border, #334155);border-radius:8px">
-        <div class="row" style="gap:.5rem;align-items:center">
-          <input type="checkbox" id="protonmailEnabled" style="width:auto">
-          <label for="protonmailEnabled" style="font-weight:600">{{i18n:cluster.protonmail_title}}</label> <button type="button" class="info-hint" aria-expanded="false" aria-label="{{i18n:cluster.protonmail_desc}}"><span aria-hidden="true">&#9432;</span><span class="info-hint-text">{{i18n:cluster.protonmail_desc}}</span></button>
-        </div>
-        <div id="protonmailFields" class="nomad-fields">
-          <label class="field nomad-port-field">{{i18n:cluster.protonmail_imap_port}}
-            <input id="protonmailImapPort" type="number" min="1" max="65535" placeholder="1143">
-          </label>
-          <label class="field nomad-port-field">{{i18n:cluster.protonmail_smtp_port}}
-            <input id="protonmailSmtpPort" type="number" min="1" max="65535" placeholder="1025">
-          </label>
-          <label class="field matrix-name-field">{{i18n:cluster.protonmail_hub_address}}
-            <input id="protonmailHubAddress" type="email" autocomplete="off" placeholder="{{i18n:cluster.protonmail_hub_address_placeholder}}">
-          </label>
-          <label class="field matrix-name-field">{{i18n:cluster.protonmail_hub_password}}
-            <input id="protonmailHubPassword" type="password" autocomplete="new-password">
-          </label>
-          <label class="field matrix-name-field">{{i18n:cluster.protonmail_alert_recipient}}
-            <input id="protonmailAlertRecipient" type="email" autocomplete="off" placeholder="{{i18n:cluster.protonmail_alert_recipient_placeholder}}">
-          </label>
-          <div class="field" style="grid-column:1 / -1"><span id="protonmailInfo" class="muted" style="font-size:.85rem"></span></div>
-          <div class="field" style="grid-column:1 / -1"><span id="protonmailStatus" class="muted" style="font-size:.85rem"></span></div>
-        </div>
-      </div>
       <div class="row" style="margin-top:.9rem">
         <button id="setupSuggestBtn" type="button" class="secondary">{{i18n:cluster.auto_suggest}}</button>
         <button id="setupApplyBtn" type="button">{{i18n:dash.apply_deploy}}</button>
@@ -591,7 +535,7 @@ function updateHfTokenNotice() {
   box.classList.remove("hidden");
 }
 
-// shared field helpers: renderSettings and the Proton Mail setup rendering both use them
+// shared field helpers
 function setVal(id, val) {
   const el = document.getElementById(id);
   if (el) el.value = (val !== undefined && val !== null) ? String(val) : "";
@@ -634,8 +578,6 @@ function renderSettings(s) {
   setVal("advCaddyExtraHosts", adv.caddy_extra_hosts || "");
   setVal("advCaddyFingerprint", adv.caddy_cert_fingerprint || "");
   document.getElementById("advCfEnabled").checked = (adv.cloudflare_enabled || "false") === "true";
-  renderMatrixSetup(adv);
-  renderProtonmailSetup(adv);
   updateCloudflareFields();
   setVal("advCfHostname", adv.cloudflare_hostname || "");
   savedCloudflareNodeId = adv.cloudflare_node_id || "";
@@ -1504,6 +1446,72 @@ function readNodeAdvancedFromCard(card) {
   return settings;
 }
 
+// Auto-refresh after Apply & Deploy: once every node queued by the click has deployed its revision (and the hub is
+// reachable again after a restart), the page reloads once so the updated Hub UI and fresh service statuses show up.
+// Kept in memory only, so the reload itself disarms it; a deploy error or cancel stops waiting and stays on screen.
+const POST_DEPLOY_REFRESH_TIMEOUT_MS = 10 * 60 * 1000;
+const POST_DEPLOY_HUB_SETTLE_MS = 15000;
+let postDeployRefresh = null;
+
+function revisionNumber(revision) {
+  const text = String(revision || "").trim().replace(/^rev-/, "");
+  return /^\d+$/.test(text) ? parseInt(text, 10) : 0;
+}
+
+function armPostDeployRefresh(updatedNodes) {
+  const targets = {};
+  let hubQueued = false;
+  (updatedNodes || []).forEach(n => {
+    if (!n || !n.node_id) return;
+    targets[n.node_id] = revisionNumber(n.desired_revision);
+    if (n.mode === "hub" || (n.roles || []).includes("hub")) hubQueued = true;
+  });
+  postDeployRefresh = Object.keys(targets).length
+    ? { targets: targets, hubQueued: hubQueued, startedAt: Date.now(), hubWasUnreachable: false, doneSince: 0 }
+    : null;
+}
+
+function checkPostDeployRefresh(pollFailed) {
+  const watch = postDeployRefresh;
+  if (!watch) return;
+  if (Date.now() - watch.startedAt > POST_DEPLOY_REFRESH_TIMEOUT_MS) {
+    postDeployRefresh = null;
+    return;
+  }
+  if (pollFailed) {
+    // the hub is restarting (or briefly unreachable); keep waiting for it to answer again
+    watch.hubWasUnreachable = true;
+    return;
+  }
+  const byId = {};
+  (currentNodes || []).forEach(n => { byId[n.node_id] = n; });
+  let allDone = true;
+  for (const nodeId of Object.keys(watch.targets)) {
+    const n = byId[nodeId];
+    if (!n) {
+      allDone = false;
+      continue;
+    }
+    const status = String(n.deploy_status || "");
+    const state = String((n.deploy && n.deploy.state) || "");
+    if (status === "Failed" || state === "failed" || status.indexOf("Cancel") === 0 || state === "canceled") {
+      postDeployRefresh = null;
+      return;
+    }
+    if (revisionNumber(n.applied_revision) < watch.targets[nodeId]) allDone = false;
+  }
+  if (!allDone) {
+    watch.doneSince = 0;
+    return;
+  }
+  if (!watch.doneSince) watch.doneSince = Date.now();
+  // the hub reports its revision before its container is replaced, so when the hub node was queued and no
+  // restart was observed yet, give the restart a moment to happen before reloading
+  if (watch.hubQueued && !watch.hubWasUnreachable && Date.now() - watch.doneSince < POST_DEPLOY_HUB_SETTLE_MS) return;
+  postDeployRefresh = null;
+  window.location.reload();
+}
+
 // background polls keep the last rendered Paired Nodes on a transient failure (e.g. "Failed to fetch"
 // while the hub restarts) and only show the error after several consecutive failed polls
 const STATE_POLL_FAILURE_LIMIT = 3;
@@ -1542,7 +1550,9 @@ async function loadState(background) {
     renderNodes(currentNodes, data.valid_gpu_backends || []);
     stateLoaded = true;
     statePollFailures = 0;
+    checkPostDeployRefresh(false);
   } catch (err) {
+    checkPostDeployRefresh(true);
     if (err.message !== "Unauthorized") {
       if (background && stateLoaded) statePollFailures++;
       if (!background || !stateLoaded || statePollFailures >= STATE_POLL_FAILURE_LIMIT) {
@@ -1921,16 +1931,6 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
       msg.textContent = tr("cluster.nomad_not_saved");
       return;
     }
-    if (matrixDirty && !(await saveMatrixSetup())) {
-      msg.className = "msg err";
-      msg.textContent = tr("cluster.matrix_not_saved");
-      return;
-    }
-    if (protonmailDirty && !(await saveProtonmailSetup())) {
-      msg.className = "msg err";
-      msg.textContent = tr("cluster.protonmail_not_saved");
-      return;
-    }
     const res = await apiFetch("/api/cluster/plan/apply", {
       method: "POST",
       body: JSON.stringify({ role_assignments: assignments, models: readSelectedModels(), nomad: readNomadSetup(), service_settings: readServiceAdvanced() }),
@@ -1942,6 +1942,10 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
     msg.className = "msg ok";
     const count = (res.updated_nodes || []).length;
     msg.textContent = count ? tr("cluster.queued_changes", { count: count }) : tr("cluster.no_changes_needed");
+    if (count) {
+      armPostDeployRefresh(res.updated_nodes);
+      msg.textContent += " " + tr("cluster.deploy_refresh_pending");
+    }
     await loadState();
   } catch (err) {
     msg.className = "msg err";
@@ -1950,187 +1954,6 @@ document.getElementById("setupApplyBtn").addEventListener("click", async () => {
 });
 
 
-// #339 Matrix: the self-hosted homeserver (cluster settings, deployed with Apply & Deploy) and the account the hub uses
-// (hub settings, used at once)
-let matrixDirty = false;
-let matrixAccount = {};
-function renderMatrixSetup(adv) {
-  if (matrixDirty) return;
-  document.getElementById("matrixEnabled").checked = (adv.matrix_enabled || "false") === "true";
-  document.getElementById("matrixServerName").value = adv.matrix_server_name || "rueckgrat.local";
-  document.getElementById("matrixPort").value = adv.matrix_port ?? 6167;
-  loadMatrixAccount();
-}
-async function loadMatrixAccount() {
-  try {
-    matrixAccount = await apiFetch("/api/cluster/matrix");
-  } catch (err) {
-    return;
-  }
-  if (matrixDirty) return;
-  document.getElementById("matrixHomeserver").value = matrixAccount.homeserver_url || "";
-  document.getElementById("matrixUser").value = matrixAccount.user || "";
-  const pw = document.getElementById("matrixPassword");
-  pw.value = "";
-  pw.placeholder = matrixAccount.password_set ? "****************" : "";
-  const tok = document.getElementById("matrixAccessToken");
-  tok.value = "";
-  tok.placeholder = matrixAccount.access_token_set ? "****************" : tr("cluster.matrix_access_token_placeholder");
-  document.getElementById("matrixAllowedUsers").value = matrixAccount.allowed_users || "";
-  const info = document.getElementById("matrixInfo");
-  const parts = [];
-  if (matrixAccount.service_enabled) {
-    parts.push(tr("cluster.matrix_clients_hint", { port: matrixAccount.port || 6167, server: matrixAccount.server_name || "" }));
-    if (matrixAccount.registration_token) parts.push(tr("cluster.matrix_registration_token", { token: matrixAccount.registration_token }));
-  } else if (document.getElementById("matrixEnabled").checked) {
-    parts.push(tr("cluster.saved_apply_deploy"));
-  }
-  info.textContent = parts.join(" ");
-  testMatrix();
-}
-async function testMatrix() {
-  const out = document.getElementById("matrixStatus");
-  try {
-    const st = await apiFetch("/api/cluster/matrix/test", { method: "POST" });
-    if (!st.enabled) out.textContent = "";
-    else if (!st.reachable) out.textContent = tr("cluster.matrix_unreachable", { homeserver: st.homeserver });
-    else if (st.error) out.textContent = tr("cluster.matrix_login_failed", { reason: st.error });
-    else if (!st.configured) out.textContent = tr("cluster.matrix_no_account");
-    else out.textContent = tr("cluster.matrix_connected", { user: st.user_id, rooms: st.rooms });
-  } catch (err) {
-    out.textContent = "";
-  }
-}
-function saveMatrixSetup() {
-  return queueAutosave("matrix", doSaveMatrixSetup);
-}
-async function doSaveMatrixSetup() {
-  if (!matrixDirty) return true;
-  const val = id => (document.getElementById(id).value || "").trim();
-  showAutosaveMsg("setupMsg", tr("common.saving"), "");
-  try {
-    await putDeferredSettings({ advanced: {
-      matrix_enabled: document.getElementById("matrixEnabled").checked ? "true" : "false",
-      matrix_server_name: val("matrixServerName"),
-      matrix_port: val("matrixPort"),
-    } });
-    const account = { homeserver_url: val("matrixHomeserver"), user: val("matrixUser"), allowed_users: val("matrixAllowedUsers") };
-    if (document.getElementById("matrixPassword").value) account.password = document.getElementById("matrixPassword").value;
-    if (val("matrixAccessToken")) account.access_token = val("matrixAccessToken");
-    await apiFetch("/api/cluster/matrix", { method: "PUT", body: JSON.stringify(account) });
-    matrixDirty = false;
-    showAutosaveMsg("setupMsg", tr("cluster.saved_apply_deploy"), "ok");
-    await loadState();
-    await loadMatrixAccount();
-    return true;
-  } catch (err) {
-    showAutosaveMsg("setupMsg", err.message, "err");
-    return false;
-  }
-}
-["matrixEnabled", "matrixServerName", "matrixPort", "matrixHomeserver", "matrixUser", "matrixPassword", "matrixAccessToken", "matrixAllowedUsers"].forEach(id => {
-  const el = document.getElementById(id);
-  if (!el) return;
-  ["input", "change"].forEach(evt => el.addEventListener(evt, () => { matrixDirty = true; }));
-  el.addEventListener("change", () => {
-    if ((id === "matrixPassword" || id === "matrixAccessToken") && !(el.value || "").trim()) return;
-    saveMatrixSetup();
-  });
-  el.addEventListener("keydown", e => { if (e.key === "Enter" && el.tagName === "INPUT") { e.preventDefault(); el.blur(); } });
-});
-let protonmailDirty = false;
-let protonmailAccountLoaded = false;
-function updateProtonmailFields() {
-  const on = document.getElementById("protonmailEnabled").checked;
-  const hasAccount = Boolean(val("protonmailHubAddress"));
-  const fields = document.getElementById("protonmailFields");
-  if (fields) fields.classList.toggle("open", on || hasAccount);
-  const info = document.getElementById("protonmailInfo");
-  if (info) {
-    info.textContent = on ? tr("cluster.protonmail_init_hint") : "";
-  }
-}
-function renderProtonmailSetup(adv) {
-  if (!protonmailDirty) {
-    document.getElementById("protonmailEnabled").checked = (adv.protonmail_enabled || "false") === "true";
-    setVal("protonmailImapPort", adv.protonmail_imap_port != null ? adv.protonmail_imap_port : 1143);
-    setVal("protonmailSmtpPort", adv.protonmail_smtp_port != null ? adv.protonmail_smtp_port : 1025);
-  }
-  updateProtonmailFields();
-  if (!protonmailAccountLoaded) loadProtonmailAccount();
-}
-async function loadProtonmailAccount() {
-  try {
-    const info = await apiFetch("/api/cluster/protonmail");
-    protonmailAccountLoaded = true;
-    if (!protonmailDirty) {
-      setVal("protonmailHubAddress", info.hub_address || "");
-      setVal("protonmailAlertRecipient", info.alert_recipient || "");
-      const pw = document.getElementById("protonmailHubPassword");
-      if (pw) {
-        pw.value = "";
-        pw.placeholder = info.hub_password_set ? tr("cluster.protonmail_secret_saved") : "";
-      }
-    }
-    updateProtonmailFields();
-    const st = document.getElementById("protonmailStatus");
-    if (!st) return;
-    if (!info.hub_address || !info.hub_password_set) {
-      st.textContent = "";
-      return;
-    }
-    st.textContent = tr("cluster.protonmail_checking");
-    const res = await apiFetch("/api/cluster/protonmail/test", { method: "POST" });
-    if (res.ok) {
-      st.textContent = tr("cluster.protonmail_connected", { address: res.address, messages: res.messages, unread: res.unread });
-    } else {
-      st.textContent = tr("cluster.protonmail_not_connected", { error: res.error || "" });
-    }
-  } catch (err) {
-    const st = document.getElementById("protonmailStatus");
-    if (st) st.textContent = "";
-  }
-}
-async function saveProtonmailSetup() {
-  try {
-    const on = document.getElementById("protonmailEnabled").checked;
-    const imapPort = Number(val("protonmailImapPort") || 1143);
-    const smtpPort = Number(val("protonmailSmtpPort") || 1025);
-    await apiFetch("/api/cluster/settings", { method: "PUT", body: JSON.stringify({
-      advanced: {
-        protonmail_enabled: on ? "true" : "false",
-        protonmail_imap_port: imapPort,
-        protonmail_smtp_port: smtpPort,
-      }
-    }) });
-    const account = {
-      hub_address: val("protonmailHubAddress"),
-      alert_recipient: val("protonmailAlertRecipient"),
-    };
-    if (document.getElementById("protonmailHubPassword").value) {
-      account.hub_password = document.getElementById("protonmailHubPassword").value;
-    }
-    await apiFetch("/api/cluster/protonmail", { method: "PUT", body: JSON.stringify(account) });
-    protonmailDirty = false;
-    showAutosaveMsg("setupMsg", tr("cluster.saved_apply_deploy"), "ok");
-    await loadState();
-    await loadProtonmailAccount();
-    return true;
-  } catch (err) {
-    showAutosaveMsg("setupMsg", err.message, "err");
-    return false;
-  }
-}
-["protonmailEnabled", "protonmailImapPort", "protonmailSmtpPort", "protonmailHubAddress", "protonmailHubPassword", "protonmailAlertRecipient"].forEach(id => {
-  const el = document.getElementById(id);
-  if (!el) return;
-  ["input", "change"].forEach(evt => el.addEventListener(evt, () => { protonmailDirty = true; }));
-  el.addEventListener("change", () => {
-    if (id === "protonmailHubPassword" && !(el.value || "").trim()) return;
-    saveProtonmailSetup();
-  });
-  el.addEventListener("keydown", e => { if (e.key === "Enter" && el.tagName === "INPUT") { e.preventDefault(); el.blur(); } });
-});
 let cloudflareDirty = false;
 let savedCloudflareNodeId = "";
 let savedLocalSourceNodeId = "";
@@ -2394,7 +2217,6 @@ document.getElementById("importSettingsFile").addEventListener("change", async (
     setupDirty = false;
     nomadDirty = false;
     cloudflareDirty = false;
-    matrixDirty = false;
     dirtyNodes.clear();
     await loadState();
     const lines = [tr("cluster.imported_from", { file: file.name })];

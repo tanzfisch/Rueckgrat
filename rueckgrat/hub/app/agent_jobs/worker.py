@@ -20,6 +20,7 @@ import os
 import queue
 import re
 import shlex
+import threading
 import time
 from typing import Optional, Dict, Any, List, Tuple
 
@@ -54,12 +55,15 @@ MIN_LLM_SECONDS = 60        # an llm call gets at least this, even when the time
 CHARS_PER_TOKEN = 3         # of code and json, for the reply size the prompt names (_reply_chars)
 MIN_REPLY_TOKENS = 4096     # without an llm (Infrastructure.MIN_LONG_REPLY_TOKENS)
 FINISH = "finish"
+ASK_USER = "ask_user"
+POLL = "poll"
+WAIT_SLICE = 0.05           # seconds per wait tick while paused for a user answer (cancel / timeout / resume)
 PASS_CALLS = 8              # tool calls of a task's or companion pass's lookup (lookup)
-# a job's worker has these (Worker.always): what it may need for a step, not photos, share_file (the job delivers the
-# files itself, Controller) or the chat's tools (spawn_job, remember, poll, show_map, task, find_tools)
+# a job's worker has these (Worker.always): what it may need for a step (including poll for #264 clarifying questions),
+# not photos, share_file (the job delivers the files itself, Controller) or the other chat tools (spawn_job, remember, show_map, task, find_tools)
 JOB_TOOLS = ("bash", "project", "read_file", "edit_file", "write_file", "reset_sandbox", "git_push", "websearch", "fetch_url",
              "calculate", "convert", "current_time", "date_calc", "weather", "price_finder", "generate_image",
-             "join_files", "text_to_speech", "make_pdf", "print", "matrix", "email", "search_memory")
+             "join_files", "text_to_speech", "make_pdf", "print", "search_memory", "poll")
 CHANGING_TOOLS = {"bash", "edit_file"}  # a worker with one of them backs the files up before it starts (_back_up)
 EXIT_CODE = re.compile(r"^exit code (-?\d+)( \(stopped)?", re.MULTILINE)     # a bash result (BashTool._run)
 THINK = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL)
@@ -216,10 +220,52 @@ class Worker(AgentJob):
         self._messages: List[str] = []              # the ones read so far, every turn after them shows them (_ask)
         self._seen: Dict[str, int] = {}             # a read call (json) -> the number of the turn that made it last, since the last file it wrote (_notice)
         self._idle = 0              # the calls in a row without a written file (_notice)
+        self._ask_handler = None    # #264 callback(question, poll) -> message_id | None (Controller.spawn)
+        self._resume_handler = None # #264 callback(answer) -> None when resumed after waiting for the user
+        self._wait_lock = threading.Lock()
+        self._waiting = False
+        self._wait_poll_message_id: Optional[int] = None
+        self._reply_event = threading.Event()
+        self._reply_answer: Optional[str] = None
 
     def set_folder(self, folder: str) -> None:
         """the job's folder below MOUNT_PATH (Controller.choose_folder), "" without one"""
         self._folder = folder
+
+    def set_clarify_handlers(self, on_ask, on_resume=None) -> None:
+        """#264 wires clarifying questions (poll / ask_user): on_ask(question, poll) posts and persists waiting state,
+        on_resume(answer) restores running state when the user answers"""
+        self._ask_handler = on_ask
+        self._resume_handler = on_resume
+
+    def _can_ask(self) -> bool:
+        return self._ask_handler is not None
+
+    def _callable_tools(self) -> List[str]:
+        return list(self.tools or []) + ([ASK_USER] if self._can_ask() else []) + [FINISH]
+
+    def is_waiting_for_user(self) -> bool:
+        with self._wait_lock:
+            return self._waiting
+
+    def deliver_user_answer(self, answer: str, poll_message_id: Optional[int] = None) -> bool:
+        """#264 wakes a paused worker with the user's answer (poll submission or chat reply). False if not waiting
+        or if poll_message_id does not match the open clarifying poll"""
+        with self._wait_lock:
+            if not self._waiting:
+                return False
+            if poll_message_id is not None and self._wait_poll_message_id is not None and poll_message_id != self._wait_poll_message_id:
+                return False
+            self._reply_answer = str(answer)
+            self._waiting = False
+            self._wait_poll_message_id = None
+            self._reply_event.set()
+            return True
+
+    def stop(self):
+        """also wakes a worker paused waiting for the user"""
+        super().stop()
+        self._reply_event.set()
 
     def add_message(self, text: str) -> None:
         """a user message while it runs (thread-safe, Controller.add_message): its next turn shows it"""
@@ -237,7 +283,7 @@ class Worker(AgentJob):
         if self.calls >= self.max_calls:
             self._done(self._last_note())
             return True
-        note, calls, errors = parse_turn(self._ask(), self.tools + [FINISH])
+        note, calls, errors = parse_turn(self._ask(), self._callable_tools())
         turn = {"note": note, "calls": [{"call": None, "text": error, "ok": False} for error in errors]}
         self.turns.append(turn)
         if note:
@@ -260,9 +306,85 @@ class Worker(AgentJob):
                 turn["calls"].append({"call": call, "text": prompts.WORKER_NOT_RUN_PART.format(count=CALLS_PER_TURN), "ok": False})
                 continue
             self.calls += 1
+            if call["tool"] == ASK_USER and self._can_ask():
+                if self._handle_ask_user(call, turn):
+                    return self._stop.is_set()
+                break
+            if call["tool"] == POLL and self._can_ask():
+                paused = self._handle_poll_clarify(call, turn)
+                if paused is None:
+                    return self._stop.is_set()
+                if paused:
+                    break
+                continue
             text, ok = self._run(call)
             turn["calls"].append({"call": call, "text": self._notice(call, ok, text), "ok": ok})
         return False
+
+    def _handle_ask_user(self, call: Dict[str, Any], turn: Dict[str, Any]) -> bool:
+        """#264 asks an open-ended clarifying question and pauses for the user's reply. Returns True when waiting ended
+        early (stopped or timed out), False when answered (or empty question error recorded)"""
+        question = " ".join(str(call.get("question") or "").split())
+        if not question:
+            turn["calls"].append({"call": call, "text": prompts.WORKER_ASK_EMPTY_PART, "ok": False})
+            self.trace_call(call, prompts.WORKER_ASK_EMPTY_PART, 0)
+            return False
+        started = time.monotonic()
+        answer = self._wait_for_user(question)
+        ms = int((time.monotonic() - started) * 1000)
+        if answer is None:
+            turn["calls"].append({"call": call, "text": prompts.WORKER_WAIT_CANCELLED_PART, "ok": False})
+            self.trace_call(call, prompts.WORKER_WAIT_CANCELLED_PART, ms)
+            return True
+        text = prompts.WORKER_USER_ANSWERED_PART.format(answer=answer)
+        turn["calls"].append({"call": call, "text": text, "ok": True})
+        self.trace_call(call, None, ms)
+        return False
+
+    def _handle_poll_clarify(self, call: Dict[str, Any], turn: Dict[str, Any]) -> Optional[bool]:
+        """#264 runs the existing PollTool, delivers the poll and pauses for the user's answer.
+        Returns True when answered, False when the poll call was invalid (did not pause), None when stopped/timed out"""
+        text, ok = self._run(call)
+        poll = self.held_data.pop("poll", None)
+        if not ok or not isinstance(poll, dict):
+            turn["calls"].append({"call": call, "text": text if not ok else prompts.WORKER_POLL_INVALID_PART, "ok": False})
+            return False
+        answer = self._wait_for_user(poll["question"], poll=poll)
+        if answer is None:
+            turn["calls"].append({"call": call, "text": prompts.WORKER_WAIT_CANCELLED_PART, "ok": False})
+            return None
+        turn["calls"].append({"call": call, "text": f"{text}\n{prompts.WORKER_USER_ANSWERED_PART.format(answer=answer)}", "ok": True})
+        return True
+
+    def _wait_for_user(self, question: str, poll: Optional[Dict[str, Any]] = None) -> Optional[str]:
+        """#264 delivers question/poll via _ask_handler and blocks until deliver_user_answer, stop, or deadline"""
+        message_id = self._ask_handler(question, poll)
+        if self._stop.is_set():
+            return None
+        with self._wait_lock:
+            self._reply_event.clear()
+            self._reply_answer = None
+            self._wait_poll_message_id = message_id if (poll is not None and message_id is not None) else None
+            self._waiting = True
+        self.trace("waiting_for_user", question=question, **({"poll": poll} if poll is not None else {}))
+        while not self._stop.is_set():
+            if self._reply_event.wait(WAIT_SLICE):
+                break
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                with self._wait_lock:
+                    self._waiting = False
+                    self._wait_poll_message_id = None
+                return None
+        with self._wait_lock:
+            answer = self._reply_answer
+            self._waiting = False
+            self._wait_poll_message_id = None
+        if self._stop.is_set() or answer is None:
+            return None
+        self.trace("resumed", answer=answer)
+        if self._resume_handler is not None:
+            self._resume_handler(answer)
+        return answer
 
     def _fail(self) -> None:
         """its result {error}: MAX_FAILED_TURNS turns in a row without a call, why the llm did not answer if it did not"""
@@ -330,7 +452,7 @@ class Worker(AgentJob):
         timeout = max(MIN_LLM_SECONDS, min(JOB_LLM_TIMEOUT, left))
         if not JSON_REPLIES:
             return self.chat(messages, 0.3, timeout=timeout)
-        reply = self.chat(messages, 0.3, json_schema=turn_schema(self.tools + [FINISH]), timeout=timeout)
+        reply = self.chat(messages, 0.3, json_schema=turn_schema(self._callable_tools()), timeout=timeout)
         if reply.strip() or self.llm_error:     # a node that did not answer is no use to ask again
             return reply
         # an empty reply with the grammar (a node or model that can't hold it, e.g. thinking inside it): once more without
@@ -355,10 +477,13 @@ class Worker(AgentJob):
         notes = prompts.WORKER_NOTES_PART.format(notes=f"{self.folder()}/{AGENT_FOLDER}", project_file=PROJECT_FILE, todo_file=TODO_FILE,
                                                  old_project_file=OLD_PROJECT_FILE, index_file=INDEX_FILE,
                                                  conventions_file=CONVENTIONS_FILE) if self._folder else ""
+        clarify = prompts.WORKER_CLARIFY_PART if self._can_ask() else ""
+        ask_tool = prompts.ASK_USER_TOOL_PART if self._can_ask() else ""
         return prompts.WORKER_PROMPT.format(
             role=self.role, task=f"{self.prompt}{folder}",
             check=prompts.WORKER_CHECK_PART.format(check=self.check, folder=self.folder()) if self.check else "", notes=notes,
-            tools=tools + (prompts.JOB_FINISH_TOOL_PART if self._folder else prompts.WORKER_FINISH_TOOL_PART),
+            clarify=clarify,
+            tools=tools + ask_tool + (prompts.JOB_FINISH_TOOL_PART if self._folder else prompts.WORKER_FINISH_TOOL_PART),
             per_turn=CALLS_PER_TURN, reply_chars=self._reply_chars())
 
     def folder(self) -> str:

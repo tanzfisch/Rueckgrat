@@ -51,8 +51,6 @@ from app.utils.clock import user_timezone_name, valid_timezone
 from app.utils.user_location import UserLocation
 from app.utils.document_render import Diagram, DiagramFailed
 from app.utils.camera_broker import CameraBroker
-from app.utils.email_watcher import EmailWatcher
-from app.utils.matrix_watcher import MatrixWatcher
 from app.cluster import ClusterManager, ClusterRouter
 from app.cluster.online_clients import OnlineClients
 from app.cluster.hub_manager_access import HubManagerAccess
@@ -109,10 +107,7 @@ async def lifespan(app: FastAPI):
     app.state.turns = Turns(app.state.db)
 
     app.state.map_tiles = MapTiles(app.state.infrastructure)
-    from app.utils.email_client import HubMailer
-    app.state.hub_mailer = HubMailer()                                                                  # #338
-    app.state.cameras = CameraBroker(app.state.db, app.state.infrastructure, app.state.image_store,
-                                     hub_mailer=app.state.hub_mailer)                                   # #273/#338
+    app.state.cameras = CameraBroker(app.state.db, app.state.infrastructure, app.state.image_store)     # #273
     app.state.cameras.start()   # #273 the detection's events from the camera relay node
     app.state.map_tiles.clear_offline()     # drawn by the last hub, maybe with other fonts or style
 
@@ -138,11 +133,6 @@ async def lifespan(app: FastAPI):
     app.state.companion = CompanionScheduler(app.state.db, app.state.infrastructure, app.state.tool_registry)
     app.state.companion.start()
     app.state.cameras.set_wake(app.state.companion.wake)     # #273 a camera event for the companions
-    # #338/#339 a new email or Matrix message for the companions
-    app.state.email_watcher = EmailWatcher(app.state.db, app.state.companion.wake)
-    app.state.email_watcher.start()
-    app.state.matrix_watcher = MatrixWatcher(app.state.db, app.state.companion.wake)
-    app.state.matrix_watcher.start()
     # #170 the user's tasks: the task tool and the /tasks routes, the scheduler fires them
     app.state.tasks = UserTasks(app.state.db, wake=app.state.companion.wake)
     TaskTool.tasks = app.state.tasks
@@ -196,8 +186,6 @@ async def lifespan(app: FastAPI):
 
     app.state.companion.stop()
     app.state.cameras.stop()
-    app.state.email_watcher.stop()
-    app.state.matrix_watcher.stop()
     app.state.maintenance.stop()
     if app.state.sandboxes is not None:
         app.state.sandboxes.stop()
@@ -977,59 +965,6 @@ def set_companion(contact_id: int, request: CompanionRequest, username: str = De
             Outreach().drop_contact(contact_id)
         app.state.companion.wake()
         return {"status": "ok"}
-
-########### #338 per-contact Proton Mail account (strictly owned by the contact)
-class ContactEmailRequest(BaseModel):
-    address: str | None = None
-    password: str | None = None
-    clear_password: bool = False
-    imap_host: str | None = None
-    imap_port: int | None = None
-    smtp_host: str | None = None
-    smtp_port: int | None = None
-    allowed_senders: str | None = None
-
-@app.get("/contacts/{contact_id}/email")
-def get_contact_email(contact_id: int, username: str = Depends(get_current_user)):
-    user_id = app.state.db.get_user_id(username)
-    with logger_context(user_id):
-        if not app.state.db.owns_contact(user_id, contact_id):
-            raise HTTPException(status_code=404, detail="contact not found")
-        return app.state.db.get_contact_email_public(contact_id)
-
-@app.put("/contacts/{contact_id}/email")
-def set_contact_email(contact_id: int, request: ContactEmailRequest, username: str = Depends(get_current_user)):
-    from app.utils.email_client import EmailError, _validate_address, _validate_port, format_allowed_senders
-    user_id = app.state.db.get_user_id(username)
-    with logger_context(user_id):
-        if not app.state.db.owns_contact(user_id, contact_id):
-            raise HTTPException(status_code=404, detail="contact not found")
-        values = request.model_dump(exclude_unset=True)
-        try:
-            if "address" in values and values["address"] is not None:
-                values["address"] = _validate_address(values["address"], "address")
-            if "imap_port" in values and values["imap_port"] is not None:
-                values["imap_port"] = _validate_port(values["imap_port"], 143, "imap_port")
-            if "smtp_port" in values and values["smtp_port"] is not None:
-                values["smtp_port"] = _validate_port(values["smtp_port"], 25, "smtp_port")
-            if "allowed_senders" in values and values["allowed_senders"] is not None:
-                values["allowed_senders"] = format_allowed_senders(values["allowed_senders"])
-        except EmailError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return app.state.db.set_contact_email_account(contact_id, values)
-
-@app.post("/contacts/{contact_id}/email/test")
-def test_contact_email(contact_id: int, username: str = Depends(get_current_user)):
-    from app.utils.email_client import EmailClient, HubEmailSettings
-    user_id = app.state.db.get_user_id(username)
-    with logger_context(user_id):
-        if not app.state.db.owns_contact(user_id, contact_id):
-            raise HTTPException(status_code=404, detail="contact not found")
-        row = app.state.db.get_contact_email_account(contact_id)
-        account = HubEmailSettings().build_contact_account(row)
-        if account is None:
-            return {"ok": False, "error": "email account is not configured"}
-        return EmailClient(account).status()
 
 ########### #170 the user's tasks (app/companion/user_tasks.py), the same checks and limits as the task tool
 class CreateTaskRequest(BaseModel):
@@ -2664,6 +2599,7 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
                             logger.debug(f"user {user_id}: ignoring empty chat message in conversation {chat_request.conversation_id}")
                             continue
 
+                        chosen = None
                         if chat_request.poll_answer:   # the poll is locked with the choice, the content is the answer for the model
                             answer = chat_request.poll_answer
                             try:
@@ -2690,10 +2626,18 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
                                 MessageQueue().send_data({"fenced": {"conversation_id": chat_request.conversation_id, "content": fenced}}, user_id=user_id)
                             
                             Outreach().on_user_message(user_id, chat_request.contact_id)
-                            SpawnAgentJobTool.add_message(user_id, chat_request.conversation_id, chat_request.content)
-                            job = MetaTask(user_id, chat_request, app.state.db, app.state.infrastructure, app.state.tool_registry, app.state.turns)
-                            app.state.turns.start(job)  # stores the user message, or merges it into the reply still being made
-                            app.state.task_queue.add(job)
+                            answer_text = chat_request.content or (f"Chosen: {', '.join(chosen)}" if chosen else "")
+                            can_resume = not chat_request.poll_answer or chosen is not None
+                            if can_resume and SpawnAgentJobTool.resume_waiting(
+                                user_id, chat_request.conversation_id, answer_text, poll_answer=chat_request.poll_answer
+                            ):
+                                app.state.db.add_message(chat_request.conversation_id, chat_request.role, answer_text, chat_request.name)
+                                MessageQueue().set_status("working on job", user_id=user_id, conversation_id=chat_request.conversation_id)
+                            else:
+                                SpawnAgentJobTool.add_message(user_id, chat_request.conversation_id, chat_request.content)
+                                job = MetaTask(user_id, chat_request, app.state.db, app.state.infrastructure, app.state.tool_registry, app.state.turns)
+                                app.state.turns.start(job)  # stores the user message, or merges it into the reply still being made
+                                app.state.task_queue.add(job)
                     elif "cancel_job" in data:
                         # #152 the cancel button of a job, only the job's own user can cancel it
                         JobMonitor().cancel(user_id, _job_request(data, "cancel_job")[0])
