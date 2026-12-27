@@ -27,17 +27,21 @@ class ProtocolsPage:
             </select>
           </label>
         </div>
+        <div class="table-wrap">
         <table class="dbg-table" id="protoTable">
           <thead><tr><th>ID</th><th>{{i18n:protocols.col_created}}</th><th>{{i18n:protocols.col_kind}}</th><th>{{i18n:protocols.col_status}}</th><th>{{i18n:protocols.col_duration}}</th><th class="num">{{i18n:protocols.col_lines}}</th><th class="num">{{i18n:protocols.col_tools}}</th><th class="num">{{i18n:protocols.col_failed}}</th><th>{{i18n:protocols.col_name}}</th></tr></thead>
           <tbody><tr><td colspan="9" class="dbg-empty">{{i18n:common.loading}}</td></tr></tbody>
         </table>
+        </div>
         <div class="dbg-detail hidden" id="protoDetail"></div>
       </div>
       <div id="protoTools" class="hidden">
+        <div class="table-wrap">
         <table class="dbg-table" id="protoToolsTable">
           <thead><tr><th>{{i18n:protocols.col_tool}}</th><th class="num">{{i18n:analytics.col_calls}}</th><th class="num">{{i18n:protocols.col_failed}}</th><th class="num">{{i18n:protocols.col_fail_pct}}</th><th class="num">{{i18n:protocols.col_avg_ms}}</th><th class="num">{{i18n:protocols.col_max_ms}}</th><th>{{i18n:protocols.col_last_error}}</th></tr></thead>
           <tbody><tr><td colspan="7" class="dbg-empty">{{i18n:common.loading}}</td></tr></tbody>
         </table>
+        </div>
       </div>
     </section>
 """
@@ -143,7 +147,7 @@ function renderProtocolDetail() {
   if (!lines.length) {
     html += '<div class="dbg-empty">' + escapeHtml(tr("protocols.no_lines")) + '</div>';
   } else {
-    html += '<table class="dbg-table dbg-mono"><thead><tr><th>' + escapeHtml(tr("protocols.col_time_utc")) + '</th><th>' + escapeHtml(tr("protocols.col_step")) + '</th><th>' + escapeHtml(tr("protocols.col_task")) + '</th><th>' + escapeHtml(tr("protocols.col_agent")) + '</th><th>' + escapeHtml(tr("protocols.col_action")) + '</th><th>' + escapeHtml(tr("protocols.col_details")) + '</th></tr></thead><tbody>';
+    html += '<div class="table-wrap"><table class="dbg-table dbg-mono"><thead><tr><th>' + escapeHtml(tr("protocols.col_time_utc")) + '</th><th>' + escapeHtml(tr("protocols.col_step")) + '</th><th>' + escapeHtml(tr("protocols.col_task")) + '</th><th>' + escapeHtml(tr("protocols.col_agent")) + '</th><th>' + escapeHtml(tr("protocols.col_action")) + '</th><th>' + escapeHtml(tr("protocols.col_details")) + '</th></tr></thead><tbody>';
     for (const line of lines) {
       const data = Object.assign({}, line.data || {});
       const refs = data.out || {};
@@ -171,7 +175,7 @@ function renderProtocolDetail() {
         escapeHtml(dbgDash(line.step)) + "</td><td>" + escapeHtml(dbgDash(line.task)) + '</td><td class="' + (worker ? "dbg-worker" : "") + '">' +
         escapeHtml(agent + ok) + "</td><td>" + escapeHtml(dbgDash(line.action)) + "</td><td>" + (details || "-") + "</td></tr>";
     }
-    html += "</tbody></table>";
+    html += "</tbody></table></div>";
   }
 
   html += "<h4>" + escapeHtml(tr("protocols.tool_calls")) + "</h4>";
@@ -179,13 +183,13 @@ function renderProtocolDetail() {
   if (!toolCalls.length) {
     html += '<div class="dbg-empty">' + escapeHtml(tr("protocols.no_tool_calls")) + '</div>';
   } else {
-    html += '<table class="dbg-table dbg-mono"><thead><tr><th>' + escapeHtml(tr("protocols.col_call")) + '</th><th>' + escapeHtml(tr("protocols.col_time_utc")) + '</th><th>' + escapeHtml(tr("protocols.col_tool")) + '</th><th>' + escapeHtml(tr("protocols.col_ok")) + '</th><th class="num">' + escapeHtml(tr("protocols.col_ms")) + '</th><th>' + escapeHtml(tr("protocols.col_arguments")) + '</th><th>' + escapeHtml(tr("protocols.col_error")) + '</th></tr></thead><tbody>';
+    html += '<div class="table-wrap"><table class="dbg-table dbg-mono"><thead><tr><th>' + escapeHtml(tr("protocols.col_call")) + '</th><th>' + escapeHtml(tr("protocols.col_time_utc")) + '</th><th>' + escapeHtml(tr("protocols.col_tool")) + '</th><th>' + escapeHtml(tr("protocols.col_ok")) + '</th><th class="num">' + escapeHtml(tr("protocols.col_ms")) + '</th><th>' + escapeHtml(tr("protocols.col_arguments")) + '</th><th>' + escapeHtml(tr("protocols.col_error")) + '</th></tr></thead><tbody>';
     for (const c of toolCalls) {
       html += '<tr class="' + (c.ok ? "" : "dbg-line-failed") + '"><td>' + dbgDash(c.call) + "</td><td>" + escapeHtml(String(c.at || "").slice(11, 23)) +
         "</td><td>" + escapeHtml(dbgDash(c.tool)) + "</td><td>" + (c.ok ? "\u2713" : "\u2717") + '</td><td class="num">' + dbgDash(c.duration_ms) +
         "</td><td>" + (c.args ? dbgText(c.args) : "-") + "</td><td>" + escapeHtml(dbgDash(c.error)) + "</td></tr>";
     }
-    html += "</tbody></table>";
+    html += "</tbody></table></div>";
   }
 
   const refs = Object.keys(outputs);

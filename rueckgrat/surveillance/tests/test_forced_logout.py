@@ -43,7 +43,10 @@ def test_the_refresh_loop_does_not_wait_for_the_token_to_age_once_the_hub_refuse
     monkeypatch.setattr(surveillance.asyncio, "sleep", sleep)
     async def no_update():
         pass
-    app = SimpleNamespace(_show=shown.append, _login=None, _check_update=no_update)
+
+    async def heartbeat(trust=True):
+        pass
+    app = SimpleNamespace(_show=shown.append, _login=None, _checks=SimpleNamespace(check_health=no_update, heartbeat=heartbeat))
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(SurveillanceApp._refresh_loop(app))
     assert refreshes == [1] and shown == [("login", "")]

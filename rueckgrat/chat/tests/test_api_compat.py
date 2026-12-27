@@ -1,5 +1,5 @@
 """the chat checks it fits the hub (API_VERSION / API_MIN, the release in /health): Hub.compatibility from a /health
-answer, what is blocked, the one-time dialogs of App._check_compatibility and the release parsing. no window, no real hub"""
+answer, what is blocked, the one-time dialogs of the shared HubStartupChecks (chat and surveillance) and the release parsing. no window, no real hub"""
 import asyncio
 from types import SimpleNamespace
 
@@ -7,6 +7,8 @@ import pytest
 import requests
 
 import app.main as chat_main
+from rueckgrat_client.ui.message_box import MessageBox
+from rueckgrat_client.utils.hub_startup_checks import HubStartupChecks
 from rueckgrat_client.common import API_MIN, API_VERSION, Utils
 from app.utils import Hub
 
@@ -96,18 +98,18 @@ class FakePage:
 
 @pytest.fixture
 def chat(hub, monkeypatch):
-    """what App._check_compatibility needs of the app: a page and the told state, the dialog and the closing recorded"""
-    app = SimpleNamespace(page=FakePage(), _compatibility=None, errors=[], closed=[], _update=SimpleNamespace(check="check"))
-    monkeypatch.setattr(chat_main.MessageBox, "error", classmethod(lambda cls, page, message, title="": app.errors.append((title, message))))
+    """what the compatibility check needs: a page and the told state, the dialog and the closing recorded"""
+    app = SimpleNamespace(page=FakePage(), errors=[], closed=[], _update=SimpleNamespace(check="check"))
+    app.checks = HubStartupChecks(app.page, app._update, lambda: "0.39.0")
+    monkeypatch.setattr(MessageBox, "error", classmethod(lambda cls, page, message, title="": app.errors.append((title, message))))
 
     async def close_connection():
         app.closed.append(True)
     monkeypatch.setattr(Hub, "close_connection", close_connection)
-    monkeypatch.setattr(chat_main, "chat_version", lambda: "0.39.0")
-
+    
     def check(**data):
         heartbeat(hub, **data)
-        asyncio.run(chat_main.App._check_compatibility(app))
+        asyncio.run(app.checks._check_compatibility())
     app.check = check
     return app
 
@@ -142,7 +144,7 @@ def test_a_hub_too_old_is_told_to_update_the_hub(chat, monkeypatch):
 
 def test_a_new_hub_is_told_again_and_a_fitting_hub_reconnects(chat, monkeypatch):
     chat.check(api=API_VERSION + 1)
-    chat._compatibility = None                      # App._hub_switched
+    chat.checks.hub_changed()                       # the hub switch
     chat.check(api=API_VERSION + 1)
     assert len(chat.errors) == 2
     refreshed = []

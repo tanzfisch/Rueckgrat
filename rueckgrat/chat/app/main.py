@@ -8,8 +8,8 @@ import flet as ft
 
 from app.audio import Text_To_Speech
 from rueckgrat_client.utils.hub import Hub
-from rueckgrat_client.utils.hub_trust import HubTrust
 from rueckgrat_client.utils.client_update import ClientUpdate
+from rueckgrat_client.utils.hub_startup_checks import HubStartupChecks
 from app.ui import (
     LoginPage,
     ContactsPage,
@@ -37,7 +37,7 @@ from app.utils import Paths, Notifier, KeepAlive, AndroidLocation, Capabilities,
 from app.utils.config import RueckgratConfig, WindowPlacement
 from app.utils.android_installer import AndroidInstaller
 
-from rueckgrat_client.common import get_logger, set_log_level, API_MIN, API_VERSION
+from rueckgrat_client.common import get_logger, set_log_level
 from rueckgrat_client.common.i18n import set_language, t
 logger = get_logger()
 
@@ -101,10 +101,12 @@ class App:
         page.overlay.append(self.connection_banner)
         Hub.register_connection_state(self._on_connection_state)
         Hub.register_hub_switch(lambda: page.run_task(self._hub_switched))
-        self._trust_check = asyncio.Lock()     # one certificate dialog at a time: start, heartbeat, hub switch
-        self._compatibility = None             # the Hub.compatibility() the user was told about, None: not yet (new hub)
         # #285 the app updates itself from the GitHub release of its hub, on the phone with the extension flet_apk_installer
         self._update = ClientUpdate.for_platform("chat", config, page, AndroidInstaller(page))
+        # #251/#285 the hub's certificate and version, checked like in the surveillance app (HubStartupChecks)
+        self._checks = HubStartupChecks(page, self._update, chat_version,
+                                        on_health=lambda: Capabilities.update(Hub.capabilities, Hub.expected),
+                                        on_trusted=self._login_trusted)
 
         page.run_task(self._start, config.has_config())
 
@@ -262,7 +264,7 @@ class App:
         """#251 the hub's certificate first (trust on first use), the login page and the session talk to the hub.
         without a config the hub is checked by the heartbeat once the network settings are done"""
         if has_config:
-            await self._check_trust()
+            await self._checks.check_trust()
         if has_config and Hub.has_stored_session():
             self.page.run_task(self._restore_session)
         else:
@@ -274,44 +276,13 @@ class App:
         certificate first, then its capabilities"""
         if self._current_name != "initial_settings":
             self.navigate("login")
-        self._compatibility = None
-        await self._check_trust()
-        await self._check_health()
+        self._checks.hub_changed()
+        await self._checks.check_trust()
+        await self._checks.check_health()
 
-    async def _check_trust(self):
-        """#251 checks the hub's certificate off the ui loop. a new one (LAN hub, first use): the user compares the
-        fingerprint and trusts it or not. a changed or unusable one: an error, nothing connects.
-        skipped while a check is running (its dialog may be open)"""
-        if self._trust_check.locked():
-            return
-        async with self._trust_check:
-            await self._ask_trust()
-
-    async def _ask_trust(self):
-        state = await asyncio.to_thread(Hub.check_trust)
-        trust = Hub.hub_trust()
-        if state == HubTrust.UNKNOWN:
-            message = (f"This is the first connection to the hub {trust.key()}. Its certificate is not signed by a public "
-                       f"authority, so check that its fingerprint is the one of your hub (rueckgrat-caddy.cert on the hub, "
-                       f"openssl x509 -noout -fingerprint -sha256 -in rueckgrat-caddy.cert):\n\nSHA-256 {trust.fingerprint()}\n\n"
-                       f"Trust it, and the app only connects to this hub while it shows this certificate.")
-            if await MessageBox.open(self.page, message, title=t("auth.cert_new_title"), ok_text=t("auth.cert_trust")):
-                Hub.trust_certificate()
-                if self._current_name == "login":
-                    self.navigate("login")   # built while the hub was not trusted: without its users
-            else:
-                Hub.decline_certificate()
-        elif state == HubTrust.CHANGED:
-            # #326 like the surveillance app: forget the old certificate here, then the new one is asked to be trusted
-            if await MessageBox.open(self.page, f"The hub {trust.key()} shows a different certificate than the one trusted before, "
-                                                f"the app does not connect to it.\n\ntrusted: SHA-256 {trust.pinned_fingerprint()}\n"
-                                                f"shown now: SHA-256 {trust.fingerprint()}\n\n"
-                                                f"Forget the old one only if the hub got a new certificate on purpose.",
-                                     title=t("auth.cert_changed_title"), ok_text=t("auth.cert_forget_old")):
-                Hub.forget_certificate()
-                await self._ask_trust()
-        elif state == HubTrust.INVALID:
-            MessageBox.error(self.page, t("auth.cert_invalid_detail", hub=trust.key(), error=trust.error()), title=t("auth.cert_title"))
+    def _login_trusted(self):
+        if self._current_name == "login":
+            self.navigate("login")   # built while the hub was not trusted: without its users
 
     async def _restore_session(self):
         """stay logged in after a restart. hub not reachable: contacts anyway, the banner shows it and the heartbeat retries"""
@@ -327,49 +298,14 @@ class App:
         MessageBox.error(self.page, t("auth.session_expired"), title=t("auth.logged_out"))
 
     async def _heartbeat_loop(self):
-        await self._check_health()      # right away: the capabilities before the first page is used
+        await self._checks.check_health()      # right away: the capabilities before the first page is used
         while True:
-            await asyncio.sleep(10)
-            # #251 not reachable at the start, or the user forgot the pin: checked before anything else talks to it
-            if Hub.hub_trust().pending() and self._current_name != "initial_settings":
-                await self._check_trust()
-            await self._check_health()
+            await asyncio.sleep(HubStartupChecks.HEARTBEAT_SECONDS)
+            await self._checks.heartbeat(trust=self._current_name != "initial_settings")
 
             if Hub.refresh_token and (not Hub.access_token or time.time() - Hub.token_time > TOKEN_REFRESH_SECONDS):
                 if await Hub.refresh_session() is False:
                     await self._session_expired()
-
-    async def _check_health(self):
-        """the hub's health off the ui loop (an unreachable hub takes up to 30 s), then its capabilities show or hide the
-        features (Capabilities) on the ui loop"""
-        await asyncio.to_thread(Hub.check_health)
-        Capabilities.update(Hub.capabilities, Hub.expected)
-        await self._check_compatibility()
-        # #285 a newer build in the GitHub release of the hub's version: downloaded and installed beside the heartbeat,
-        # also while the hub blocks this chat's api (its update is the way out)
-        self.page.run_task(self._update.check)
-
-    async def _check_compatibility(self):
-        """tells the user once per change of Hub.compatibility() (not every heartbeat, a new hub counts as a change).
-        a hub that reports no api: a hint, nothing is blocked. too old or too new: an error, the websocket is closed and
-        no login works (Hub.is_blocked), until the hub fits again"""
-        state = Hub.compatibility()
-        if state in (Hub.UNKNOWN, self._compatibility):
-            return
-        was_blocked = self._compatibility in (Hub.TOO_OLD, Hub.TOO_NEW)
-        self._compatibility = state
-        if state == Hub.LEGACY:
-            logger.warning("the hub reports no api version, it is probably older than this chat")
-            self.page.show_dialog(ft.SnackBar(ft.Text(t("chat.legacy_hub_hint"))))
-        elif Hub.is_blocked():
-            logger.error(f"incompatible hub: api {Hub.hub_api()} (release {Hub.hub_version() or 'unknown'}), "
-                         f"this chat speaks {API_MIN} to {API_VERSION} (release {chat_version()})")
-            await Hub.close_connection()
-            self.page.run_task(self._update.check, True)    # #285 the build of the hub's release, right away
-            fix = t("chat.incompatible_hub_fix_hub") if state == Hub.TOO_OLD else t("chat.incompatible_hub_fix_chat")
-            MessageBox.error(self.page, t("chat.incompatible_hub_detail", hub_api=Hub.hub_api(), hub_ver=Hub.hub_version() or t("common.unknown"), api_min=API_MIN, api_max=API_VERSION, chat_ver=chat_version(), fix=fix), title=t("chat.incompatible_hub"))
-        elif was_blocked and Hub.has_stored_session():
-            await Hub.refresh_session()     # fits again: the stored session connects the websocket
 
     async def _on_disconnect(self, e):
         await Hub.stop_websocket()

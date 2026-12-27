@@ -206,3 +206,33 @@ def test_notes_routes(tmp_path):
         assert len(client.get("/notes").json()["notes"]) == 1
     finally:
         hub.app.dependency_overrides.clear()
+
+def test_tool_create_reuses_existing_title_on_merged_turns(tmp_path):
+    """Repeated create calls with the same title (e.g. merged rapid follow-ups) reuse the entry instead of duplicating."""
+    db, ann, bob, a1, a2, b1 = make(tmp_path)
+    conv = db.create_conversation(ann, a1)
+    notes = UserNotes(db)
+
+    res1 = run(db, ann, a1, conv, action='create', kind='list', title='Weekend Groceries', items=['milk', 'eggs', 'bread'])
+    assert 'saved' in res1['text']
+    run(db, ann, a1, conv, action='check', title='Weekend Groceries', item='milk')
+
+    res2 = run(db, ann, a1, conv, action='create', kind='list', title='weekend groceries', items=['milk', 'eggs', 'bread', 'butter'])
+    assert 'error' not in res2
+    lists = notes.list(ann, a1, 'list')
+    assert len(lists) == 1
+    assert [(i['text'], i['checked']) for i in lists[0]['items']] == [
+        ('milk', True), ('eggs', False), ('bread', False), ('butter', False)
+    ]
+
+    res3 = run(db, ann, a1, conv, action='add_item', title='Weekend Groceries', item='Tomaten')
+    assert 'error' not in res3 and 'Tomaten' in res3['text']
+    assert [i['text'] for i in notes.list(ann, a1, 'list')[0]['items']][-1] == 'Tomaten'
+
+    run(db, ann, a1, conv, action='create', kind='note', title='Gartenplan', content='Beete vorbereiten')
+    run(db, ann, a1, conv, action='create', kind='note', title='gartenplan', content='Beete vorbereiten')
+    assert len(notes.list(ann, a1, 'note')) == 1
+    assert notes.list(ann, a1, 'note')[0]['content'] == 'Beete vorbereiten'
+    run(db, ann, a1, conv, action='create', kind='note', title='Gartenplan', content='Tomaten aussäen')
+    assert len(notes.list(ann, a1, 'note')) == 1
+    assert notes.list(ann, a1, 'note')[0]['content'] == 'Beete vorbereiten\nTomaten aussäen'

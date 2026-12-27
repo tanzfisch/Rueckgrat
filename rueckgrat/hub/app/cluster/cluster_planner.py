@@ -258,9 +258,9 @@ class ClusterPlanner:
         "image_gen": {"ram_gb": 4.0, "vram_gb": 8.0, "disk_gb": 12.0},
         "tts": {"ram_gb": 1.5, "vram_gb": 1.5, "disk_gb": 2.0},
         "stt": {"ram_gb": 1.5, "vram_gb": 2.0, "disk_gb": 2.5},
-        "embedding": {"ram_gb": 1.0, "vram_gb": 1.0, "disk_gb": 1.5},
+        "embedding": {"ram_gb": 1.0, "vram_gb": 0.0, "disk_gb": 1.5},
         "decision": {"ram_gb": 1.0, "vram_gb": 1.0, "disk_gb": 1.5},
-        "cameras": {"ram_gb": 2.0, "vram_gb": 1.5, "disk_gb": 10.0},
+        "cameras": {"ram_gb": 2.0, "vram_gb": 0.0, "disk_gb": 10.0},
         "sandbox": {"ram_gb": 2.0, "vram_gb": 0.0, "disk_gb": 10.0},
     }
 
@@ -853,11 +853,14 @@ class ClusterPlanner:
         for role in ordered_roles:
             fitting = [n for n in nodes if self._role_fits_budget(budgets[n["node_id"]], role, role_estimates)]
             if fitting:
+                # on a cluster without any GPU, a CPU-only service (0 VRAM) goes where the most RAM is free:
+                # a node that runs a GPU-estimated service on its CPU has a negative VRAM budget
+                by_ram = not has_gpu and self._role_estimate(role, role_estimates)["vram_gb"] <= 0
                 target = max(
                     fitting,
                     key=lambda n: (
-                        budgets[n["node_id"]]["vram"],
-                        budgets[n["node_id"]]["ram"],
+                        budgets[n["node_id"]]["vram"] if not by_ram else budgets[n["node_id"]]["ram"],
+                        budgets[n["node_id"]]["ram"] if not by_ram else budgets[n["node_id"]]["vram"],
                         -nodes.index(n),
                     ),
                 )

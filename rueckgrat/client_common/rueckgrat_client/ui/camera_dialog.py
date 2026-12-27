@@ -1,4 +1,5 @@
 import flet as ft
+from ..common.camera.tapo_camera_privacy import TapoCameraPrivacy
 from ..common.i18n import t
 
 from .app_dialog import AppDialog
@@ -32,8 +33,16 @@ class CameraDialog(AppDialog):
     SOUNDS = {"glass_break": "Breaking glass", "alarm": "Alarms", "barking": "Barking", "baby_cry": "Baby crying"}
     CARD_BORDER = ft.Colors.GREY_700
 
-    def __init__(self, camera: dict, on_save, on_resolve=None, on_delete=None, snapshot=None):
+    def __init__(self, camera: dict, on_save, on_resolve=None, on_delete=None, snapshot=None, on_flip=None, read_flip=None):
+        """on_flip(flipped): async, keeps the upside down flip as soon as its switch changes (no Save needed), False if
+        the hub did not take it or the camera cannot turn its picture itself. None: the flip is saved with Save like the
+        other settings. read_flip(): async, whether the camera turns its picture by 180 degrees itself right now (True or
+        False), None if it cannot be read: the switch shows it once the dialog is shown"""
         self._on_save, self._on_delete = on_save, on_delete
+        self._on_flip = on_flip
+        self._read_flip = read_flip
+        self._flip_touched = False                            # the switch was changed: a late read does not overwrite it
+        self._flip: ft.Switch | None = None                    # the upside down flip, None for a hub without it
         self._snapshot = snapshot
         self._settings = dict(camera.get("settings") or {})
         self._log_mode: ft.SegmentedButton | None = None       # the detection card's, None for a hub without them
@@ -53,6 +62,13 @@ class CameraDialog(AppDialog):
                                       hint_text="unchanged" if camera.get("has_login") else "")
         self._password = ft.TextField(label=t("camera_dialog.password"), password=True, max_length=200, counter="",
                                       hint_text="unchanged" if camera.get("has_login") else "")
+        # a Tapo camera's privacy mode follows the enabled switch, and newer Tapo firmware wants the TP-Link cloud
+        # account password for it: only Tapo cameras get the field
+        self._cloud_password: ft.TextField | None = None
+        if TapoCameraPrivacy.matches(camera, camera.get("info") or {}) or camera.get("has_cloud_password"):
+            self._cloud_password = ft.TextField(label=t("camera_dialog.cloud_password"), password=True, max_length=200,
+                                                counter="",
+                                                hint_text="unchanged" if camera.get("has_cloud_password") else "")
         rows: list[ft.Control] = []
         subtitle = self._subtitle(camera, title)
         details = self._details(camera.get("info") or {})
@@ -72,6 +88,12 @@ class CameraDialog(AppDialog):
         if status and status != "ok":
             rows.append(ft.Text(status, size=12, color=ft.Colors.ORANGE_400))
         rows += [self._enabled, self._label, self._username, self._password]
+        if self._cloud_password is not None:
+            rows.append(self._cloud_password)
+        if "flip_upside_down" in self._settings:
+            self._flip = ft.Switch(label=t("camera_dialog.flip_upside_down"), value=bool(self._settings["flip_upside_down"]),
+                                   on_change=self._flip_changed if on_flip is not None else None)
+            rows.append(self._flip)
         if self._settings:
             rows.append(self._feed_card())
         if "log_mode" in self._settings:
@@ -297,6 +319,32 @@ class CameraDialog(AppDialog):
     def _add_zone_clicked(self, e) -> None:
         self.page.show_dialog(CameraZoneDialog(self._zone_added, self._snapshot))
 
+    def flip_switch(self) -> ft.Switch | None:
+        return self._flip
+
+    def did_mount(self):
+        super().did_mount()
+        if self._flip is not None and self._read_flip is not None:
+            self.page.run_task(self._show_camera_flip)
+
+    async def _show_camera_flip(self) -> None:
+        """the switch shows whether the camera turns its picture by 180 degrees itself, as the camera says"""
+        flipped = await self._read_flip()
+        if flipped is not None and self._flip is not None and not self._flip_touched:
+            self._settings["flip_upside_down"] = bool(flipped)
+            self._flip.value = bool(flipped)
+            self._refresh()
+
+    async def _flip_changed(self, e) -> None:
+        """the upside down flip is kept at once. not taken: the switch goes back"""
+        self._flip_touched = True
+        flipped = bool(self._flip.value)
+        if await self._on_flip(flipped):
+            self._settings["flip_upside_down"] = flipped
+        else:
+            self._flip.value = bool(self._settings["flip_upside_down"])
+            self._refresh()
+
     def _refresh(self) -> None:
         try:
             self.update()
@@ -342,6 +390,8 @@ class CameraDialog(AppDialog):
         settings = {feed + "enabled": bool(self._feed_enabled.value),
                     feed + "grace_seconds": old[feed + "grace_seconds"] if grace is None else round(grace * 60),
                     feed + "black_threshold": old[feed + "black_threshold"] if black is None else round(black)}
+        if self._flip is not None:
+            settings["flip_upside_down"] = bool(self._flip.value)
         if self._log_mode is not None:
             settings["log_mode"] = (list(self._log_mode.selected or []) or [old["log_mode"]])[0]
             settings.update({f"{name}_enabled": bool(box.value) for name, box in {**self._detectors, **self._sounds}.items()})
@@ -362,6 +412,8 @@ class CameraDialog(AppDialog):
             changes["enabled"] = bool(self._enabled.value)
         if self._username.value or self._password.value:
             changes.update(username=self._username.value, password=self._password.value)
+        if self._cloud_password is not None and self._cloud_password.value:
+            changes["cloud_password"] = self._cloud_password.value
         settings = {key: value for key, value in self.settings().items() if value != self._settings[key]}
         if settings:
             changes["settings"] = settings

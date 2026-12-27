@@ -1,10 +1,10 @@
-"""#326 chat asks on a changed hub certificate to forget the old one, like the surveillance app, and then asks to
+"""#326 the shared startup checks (chat and surveillance) ask on a changed hub certificate to forget the old one, like the surveillance app, and then asks to
 trust the new one. no window: the dialogs are answered by the test"""
 import asyncio
 
 import pytest
 
-from app.main import App
+from rueckgrat_client.utils.hub_startup_checks import HubStartupChecks
 from rueckgrat_client.ui.message_box import MessageBox
 from rueckgrat_client.utils.hub import Hub
 from rueckgrat_client.utils.hub_trust import HubTrust
@@ -51,11 +51,8 @@ def run_check(monkeypatch, answers):
     monkeypatch.setattr(Hub, "trust_certificate", classmethod(lambda cls: state.__setitem__("trusted", state["trusted"] + 1) or True))
     monkeypatch.setattr(Hub, "decline_certificate", classmethod(lambda cls: state.__setitem__("declined", state["declined"] + 1)))
 
-    app = App.__new__(App)
-    app.page = FakePage()
-    app._current_name = "contacts"
-    app._trust_check = asyncio.Lock()
-    asyncio.run(app._check_trust())
+    checks = HubStartupChecks(FakePage(), None, lambda: "0.0.0")
+    asyncio.run(checks.check_trust())
     return state, dialogs
 
 

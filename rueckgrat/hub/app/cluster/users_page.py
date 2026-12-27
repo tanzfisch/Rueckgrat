@@ -70,7 +70,7 @@ class UsersPage:
   .perm-name { grid-area: name; font-size: .88rem; }
   .perm-desc { grid-area: desc; color: var(--muted); font-size: .82rem; }
   @media (max-width: 640px) {
-    .perm-line { grid-template-columns: 16px minmax(0, 1fr); grid-template-areas: "check name" "check desc"; }
+    .perm-line { grid-template-columns: 16px minmax(0, 1fr); grid-template-areas: "check name" ". desc"; }
   }
   .no-password-check { display: inline-flex; align-items: center; gap: .35rem; font-size: .86rem; cursor: pointer; white-space: nowrap; }
   .no-password-check input { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--accent); }
@@ -82,7 +82,7 @@ class UsersPage:
   #usersMsg { margin: 0 0 1rem; }
   /* #326 Invites */
   #invitesSection { margin-top: 1.25rem; }
-  .finish-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin-top: 1.1rem; }
+  .finish-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); margin-top: 1.1rem; }
   .finish-block { border: 1px solid var(--border); border-radius: 10px; padding: .9rem 1rem 1rem; background: var(--panel-alt); }
   .finish-block h3 { margin: 0 0 .7rem; font-size: .98rem; }
   .finish-fields { display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }

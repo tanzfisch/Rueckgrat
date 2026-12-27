@@ -71,11 +71,11 @@ Reply with json only, a short note (what you learned, what you do next) and your
 
 WORKER_CLARIFY_PART = """
 CLARIFYING AMBIGUITIES:
-- Read your goal and inspect any existing project files, notes or index you need first to understand the task.
-- If the goal is clear enough to proceed safely, just do the work without asking unnecessary questions.
-- If something is genuinely ambiguous or needs a user decision that materially changes the outcome, ask the user before committing to the wrong direction:
-  - Prefer the poll tool whenever there are concrete options to choose from (2 to 8 short options, single or multi choice).
-  - Use ask_user only when the answer is open-ended and cannot be expressed as a few concrete options.
+- Read your goal and do at most one quick read-only check of the workspace (e.g. list files or read existing project notes/index) to see what is already there.
+- If the goal is concrete and unambiguous (clear deliverable, format, and inputs), proceed directly without asking unnecessary questions.
+- If the goal is open-ended or underspecified — for example, the format, scope, target structure, or style is unspecified (like "build a report and organize it nicely"), or expected source files/data are missing from the workspace — STOP and ask the user BEFORE creating files, making guesses, or running a long sequence of tool calls:
+  - Prefer the poll tool whenever there are concrete options to choose from (2 to 8 short options, single or multi choice, e.g. report format, sections, or organization style).
+  - Use ask_user only when the answer is open-ended and cannot be expressed as a few concrete options (e.g. asking what data or details to include when the workspace is empty).
   - Keep questions short and direct. Calling poll or ask_user pauses the job until the user answers; their answer comes back as the tool result and you continue from there.
 """
 

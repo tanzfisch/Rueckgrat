@@ -74,6 +74,12 @@ class CameraRelay:
             return {"boot": "", "revision": 0, "events": [], "detection": False}
         return {**self._detector.events_since(revision), "detection": True}
 
+    def live_detections(self) -> dict:
+        """what the detection found last on each camera (CameraDetector.live_detections), none without detection"""
+        if self._detector is None:
+            return {"cameras": {}, "detection": False}
+        return {**self._detector.live_detections(), "detection": True}
+
     def event_clip(self, uid: str, chunk: int | None = None) -> dict | None:
         """#273 a sealed chunk of an event's clip with its sound (CameraDetector.clip), None without detection or for an
         unknown one"""
@@ -130,6 +136,37 @@ class CameraRelay:
             return None
         client = OnvifClient(found.onvif_url(), CameraCredentials(username, password))
         return client.trigger_deterrence(spotlight=spotlight, siren=siren, active=active, camera=camera)
+
+    def flip(self, camera: dict, username: str = "", password: str = "", flipped: bool | None = None) -> dict | None:
+        """whether camera (Camera.to_dict) turns its picture by 180 degrees itself (mounted upside down), set so first if
+        flipped is given, through the CameraFlip of the camera's vendor or ONVIF, with the camera's login.
+        {"supported", "flipped", "detail"}. None if the camera has no ONVIF url"""
+        found = Camera.from_dict(camera)
+        if not found.onvif_url():
+            return None
+        client = OnvifClient(found.onvif_url(), CameraCredentials(username, password))
+        return client.flip_upside_down(flipped, camera)
+
+    def privacy(self, camera: dict, username: str = "", password: str = "", cloud_password: str = "",
+                privacy: bool | None = None) -> dict:
+        """whether camera (Camera.to_dict) has its privacy mode on, set so first if privacy is given, through the
+        CameraPrivacy of the camera's vendor, with the camera's login (and its TP-Link cloud password, if stored).
+        {"supported", "privacy", "detail"}. a camera whose vendor has no privacy mode is not supported"""
+        from app.common.camera.camera_privacies import CameraPrivacies
+        found = Camera.from_dict(camera)
+        onvif = OnvifClient(found.onvif_url(), CameraCredentials(username, password)) if found.onvif_url() else None
+        control = CameraPrivacies.for_camera(camera, onvif, username, password, cloud_password)
+        if control is None:
+            return {"supported": False, "privacy": None, "detail": "the camera has no privacy mode"}
+        try:
+            state = control.get_privacy_mode() if privacy is None else control.set_privacy_mode(bool(privacy))
+        except Exception as e:
+            logger.debug(f"privacy mode of {found.host()} failed: {type(e).__name__}")
+            state = None
+        if state is None:
+            return {"supported": False, "privacy": None,
+                    "detail": control.detail() or "the camera did not switch its privacy mode as asked"}
+        return {"supported": True, "privacy": state, "detail": ""}
 
     def _zoom_lock(self, key: str) -> threading.Lock:
         with self._zoom_locks_lock:

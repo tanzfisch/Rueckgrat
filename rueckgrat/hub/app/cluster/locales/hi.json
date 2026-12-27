@@ -496,6 +496,7 @@
   "cluster.gb_vram": "{gb} GB VRAM",
   "cluster.gpu_type": "GPU प्रकार",
   "cluster.hw_cpu": "{count} CPU",
+  "cluster.hw_gflops": "{gflops} GFLOPS",
   "cluster.hw_disk_free": "{gb} GB खाली",
   "cluster.hw_none": "कोई हार्डवेयर डेटा नहीं",
   "cluster.hw_pending": "हार्डवेयर पहले हार्टबीट की प्रतीक्षा में",
@@ -802,5 +803,11 @@
   "catalog.feature.sandbox": "एजेंट सैंडबॉक्स",
   "catalog.feature_desc.sandbox": "कोड और फ़ाइलों के लिए प्रति-संपर्क अलग Docker कंटेनर (एक या अधिक नोड्स पर चल सकते हैं)",
   "catalog.role.sandbox": "एजेंट सैंडबॉक्स",
-  "catalog.role_desc.sandbox": "कोड और फ़ाइलों के लिए प्रति-संपर्क अलग Docker कंटेनर। एक या अधिक नोड चुनें; संपर्क उनके बीच बाँटे जाते हैं और अपने नोड से जुड़े रहते हैं।"
+  "catalog.role_desc.sandbox": "कोड और फ़ाइलों के लिए प्रति-संपर्क अलग Docker कंटेनर। एक या अधिक नोड चुनें; संपर्क उनके बीच बाँटे जाते हैं और अपने नोड से जुड़े रहते हैं।",
+  "analytics.host_window": "ग्राफ़ समय सीमा",
+  "analytics.history_none": "कोई नमूना नहीं",
+  "analytics.history_tip": "{time} पर {metric} {value}%",
+  "analytics.history_tip_none": "{time} पर कोई {metric} नमूना नहीं",
+  "analytics.util_now": "अभी",
+  "analytics.util_avg": "औसत"
 }

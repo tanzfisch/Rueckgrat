@@ -335,6 +335,18 @@ class OnvifClient:
             "detail": ", ".join(details) if details else "not supported by camera",
         }
 
+    def flip_upside_down(self, flipped: bool | None = None, camera: dict | None = None) -> dict:
+        """whether the camera turns its picture by 180 degrees itself (mounted upside down), set so first if flipped is
+        given, through the CameraFlip of the camera's vendor (camera: Camera.to_dict, {} if unknown). never raises;
+        returns {supported, flipped, detail}"""
+        from .camera_flips import CameraFlips
+        control = CameraFlips.for_camera(camera or {}, self)
+        state = control.get() if flipped is None else control.set(bool(flipped))
+        if state is None or (flipped is not None and state != bool(flipped)):
+            return {"supported": False, "flipped": None,
+                    "detail": control.detail() or "the camera did not turn its picture as asked"}
+        return {"supported": True, "flipped": state, "detail": ""}
+
     def network_protocols(self) -> dict:
         """the camera's network protocols (GetNetworkProtocols): {name: (enabled, port)}, names lower case, e.g.
         {"http": (False, 80), "https": (True, 443), "rtsp": (True, 554)}. {} if the camera does not answer"""

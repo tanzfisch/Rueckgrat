@@ -1,4 +1,5 @@
 #include "hardware_probe.h"
+#include <chrono>
 #include <fstream>
 #include "test_helpers.h"
 
@@ -34,7 +35,9 @@ int main() {
     });
 
     HardwareProbe probe(gpuRunner, "/", "/nonexistent-drm-dir");
-    const auto snap = probe.probe();
+    const auto gflopsStart = std::chrono::steady_clock::now();
+    const auto snap = probe.probe();                                  // first hardware collection runs the GFLOPS benchmark
+    const double gflopsFirstProbeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gflopsStart).count();
     EXPECT_TRUE(snap.cpuCores > 0);
     EXPECT_TRUE(snap.ramTotalMb > 0);
     EXPECT_TRUE(snap.diskTotalGb > 0);
@@ -241,6 +244,25 @@ int main() {
 
         HardwareProbe missingStat(cpuRunner, "/", "/nonexistent-drm-dir", "/nonexistent-kfd", cpuTmp.path() / "missing");
         EXPECT_TRUE(!missingStat.probe().cpuUtilizationPct.has_value());
+    }
+
+    // CPU GFLOPS: measured once per process and cached, reported as cpu_gflops
+    {
+        const double first = HardwareProbe::cpuGflops();
+        const auto cachedStart = std::chrono::steady_clock::now();
+        const double second = HardwareProbe::cpuGflops();
+        const auto t2 = std::chrono::steady_clock::now();
+        const double secondMs = std::chrono::duration<double, std::milli>(t2 - cachedStart).count();
+        std::cout << "cpu_gflops=" << first << " first_probe_ms=" << gflopsFirstProbeMs << " cached_call_ms=" << secondMs << "\n";
+        EXPECT_TRUE(first > 0.0);
+        EXPECT_EQ(second, first);
+        EXPECT_TRUE(secondMs < 50.0);                                  // cached: no second benchmark
+        EXPECT_TRUE(snap.cpuGflops.has_value() && *snap.cpuGflops == first);
+        EXPECT_EQ(snap.toJson()["cpu_gflops"].get<double>(), first);
+        const auto back = HardwareProbe::Snapshot::fromJson(snap.toJson());
+        EXPECT_TRUE(back.cpuGflops.has_value() && *back.cpuGflops == first);
+        EXPECT_TRUE(!HardwareProbe::Snapshot::fromJson(nlohmann::json::object()).cpuGflops.has_value());
+        EXPECT_TRUE(HardwareProbe::Snapshot{}.toJson()["cpu_gflops"].is_null());
     }
 
     return g_failures == 0 ? 0 : 1;

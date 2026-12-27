@@ -261,6 +261,34 @@ def camera_deterrence(request: CameraDeterrenceRequest):
         return {"supported": False, "spotlight": False, "siren": False, "detail": "the camera has no ONVIF"}
     return result
 
+class CameraFlipRequest(CameraResolveRequest):
+    """flipped true or false: the camera turns its picture by 180 degrees itself, or back. None: only whether it does"""
+    flipped: Optional[bool] = None
+
+
+@app.post("/cameras/flip")
+def camera_flip(request: CameraFlipRequest):
+    """a camera mounted upside down: whether it turns its picture by 180 degrees itself (its own rotation setting, via
+    the vendor command or ONVIF), set so first if flipped is given: {"supported", "flipped", "detail"}"""
+    result = _cameras().flip(request.camera, request.username, request.password, request.flipped)
+    if result is None:
+        return {"supported": False, "flipped": None, "detail": "the camera has no ONVIF"}
+    return result
+
+class CameraPrivacyRequest(CameraResolveRequest):
+    """privacy true or false: the camera turns its privacy mode on or off. None: only whether it is on. cloud_password:
+    a Tapo camera's TP-Link cloud account password, if one is stored (newer firmware wants it), never logged"""
+    privacy: Optional[bool] = None
+    cloud_password: str = ""
+
+
+@app.post("/cameras/privacy")
+def camera_privacy(request: CameraPrivacyRequest):
+    """a camera's privacy mode (its lens covered, no picture and no stream), switched by the camera itself (its vendor's
+    command): {"supported", "privacy", "detail"}"""
+    return _cameras().privacy(request.camera, request.username, request.password, request.cloud_password,
+                              request.privacy)
+
 @app.put("/cameras/streams")
 def sync_cameras(request: CameraSyncRequest):
     """#273 every camera go2rtc relays, from the hub's db (with the credentials, never logged)"""
@@ -273,6 +301,12 @@ def camera_events(since: int = 0):
     """#273 the detection's events (movement, people, faces) that changed after the revision since: {"boot", "revision",
     "events": [CameraEvent.to_dict, the snapshot as base64 JPEG], "detection"}. the hub asks every few seconds"""
     return _cameras().events_since(max(0, since))
+
+@app.get("/cameras/detections")
+def camera_live_detections():
+    """what the detection found last on each camera, for the live view: {"cameras": {name: {"boxes": [{kind,
+    label, box, score}]}}, "detection"}. the hub asks while a live view shows the boxes"""
+    return _cameras().live_detections()
 
 @app.get("/cameras/events/{uid}/clip")
 def camera_event_clip(uid: str, chunk: int | None = None):

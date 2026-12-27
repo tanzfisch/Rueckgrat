@@ -11,11 +11,20 @@ class ImageGenTool(ImageTool):
     # #256 tune tries (dataset of 460 rows): 0. baseline, criteria from the laya questions: fp 0+0 weak 0 miss 0 ok 22/22 (kept, nothing to improve, no tries)
     thresholds = (0.6, 0.75)    # (recommended, mandatory), #254: from recommended offered, from mandatory called
     detection = "llm"    # "laya", "both" or "llm" (Tool.detection), #256: first pass, tuned by hand
-    question_llm = []    # criteria for the llm classifier (Tool.question_llm), empty: its question
+    question_llm = [
+        "The user asks you to draw, paint, sketch, illustrate, or generate an image or picture of something, "
+        "even without saying the word 'picture' or 'image' (e.g. 'draw me a red house', 'Bitte zeichne mir ein kleines rotes Haus', "
+        "'male mir einen Hund', 'skizziere einen Garten', 'dibuja una casa', 'dessine-moi une maison'). "
+        "Also yes for designing a logo, poster, flyer, or app icon. "
+        "No for a flowchart, diagram, chart, or ASCII art, and no for taking a photo of yourself.",
+    ]
     question = [
-        "Does the user ask you to paint, draw or generate a picture of something?",
+        "Does the user ask you to paint, draw, sketch or generate a picture of something (even without saying 'picture')?",
         "Does the user ask for a logo, a poster or an app icon as a designed graphic?",
         "Does the user ask you to design a poster, a flyer, a logo or an icon?",
+        "Bittet der Nutzer dich, etwas zu zeichnen, zu malen, zu skizzieren oder ein Bild zu erstellen (z. B. 'zeichne mir...', 'male mir...')?",
+        "¿Pide el usuario dibujar, pintar, ilustrar o generar una imagen (p. ej. 'dibuja...', 'pinta...')?",
+        "L'utilisateur demande-t-il de dessiner, peindre, esquisser ou générer une image (p. ex. 'dessine-moi...') ?",
     ]
 
     def __init__(self, db, infrastructure, user_id: int, contact_id: int, conversation_id: int, tool_call: Dict[str, Any]):

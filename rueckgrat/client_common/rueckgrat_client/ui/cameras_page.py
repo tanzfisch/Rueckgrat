@@ -45,6 +45,7 @@ class CamerasPage(ft.Container):
 
     LIVE, TIMELINE, LIST, MAP = "live", "timeline", "list", "map"     # #293 List, #313 Map
     TIMELINE_CELL_RATIO = 1.45          # the camera's 16:9 and its two lines under it
+    LIVE_BOXES_SECONDS = 1.0            # how often the live view asks the hub for the detection's latest boxes
     IMAGE_CACHE = 64                    # event snapshots kept while playing back
     NO_GROUP, NEW_GROUP = "0", "new"    # #273 "Who is this?": no group, a new group
 
@@ -103,7 +104,9 @@ class CamerasPage(ft.Container):
         self._boxes_showing = False
         self._boxes_button = ft.IconButton(ft.Icons.CENTER_FOCUS_WEAK, selected_icon=ft.Icons.CENTER_FOCUS_STRONG,
                                            selected=False, tooltip=t("cameras.show_boxes"), visible=False,
-                                           on_click=lambda e: self.toggle_boxes()) if manage else None
+                                           on_click=lambda e: self.toggle_boxes())
+        self._live_boxes_running = False     # the live boxes loop runs
+        self._live_pictures: dict[int, bytes] = {}   # a still of each live camera, for where its picture is in the tile
         self._refreshing = False
         self._unmounted = False
         self._modes = ft.SegmentedButton(
@@ -168,7 +171,7 @@ class CamerasPage(ft.Container):
         self._bar = bar
         if not manage:
             # chat's cameras tool: the page's header is above, so the empty top bar takes no room (and no spacing) and
-            # the cameras sit right under the header
+            # the cameras sit right under the header. its live boxes toggle is in that header (CameraViewerPage)
             bar.controls = []
             bar.visible = False
         # the status bar at the very bottom: the info text (loading ..., scanning ..., 3 cameras) under a subtle line
@@ -216,13 +219,14 @@ class CamerasPage(ft.Container):
             self.page.run_task(self.reload)
 
     def will_unmount(self):
-        self._unmounted = True          # the timeline's auto refresh ends
+        self._unmounted = True          # the timeline's auto refresh ends, and the live boxes loop
         CameraAlarmController.register_camera_switcher(None)
         CameraAlarmController.unregister_state_listener(self._on_alarm_state_changed)
 
     def close(self):
         """for good (chat leaves its cameras tool): talking stops, the tiles go and with them their players and stills"""
         self._closed = True
+        self._live_boxes_running = False
         CameraAlarmController.register_camera_switcher(None)
         CameraAlarmController.unregister_state_listener(self._on_alarm_state_changed)
         if self._timeline is not None:
@@ -322,6 +326,8 @@ class CamerasPage(ft.Container):
         self._live_tiles = [(camera["id"], self._tile(camera, "sub", lambda e, c=camera: self._open_single(c)))
                             for camera in self._cameras]
         self._body.content = self._live_grid()
+        self._show_reload()                 # the boxes toggle shows in Live
+        self._show_live_boxes_state()
         if not self._cameras:
             self._show_info(self._info.value or self._no_cameras_text())
         self._update()
@@ -423,8 +429,68 @@ class CamerasPage(ft.Container):
         if self._reload is not None:
             self._reload.visible = self._mode == self.LIVE
         if self._boxes_button is not None:
-            self._boxes_button.visible = self._mode == self.TIMELINE
+            self._boxes_button.visible = self._mode in (self.TIMELINE, self.LIVE)
+            if self._mode == self.LIVE and self._manage and self._boxes_button not in self._bar_controls.controls:
+                self._bar_controls.controls.append(self._boxes_button)   # in the top bar while Live shows
+            elif self._mode != self.LIVE and self._boxes_button in self._bar_controls.controls:
+                self._bar_controls.controls.remove(self._boxes_button)   # the timeline's toolbar has it there
         self._priority_menu.visible = self._mode in (self.LIVE, self.TIMELINE) and bool(self._cameras)
+
+    def _live_tiles_shown(self) -> list[tuple[int, CameraTile]]:
+        """the live tiles on screen now: the camera on its own, or the grid's"""
+        if self._mode != self.LIVE:
+            return []
+        if self._single is not None and self._single_tile is not None:
+            return [(self._single["id"], self._single_tile)]
+        return list(self._live_tiles)
+
+    def _show_live_boxes_state(self) -> None:
+        """the live tiles draw the detection's boxes while the toggle is on (and Live shows): they get the toggle's
+        state, and the loop asking the hub for the latest boxes starts. switched off, their boxes go"""
+        for _, tile in self._live_tiles_shown():
+            tile.set_boxes_showing(self._boxes_showing)
+            if not self._boxes_showing:
+                tile.show_live_boxes(None, None)
+        if self._boxes_showing and self._mode == self.LIVE and not self._live_boxes_running \
+                and not self._closed and not self._unmounted:
+            try:
+                page = self.page
+            except RuntimeError:
+                page = None
+            if page is not None:
+                self._live_boxes_running = True
+                page.run_task(self._live_boxes_loop)
+
+    async def _live_boxes_loop(self) -> None:
+        """while Live shows and the boxes are on: the detection's latest boxes from the hub every
+        LIVE_BOXES_SECONDS, drawn on the live tiles. ends when Live is left, the boxes are switched off, the page is
+        closed or unmounted"""
+        try:
+            while self._live_boxes_wanted():
+                await self._refresh_live_boxes()
+                await asyncio.sleep(self.LIVE_BOXES_SECONDS)
+        finally:
+            self._live_boxes_running = False
+
+    def _live_boxes_wanted(self) -> bool:
+        return self._boxes_showing and self._mode == self.LIVE and not self._closed and not self._unmounted
+
+    async def _refresh_live_boxes(self) -> None:
+        """one round: the latest boxes of each live tile, none for a camera the hub has none for (gone, stale)"""
+        tiles = self._live_tiles_shown()
+        if not tiles:
+            return
+        found = await asyncio.to_thread(Hub.get_camera_detections)
+        if found is None or not self._live_boxes_wanted():
+            return
+        for camera_id, tile in tiles:
+            if camera_id not in self._live_pictures:
+                picture = await asyncio.to_thread(Hub.get_camera_snapshot, camera_id)
+                if picture:
+                    self._live_pictures[camera_id] = picture
+            if not self._live_boxes_wanted():
+                return
+            tile.show_live_boxes(found.get(str(camera_id)) or [], self._live_pictures.get(camera_id))
 
     def boxes_showing(self) -> bool:
         return self._boxes_showing
@@ -437,6 +503,7 @@ class CamerasPage(ft.Container):
         self._boxes_showing = not self._boxes_showing
         for cell in self._cells:
             cell.set_boxes_showing(self._boxes_showing)
+        self._show_live_boxes_state()
         if self._boxes_button is not None:
             self._boxes_button.selected = self._boxes_showing
             self._boxes_button.tooltip = "Hide detection boxes" if self._boxes_showing else "Show detection boxes"
@@ -893,6 +960,7 @@ class CamerasPage(ft.Container):
         bar = ft.Row(controls)
         self._single_tile.expand = True
         self._single_content = ft.Column([bar, self._zoomable(self._single_tile)], expand=True)
+        self._show_live_boxes_state()
         self._body.content = self._single_content
         self._update()
         try:
@@ -974,7 +1042,23 @@ class CamerasPage(ft.Container):
             else:
                 self._show_error("delete failed")
 
-        self.page.show_dialog(CameraDialog(camera, save, on_delete=delete, snapshot=lambda: Hub.get_camera_snapshot(camera_id)))
+        async def flip(flipped):
+            """the upside down flip, kept as soon as its switch changes"""
+            saved = await asyncio.to_thread(Hub.update_camera_settings, camera_id, flip_upside_down=flipped)
+            if saved:
+                camera.setdefault("settings", {})["flip_upside_down"] = flipped
+            return bool(saved)
+
+        async def read_flip():
+            """whether the camera turns its picture by 180 degrees itself, as the camera says"""
+            flip = await asyncio.to_thread(Hub.get_camera_flip, camera_id)
+            if not flip or not flip.get("supported") or flip.get("flipped") is None:
+                return None
+            camera.setdefault("settings", {})["flip_upside_down"] = bool(flip["flipped"])
+            return bool(flip["flipped"])
+
+        self.page.show_dialog(CameraDialog(camera, save, on_delete=delete, snapshot=lambda: Hub.get_camera_snapshot(camera_id),
+                                           on_flip=flip, read_flip=read_flip))
 
     @staticmethod
     def _save_camera(camera_id: int, changes: dict) -> dict | None:
