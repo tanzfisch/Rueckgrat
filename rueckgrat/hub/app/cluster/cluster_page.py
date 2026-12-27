@@ -591,6 +591,16 @@ function updateHfTokenNotice() {
   box.classList.remove("hidden");
 }
 
+// shared field helpers: renderSettings and the Proton Mail setup rendering both use them
+function setVal(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.value = (val !== undefined && val !== null) ? String(val) : "";
+}
+
+function val(id) {
+  return (document.getElementById(id)?.value || "").trim();
+}
+
 function renderSettings(s) {
   const cname = s.cluster_name || "";
   document.getElementById("headerCluster").textContent = cname ? ("· " + cname) : "";
@@ -608,7 +618,6 @@ function renderSettings(s) {
   renderLocalSourceNodeOptions(currentNodes);
   updateLocalSourceBadge();
   const adv = s.advanced || {};
-  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = (val !== undefined && val !== null) ? String(val) : ""; };
   setVal("advSignupMode", adv.signup_mode || "invite");
   setVal("advHubPort", adv.hub_port ?? 14223);
   setVal("advHubDocs", adv.hub_docs || "false");
@@ -1524,10 +1533,40 @@ async function loadState() {
   }
 }
 
+// pairing/reconnect buttons (and their code inputs) of one agent, across the discovered, existing and probed lists
+function peerControls(agentUrl) {
+  const buttons = Array.from(document.querySelectorAll("button[data-pair-url]"))
+    .filter(btn => btn.getAttribute("data-pair-url") === agentUrl);
+  const inputs = buttons.map(btn => btn.getAttribute("data-code-input"))
+    .filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
+  return buttons.concat(inputs);
+}
+
+function removePeerCards(agentUrl) {
+  document.querySelectorAll("button[data-pair-url]").forEach(btn => {
+    if (btn.getAttribute("data-pair-url") !== agentUrl) return;
+    const row = btn.closest(".peer-row");
+    if (row) row.remove();
+  });
+  const peers = document.getElementById("peersList");
+  if (peers && !peers.querySelector(".peer-row")) {
+    peers.innerHTML = '<p class="muted">' + escapeHtml(tr("cluster.no_unpaired_discovered")) + '</p>';
+  }
+  const existing = document.getElementById("existingPeersList");
+  if (existingSearchActive && existing && !existing.querySelector(".peer-row")) {
+    existing.innerHTML = '<p class="muted" style="margin-top:.6rem">' + escapeHtml(tr("cluster.no_existing_workers")) + '</p>';
+  }
+}
+
+const pairingInFlight = new Set();
+
 async function pairHost(agentUrl, inputId) {
+  if (pairingInFlight.has(agentUrl)) return;
   const code = inputId ? (document.getElementById(inputId)?.value || "").trim() : "";
   const isReconnect = !inputId;
   const msg = document.getElementById("pairMsg");
+  pairingInFlight.add(agentUrl);
+  peerControls(agentUrl).forEach(el => { el.disabled = true; });
   msg.className = "msg";
   msg.textContent = tr(isReconnect ? "cluster.reconnecting" : "cluster.pairing", { url: agentUrl });
   try {
@@ -1537,10 +1576,14 @@ async function pairHost(agentUrl, inputId) {
       body: JSON.stringify({ agent_url: agentUrl, pairing_code: code, hub_url: hubUrl }),
     });
     document.getElementById("probeResult").innerHTML = "";
+    removePeerCards(agentUrl);
     msg.className = "msg ok";
     msg.textContent = tr(isReconnect ? "cluster.reconnected" : "cluster.paired", { url: agentUrl });
+    pairingInFlight.delete(agentUrl);
     await loadState();
   } catch (err) {
+    pairingInFlight.delete(agentUrl);
+    peerControls(agentUrl).forEach(el => { el.disabled = false; });
     msg.className = "msg err";
     msg.textContent = err.message;
   }
