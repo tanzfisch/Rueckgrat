@@ -12,6 +12,7 @@ TOOLS = [
     ("gallery", ft.Icons.PHOTO_LIBRARY, "gallery", ()),
     ("transcribe", ft.Icons.TRANSCRIBE, "transcribe", ()),   # the saved transcripts work without stt, its record button shows it
     ("backroom", ft.Icons.DOOR_BACK_DOOR, "backroom", ()),    # #215 the agent jobs, passes and #170 tasks of all contacts
+    ("notes", ft.Icons.STICKY_NOTE_2_OUTLINED, "notes", ()),    # #289 the notes, lists and bookmarks of all contacts
     ("cameras", ft.Icons.VIDEOCAM, "cameras", ()),     # #273 watch, listen and talk; the page says when the hub has no camera relay
 ]
 CAMERAS = "cameras"       # #273 offered only to users who may use the cameras (Hub.camera_access)
@@ -162,6 +163,7 @@ class Header(ft.Row):
         "gallery": "nav.gallery",
         "transcribe": "nav.transcribe",
         "backroom": "nav.backroom",
+        "notes": "nav.notes",
         "cameras": "nav.cameras",
     }
 

@@ -1,4 +1,5 @@
 import sqlite3
+import time
 import json
 import uuid
 import hashlib
@@ -16,7 +17,7 @@ logger = get_logger()
 # a different model with another size needs this changed and SCHEMA_VERSION bumped
 MEMORY_EMBEDDING_DIM = 384
 # PRAGMA user_version of a db made by this hub. bump it on every schema change: until 1.0 an older db is wiped, never migrated
-SCHEMA_VERSION = 13     # 13: jobs.folder, the project folder a later job of the conversation continues
+SCHEMA_VERSION = 14     # 14: notes and note_items, the notes, lists and bookmarks of the notes tool (#289)
 # #227 an agent job that is done with warnings (steps its sandbox could not check): its own status in jobs and job_protocols
 JOB_DONE_WITH_WARNINGS = "done_with_warnings"
 # #174 finished job protocols older than this are deleted (at the end of a job and at hub start), they are for looking into recent jobs
@@ -234,6 +235,37 @@ class ChatDB:
                 DELETE FROM contact_memory_vectors WHERE memory_id = OLD.id;
             END
         """)
+
+        # #289 the user's notes, lists and bookmarks (notes tool, /notes), per user and contact like contact_memories.
+        # kind: note, list or bookmark. content: a note's text or a bookmark's quote, title, tags and source optional
+        # (source: where a bookmark comes from). updated_at orders them, newest change first
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            contact_id INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('note', 'list', 'bookmark')),
+            title TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT '',
+            conversation_id INTEGER DEFAULT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE,
+            FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+        )""")
+        # the items of a list, in their order (position), checked: ticked off
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS note_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            checked INTEGER NOT NULL DEFAULT 0,
+            position INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
+        )""")
 
         # #147 one summary per conversation for finding it again by meaning, made by the maintenance sweeper (app/maintenance).
         # updated_at (UTC, like messages.timestamp): when it was made, messages newer than this make it stale
@@ -753,6 +785,44 @@ class ChatDB:
                                   VALUES (?, ?, ?, ?)""",
                                (situation.name(), 1 if situation.is_active() else 0,
                                 json.dumps(situation.controls()), json.dumps(situation.categories())))
+
+        # #338 per-contact Proton Mail Bridge credentials (additive: SCHEMA_VERSION stays put)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS contact_email_accounts (
+                contact_id INTEGER PRIMARY KEY,
+                address TEXT NOT NULL DEFAULT '',
+                password TEXT NOT NULL DEFAULT '',
+                imap_host TEXT NOT NULL DEFAULT '',
+                imap_port INTEGER DEFAULT NULL,
+                smtp_host TEXT NOT NULL DEFAULT '',
+                smtp_port INTEGER DEFAULT NULL,
+                allowed_senders TEXT NOT NULL DEFAULT '',
+                updated_at REAL NOT NULL DEFAULT 0,
+                FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE
+            )
+        """)
+        email_cols = {row[1] for row in cursor.execute("PRAGMA table_info(contact_email_accounts)").fetchall()}
+        if "allowed_senders" not in email_cols:
+            cursor.execute("ALTER TABLE contact_email_accounts ADD COLUMN allowed_senders TEXT NOT NULL DEFAULT ''")
+
+        # #338 #339 blocked non-whitelisted email / Matrix senders waiting for admin review in Hub Management
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS blocked_senders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel TEXT NOT NULL,
+                contact_id INTEGER DEFAULT NULL,
+                sender TEXT NOT NULL,
+                context TEXT NOT NULL DEFAULT '',
+                count INTEGER NOT NULL DEFAULT 1,
+                first_seen REAL NOT NULL,
+                last_seen REAL NOT NULL,
+                FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_blocked_senders_unique
+            ON blocked_senders (channel, COALESCE(contact_id, 0), sender)
+        """)
 
         cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
@@ -4543,6 +4613,8 @@ class ChatDB:
     _COMPANION = "json_extract(c.profile, '$.companion') = 1"
     TASK_KIND = "task"     # #170 the rows of the user's tasks, the others are the companion's own life
     SURVEILLANCE_KIND = "surveillance"     # #273 a camera event for the companion (SurveillanceJob), no part of its own day
+    EMAIL_KIND = "email"                  # #338 a new email for the companion (IncomingJob), no part of its own day
+    MATRIX_KIND = "matrix"                # #339 a new Matrix message for the companions (IncomingJob), no part of its own day
 
     def set_contact_companion(self, user_id: int, contact_id: int, enabled: bool) -> bool:
         """the companion flag lives in the profile. switching it off drops the calendar, on again seeds a new one"""
@@ -4577,8 +4649,8 @@ class ChatDB:
         with self.get_connection() as conn:
             rows = conn.execute(f"""
                 SELECT c.id, c.user_id FROM contacts c
-                WHERE {self._COMPANION} AND NOT EXISTS (SELECT 1 FROM companion_calendar r WHERE r.contact_id = c.id AND r.kind NOT IN (?, ?))
-            """, (self.TASK_KIND, self.SURVEILLANCE_KIND)).fetchall()
+                WHERE {self._COMPANION} AND NOT EXISTS (SELECT 1 FROM companion_calendar r WHERE r.contact_id = c.id AND r.kind NOT IN (?, ?, ?, ?))
+            """, (self.TASK_KIND, self.SURVEILLANCE_KIND, self.EMAIL_KIND, self.MATRIX_KIND)).fetchall()
             return [dict(row) for row in rows]
 
     def surveillance_users(self) -> list[int]:
@@ -4586,6 +4658,23 @@ class ChatDB:
         with self.get_connection() as conn:
             rows = conn.execute("SELECT id FROM users WHERE surveillance_allowed = 1 OR surveillance_manage_allowed = 1 ORDER BY id")
             return [row["id"] for row in rows]
+
+    def companions(self) -> list[dict]:
+        """#339 the contacts that are companions: id, user_id (MatrixWatcher tells them of new Matrix messages)"""
+        with self.get_connection() as conn:
+            rows = conn.execute(f"SELECT c.id, c.user_id FROM contacts c WHERE {self._COMPANION} ORDER BY c.id").fetchall()
+            return [dict(row) for row in rows]
+
+    def companion_email_accounts(self) -> list[dict]:
+        """#338 the companions with a Proton Mail account of their own (contact_email_accounts, address and Bridge
+        password set): contact_id, user_id, address, password, imap_host, imap_port, smtp_host, smtp_port.
+        internal, holds the Bridge passwords (EmailWatcher)"""
+        with self.get_connection() as conn:
+            rows = conn.execute(f"""
+                SELECT a.* FROM contact_email_accounts a JOIN contacts c ON c.id = a.contact_id
+                WHERE {self._COMPANION} AND a.address != '' AND a.password != '' ORDER BY a.contact_id
+            """).fetchall()
+            return [dict(row) for row in rows]
 
     def surveillance_companions(self) -> list[dict]:
         """#273 the companions that hear of the camera events (companion_settings.surveillance_events on) of users who may
@@ -5077,3 +5166,225 @@ class ChatDB:
 
         return {"range": range_key, "since": since, "summary": summary, "models": models,
                 "users": users, "conversations": conversations, "hosts": hosts}
+
+    ########### #289 the user's notes, lists and bookmarks, see app.utils.user_notes
+
+    def add_note(self, user_id: int, contact_id: int, kind: str, title: str, content: str, tags: str, source: str,
+                 conversation_id: int | None) -> int | None:
+        """stores one entry of a contact, returns its id. None if the contact is not the user's (checked in the insert)"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO notes (user_id, contact_id, kind, title, content, tags, source, conversation_id)
+                SELECT user_id, id, ?, ?, ?, ?, ?, ? FROM contacts WHERE id = ? AND user_id = ?
+            """, (kind, title, content, tags, source, conversation_id, contact_id, user_id))
+            conn.commit()
+            return cursor.lastrowid if cursor.rowcount else None
+
+    def get_notes(self, user_id: int, contact_id: int | None = None, kind: str | None = None, query: str | None = None,
+                  note_id: int | None = None) -> list[dict]:
+        """the user's entries, newest change first, each with its items and contact_name. query: in the title, content,
+        tags or an item's text (case insensitive)"""
+        like = f"%{query.replace('!', '!!').replace('%', '!%').replace('_', '!_')}%" if query else None
+        with self.get_connection() as conn:
+            rows = conn.execute("""
+                SELECT n.*, c.name AS contact_name FROM notes n JOIN contacts c ON c.id = n.contact_id
+                WHERE n.user_id = ? AND c.user_id = ? AND (? IS NULL OR n.contact_id = ?) AND (? IS NULL OR n.kind = ?)
+                  AND (? IS NULL OR n.id = ?)
+                  AND (? IS NULL OR n.title LIKE ? ESCAPE '!' OR n.content LIKE ? ESCAPE '!' OR n.tags LIKE ? ESCAPE '!'
+                       OR EXISTS (SELECT 1 FROM note_items i WHERE i.note_id = n.id AND i.text LIKE ? ESCAPE '!'))
+                ORDER BY n.updated_at DESC, n.id DESC
+            """, (user_id, user_id, contact_id, contact_id, kind, kind, note_id, note_id,
+                  like, like, like, like, like)).fetchall()
+            entries = [dict(row) for row in rows]
+            for entry in entries:
+                entry["items"] = [{"id": r["id"], "text": r["text"], "checked": bool(r["checked"])}
+                                  for r in conn.execute("SELECT id, text, checked FROM note_items WHERE note_id = ? ORDER BY position, id",
+                                                        (entry["id"],))]
+            return entries
+
+    def update_note(self, user_id: int, note_id: int, title: str, content: str, tags: str) -> bool:
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                UPDATE notes SET title = ?, content = ?, tags = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND user_id = ?
+            """, (title, content, tags, note_id, user_id))
+            conn.commit()
+            return cursor.rowcount == 1
+
+    def touch_note(self, note_id: int) -> None:
+        """an item changed: the entry counts as changed now"""
+        with self.get_connection() as conn:
+            conn.execute("UPDATE notes SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (note_id,))
+            conn.commit()
+
+    def delete_note(self, user_id: int, note_id: int) -> bool:
+        with self.get_connection() as conn:
+            cursor = conn.execute("DELETE FROM notes WHERE id = ? AND user_id = ?", (note_id, user_id))
+            conn.commit()
+            return cursor.rowcount == 1
+
+    def add_note_item(self, note_id: int, text: str) -> int:
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO note_items (note_id, text, position)
+                VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM note_items WHERE note_id = ?))
+            """, (note_id, text, note_id))
+            conn.commit()
+            return cursor.lastrowid
+
+    def update_note_item(self, item_id: int, text: str | None = None, checked: int | None = None) -> None:
+        with self.get_connection() as conn:
+            conn.execute("UPDATE note_items SET text = COALESCE(?, text), checked = COALESCE(?, checked) WHERE id = ?",
+                         (text, checked, item_id))
+            conn.commit()
+
+    def delete_note_item(self, item_id: int) -> None:
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM note_items WHERE id = ?", (item_id,))
+            conn.commit()
+
+    # ------------------------------------------------------------ #338 per-contact Proton Mail accounts
+
+    def get_contact_email_account(self, contact_id: int) -> dict | None:
+        """internal: returns the contact's email credentials including Bridge password, or None if not set"""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                """SELECT contact_id, address, password, imap_host, imap_port, smtp_host, smtp_port,
+                          allowed_senders, updated_at
+                   FROM contact_email_accounts WHERE contact_id = ?""",
+                (contact_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_contact_email_public(self, contact_id: int) -> dict:
+        """safe for API responses: masks the stored Bridge password as password_set"""
+        row = self.get_contact_email_account(contact_id)
+        if not row:
+            return {
+                "address": "",
+                "password_set": False,
+                "imap_host": "",
+                "imap_port": None,
+                "smtp_host": "",
+                "smtp_port": None,
+                "allowed_senders": "",
+            }
+        return {
+            "address": row["address"] or "",
+            "password_set": bool(row["password"]),
+            "imap_host": row["imap_host"] or "",
+            "imap_port": row["imap_port"],
+            "smtp_host": row["smtp_host"] or "",
+            "smtp_port": row["smtp_port"],
+            "allowed_senders": row["allowed_senders"] or "",
+        }
+
+    def set_contact_email_account(self, contact_id: int, values: dict) -> dict:
+        """stores or updates a contact's Proton Mail account. Blank password keeps the stored one unless clear_password=True."""
+        existing = self.get_contact_email_account(contact_id) or {}
+        address = str(values["address"]).strip() if "address" in values and values["address"] is not None else (existing.get("address") or "")
+        if values.get("clear_password"):
+            password = ""
+        elif values.get("password"):
+            password = str(values["password"])
+        else:
+            password = existing.get("password") or ""
+        imap_host = str(values["imap_host"]).strip() if "imap_host" in values and values["imap_host"] is not None else (existing.get("imap_host") or "")
+        imap_port = values["imap_port"] if "imap_port" in values else existing.get("imap_port")
+        smtp_host = str(values["smtp_host"]).strip() if "smtp_host" in values and values["smtp_host"] is not None else (existing.get("smtp_host") or "")
+        smtp_port = values["smtp_port"] if "smtp_port" in values else existing.get("smtp_port")
+        allowed_senders = (
+            str(values["allowed_senders"]).strip()
+            if "allowed_senders" in values and values["allowed_senders"] is not None
+            else (existing.get("allowed_senders") or "")
+        )
+
+        with self.get_connection() as conn:
+            conn.execute(
+                """INSERT INTO contact_email_accounts
+                   (contact_id, address, password, imap_host, imap_port, smtp_host, smtp_port, allowed_senders, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(contact_id) DO UPDATE SET
+                       address = excluded.address,
+                       password = excluded.password,
+                       imap_host = excluded.imap_host,
+                       imap_port = excluded.imap_port,
+                       smtp_host = excluded.smtp_host,
+                       smtp_port = excluded.smtp_port,
+                       allowed_senders = excluded.allowed_senders,
+                       updated_at = excluded.updated_at""",
+                (contact_id, address, password, imap_host, imap_port, smtp_host, smtp_port, allowed_senders, time.time()),
+            )
+            conn.commit()
+        return self.get_contact_email_public(contact_id)
+
+    def delete_contact_email_account(self, contact_id: int) -> None:
+        with self.get_connection() as conn:
+            conn.execute("DELETE FROM contact_email_accounts WHERE contact_id = ?", (contact_id,))
+            conn.commit()
+
+    # ------------------------------------------------------------ #338 #339 blocked non-whitelisted senders
+
+    def record_blocked_sender(
+        self,
+        channel: str,
+        sender: str,
+        context: str = "",
+        contact_id: int | None = None,
+    ) -> int:
+        """records a blocked incoming email/Matrix sender (metadata only, never message body).
+        Repeat messages from the same (channel, contact_id, sender) increment count and update last_seen/context."""
+        clean_channel = str(channel or "").strip().lower()
+        clean_sender = str(sender or "").strip().lower()
+        clean_context = str(context or "").strip()[:300]
+        if not clean_channel or not clean_sender:
+            return 0
+        now = time.time()
+        with self.get_connection() as conn:
+            conn.execute(
+                """INSERT INTO blocked_senders (channel, contact_id, sender, context, count, first_seen, last_seen)
+                   VALUES (?, ?, ?, ?, 1, ?, ?)
+                   ON CONFLICT(channel, COALESCE(contact_id, 0), sender) DO UPDATE SET
+                       count = blocked_senders.count + 1,
+                       last_seen = excluded.last_seen,
+                       context = CASE WHEN excluded.context != '' THEN excluded.context ELSE blocked_senders.context END""",
+                (clean_channel, contact_id, clean_sender, clean_context, now, now),
+            )
+            row = conn.execute(
+                """SELECT id FROM blocked_senders
+                   WHERE channel = ? AND COALESCE(contact_id, 0) = COALESCE(?, 0) AND sender = ?""",
+                (clean_channel, contact_id, clean_sender),
+            ).fetchone()
+            conn.commit()
+            return int(row["id"]) if row else 0
+
+    def list_blocked_senders(self) -> list[dict]:
+        """pending blocked senders for Hub Management review, most recently seen first"""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """SELECT b.id, b.channel, b.contact_id, COALESCE(c.name, '') AS contact_name,
+                          b.sender, b.context, b.count, b.first_seen, b.last_seen
+                   FROM blocked_senders b
+                   LEFT JOIN contacts c ON c.id = b.contact_id
+                   ORDER BY b.last_seen DESC, b.id DESC"""
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_blocked_sender(self, entry_id: int) -> dict | None:
+        with self.get_connection() as conn:
+            row = conn.execute(
+                """SELECT b.id, b.channel, b.contact_id, COALESCE(c.name, '') AS contact_name,
+                          b.sender, b.context, b.count, b.first_seen, b.last_seen
+                   FROM blocked_senders b
+                   LEFT JOIN contacts c ON c.id = b.contact_id
+                   WHERE b.id = ?""",
+                (entry_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_blocked_sender(self, entry_id: int) -> bool:
+        with self.get_connection() as conn:
+            cur = conn.execute("DELETE FROM blocked_senders WHERE id = ?", (entry_id,))
+            conn.commit()
+            return cur.rowcount > 0
+

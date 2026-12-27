@@ -4221,3 +4221,24 @@ def test_requeued_agent_update_clears_previous_self_update_error(client, manager
     _hb_err(client, token, version="0.52.0")
     assert _node_row(manager)["last_error"] == ""
     assert _node_row(manager)["last_error_at"] == ""
+
+
+def test_bootstrap_source_becomes_cluster_default_source(tmp_path, fake_agent, monkeypatch):
+    branch = "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/feature/ai_tools.tar.gz"
+    monkeypatch.setenv("RUECKGRAT_DEFAULT_SOURCE_URL", branch)
+    monkeypatch.delenv("RUECKGRAT_LOCAL_SOURCE_DIR", raising=False)
+    mgr = ClusterManager(ChatDB(str(tmp_path / "branch.db")), agent_client=fake_agent)
+    assert mgr.get_settings()["default_source_url"] == branch
+    assert mgr.get_settings()["local_source_dir"] == ""
+
+    monkeypatch.setenv("RUECKGRAT_DEFAULT_SOURCE_URL", "")
+    monkeypatch.setenv("RUECKGRAT_LOCAL_SOURCE_DIR", "/home/martin/dev/Rueckgrat")
+    mgr = ClusterManager(ChatDB(str(tmp_path / "local.db")), agent_client=fake_agent)
+    assert mgr.get_settings()["default_source_url"] == StackRenderer.DEFAULT_SOURCE_URL
+    assert mgr.get_settings()["local_source_dir"] == "/home/martin/dev/Rueckgrat"
+
+    monkeypatch.delenv("RUECKGRAT_DEFAULT_SOURCE_URL")
+    monkeypatch.delenv("RUECKGRAT_LOCAL_SOURCE_DIR")
+    mgr = ClusterManager(ChatDB(str(tmp_path / "plain.db")), agent_client=fake_agent)
+    assert mgr.get_settings()["default_source_url"] == StackRenderer.DEFAULT_SOURCE_URL
+    assert mgr.get_settings()["local_source_dir"] == ""

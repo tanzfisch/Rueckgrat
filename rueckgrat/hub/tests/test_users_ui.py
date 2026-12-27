@@ -288,6 +288,26 @@ def test_sign_in_screen_admin_setup_and_create_account_visibility(client):
     assert 'loginSubmitBtn").classList.toggle("hidden", adminSetupNeeded)' in mode
 
 
+def test_admin_setup_asks_for_the_password_twice(client):
+    html = client.get("/users", headers=HTML).text
+    # confirm field sits right below the password field and is hidden until admin setup is needed
+    assert ('<input id="loginPass" type="password" autocomplete="current-password">\n      </label>\n'
+            '      <label class="field hidden" id="loginPassConfirmField">Confirm password\n'
+            '        <input id="loginPassConfirm" type="password" autocomplete="new-password">') in html
+    script = script_of(html)
+    mode = script[script.index("function showLoginMode(status)"):script.index("function showApp()")]
+    assert 'loginPassConfirmField").classList.toggle("hidden", !adminSetupNeeded)' in mode
+    setup = script[script.index('setupAdminBtn").addEventListener("click"'):]
+    setup = setup[:setup.index('fetch("/api/cluster/setup-admin"')]
+    # a mismatch shows the translated error, focuses the confirm field and never sends the request
+    assert "user_passwd !== confirm.value" in setup
+    assert 'tr("auth.passwords_mismatch")' in setup
+    assert "confirm.focus();" in setup
+    mismatch = setup[setup.index("if (user_passwd !== confirm.value) {"):]
+    mismatch = mismatch[:mismatch.index("}")]
+    assert "return;" in mismatch  # stops before the setup-admin request is sent
+
+
 # #326 Hub Management is for admins (users.is_admin) only
 
 GUEST = {"Authorization": "Bearer guest-jwt"}
