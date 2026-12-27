@@ -633,6 +633,51 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
         {"docker", "compose", "-f", composeFile, "up", "-d", "--build", "--remove-orphans"}, m_stackDir);
     result.output += upRes.output;
 
+    if (hadPrevious && upRes.exitCode == 0 && !(upRes.canceled || isCancelRequested())) {
+        // stack/ was renamed to stack.prev and replaced by a new directory. Containers that bind-mount
+        // files from the stack directory (caddy: ./caddy/Caddyfile and ./caddy/certs, hub/node: ./config)
+        // and were not recreated by up -d stay attached to the old directory, which the next deploy
+        // deletes as stack.prev. Recreate them so they mount the new stack directory.
+        const auto recreateRes = recreateStackBindMountServices(files.composeYml, composeFile);
+        result.output += recreateRes.output;
+        if (recreateRes.canceled || isCancelRequested()) {
+            if (std::filesystem::exists(m_prevStackDir, ec)) {
+                std::filesystem::remove_all(m_stackDir, ec);
+                std::filesystem::rename(m_prevStackDir, m_stackDir, ec);
+            }
+            result.canceled = true;
+            return result;
+        }
+        if (recreateRes.exitCode != 0) {
+            result.error = "docker compose up -d --force-recreate failed (exit "
+                + std::to_string(recreateRes.exitCode) + ")";
+            const std::string details = tail(recreateRes.output);
+            if (!details.empty()) {
+                result.error += ":\n" + details;
+            }
+            if (std::filesystem::exists(m_prevStackDir, ec)) {
+                std::filesystem::remove_all(m_stackDir, ec);
+                std::filesystem::rename(m_prevStackDir, m_stackDir, ec);
+                if (!ec) {
+                    setDeployPhase("building", "Recreate failed, rolling back to previous stack...");
+                    const auto rbRes = runDeployCommand(
+                        {"docker", "compose", "-f", composeFile, "up", "-d", "--build", "--remove-orphans"},
+                        m_stackDir);
+                    result.output += rbRes.output;
+                    std::string previousComposeYml;
+                    {
+                        std::ifstream in(composeFile, std::ios::binary);
+                        previousComposeYml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                    }
+                    const auto rbRecreate = recreateStackBindMountServices(previousComposeYml, composeFile);
+                    result.output += rbRecreate.output;
+                    result.rolledBack = rbRes.exitCode == 0 && rbRecreate.exitCode == 0;
+                }
+            }
+            return result;
+        }
+    }
+
     if (upRes.canceled || isCancelRequested()) {
         if (hadPrevious && std::filesystem::exists(m_prevStackDir, ec)) {
             std::filesystem::remove_all(m_stackDir, ec);
@@ -658,7 +703,15 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
                     {"docker", "compose", "-f", composeFile, "up", "-d", "--build", "--remove-orphans"},
                     m_stackDir);
                 result.output += rbRes.output;
-                result.rolledBack = (rbRes.exitCode == 0);
+                // Containers the failed stack started may still mount its deleted directory.
+                std::string previousComposeYml;
+                {
+                    std::ifstream in(composeFile, std::ios::binary);
+                    previousComposeYml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                }
+                const auto rbRecreate = recreateStackBindMountServices(previousComposeYml, composeFile);
+                result.output += rbRecreate.output;
+                result.rolledBack = rbRes.exitCode == 0 && rbRecreate.exitCode == 0;
             }
         }
         return result;
@@ -666,6 +719,155 @@ StackManager::ApplyResult StackManager::applyLocked(const StackFiles& files) {
 
     result.ok = true;
     return result;
+}
+
+namespace {
+
+std::string trimYaml(std::string value) {
+    const auto notSpace = [](unsigned char c) { return !std::isspace(c); };
+    value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
+    value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(), value.end());
+    return value;
+}
+
+std::string unquoteYaml(std::string value) {
+    value = trimYaml(std::move(value));
+    if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) {
+        value = value.substr(1, value.size() - 2);
+    }
+    return value;
+}
+
+// Bind mount sources resolved relative to the compose file's directory (the stack directory).
+bool isStackRelativeMountSource(const std::string& source) {
+    if (source.empty() || source.front() == '/' || source.front() == '~' || source.front() == '$') {
+        return false;
+    }
+    if (source == "." || source == ".." || source.rfind("./", 0) == 0 || source.rfind("../", 0) == 0) {
+        return true;
+    }
+    // "dir/file" is a relative path; a bare name without '/' is a named volume.
+    return source.find('/') != std::string::npos;
+}
+
+// Source of a short volume entry "source:target[:mode]", empty for an anonymous volume ("/target").
+std::string shortVolumeSource(const std::string& entry) {
+    if (entry.empty() || entry.front() == '/') {
+        return {};
+    }
+    const size_t colon = entry.find(':');
+    return colon == std::string::npos ? std::string{} : entry.substr(0, colon);
+}
+
+} // namespace
+
+std::vector<std::string> StackManager::servicesWithStackBindMounts(const std::string& composeYml) {
+    std::vector<std::string> services;
+    std::istringstream lines(composeYml);
+    std::string rawLine;
+    bool inServices = false;
+    std::string currentService;
+    size_t serviceIndent = std::string::npos;
+    bool inVolumes = false;
+    size_t volumesIndent = 0;
+    bool currentAdded = false;
+    const auto addCurrent = [&]() {
+        if (!currentService.empty() && !currentAdded) {
+            services.push_back(currentService);
+            currentAdded = true;
+        }
+    };
+    while (std::getline(lines, rawLine)) {
+        if (!rawLine.empty() && rawLine.back() == '\r') {
+            rawLine.pop_back();
+        }
+        const std::string content = trimYaml(rawLine);
+        if (content.empty() || content.front() == '#') {
+            continue;
+        }
+        const size_t indent = rawLine.find_first_not_of(" \t");
+        if (!inServices) {
+            if (indent == 0 && (content == "services:" || content.rfind("services:", 0) == 0)) {
+                inServices = true;
+            }
+            continue;
+        }
+        if (indent == 0) {
+            break;  // next top-level key
+        }
+        if (serviceIndent == std::string::npos || (indent <= serviceIndent && content.front() != '-')) {
+            if (content.front() == '-') {
+                continue;
+            }
+            serviceIndent = indent;
+            const size_t colon = content.find(':');
+            currentService = colon == std::string::npos ? std::string{} : unquoteYaml(content.substr(0, colon));
+            inVolumes = false;
+            currentAdded = false;
+            continue;
+        }
+        if (currentService.empty()) {
+            continue;
+        }
+        if (inVolumes && indent <= volumesIndent && content.front() != '-') {
+            inVolumes = false;
+        }
+        if (!inVolumes) {
+            if (content == "volumes:" || content.rfind("volumes:", 0) == 0) {
+                const std::string inlineValue = trimYaml(content.substr(std::string("volumes:").size()));
+                if (!inlineValue.empty() && inlineValue.front() == '[') {
+                    // volumes: ["./config:/x", "data:/y"]
+                    std::string list = inlineValue.substr(1);
+                    const size_t close = list.rfind(']');
+                    if (close != std::string::npos) {
+                        list = list.substr(0, close);
+                    }
+                    std::istringstream items(list);
+                    std::string item;
+                    while (std::getline(items, item, ',')) {
+                        if (isStackRelativeMountSource(shortVolumeSource(unquoteYaml(item)))) {
+                            addCurrent();
+                        }
+                    }
+                } else {
+                    inVolumes = true;
+                    volumesIndent = indent;
+                }
+            }
+            continue;
+        }
+        if (content.front() == '-') {
+            const std::string item = unquoteYaml(content.substr(1));
+            if (item.rfind("source:", 0) == 0) {
+                if (isStackRelativeMountSource(unquoteYaml(item.substr(7)))) {
+                    addCurrent();
+                }
+            } else if (isStackRelativeMountSource(shortVolumeSource(item))) {
+                addCurrent();
+            }
+            continue;
+        }
+        if (content.rfind("source:", 0) == 0) {
+            // long syntax: - type: bind / source: ./config / target: /x
+            if (isStackRelativeMountSource(unquoteYaml(content.substr(7)))) {
+                addCurrent();
+            }
+        }
+    }
+    return services;
+}
+
+CommandRunner::Result StackManager::recreateStackBindMountServices(const std::string& composeYml,
+                                                                  const std::string& composeFile) {
+    const auto services = servicesWithStackBindMounts(composeYml);
+    if (services.empty()) {
+        return {0, {}};
+    }
+    std::vector<std::string> args = {"docker", "compose", "-f", composeFile, "up", "-d",
+                                     "--force-recreate", "--no-deps", "--no-build"};
+    args.insert(args.end(), services.begin(), services.end());
+    setDeployPhase("starting", "Recreating containers that mount files from the stack directory...");
+    return runDeployCommand(args, m_stackDir);
 }
 
 bool StackManager::composeHasServices(const std::string& composeYml) {
@@ -1519,6 +1721,21 @@ static std::string randomHexSecret(size_t numBytes = 32) {
     return oss.str();
 }
 
+static std::string quoteEnvValue(const std::string& value) {
+    std::string quoted = "\"";
+    for (const char c : value) {
+        if (c == '\n' || c == '\r') {
+            continue;
+        }
+        if (c == '"' || c == '\\' || c == '$' || c == '`') {
+            quoted.push_back('\\');
+        }
+        quoted.push_back(c);
+    }
+    quoted.push_back('"');
+    return quoted;
+}
+
 StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& clusterName,
                                                             const std::string& sourceUrl,
                                                             const std::string& clusterId,
@@ -1542,6 +1759,14 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
         "CADDY_HTTP_PORT=80\n"
         "CADDY_HTTPS_PORT=443\n"
         "SIGNUP_MODE=invite\n";
+    // The Hub initializes default_source_url / local_source_dir from these on its first start, so the
+    // cluster install builds from the same source the bootstrap used instead of falling back to master.
+    const std::string bootstrapSource = sourceUrl.empty() ? std::string(kDefaultSourceUrl) : sourceUrl;
+    if (isHttpUrl(bootstrapSource)) {
+        files.envFile += "RUECKGRAT_DEFAULT_SOURCE_URL=" + quoteEnvValue(bootstrapSource) + "\n";
+    } else {
+        files.envFile += "RUECKGRAT_LOCAL_SOURCE_DIR=" + quoteEnvValue(bootstrapSource) + "\n";
+    }
 
     // Built locally from the Rueckgrat source (${RUECKGRAT_SRC_DIR}), mirroring hub & caddy in
     // the hub's stack. /hub/config comes from ./config next to this compose file.
@@ -1583,6 +1808,8 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
         "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/client_common/rueckgrat_client/common:/hub/app/common\n"
         "      - ${RUECKGRAT_SRC_DIR}/rueckgrat/node/data/registry.json:/app/data/registry.json:ro\n"
         "      - ${HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/hub/models\n"
+        // #325 the hub machine's CUPS socket folder, for the print tool
+        "      - /run/cups:/run/cups\n"
         "      - /var/run/docker.sock:/var/run/docker.sock\n"
         "    group_add:\n"
         "      - \"${HOST_DOCKER_GID:-989}\"\n"
@@ -1597,6 +1824,8 @@ StackManager::StackFiles StackManager::buildDefaultHubStack(const std::string& c
         "      RUECKGRAT_HUB_AGENT_TOKEN: ${RUECKGRAT_HUB_AGENT_TOKEN:-}\n"
         "      RUECKGRAT_HUB_HOSTNAME: ${RUECKGRAT_HUB_HOSTNAME:-}\n"
         "      RUECKGRAT_HUB_URL: ${RUECKGRAT_HUB_URL:-}\n"
+        "      RUECKGRAT_DEFAULT_SOURCE_URL: ${RUECKGRAT_DEFAULT_SOURCE_URL:-}\n"
+        "      RUECKGRAT_LOCAL_SOURCE_DIR: ${RUECKGRAT_LOCAL_SOURCE_DIR:-}\n"
         "    extra_hosts:\n"
         "      - \"host.docker.internal:host-gateway\"\n"
         "    restart: unless-stopped\n"

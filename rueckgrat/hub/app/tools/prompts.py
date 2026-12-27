@@ -958,3 +958,201 @@ Examples:
 {{"tool": "share_file", "path": ["{files}/projects/fractal_explorer/main.py", "{files}/projects/fractal_explorer/README.md"]}}
 {{"tool": "share_file", "path": "result.csv"}}
 """
+
+# ---------------------------------------------------------------- notes (#289)
+
+NOTES_DESCRIPTION = ("writes something down for the user: takes notes, starts and keeps lists (shopping lists, to-do lists, "
+                     "with items to check off), bookmarks what was said. also reads, searches, changes and deletes them")
+
+NOTES_CREATED_PART = "saved:\n{entry}"
+NOTES_CHANGED_PART = "changed:\n{entry}"
+NOTES_LIST_CHANGED_PART = "the list now:\n{entry}"
+NOTES_DELETED_PART = "deleted:\n{entry}"
+NOTES_LIST_PART = "the user's notes, lists and bookmarks with you:\n{entries}"
+NOTES_NONE_PART = "the user has no notes, lists or bookmarks with you yet"
+NOTES_FOUND_PART = "found for '{query}':\n{entries}"
+NOTES_NOTHING_FOUND_PART = "nothing found for '{query}'"
+NOTES_LINE = "- {entry}"
+NOTES_UNKNOWN_ACTION_PART = ("unknown action {action!r}: create, add, read, search, update, append, check, uncheck, "
+                             "remove or delete")
+NOTES_NO_ID_PART = "which one? give its id or title, they are in YOUR NOTES"
+
+NOTES_ENTRIES_PART = """
+YOUR NOTES, LISTS AND BOOKMARKS for the user:
+{entries}
+"""
+
+NOTES_PROMPT = """
+NOTES:
+Use when the user wants something written down for later: a note, a list (shopping list, to-do list) or a bookmark of what was said. Also to add items to a list, check items off or remove them, and to read, search, change or delete notes, lists and bookmarks.
+The user sees and edits them on the notes page of the app.
+
+Parameters:
+- action (string, required): "create", "add", "read", "search", "update", "append", "check", "uncheck", "remove" or "delete"
+- kind (string, create): "note", "list" or "bookmark"
+- title (string, optional): the title, also to name an existing entry instead of its id
+- content (string, note, bookmark): the note's text or the quote to bookmark. A bookmark without content bookmarks the last message before the request
+- items (list of strings, list): the items of a new list or the items to add
+- item (string, check, uncheck, remove): the item's text
+- text (string, append): the text to add to the end of a note
+- tags (string, optional): tags, comma separated
+- query (string, search): what to look for
+- id (number, optional): the entry's number
+{entries}
+Examples:
+{{"tool": "notes", "action": "create", "kind": "list", "title": "shopping"}}
+{{"tool": "notes", "action": "add", "title": "shopping", "items": ["tomatoes", "capsicum", "ham"]}}
+{{"tool": "notes", "action": "check", "item": "tomatoes"}}
+{{"tool": "notes", "action": "create", "kind": "note", "content": "go to the bank later and get some cash out"}}
+{{"tool": "notes", "action": "bookmark"}}
+{{"tool": "notes", "action": "read", "kind": "list"}}
+"""
+
+# ---------------------------------------------------------------- print (#325)
+
+PRINT_DESCRIPTION = ("prints on the printer of the hub machine: a file from your sandbox files (PDF, picture, markdown or "
+                     "text), or markdown or text written into the call. also tells which printer is set up")
+
+PRINT_SENT_PART = "{what} was sent to the printer {printer}{copies}{job}."
+PRINT_COPIES_PART = ", {copies} copies"
+PRINT_FAILED_PART = "Nothing was printed: {reason}. Tell the user, do not claim it was printed."
+PRINT_STATUS_PART = "the default printer of the hub machine is {default}. printers:\n{printers}"
+PRINT_NO_DEFAULT_PART = ("the hub machine has no default printer. one of these has to be set as its default, or named in "
+                         "the call:\n{printers}")
+PRINT_NO_PRINTERS_PART = "the hub machine has no printer"
+PRINT_PRINTER_LINE = "- {name}{state}{default}"
+
+PRINT_PROMPT = """
+PRINT:
+Prints on paper on the default printer of the hub machine. Use it when the user asks to print something, not for making a PDF to download.
+- path: a file in your sandbox files: a PDF, a picture (PNG, JPEG, GIF, TIFF, WEBP), a markdown file (printed laid out as a document) or a text file. Relative to your current folder (where your last command ended), or absolute under {files}. Or
+- markdown: the document written into the call, in markdown, printed laid out as a document. Or
+- text: plain text written into the call.
+- copies (optional): 1 to 20, default 1
+- sides (optional): "one-sided", "two-sided-long-edge" or "two-sided-short-edge"
+- title (optional): the name of the print job
+- printer (optional): another printer of the hub machine by name, default the default printer
+- action: "print" (default when something to print is given) or "status" to tell the default printer and the printers there are
+Escape quotes and newlines inside markdown and text so the line stays valid JSON.
+
+Parameters:
+- path (string): the file to print, or
+- markdown (string): the document, or
+- text (string): plain text
+- copies (number, optional)
+- sides (string, optional)
+- title (string, optional)
+- printer (string, optional)
+- action (string, optional): "print" or "status"
+
+Examples:
+{{"tool": "print", "path": "{files}/documents/watering_plan.pdf"}}
+{{"tool": "print", "markdown": "# Shopping list\n\n- tomatoes\n- bread\n", "copies": 2}}
+{{"tool": "print", "action": "status"}}
+"""
+
+
+# ---------------------------------------------------------------- matrix (#339)
+
+MATRIX_DESCRIPTION = ("uses Matrix: sends messages to Matrix rooms, reads recent messages, lists, creates and joins rooms "
+                      "and invites people on Matrix")
+
+MATRIX_FAILED_PART = "Matrix did not do it: {reason}. Tell the user, do not claim it was done."
+MATRIX_STATUS_PART = "Matrix is connected to {homeserver} as {user}, in {rooms} rooms."
+MATRIX_NOT_CONFIGURED_PART = ("the Matrix homeserver {homeserver} is reachable, but no Matrix account is set up yet. "
+                              "the Matrix user and its password are entered in Cluster Setup")
+MATRIX_ROOMS_PART = "the Matrix rooms:\n{rooms}"
+MATRIX_NO_ROOMS_PART = "the Matrix account is not in any room yet"
+MATRIX_ROOM_LINE = "- {name}{alias} ({room_id})"
+MATRIX_MESSAGES_PART = "recent messages in {room}, oldest first:\n{messages}"
+MATRIX_NO_MESSAGES_PART = "there are no recent messages in {room}"
+MATRIX_MESSAGE_LINE = "- [{time}] {sender}: {body}"
+MATRIX_SENT_PART = "the message was sent to {room} on Matrix."
+MATRIX_CREATED_PART = "the Matrix room {room} was created ({room_id}){invited}."
+MATRIX_INVITED_PART = ", invited: {users}"
+MATRIX_JOINED_PART = "joined the Matrix room {room}."
+MATRIX_INVITE_SENT_PART = "{user} was invited to the Matrix room {room}."
+MATRIX_UNKNOWN_ACTION_PART = ("unknown action {action!r}: status, list_rooms, read, send, create_room, join_room or "
+                              "invite")
+
+MATRIX_PROMPT = """
+MATRIX:
+Uses Matrix, the chat network of the hub's Matrix homeserver. Use it when the user asks to send, read or manage something on Matrix, not for messages in this chat.
+- action: "send" sends text to a room, "read" reads the recent messages of a room, "list_rooms" lists the rooms the Matrix account is in, "create_room" creates a room, "join_room" joins a room, "invite" invites a Matrix user to a room, "status" tells whether Matrix is connected
+- room: the room, by its name, its alias (#family:rueckgrat.local) or its id (!abc:rueckgrat.local)
+- text: the message to send
+- limit (optional): how many recent messages to read, default 20
+- name: the name of the new room
+- invite (optional): Matrix user ids to invite to the new room, like ["@bob:rueckgrat.local"]
+- direct (optional): true for a direct chat with the invited user
+- user_id: the Matrix user to invite, like @bob:rueckgrat.local
+Escape quotes and newlines inside text so the line stays valid JSON.
+
+Parameters:
+- action (string): "send", "read", "list_rooms", "create_room", "join_room", "invite" or "status"
+- room (string, optional)
+- text (string, optional)
+- limit (number, optional)
+- name (string, optional)
+- invite (list of strings, optional)
+- direct (boolean, optional)
+- user_id (string, optional)
+
+Examples:
+{"tool": "matrix", "action": "send", "room": "family", "text": "Dinner is at 7"}
+{"tool": "matrix", "action": "read", "room": "family", "limit": 10}
+{"tool": "matrix", "action": "list_rooms"}
+{"tool": "matrix", "action": "create_room", "name": "Garden", "invite": ["@bob:rueckgrat.local"]}
+{"tool": "matrix", "action": "invite", "room": "Garden", "user_id": "@carol:rueckgrat.local"}
+"""
+
+
+# ---------------------------------------------------------------- email (#338)
+
+EMAIL_DESCRIPTION = ("uses this contact's Proton Mail account via Proton Mail Bridge: checks status, lists folders, "
+                     "lists/searches/reads emails, saves drafts, sends and replies to emails, moves, marks read/unread "
+                     "and deletes messages")
+
+EMAIL_PROMPT = """
+EMAIL:
+Uses this contact's own Proton Mail account (via Proton Mail Bridge). Each contact has its own isolated mailbox.
+- action:
+  - "status": check IMAP/SMTP connectivity and inbox unread count
+  - "folders": list mailbox folders
+  - "list": list recent messages in a folder (optional: folder, limit, unread_only)
+  - "search": search messages (optional: query, sender, subject, folder, limit)
+  - "read": read a full message and list its attachments (requires uid; optional folder)
+  - "draft": save a draft into Drafts (requires to, subject, body; optional cc, folder)
+  - "send": send a new email (requires to, subject, body; optional cc, bcc)
+  - "reply": reply to an existing email with proper threading headers (requires uid, body; optional folder, reply_all)
+  - "move": move a message to another folder (requires uid, destination; optional folder)
+  - "mark_read" / "mark_unread": update read flag (requires uid; optional folder)
+  - "delete": move message to Trash, or permanently expunge if permanent=true or already in Trash (requires uid; optional folder, permanent)
+Escape quotes and newlines inside body so the line stays valid JSON.
+
+Parameters:
+- action (string): "status", "folders", "list", "search", "read", "draft", "send", "reply", "move", "mark_read", "mark_unread" or "delete"
+- folder (string, optional): mailbox folder, default "INBOX" (or "Drafts" for draft)
+- uid (string, optional): message UID for read/reply/move/mark_read/mark_unread/delete
+- limit (number, optional): max messages to return (default 20)
+- unread_only (boolean, optional): only unread messages for list
+- query (string, optional): full-text search query
+- sender (string, optional): filter search by sender
+- subject (string, optional): subject for search, draft or send
+- to (string, optional): recipient email address(es) for draft or send
+- cc (string, optional): CC address(es)
+- bcc (string, optional): BCC address(es) for send
+- body (string, optional): email body for draft, send or reply
+- reply_all (boolean, optional): include other recipients when replying
+- destination (string, optional): destination folder for move
+- permanent (boolean, optional): permanently delete instead of moving to Trash
+
+Examples:
+{"tool": "email", "action": "list", "unread_only": true, "limit": 10}
+{"tool": "email", "action": "search", "sender": "alice@example.com", "query": "invoice"}
+{"tool": "email", "action": "read", "uid": "42"}
+{"tool": "email", "action": "send", "to": "bob@example.com", "subject": "Hello", "body": "Hi Bob,\nSee you at 5."}
+{"tool": "email", "action": "reply", "uid": "42", "body": "Thanks, got it!"}
+{"tool": "email", "action": "draft", "to": "bob@example.com", "subject": "Draft note", "body": "Work in progress."}
+{"tool": "email", "action": "move", "uid": "42", "destination": "Archive"}
+"""

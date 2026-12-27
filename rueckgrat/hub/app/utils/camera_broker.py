@@ -72,7 +72,7 @@ class CameraBroker:
 
     ALARM_SECONDS = NOTIFY_SECONDS      # #287 only events that went on this recently set off alarms (not old ones fetched again)
 
-    def __init__(self, db, infrastructure, image_store=None):
+    def __init__(self, db, infrastructure, image_store=None, hub_mailer=None):
         """image_store: where the events' snapshots go (ImageStore), None: events without them"""
         self._db = db
         self._infrastructure = infrastructure
@@ -81,6 +81,7 @@ class CameraBroker:
         self._next_chunks: dict[int, int] = {}      # the next chunk of an event's clip to fetch, while it is recorded
         self._without_clip: set[int] = set()        # events kept without pictures (log_mode): no chunk of their clip
         self._image_store = image_store
+        self._hub_mailer = hub_mailer
         self._boot = ""         # #273 the node's boot of the events fetched last, its revisions count from there
         self._revision = 0
         self._last_prune = 0.0
@@ -100,6 +101,7 @@ class CameraBroker:
             talk_start=lambda cid: (t := self.start_talk(cid), 200 if t else 409),
             talk_send=self.talk,
             alarm_seconds=self.ALARM_SECONDS,
+            send_email_alert=self._send_alarm_email,
         )
 
     def start(self) -> None:
@@ -1041,6 +1043,27 @@ class CameraBroker:
     def _send_alarm_to_users(self, payload: dict) -> None:
         for user_id in self._db.surveillance_users():
             MessageQueue().send_data(payload, user_id=user_id, session=None)
+
+    def set_hub_mailer(self, hub_mailer) -> None:
+        """#338 attaches the hub-level mailer for surveillance alarm emails"""
+        self._hub_mailer = hub_mailer
+
+    def _send_alarm_email(self, event: dict, payload: dict) -> None:
+        """#338 sends a surveillance alarm email via Rueckgrat's hub email account when configured"""
+        if self._hub_mailer is None or not self._hub_mailer.alert_configured():
+            return
+        snapshot_bytes = None
+        snapshot_name = "snapshot.jpg"
+        image_key = event.get("image_key") if isinstance(event, dict) else None
+        if image_key and self._image_store is not None:
+            try:
+                snap_path = self._image_store.path(image_key)
+                if snap_path.is_file():
+                    snapshot_bytes = snap_path.read_bytes()
+                    snapshot_name = snap_path.name
+            except Exception as e:
+                logger.warning(f"could not read snapshot for alarm email: {e!r}")
+        self._hub_mailer.send_surveillance_alert(payload, snapshot_bytes=snapshot_bytes, snapshot_name=snapshot_name)
 
     def _alert(self, event_id: int, now: Optional[float] = None) -> bool:
         """#287/#310 evaluates the event against the active alarm situation (persistence, escalation, known-person delay,
