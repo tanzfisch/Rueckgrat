@@ -1,10 +1,14 @@
 Changelog
 =========
 
-0.61.0
+0.61.1
 ------
 
 - Hub Management Cluster page: fixed loading the cluster state failing with `setVal is not defined` (shown in red under Paired Nodes), because the Proton Mail setup rendering called `setVal` and `val`, which were only defined inside other functions; both are now shared helpers. This also stopped the discovered-node list from refreshing after pairing, so a node stayed visible with its Approve & Pair button after "Paired ..." and clicking it again failed with `Agent pairing rejected (409): Node is already paired with an active Hub`. In addition, Approve & Pair and its pairing code input are now disabled while the pairing request runs, so a double click sends only one request, and the paired node's card is removed from the discovered, existing and probed lists as soon as pairing succeeds (a failed pairing re-enables the button)
+
+0.61.0
+------
+
 - Hub Management first-run admin setup: the Create Admin Account form now asks for the password twice (Confirm password field, shown only while no user exists) and refuses to create the account when the two entries differ, showing "Passwords do not match." and focusing the confirm field. Checked in the browser only; the `/api/cluster/setup-admin` request is unchanged. Translated in all 11 locales
 - Distinct app icons for Chat and Surveillance, so their Linux taskbar buttons (e.g. Dash to Panel) no longer look the same: the Chat icon is the Rückgrat R with a white speech bubble and three dark dots at the lower right, the Surveillance icon is the R with a white video camera (lens pointing left) and a red recording dot, both with a clear gap between the R and the badge. The vector sources are `docs/logo_chat.svg` and `docs/logo_surveillance.svg`; the plain Rückgrat logo stays unchanged everywhere else (Hub Management, Chat side menu, Android notification icons)
 - Cluster deploys: fixed Caddy (and the hub/node `./config` mounts) staying attached to the previous, later deleted `stack/` directory after the agent replaced it, which left Caddy serving the bootstrap TLS certificate while the hub handed paired worker nodes the new certificate's fingerprint ("Configured Hub TLS certificate fingerprint mismatch", nodes orphaned). After `docker compose up -d`, the agent now recreates every service that bind-mounts files from the stack directory (`caddy`, `hub`, `node`) with `--force-recreate --no-deps`; services that only mount external paths or named volumes (e.g. `llama-server`) are not restarted, and a failed rollback also recreates them. The Hub bootstrap now also passes the source chosen under Advanced → Source on to the Hub (`RUECKGRAT_DEFAULT_SOURCE_URL`, or `RUECKGRAT_LOCAL_SOURCE_DIR` for a local checkout), so the cluster install builds from the same branch instead of falling back to `master`
