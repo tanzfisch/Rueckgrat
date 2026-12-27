@@ -587,6 +587,9 @@ class HubShell:
       <label class="field">{{i18n:auth.password}}
         <input id="loginPass" type="password" autocomplete="current-password">
       </label>
+      <label class="field hidden" id="loginPassConfirmField">{{i18n:auth.confirm_password}}
+        <input id="loginPassConfirm" type="password" autocomplete="new-password">
+      </label>
       <div class="row">
         <button id="loginSubmitBtn" type="submit">{{i18n:auth.sign_in}}</button>
         <button id="signupBtn" type="button" class="secondary hidden">{{i18n:auth.create_account}}</button>
@@ -704,6 +707,7 @@ function showLoginMode(status) {
   document.getElementById("setupAdminBtn").classList.toggle("hidden", !adminSetupNeeded);
   document.getElementById("signupBtn").classList.toggle("hidden", adminSetupNeeded || status.signup_mode !== "open");
   document.getElementById("loginPass").autocomplete = adminSetupNeeded ? "new-password" : "current-password";
+  document.getElementById("loginPassConfirmField").classList.toggle("hidden", !adminSetupNeeded);
 }
 
 function showApp() {
@@ -788,6 +792,13 @@ document.getElementById("setupAdminBtn").addEventListener("click", async () => {
   const user_name = document.getElementById("loginUser").value.trim();
   const user_passwd = document.getElementById("loginPass").value;
   if (!user_name || !user_passwd) { msg.className = "msg err"; msg.textContent = tr("auth.enter_credentials"); return; }
+  const confirm = document.getElementById("loginPassConfirm");
+  if (user_passwd !== confirm.value) {
+    msg.className = "msg err";
+    msg.textContent = tr("auth.passwords_mismatch");
+    confirm.focus();
+    return;
+  }
   msg.textContent = tr("auth.creating_admin");
   try {
     const res = await fetch("/api/cluster/setup-admin", {
@@ -808,6 +819,7 @@ document.getElementById("setupAdminBtn").addEventListener("click", async () => {
     if (!login.ok) throw new Error(tr("auth.account_created"));
     setToken((await login.json()).access_token);
     document.getElementById("loginPass").value = "";
+    document.getElementById("loginPassConfirm").value = "";
     msg.textContent = "";
     window.onHubLogin();
   } catch (err) {

@@ -25,6 +25,8 @@ from contextlib import asynccontextmanager
 from app.utils import ChatDB, Infrastructure, ImageType, ImageStore, fence_code
 from app.utils.usage_analytics import UsageAnalytics
 from app.tools import ToolRegistry, SpawnAgentJobTool, TaskTool
+from app.tools.notes_tool import NotesTool
+from app.utils.user_notes import UserNotes, NoteError, NoteNotFound
 from app.tools.map_tool import MapTiles
 from app.tools.conversion_tool import RateRefresher
 from app.agent_jobs import AgentJob
@@ -49,6 +51,8 @@ from app.utils.clock import user_timezone_name, valid_timezone
 from app.utils.user_location import UserLocation
 from app.utils.document_render import Diagram, DiagramFailed
 from app.utils.camera_broker import CameraBroker
+from app.utils.email_watcher import EmailWatcher
+from app.utils.matrix_watcher import MatrixWatcher
 from app.cluster import ClusterManager, ClusterRouter
 from app.cluster.online_clients import OnlineClients
 from app.cluster.hub_manager_access import HubManagerAccess
@@ -105,7 +109,10 @@ async def lifespan(app: FastAPI):
     app.state.turns = Turns(app.state.db)
 
     app.state.map_tiles = MapTiles(app.state.infrastructure)
-    app.state.cameras = CameraBroker(app.state.db, app.state.infrastructure, app.state.image_store)     # #273
+    from app.utils.email_client import HubMailer
+    app.state.hub_mailer = HubMailer()                                                                  # #338
+    app.state.cameras = CameraBroker(app.state.db, app.state.infrastructure, app.state.image_store,
+                                     hub_mailer=app.state.hub_mailer)                                   # #273/#338
     app.state.cameras.start()   # #273 the detection's events from the camera relay node
     app.state.map_tiles.clear_offline()     # drawn by the last hub, maybe with other fonts or style
 
@@ -131,9 +138,17 @@ async def lifespan(app: FastAPI):
     app.state.companion = CompanionScheduler(app.state.db, app.state.infrastructure, app.state.tool_registry)
     app.state.companion.start()
     app.state.cameras.set_wake(app.state.companion.wake)     # #273 a camera event for the companions
+    # #338/#339 a new email or Matrix message for the companions
+    app.state.email_watcher = EmailWatcher(app.state.db, app.state.companion.wake)
+    app.state.email_watcher.start()
+    app.state.matrix_watcher = MatrixWatcher(app.state.db, app.state.companion.wake)
+    app.state.matrix_watcher.start()
     # #170 the user's tasks: the task tool and the /tasks routes, the scheduler fires them
     app.state.tasks = UserTasks(app.state.db, wake=app.state.companion.wake)
     TaskTool.tasks = app.state.tasks
+    # #289 the user's notes, lists and bookmarks: the notes tool and the /notes routes
+    app.state.notes = UserNotes(app.state.db)
+    NotesTool.notes = app.state.notes
 
     # #193 #225 the contacts' files as a network drive (HUB_FILE_SHARE)
     if file_share is not None:
@@ -181,6 +196,8 @@ async def lifespan(app: FastAPI):
 
     app.state.companion.stop()
     app.state.cameras.stop()
+    app.state.email_watcher.stop()
+    app.state.matrix_watcher.stop()
     app.state.maintenance.stop()
     if app.state.sandboxes is not None:
         app.state.sandboxes.stop()
@@ -961,6 +978,59 @@ def set_companion(contact_id: int, request: CompanionRequest, username: str = De
         app.state.companion.wake()
         return {"status": "ok"}
 
+########### #338 per-contact Proton Mail account (strictly owned by the contact)
+class ContactEmailRequest(BaseModel):
+    address: str | None = None
+    password: str | None = None
+    clear_password: bool = False
+    imap_host: str | None = None
+    imap_port: int | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    allowed_senders: str | None = None
+
+@app.get("/contacts/{contact_id}/email")
+def get_contact_email(contact_id: int, username: str = Depends(get_current_user)):
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.db.owns_contact(user_id, contact_id):
+            raise HTTPException(status_code=404, detail="contact not found")
+        return app.state.db.get_contact_email_public(contact_id)
+
+@app.put("/contacts/{contact_id}/email")
+def set_contact_email(contact_id: int, request: ContactEmailRequest, username: str = Depends(get_current_user)):
+    from app.utils.email_client import EmailError, _validate_address, _validate_port, format_allowed_senders
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.db.owns_contact(user_id, contact_id):
+            raise HTTPException(status_code=404, detail="contact not found")
+        values = request.model_dump(exclude_unset=True)
+        try:
+            if "address" in values and values["address"] is not None:
+                values["address"] = _validate_address(values["address"], "address")
+            if "imap_port" in values and values["imap_port"] is not None:
+                values["imap_port"] = _validate_port(values["imap_port"], 143, "imap_port")
+            if "smtp_port" in values and values["smtp_port"] is not None:
+                values["smtp_port"] = _validate_port(values["smtp_port"], 25, "smtp_port")
+            if "allowed_senders" in values and values["allowed_senders"] is not None:
+                values["allowed_senders"] = format_allowed_senders(values["allowed_senders"])
+        except EmailError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return app.state.db.set_contact_email_account(contact_id, values)
+
+@app.post("/contacts/{contact_id}/email/test")
+def test_contact_email(contact_id: int, username: str = Depends(get_current_user)):
+    from app.utils.email_client import EmailClient, HubEmailSettings
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        if not app.state.db.owns_contact(user_id, contact_id):
+            raise HTTPException(status_code=404, detail="contact not found")
+        row = app.state.db.get_contact_email_account(contact_id)
+        account = HubEmailSettings().build_contact_account(row)
+        if account is None:
+            return {"ok": False, "error": "email account is not configured"}
+        return EmailClient(account).status()
+
 ########### #170 the user's tasks (app/companion/user_tasks.py), the same checks and limits as the task tool
 class CreateTaskRequest(BaseModel):
     contact_id: int
@@ -1012,6 +1082,85 @@ def delete_task(task_id: int, username: str = Depends(get_current_user)):
     with logger_context(user_id):
         _task_call(lambda: app.state.tasks.cancel(user_id, task_id))
         return {"status": "ok"}
+
+
+########### #289 the user's notes, lists and bookmarks (app/utils/user_notes.py), the same checks as the notes tool
+class CreateNoteRequest(BaseModel):
+    contact_id: int
+    kind: str = "note"      # note, list or bookmark
+    title: str = ""
+    content: str = ""
+    items: list[str] = []   # a list's items
+    tags: str = ""
+
+class EditNoteRequest(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    tags: str | None = None
+    append: str | None = None
+
+class NoteItemRequest(BaseModel):
+    text: str | None = None
+    items: list[str] | None = None
+    checked: bool | None = None
+
+def _note_call(call):
+    """runs a UserNotes call: NoteError -> 400 with its reason, NoteNotFound -> 404"""
+    try:
+        return call()
+    except NoteNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except NoteError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/notes")
+def get_notes(contact_id: int | None = None, kind: str | None = None, q: str | None = None,
+             username: str = Depends(get_current_user)):
+    """the user's notes, lists and bookmarks over all contacts, newest change first, filtered by contact, kind or search"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"notes": _note_call(lambda: app.state.notes.list(user_id, contact_id, kind or None, q))}
+
+@app.post("/notes")
+def create_note(request: CreateNoteRequest, username: str = Depends(get_current_user)):
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"note": _note_call(lambda: app.state.notes.create(user_id, request.contact_id, request.kind, request.title,
+                                                                 request.content, request.items, request.tags))}
+
+@app.patch("/notes/{note_id}")
+def edit_note(note_id: int, request: EditNoteRequest, username: str = Depends(get_current_user)):
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"note": _note_call(lambda: app.state.notes.edit(user_id, note_id, request.title, request.content,
+                                                               request.tags, request.append))}
+
+@app.delete("/notes/{note_id}")
+def delete_note(note_id: int, username: str = Depends(get_current_user)):
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        _note_call(lambda: app.state.notes.delete(user_id, note_id))
+        return {"status": "ok"}
+
+@app.post("/notes/{note_id}/items")
+def add_note_items(note_id: int, request: NoteItemRequest, username: str = Depends(get_current_user)):
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        items = request.items if request.items is not None else request.text
+        return {"note": _note_call(lambda: app.state.notes.add_items(user_id, note_id, items))}
+
+@app.patch("/notes/{note_id}/items/{item_id}")
+def edit_note_item(note_id: int, item_id: int, request: NoteItemRequest, username: str = Depends(get_current_user)):
+    """changes an item's text and/or ticks or unticks it"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"note": _note_call(lambda: app.state.notes.edit_item(user_id, note_id, item_id, request.text, request.checked))}
+
+@app.delete("/notes/{note_id}/items/{item_id}")
+def delete_note_item(note_id: int, item_id: int, username: str = Depends(get_current_user)):
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return {"note": _note_call(lambda: app.state.notes.remove_item(user_id, note_id, item_id=item_id))}
 
 @app.delete("/contacts/{contact_id}")
 def delete_contact(contact_id: int, username: str = Depends(get_current_user)):

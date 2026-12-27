@@ -1335,6 +1335,71 @@ class Hub:
         return error
 
     @classmethod
+    def _notes(cls, send, route: str = "", **kwargs) -> tuple[dict | None, str | None]:
+        """#289 (the hub's json answer of /notes{route}, None) or (None, why not: the hub's reason or that it failed)"""
+        try:
+            response = send(
+                f"{cls.url}/notes{route}",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+                **kwargs,
+            )
+            if response.status_code == 200:
+                return response.json(), None
+            logger.error(f"notes{route} - {response.status_code} {response.reason}")
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            detail = body.get("detail") if isinstance(body, dict) else None
+            return None, detail if isinstance(detail, str) else f"the hub answered {response.status_code}"
+        except Exception as e:
+            logger.error(f"failed to reach notes{route} {repr(e)}")
+            return None, "could not reach the hub"
+
+    @classmethod
+    def get_notes(cls, contact_id: int | None = None, kind: str | None = None, q: str | None = None) -> tuple[list | None, str | None]:
+        """the user's notes, lists and bookmarks, newest change first: [{id, contact_id, contact_name, kind, title, content,
+        tags, source, items: [{id, text, checked}], updated_at}], None on an error (and why)"""
+        params = {key: value for key, value in (("contact_id", contact_id), ("kind", kind), ("q", q)) if value not in (None, "")}
+        data, error = cls._notes(requests.get, params=params)
+        return (data.get("notes", []), None) if data else (None, error)
+
+    @classmethod
+    def create_note(cls, contact_id: int, kind: str, title: str = "", content: str = "", items: list | None = None) -> tuple[dict | None, str | None]:
+        data, error = cls._notes(requests.post, json={"contact_id": contact_id, "kind": kind, "title": title,
+                                                     "content": content, "items": items or []})
+        return (data.get("note"), None) if data else (None, error)
+
+    @classmethod
+    def edit_note(cls, note_id: int, **changes) -> tuple[dict | None, str | None]:
+        """changes: title, content, tags, append. (the entry, None) or (None, why not)"""
+        data, error = cls._notes(requests.patch, f"/{note_id}", json=changes)
+        return (data.get("note"), None) if data else (None, error)
+
+    @classmethod
+    def delete_note(cls, note_id: int) -> str | None:
+        _, error = cls._notes(requests.delete, f"/{note_id}")
+        return error
+
+    @classmethod
+    def add_note_items(cls, note_id: int, items: list) -> tuple[dict | None, str | None]:
+        data, error = cls._notes(requests.post, f"/{note_id}/items", json={"items": items})
+        return (data.get("note"), None) if data else (None, error)
+
+    @classmethod
+    def edit_note_item(cls, note_id: int, item_id: int, text: str | None = None, checked: bool | None = None) -> tuple[dict | None, str | None]:
+        changes = {key: value for key, value in (("text", text), ("checked", checked)) if value is not None}
+        data, error = cls._notes(requests.patch, f"/{note_id}/items/{item_id}", json=changes)
+        return (data.get("note"), None) if data else (None, error)
+
+    @classmethod
+    def delete_note_item(cls, note_id: int, item_id: int) -> tuple[dict | None, str | None]:
+        data, error = cls._notes(requests.delete, f"/{note_id}/items/{item_id}")
+        return (data.get("note"), None) if data else (None, error)
+
+    @classmethod
     def upload_contact_image(cls, contact_id: int, data: bytes) -> Optional[str]:
         """png, jpeg or webp bytes become the contact's profile image, returns its file key or None"""
         return cls._set_contact_image(requests.post, f"contacts/{contact_id}/image", data)
@@ -1405,6 +1470,57 @@ class Hub:
         except Exception as e:
             logger.error(f"failed to set_contact_companion {repr(e)}")
         return False
+
+    @classmethod
+    def get_contact_email(cls, contact_id: int) -> dict | None:
+        """#338 returns the contact's public Proton Mail account settings (without password)"""
+        try:
+            response = requests.get(
+                f"{cls.url}/contacts/{contact_id}/email",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return response.json()
+            logger.error(f"get contact email - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.error(f"failed to get_contact_email {repr(e)}")
+        return None
+
+    @classmethod
+    def set_contact_email(cls, contact_id: int, values: dict) -> dict | None:
+        """#338 saves the contact's Proton Mail address and/or Bridge password"""
+        try:
+            response = requests.put(
+                f"{cls.url}/contacts/{contact_id}/email",
+                json=values,
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=10,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return response.json()
+            logger.error(f"set contact email - {response.status_code} {response.reason}")
+        except Exception as e:
+            logger.error(f"failed to set_contact_email {repr(e)}")
+        return None
+
+    @classmethod
+    def test_contact_email(cls, contact_id: int) -> dict:
+        """#338 tests IMAP/SMTP connectivity for the contact's Proton Mail account"""
+        try:
+            response = requests.post(
+                f"{cls.url}/contacts/{contact_id}/email/test",
+                headers={"Authorization": f"Bearer {cls.access_token}"},
+                timeout=20,
+                verify=cls.server_cert,
+            )
+            if response.status_code == 200:
+                return response.json()
+            return {"ok": False, "error": f"{response.status_code} {response.reason}"}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     @classmethod
     def get_contact(cls, contact_id: int):

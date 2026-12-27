@@ -25,6 +25,7 @@ from app.ui import (
     GalleryPage,
     TranscribePage,
     BackroomPage,
+    NotesPage,
     CameraViewerPage,
 )
 from app.ui import theme
@@ -57,6 +58,7 @@ PAGES = {
     "gallery": GalleryPage,
     "transcribe": TranscribePage,
     "backroom": BackroomPage,
+    "notes": NotesPage,
     "cameras": CameraViewerPage,
 }
 ROOT_PAGES = {"login", "initial_settings", "contacts"}

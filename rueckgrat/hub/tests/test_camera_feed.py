@@ -39,7 +39,7 @@ def test_an_older_db_gets_the_camera_settings_columns_added_with_their_defaults(
             conn.execute(f"ALTER TABLE cameras DROP COLUMN {column}")
     db = ChatDB(str(path))
     with db.get_connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 13
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 14
         assert set(DEFAULTS) <= {r["name"] for r in conn.execute("PRAGMA table_info(cameras)")}
     assert db.get_camera(camera)["settings"] == DEFAULTS
     ChatDB(str(path))                           # and once more: nothing to add

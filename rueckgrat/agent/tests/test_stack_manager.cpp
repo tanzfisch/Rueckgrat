@@ -928,5 +928,157 @@ int main() {
         EXPECT_EQ(progressJson.at("progress_speed_bps").get<double>(), 50.0);
     }
 
+    // Bootstrap passes its source on to the Hub, so the cluster install uses the same branch/path
+    {
+        const auto branchStack = StackManager::buildDefaultHubStack(
+            "production", "https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/feature/ai_tools.tar.gz");
+        EXPECT_TRUE(branchStack.envFile.find(
+            "RUECKGRAT_DEFAULT_SOURCE_URL=\"https://github.com/tanzfisch/Rueckgrat/archive/refs/heads/feature/ai_tools.tar.gz\"\n")
+            != std::string::npos);
+        EXPECT_TRUE(branchStack.envFile.find("RUECKGRAT_LOCAL_SOURCE_DIR=") == std::string::npos);
+        EXPECT_TRUE(branchStack.composeYml.find("RUECKGRAT_DEFAULT_SOURCE_URL: " + std::string(1, '$') + "{RUECKGRAT_DEFAULT_SOURCE_URL:-}")
+                    != std::string::npos);
+        EXPECT_TRUE(branchStack.composeYml.find("RUECKGRAT_LOCAL_SOURCE_DIR: " + std::string(1, '$') + "{RUECKGRAT_LOCAL_SOURCE_DIR:-}")
+                    != std::string::npos);
+        const auto defaultStack = StackManager::buildDefaultHubStack("production");
+        EXPECT_TRUE(defaultStack.envFile.find("RUECKGRAT_DEFAULT_SOURCE_URL=\"" + std::string(StackManager::kDefaultSourceUrl) + "\"")
+                    != std::string::npos);
+        const auto pathStack = StackManager::buildDefaultHubStack("production", "/srv/Rueckgrat");
+        EXPECT_TRUE(pathStack.envFile.find("RUECKGRAT_LOCAL_SOURCE_DIR=\"/srv/Rueckgrat\"\n") != std::string::npos);
+        EXPECT_TRUE(pathStack.envFile.find("RUECKGRAT_DEFAULT_SOURCE_URL=") == std::string::npos);
+    }
+
+    // Services bind-mounting files from the stack directory
+    {
+        const auto hubServices = StackManager::servicesWithStackBindMounts(
+            StackManager::buildDefaultHubStack("production").composeYml);
+        EXPECT_EQ(hubServices.size(), 2u);
+        if (hubServices.size() == 2) {
+            EXPECT_EQ(hubServices[0], std::string("caddy"));
+            EXPECT_EQ(hubServices[1], std::string("hub"));
+        }
+        const std::string mixed =
+            "services:\n"
+            "  llama-server:\n"
+            "    volumes:\n"
+            "      - " + std::string(1, '$') + "{HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/models\n"
+            "      - llama_cache:/cache\n"
+            "  node:\n"
+            "    volumes:\n"
+            "      - node_images:/node/images\n"
+            "      - ./config:/node/config\n"
+            "  quoted:\n"
+            "    volumes:\n"
+            "      - \"./data:/data\"\n"
+            "  longform:\n"
+            "    volumes:\n"
+            "      - type: bind\n"
+            "        source: ./certs\n"
+            "        target: /certs\n"
+            "  inline:\n"
+            "    volumes: [\"models:/m\", \"./conf:/c\"]\n"
+            "  plain:\n"
+            "    image: x\n"
+            "volumes:\n"
+            "  ./not-a-service:\n";
+        const auto mixedServices = StackManager::servicesWithStackBindMounts(mixed);
+        std::string joined;
+        for (const auto& name : mixedServices) {
+            joined += name + ",";
+        }
+        EXPECT_EQ(joined, std::string("node,quoted,longform,inline,"));
+        EXPECT_TRUE(StackManager::servicesWithStackBindMounts("services:\n  {}\n").empty());
+    }
+
+    // Deploying over an existing stack replaces the stack directory: containers bind-mounting files
+    // from it (caddy certs, hub/node config) must be recreated so they mount the new directory.
+    {
+        std::vector<std::vector<std::string>> calls;
+        bool failNextRecreate = false;
+        MockCommandRunner rotRunner([&](const std::vector<std::string>& args, const std::filesystem::path&) {
+            calls.push_back(args);
+            if (failNextRecreate && containsArg(args, "--force-recreate")) {
+                failNextRecreate = false;
+                return CommandRunner::Result{1, "simulated recreate failure\n"};
+            }
+            return CommandRunner::Result{0, "ok\n"};
+        });
+        const auto recreatesSince = [&](size_t from) {
+            std::vector<std::vector<std::string>> found;
+            for (size_t i = from; i < calls.size(); ++i) {
+                if (containsArg(calls[i], "--force-recreate")) {
+                    found.push_back(calls[i]);
+                }
+            }
+            return found;
+        };
+        TempDir tmpRot("rg_stack_rotate");
+        StackManager rotManager(tmpRot.path(), rotRunner);
+        const std::string hubCompose = StackManager::buildDefaultHubStack("production").composeYml;
+
+        // First deploy (bootstrap): nothing to replace, no recreate
+        StackManager::StackFiles boot;
+        boot.revision = "bootstrap-1";
+        boot.composeYml = hubCompose;
+        size_t before = calls.size();
+        EXPECT_TRUE(rotManager.apply(boot).ok);
+        EXPECT_TRUE(recreatesSince(before).empty());
+
+        // Second deploy (cluster install) rotates stack/: caddy and hub are recreated afterwards
+        StackManager::StackFiles rev2;
+        rev2.revision = "rev-2";
+        rev2.composeYml = hubCompose;
+        before = calls.size();
+        EXPECT_TRUE(rotManager.apply(rev2).ok);
+        auto recreates = recreatesSince(before);
+        EXPECT_EQ(recreates.size(), 1u);
+        if (recreates.size() == 1) {
+            const auto& args = recreates[0];
+            EXPECT_TRUE(containsArg(args, "--no-deps"));
+            EXPECT_TRUE(containsArg(args, (rotManager.getStackDir() / "compose.yml").string()));
+            EXPECT_EQ(args[args.size() - 2], std::string("caddy"));
+            EXPECT_EQ(args[args.size() - 1], std::string("hub"));
+            // recreate runs after the normal up
+            size_t upIndex = calls.size();
+            size_t recreateIndex = calls.size();
+            for (size_t i = before; i < calls.size(); ++i) {
+                if (containsArg(calls[i], "--build") && upIndex == calls.size()) {
+                    upIndex = i;
+                }
+                if (containsArg(calls[i], "--force-recreate")) {
+                    recreateIndex = i;
+                }
+            }
+            EXPECT_TRUE(upIndex < recreateIndex);
+        }
+
+        // A stack without bind mounts from the stack directory (e.g. llama-server) is not recreated
+        StackManager::StackFiles llama;
+        llama.revision = "rev-3";
+        llama.composeYml = "services:\n  llama-server:\n    volumes:\n      - " + std::string(1, '$')
+            + "{HOST_MODELS_DIR:-/var/lib/Rueckgrat/models}:/models\n";
+        before = calls.size();
+        EXPECT_TRUE(rotManager.apply(llama).ok);
+        EXPECT_TRUE(recreatesSince(before).empty());
+
+        // Back to the hub stack, then a recreate failure rolls back to it and recreates again
+        StackManager::StackFiles rev4;
+        rev4.revision = "rev-4";
+        rev4.composeYml = hubCompose;
+        EXPECT_TRUE(rotManager.apply(rev4).ok);
+        failNextRecreate = true;
+        StackManager::StackFiles rev5;
+        rev5.revision = "rev-5";
+        rev5.composeYml = hubCompose + "# rev5\n";
+        before = calls.size();
+        const auto rev5Res = rotManager.apply(rev5);
+        EXPECT_TRUE(!rev5Res.ok);
+        EXPECT_TRUE(rev5Res.rolledBack);
+        EXPECT_TRUE(rev5Res.error.find("--force-recreate failed") != std::string::npos);
+        EXPECT_TRUE(rev5Res.error.find("simulated recreate failure") != std::string::npos);
+        EXPECT_EQ(recreatesSince(before).size(), 2u);
+        EXPECT_TRUE(readFile(rotManager.getStackDir() / "compose.yml").find("# rev5") == std::string::npos);
+    }
+
     return g_failures == 0 ? 0 : 1;
 }

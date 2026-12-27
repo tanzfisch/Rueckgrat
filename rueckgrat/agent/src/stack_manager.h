@@ -118,6 +118,8 @@ public:
     // False when a compose file defines no services (e.g. "services:\n  {}\n" rendered for a node
     // without assigned services); such a stack is deployed by stopping the previous one instead of up.
     static bool composeHasServices(const std::string& composeYml);
+    // Services whose bind mounts come from files next to compose.yml (./caddy/certs, ./config, ...).
+    static std::vector<std::string> servicesWithStackBindMounts(const std::string& composeYml);
     // Total size of the downloaded file from response headers dumped by curl -D: the total from
     // Content-Range of the last 206 response, else Content-Length of the last 200 response.
     // Redirect (3xx) blocks and error responses are ignored. Returns 0 when unknown.
@@ -153,6 +155,10 @@ private:
 
     ApplyResult applyInternal(const StackFiles& files);
     ApplyResult applyLocked(const StackFiles& files);
+    // Recreates the services bind-mounting files from the stack directory, so they pick up the new
+    // directory after stack/ was replaced (a plain up -d keeps them on the renamed old directory).
+    CommandRunner::Result recreateStackBindMountServices(const std::string& composeYml,
+                                                         const std::string& composeFile);
     bool isCancelRequested() const;
     void markProgressCanceled(const std::string& revision);
     SourceResult prepareSource(const StackFiles& files) const;
