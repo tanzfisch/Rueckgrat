@@ -1,6 +1,12 @@
 Changelog
 =========
 
+0.62.0
+------
+
+- rolled back email and matrix support
+- allow agent to ask clarifying questions when starting job
+
 0.61.1
 ------
 
