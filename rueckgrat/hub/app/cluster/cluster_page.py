@@ -1504,7 +1504,21 @@ function readNodeAdvancedFromCard(card) {
   return settings;
 }
 
-async function loadState() {
+// background polls keep the last rendered Paired Nodes on a transient failure (e.g. "Failed to fetch"
+// while the hub restarts) and only show the error after several consecutive failed polls
+const STATE_POLL_FAILURE_LIMIT = 3;
+let stateLoading = false;
+let stateLoaded = false;
+let statePollFailures = 0;
+let stateReloadQueued = false;
+
+async function loadState(background) {
+  if (stateLoading) {
+    // a refresh after a user action waits for the running load instead of being dropped
+    if (!background) stateReloadQueued = true;
+    return;
+  }
+  stateLoading = true;
   try {
     const url = existingSearchActive ? "/api/cluster/nodes?include_existing=true" : "/api/cluster/nodes";
     const data = await apiFetch(url);
@@ -1526,9 +1540,20 @@ async function loadState() {
     renderNomadSetup((data.settings || {}).nomad || {});
     renderServiceAdvanced((data.settings || {}).service_settings || {});
     renderNodes(currentNodes, data.valid_gpu_backends || []);
+    stateLoaded = true;
+    statePollFailures = 0;
   } catch (err) {
     if (err.message !== "Unauthorized") {
-      document.getElementById("nodesList").innerHTML = '<p class="msg err">' + escapeHtml(err.message) + '</p>';
+      if (background && stateLoaded) statePollFailures++;
+      if (!background || !stateLoaded || statePollFailures >= STATE_POLL_FAILURE_LIMIT) {
+        document.getElementById("nodesList").innerHTML = '<p class="msg err">' + escapeHtml(err.message) + '</p>';
+      }
+    }
+  } finally {
+    stateLoading = false;
+    if (stateReloadQueued) {
+      stateReloadQueued = false;
+      loadState();
     }
   }
 }
@@ -2607,7 +2632,7 @@ document.addEventListener("input", e => {
 });
 
 window.onHubLogin = () => { loadState(); loadSourceBranches(); };
-setInterval(() => { if (getToken()) loadState(); }, 5000);
+setInterval(() => { if (getToken()) loadState(true); }, 5000);
 setInterval(updateDeployElapsed, 1000);
 """
 

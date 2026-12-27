@@ -166,12 +166,13 @@ document.activeElement = document.body;
 var __store = {};
 var localStorage = { getItem: function(k){ return k in __store ? __store[k] : null; }, setItem: function(k,v){ __store[k] = String(v); }, removeItem: function(k){ delete __store[k]; } };
 var sessionStorage = localStorage;
-var window = { location: { origin: "https://hub.local", href: "https://hub.local/cluster", search: "", pathname: "/cluster", hash: "" }, localStorage: localStorage, addEventListener: function(){}, matchMedia: function(){ return { matches: false, addEventListener: function(){} }; }, history: { replaceState: function(){} } };
+var window = { location: { origin: "https://hub.local", href: "https://hub.local/cluster", search: "", pathname: "/cluster", hash: "" }, localStorage: localStorage, addEventListener: function(){}, matchMedia: function(){ return { matches: false, addEventListener: function(){} }; }, history: { replaceState: function(){} }, getSelection: function(){ return null; } };
 var navigator = { language: "en", clipboard: { writeText: function(){ return Promise.resolve(); } } };
 function setTimeout(f, t) { return 0; }
 function setInterval(f, t) { return 0; }
 function clearTimeout() {}
 function clearInterval() {}
+var CSS = { escape: function(v) { return String(v); } };
 function alert() {}
 function confirm() { return true; }
 """
@@ -193,6 +194,24 @@ function fetch(url, opts) {
   return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(JSON.stringify(data)); } });
 }
 var __stale = false;
+var __failNodes = false;
+var __nodes = null;
+var __pendingNodes = [];
+var __holdNodes = false;
+function __nodesResponse() {
+  if (__failNodes) return Promise.reject(new TypeError("Failed to fetch"));
+  var data = { nodes: __nodes || [], settings: { advanced: {} }, discovered_peers: (__paired && !__stale) ? [] : [peer] };
+  return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(JSON.stringify(data)); } });
+}
+var __fetchOrig = fetch;
+fetch = function(url, opts) {
+  if (url.indexOf("/api/cluster/nodes/pair") !== 0 && url.indexOf("/api/cluster/nodes") === 0 && (__nodes !== null || __failNodes || __holdNodes)) {
+    __calls.push("GET " + url);
+    if (__holdNodes) return new Promise(function(resolve) { __pendingNodes.push(function() { resolve(__nodesResponse()); }); });
+    return __nodesResponse();
+  }
+  return __fetchOrig(url, opts);
+};
 """
 
 _SCENARIO = r"""
@@ -235,5 +254,137 @@ function pairCalls() { return __calls.filter(function(c) { return c.indexOf("POS
   }
   print("PAIR_CALLS=" + pairCalls());
   print("NODES_AFTER_PAIR=" + document.getElementById("nodesList").innerHTML);
+})().catch(function(e) { print("ERR=" + e + " " + (e.stack || "")); });
+"""
+
+
+def _run_poll_scenario(tmp_path, scenario: str) -> dict[str, str]:
+    gjs = shutil.which("gjs")
+    if not gjs:
+        pytest.skip("gjs is not installed")
+    script = tmp_path / "cluster_poll.js"
+    script.write_text(
+        _DOM_STUB
+        + "var __scenario = " + repr(scenario).replace("'", '"') + ";\n"
+        + _FETCH_STUB
+        + _page_script()
+        + _POLL_SCENARIO
+    )
+    proc = subprocess.run([gjs, str(script)], capture_output=True, text=True, timeout=60)
+    out: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if "=" in line and not line.startswith("ERR="):
+            key, value = line.split("=", 1)
+            out[key] = value
+    assert "ERR=" not in proc.stdout, proc.stdout
+    assert proc.returncode == 0, proc.stderr
+    return out
+
+
+def test_single_transient_poll_failure_keeps_paired_nodes(tmp_path):
+    out = _run_poll_scenario(tmp_path, "transient")
+    assert "rueckgrat-239" in out["AFTER_LOAD"]
+    assert "rueckgrat-239" in out["AFTER_ONE_FAILURE"]
+    assert "Failed to fetch" not in out["AFTER_ONE_FAILURE"]
+    assert "rueckgrat-239" in out["AFTER_TWO_FAILURES"]
+    assert "Failed to fetch" not in out["AFTER_TWO_FAILURES"]
+
+
+def test_sustained_poll_failures_show_error(tmp_path):
+    out = _run_poll_scenario(tmp_path, "sustained")
+    assert "Failed to fetch" in out["AFTER_THREE_FAILURES"]
+
+
+def test_successful_poll_after_failures_resets_counter(tmp_path):
+    out = _run_poll_scenario(tmp_path, "recover")
+    assert "rueckgrat-239" in out["AFTER_RECOVERY"]
+    assert "Failed to fetch" not in out["AFTER_RECOVERY"]
+    # two more failures after the successful poll are still below the threshold
+    assert "rueckgrat-239" in out["AFTER_TWO_MORE_FAILURES"]
+    assert "Failed to fetch" not in out["AFTER_TWO_MORE_FAILURES"]
+    assert "rueckgrat-239-renamed" in out["AFTER_UPDATE"]
+
+
+def test_manual_refresh_failure_shows_error(tmp_path):
+    out = _run_poll_scenario(tmp_path, "manual")
+    assert "Failed to fetch" in out["AFTER_MANUAL_FAILURE"]
+
+
+def test_initial_load_failure_shows_error(tmp_path):
+    out = _run_poll_scenario(tmp_path, "initial")
+    assert "Failed to fetch" in out["AFTER_INITIAL_FAILURE"]
+
+
+def test_overlapping_background_poll_is_skipped(tmp_path):
+    out = _run_poll_scenario(tmp_path, "overlap")
+    assert out["CALLS_WHILE_HELD"] == out["CALLS_BEFORE_SECOND"]
+
+
+_POLL_SCENARIO = r"""
+async function settle() { for (var i = 0; i < 60; i++) await Promise.resolve(); }
+function nodesHtml() { return document.getElementById("nodesList").innerHTML; }
+function nodeCalls() { return __calls.filter(function(c) { return c.indexOf("GET /api/cluster/nodes") === 0 && c.indexOf("/pair") < 0; }).length; }
+(async function() {
+  await settle();
+  __nodes = [{ node_id: "n239", hostname: "rueckgrat-239", ip: "192.168.2.239", online: true, gpu_backend: "cpu", settings: {} }];
+  if (__scenario === "initial") {
+    __failNodes = true;
+    await loadState();
+    await settle();
+    print("AFTER_INITIAL_FAILURE=" + nodesHtml());
+    return;
+  }
+  await loadState();
+  await settle();
+  print("AFTER_LOAD=" + nodesHtml());
+  if (__scenario === "transient" || __scenario === "sustained") {
+    __failNodes = true;
+    await loadState(true);
+    await settle();
+    print("AFTER_ONE_FAILURE=" + nodesHtml());
+    await loadState(true);
+    await settle();
+    print("AFTER_TWO_FAILURES=" + nodesHtml());
+    await loadState(true);
+    await settle();
+    print("AFTER_THREE_FAILURES=" + nodesHtml());
+  } else if (__scenario === "recover") {
+    __failNodes = true;
+    await loadState(true);
+    await loadState(true);
+    await settle();
+    __failNodes = false;
+    await loadState(true);
+    await settle();
+    print("AFTER_RECOVERY=" + nodesHtml());
+    __failNodes = true;
+    await loadState(true);
+    await loadState(true);
+    await settle();
+    print("AFTER_TWO_MORE_FAILURES=" + nodesHtml());
+    __failNodes = false;
+    __nodes = [{ node_id: "n239", hostname: "rueckgrat-239-renamed", ip: "192.168.2.239", online: true, gpu_backend: "cpu", settings: {} }];
+    await loadState(true);
+    await settle();
+    print("AFTER_UPDATE=" + nodesHtml());
+  } else if (__scenario === "manual") {
+    __failNodes = true;
+    await loadState();
+    await settle();
+    print("AFTER_MANUAL_FAILURE=" + nodesHtml());
+  } else if (__scenario === "overlap") {
+    __holdNodes = true;
+    var first = loadState(true);
+    await settle();
+    print("CALLS_BEFORE_SECOND=" + nodeCalls());
+    var second = loadState(true);
+    await settle();
+    print("CALLS_WHILE_HELD=" + nodeCalls());
+    __holdNodes = false;
+    __pendingNodes.forEach(function(r) { r(); });
+    await first;
+    await second;
+    await settle();
+  }
 })().catch(function(e) { print("ERR=" + e + " " + (e.stack || "")); });
 """
