@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.61.1
+------
+
+- Hub Management Cluster page: fixed loading the cluster state failing with `setVal is not defined` (shown in red under Paired Nodes), because the Proton Mail setup rendering called `setVal` and `val`, which were only defined inside other functions; both are now shared helpers. This also stopped the discovered-node list from refreshing after pairing, so a node stayed visible with its Approve & Pair button after "Paired ..." and clicking it again failed with `Agent pairing rejected (409): Node is already paired with an active Hub`. In addition, Approve & Pair and its pairing code input are now disabled while the pairing request runs, so a double click sends only one request, and the paired node's card is removed from the discovered, existing and probed lists as soon as pairing succeeds (a failed pairing re-enables the button)
+
 0.61.0
 ------
 

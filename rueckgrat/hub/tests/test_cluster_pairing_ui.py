@@ -1,0 +1,239 @@
+"""Hub Management Cluster page: loading cluster state must not fail with "setVal is not defined", and a
+discovered node must leave the pairing list once Approve & Pair succeeds."""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+
+import pytest
+
+from app.cluster.cluster_page import ClusterPage
+
+
+def _page_script() -> str:
+    scripts = re.findall(r"<script>(.*?)</script>", ClusterPage().render(), re.S)
+    assert len(scripts) == 1
+    return scripts[0]
+
+
+def _run_page(tmp_path, scenario: str) -> dict[str, str]:
+    gjs = shutil.which("gjs")
+    if not gjs:
+        pytest.skip("gjs is not installed")
+    script = tmp_path / "cluster_page.js"
+    script.write_text(
+        _DOM_STUB
+        + "var __scenario = " + repr(scenario).replace("'", '"') + ";\n"
+        + _FETCH_STUB
+        + _page_script()
+        + _SCENARIO
+    )
+    proc = subprocess.run([gjs, str(script)], capture_output=True, text=True, timeout=60)
+    out: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if "=" not in line or line.startswith("ERR="):
+            continue
+        for part in re.split(r" (?=[A-Z_]+=)", line):
+            key, value = part.split("=", 1)
+            out[key] = value
+    assert "ERR=" not in proc.stdout, proc.stdout
+    assert proc.returncode == 0, proc.stderr
+    return out
+
+
+def test_cluster_page_loads_state_without_undefined_helpers(tmp_path):
+    out = _run_page(tmp_path, "pair")
+    assert "setVal is not defined" not in out["NODES_AFTER_LOAD"]
+    assert "is not defined" not in out["NODES_AFTER_LOAD"]
+    assert "No paired nodes yet" in out["NODES_AFTER_LOAD"]
+    # the Proton Mail setup rendering ran and filled its fields through the shared setVal helper
+    assert out["PROTON_IMAP"] == "1143"
+
+
+def test_paired_discovered_node_leaves_pairing_list(tmp_path):
+    out = _run_page(tmp_path, "pair")
+    assert out["ROWS_BEFORE"] == "1"
+    # the Approve & Pair button and code input are disabled while pairing, so a second click sends nothing
+    assert out["BTN_DISABLED_INFLIGHT"] == "true"
+    assert out["INPUT_DISABLED_INFLIGHT"] == "true"
+    assert out["PAIR_CALLS"] == "1"
+    assert out["MSG"].startswith("Paired https://192.168.2.239:8443")
+    assert out["ROWS_AFTER"] == "0"
+    assert "Approve" not in out["PEERS_HTML"]
+    assert "is not defined" not in out["NODES_AFTER_PAIR"]
+
+
+def test_failed_pairing_reenables_approve_button(tmp_path):
+    out = _run_page(tmp_path, "fail")
+    assert out["MSG_CLASS"] == "msg err"
+    assert out["ROWS_AFTER"] == "1"
+    assert out["BTN_DISABLED"] == "false"
+    assert out["INPUT_DISABLED"] == "false"
+    assert out["PAIR_CALLS"] == "1"
+
+
+_DOM_STUB = r"""
+// minimal DOM stub for running the Cluster page script under gjs
+var __els = {};
+var __all = [];
+function El(id, tag) {
+  this.id = id || ""; this.tagName = (tag || "div").toUpperCase();
+  this.value = ""; this.checked = false; this.disabled = false; this.textContent = ""; this._html = "";
+  this.placeholder = ""; this.open = false; this.style = {}; this.dataset = {}; this.children = []; this.parent = null;
+  this.attrs = {}; this.listeners = {};
+  var self = this;
+  this.classList = { _s: new Set(), add: function(c){this._s.add(c)}, remove: function(c){this._s.delete(c)}, toggle: function(c,f){ if (f===undefined) f=!this._s.has(c); if(f) this._s.add(c); else this._s.delete(c); return f; }, contains: function(c){return this._s.has(c)} };
+}
+El.prototype.addEventListener = function(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); };
+El.prototype.removeEventListener = function() {};
+El.prototype.setAttribute = function(k, v) { this.attrs[k] = String(v); };
+El.prototype.getAttribute = function(k) { return k in this.attrs ? this.attrs[k] : null; };
+El.prototype.hasAttribute = function(k) { return k in this.attrs; };
+El.prototype.removeAttribute = function(k) { delete this.attrs[k]; };
+El.prototype.appendChild = function(c) { c.parent = this; this.children.push(c); return c; };
+El.prototype.remove = function() { if (this.parent) { var i = this.parent.children.indexOf(this); if (i >= 0) this.parent.children.splice(i, 1); this.parent = null; } };
+El.prototype.focus = function() { document.activeElement = this; };
+El.prototype.blur = function() { document.activeElement = document.body; };
+El.prototype.select = function() {};
+El.prototype.scrollIntoView = function() {};
+El.prototype.closest = function(sel) { var n = this; while (n) { if (n.matches && n.matches(sel)) return n; n = n.parent; } return null; };
+El.prototype.contains = function(o) { var n = o; while (n) { if (n === this) return true; n = n.parent; } return false; };
+El.prototype.matches = function(sel) {
+  var self = this;
+  return sel.split(",").some(function(s) {
+    s = s.trim();
+    var m;
+    if ((m = s.match(/^#([\w-]+)$/))) return self.id === m[1];
+    if ((m = s.match(/^\.([\w-]+)$/))) return self.classList._s.has(m[1]);
+    if ((m = s.match(/^(\w+)$/))) return self.tagName === m[1].toUpperCase();
+    if ((m = s.match(/^(\w*)\[([\w-]+)(?:\^?="?([^"]*)"?)?\]$/))) {
+      if (m[1] && self.tagName !== m[1].toUpperCase()) return false;
+      if (!(m[2] in self.attrs)) return false;
+      if (s.indexOf("^=") >= 0) return self.attrs[m[2]].indexOf(m[3]) === 0;
+      return true;
+    }
+    if ((m = s.match(/^details\[data-node\]$/))) return false;
+    return false;
+  });
+};
+El.prototype.querySelectorAll = function(sel) { return descendants(this).filter(function(e) { return e.matches(sel); }); };
+El.prototype.querySelector = function(sel) { return this.querySelectorAll(sel)[0] || null; };
+function descendants(root) { var out = []; root.children.forEach(function(c) { out.push(c); descendants(c).forEach(function(d){ out.push(d); }); }); return out; }
+function decode(s) { return s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&middot;/g, "·").replace(/&amp;/g, "&"); }
+function parseHtml(html, parent) {
+  parent.children.forEach(function(c){ c.parent = null; });
+  parent.children = [];
+  var re = /<(\/?)([a-zA-Z][\w-]*)((?:\s+[\w-]+(?:=(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>|([^<]+)/g;
+  var m; var stack = [parent];
+  while ((m = re.exec(html))) {
+    if (m[5] !== undefined) continue;
+    var tag = m[2].toLowerCase();
+    if (m[1]) { if (stack.length > 1) stack.pop(); continue; }
+    var el = new El("", tag);
+    var ar = /([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'))?/g; var a;
+    while ((a = ar.exec(m[3] || ""))) {
+      var v = a[2] !== undefined ? a[2] : (a[3] !== undefined ? a[3] : "");
+      v = decode(v);
+      if (a[1] === "id") { el.id = v; __els[v] = el; }
+      else if (a[1] === "class") v.split(/\s+/).forEach(function(c){ if (c) el.classList._s.add(c); });
+      else el.attrs[a[1]] = v;
+    }
+    if ("value" in el.attrs) el.value = el.attrs.value;
+    var top = stack[stack.length - 1];
+    el.parent = top; top.children.push(el); __all.push(el);
+    if (!m[4] && ["input","br","img","hr"].indexOf(tag) < 0) stack.push(el);
+  }
+}
+Object.defineProperty(El.prototype, "innerHTML", {
+  get: function() { return this._html; },
+  set: function(h) { this._html = String(h); parseHtml(this._html, this); }
+});
+Object.defineProperty(El.prototype, "outerHTML", { get: function() { return this._html; } });
+var document = {
+  body: new El("body", "body"),
+  activeElement: null,
+  title: "",
+  listeners: {},
+  getElementById: function(id) { if (!__els[id]) { __els[id] = new El(id); } return __els[id]; },
+  querySelectorAll: function(sel) { return __all.filter(function(e) { return e.parent && e.matches(sel); }); },
+  querySelector: function(sel) { return this.querySelectorAll(sel)[0] || null; },
+  addEventListener: function(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+  createElement: function(t) { return new El("", t); },
+  documentElement: new El("html", "html"),
+};
+document.activeElement = document.body;
+var __store = {};
+var localStorage = { getItem: function(k){ return k in __store ? __store[k] : null; }, setItem: function(k,v){ __store[k] = String(v); }, removeItem: function(k){ delete __store[k]; } };
+var sessionStorage = localStorage;
+var window = { location: { origin: "https://hub.local", href: "https://hub.local/cluster", search: "", pathname: "/cluster", hash: "" }, localStorage: localStorage, addEventListener: function(){}, matchMedia: function(){ return { matches: false, addEventListener: function(){} }; }, history: { replaceState: function(){} } };
+var navigator = { language: "en", clipboard: { writeText: function(){ return Promise.resolve(); } } };
+function setTimeout(f, t) { return 0; }
+function setInterval(f, t) { return 0; }
+function clearTimeout() {}
+function clearInterval() {}
+function alert() {}
+function confirm() { return true; }
+"""
+
+_FETCH_STUB = r"""var __calls = [];
+var __pairFail = false;
+var peer = { node_id: "n239", hostname: "rueckgrat.image", ip: "192.168.2.239", port: 8443, agent_url: "https://192.168.2.239:8443", mode: "unpaired", hardware: {} };
+var __paired = false;
+function fetch(url, opts) {
+  opts = opts || {};
+  __calls.push((opts.method || "GET") + " " + url);
+  var data = {};
+  if (url.indexOf("/api/cluster/nodes/pair") === 0) {
+    if (__pairFail) return Promise.resolve({ ok: false, status: 400, text: function(){ return Promise.resolve(JSON.stringify({detail: "bad code"})); } });
+    __paired = true;
+  } else if (url.indexOf("/api/cluster/nodes") === 0) {
+    data = { nodes: [], settings: { advanced: {} }, discovered_peers: (__paired && !__stale) ? [] : [peer] };
+  }
+  return Promise.resolve({ ok: true, status: 200, text: function(){ return Promise.resolve(JSON.stringify(data)); } });
+}
+var __stale = false;
+"""
+
+_SCENARIO = r"""
+async function settle() { for (var i = 0; i < 40; i++) await Promise.resolve(); }
+function rows() { return document.getElementById("peersList").querySelectorAll(".peer-row").length; }
+function pairCalls() { return __calls.filter(function(c) { return c.indexOf("POST /api/cluster/nodes/pair") === 0; }).length; }
+(async function() {
+  await settle();
+  // loading cluster state renders settings incl. the Proton Mail block without ReferenceError
+  await loadState();
+  await settle();
+  print("NODES_AFTER_LOAD=" + document.getElementById("nodesList").innerHTML);
+  print("PROTON_IMAP=" + document.getElementById("protonmailImapPort").value);
+  // the discovered node shows up via "Search for existing nodes"
+  await searchExistingNodes();
+  await settle();
+  print("ROWS_BEFORE=" + rows());
+  var btn = document.querySelectorAll("button[data-pair-url]")[0];
+  var url = btn.getAttribute("data-pair-url"), cid = btn.getAttribute("data-code-input");
+  var inp = document.getElementById(cid);
+  inp.value = "723976";
+  inp.focus();
+  if (__scenario === "fail") {
+    __pairFail = true;
+    await pairHost(url, cid);
+    await settle();
+    var b2 = document.querySelectorAll("button[data-pair-url]")[0];
+    print("MSG_CLASS=" + document.getElementById("pairMsg").className);
+    print("ROWS_AFTER=" + rows());
+    print("BTN_DISABLED=" + b2.disabled + " INPUT_DISABLED=" + document.getElementById(cid).disabled);
+  } else {
+    var p = pairHost(url, cid);
+    print("BTN_DISABLED_INFLIGHT=" + btn.disabled + " INPUT_DISABLED_INFLIGHT=" + inp.disabled);
+    pairHost(url, cid); // accidental second click while the first request is in flight
+    await p;
+    await settle();
+    print("MSG=" + document.getElementById("pairMsg").textContent);
+    print("ROWS_AFTER=" + rows());
+    print("PEERS_HTML=" + document.getElementById("peersList").innerHTML);
+  }
+  print("PAIR_CALLS=" + pairCalls());
+  print("NODES_AFTER_PAIR=" + document.getElementById("nodesList").innerHTML);
+})().catch(function(e) { print("ERR=" + e + " " + (e.stack || "")); });
+"""
