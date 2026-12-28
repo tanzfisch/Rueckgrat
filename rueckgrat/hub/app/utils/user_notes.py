@@ -102,6 +102,16 @@ class UserNotes:
         lists = self.list(user_id, contact_id, "list")
         return lists[0] if lists else None
 
+    def find_by_title(self, user_id: int, contact_id: int, kind: str, title) -> dict | None:
+        """the contact's entry of the same kind with the exact same title (case-insensitive), None without one"""
+        normalized = self._line(title, MAX_TITLE, "title").lower()
+        if not normalized:
+            return None
+        for entry in self.list(user_id, contact_id, self._kind(kind)):
+            if entry["title"].lower() == normalized:
+                return entry
+        return None
+
     # ------------------------------------------------------------ writing
 
     def create(self, user_id: int, contact_id: int, kind: str = "note", title=None, content=None, items=None,
@@ -166,6 +176,24 @@ class UserNotes:
         if len(entry["items"]) + len(texts) > MAX_ITEMS:
             raise NoteError(f"a list holds at most {MAX_ITEMS} items")
         self._add_items(note_id, texts)
+        self._db.touch_note(note_id)
+        return self.get(user_id, note_id)
+
+    def add_unique_items(self, user_id: int, note_id: int, items) -> dict:
+        """adds only items not already on the list (case-insensitive), keeping existing ticks intact"""
+        entry = self._list(user_id, note_id)
+        existing = {item["text"].lower() for item in entry["items"]}
+        new_texts = []
+        for text in self._items(items):
+            key = text.lower()
+            if key not in existing:
+                existing.add(key)
+                new_texts.append(text)
+        if not new_texts:
+            return entry
+        if len(entry["items"]) + len(new_texts) > MAX_ITEMS:
+            raise NoteError(f"a list holds at most {MAX_ITEMS} items")
+        self._add_items(note_id, new_texts)
         self._db.touch_note(note_id)
         return self.get(user_id, note_id)
 

@@ -14,12 +14,15 @@ class NotesTool(Tool):
     description = prompts.NOTES_DESCRIPTION
     detection = "llm"
     question_llm = [
-        "The user asks you to write something down for later: take a note, start a list (a shopping list, a to-do list), "
-        "add to, check off, change or read such a list or note, or bookmark what was just said. "
+        "The user explicitly asks you to write something down as a note, list, or bookmark for later: take a note, "
+        "start a list (shopping list, to-do list), add to, check off, change or read such a list or note, or bookmark what was just said. "
         "Yes: 'start a new shopping list', 'add tomatoes to the list', 'please take a note that I need to go to the bank', "
+        "'erstelle eine Notiz', 'schreib Tomaten auf die Einkaufsliste', 'crea una nota titulada Ideas de viaje', "
         "'bookmark what you just said', 'what is on my shopping list?'. "
-        "No for asking you to remember a fact about the user in general, for a reminder at a later time, "
-        "and for writing a document or file.",
+        "No when the user asks you to remember a personal fact, preference, or habit about them "
+        "('remember that my favorite coffee is flat white', 'Bitte merk dir, dass mein Lieblingskaffee Flat White ist', "
+        "'recuerda que prefiero el café solo', 'retiens que j\'aime le thé'), "
+        "no for a reminder or alarm at a later time, and no for writing a downloadable document or file.",
     ]
     notes: UserNotes = None
 
@@ -117,7 +120,19 @@ class NotesTool(Tool):
             content, title = call.get("title"), None
         else:
             title = call.get("title")
-        entry = notes.create(self.get_user_id(), self.contact_id, kind, title, content, call.get("items"),
+        user_id = self.get_user_id()
+        existing = notes.find_by_title(user_id, self.contact_id, kind, title) if title else None
+        if existing is not None:
+            if kind == "list":
+                items = call.get("items") if call.get("items") is not None else content
+                changed = notes.add_unique_items(user_id, existing["id"], items) if items else existing
+                return prompts.NOTES_LIST_CHANGED_PART.format(entry=notes.describe(changed))
+            text = str(content or "").strip()
+            if text and text not in (existing.get("content") or ""):
+                changed = notes.edit(user_id, existing["id"], tags=call.get("tags"), append=text)
+                return prompts.NOTES_CHANGED_PART.format(entry=notes.describe(changed))
+            return prompts.NOTES_CHANGED_PART.format(entry=notes.describe(existing))
+        entry = notes.create(user_id, self.contact_id, kind, title, content, call.get("items"),
                              call.get("tags"), source, self.get_conversation_id())
         return prompts.NOTES_CREATED_PART.format(entry=notes.describe(entry))
 

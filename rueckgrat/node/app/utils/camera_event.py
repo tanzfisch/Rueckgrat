@@ -300,8 +300,13 @@ class CameraEvent:
         return sum(1 for b in self._boxes if b["kind"] == self.ANIMAL)
 
     def _object_boxes(self, people: list[dict], animals: list[dict]) -> list[dict]:
-        return [{"kind": self.PERSON, "label": self.PERSON, "box": p["box"], "score": p["score"]} for p in people] + \
-               [{"kind": self.ANIMAL, "label": a.get("label", self.ANIMAL), "box": a["box"], "score": a["score"]} for a in animals]
+        return self.object_boxes(people, animals)
+
+    @classmethod
+    def object_boxes(cls, people: list[dict], animals: list[dict]) -> list[dict]:
+        """the boxes of the people and animals the object detector found: [{kind, label, box, score}]"""
+        return [{"kind": cls.PERSON, "label": cls.PERSON, "box": p["box"], "score": p["score"]} for p in people] + \
+               [{"kind": cls.ANIMAL, "label": a.get("label", cls.ANIMAL), "box": a["box"], "score": a["score"]} for a in animals]
 
     def found_faces(self, faces: list[dict], people: list[dict], snapshot: bytes, at: float | None = None) -> bool:
         """the FaceDetector found faces: FACE with this frame. more faces later (or more certain ones) replace them.

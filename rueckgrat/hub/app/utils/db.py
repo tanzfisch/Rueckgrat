@@ -739,6 +739,9 @@ class ChatDB:
         added += [("cameras", "map_range", "REAL")]
         # whether the camera is enabled (1) or disabled (0): disabled cameras are not relayed or watched
         added += [("cameras", "enabled", "INTEGER NOT NULL DEFAULT 1")]
+        # a Tapo camera's TP-Link cloud account password: newer Tapo firmware wants it (user "admin") for its local API,
+        # which switches its privacy mode. a login like password: never returned to the apps, never logged
+        added += [("cameras", "cloud_password", "TEXT NOT NULL DEFAULT ''")]
         # what the camera tells about itself when its streams are resolved (OnvifClient.camera_info and its streams:
         # firmware, serial, hardware id, MAC, services, video sources, profiles), as JSON, for its settings. '' until read
         added += [("cameras", "info", "TEXT NOT NULL DEFAULT ''")]
@@ -2290,7 +2293,8 @@ class ChatDB:
                        "smoke_threshold": ("INTEGER", 60),
                        "recording_fps": ("INTEGER", 5),        # #302 frames a second the camera's clips keep (1 to 15)
                        "detection_ms": ("INTEGER", 1000),       # #302 every how many ms people and fire are looked for (200 to 10000)
-                       "ignore_zones": ("TEXT", "'[]'")}
+                       "ignore_zones": ("TEXT", "'[]'"),
+                       "flip_upside_down": ("INTEGER", 0)}    # a camera mounted upside down: its pictures turned by 180 degrees
 
     # #287 how urgent an event is: a category for each event kind (the detectors, the sounds, an interrupted feed and a
     # camera down) and what a category triggers. notify: a notification on the apps of the users who may use the
@@ -2383,6 +2387,7 @@ class ChatDB:
                 "host": row["host"], "vendor": row["vendor"], "model": row["model"],
                 "found_by": [f for f in row["found_by"].split(",") if f], "status": row["status"],
                 "enabled": bool(row["enabled"]), "has_login": bool(row["username"]),
+                "has_cloud_password": bool(row["cloud_password"]),
                 "last_seen": row["last_seen"], "streams": [dict(s) for s in streams],
                 "settings": ChatDB.camera_settings(row), "info": ChatDB._camera_info(row)}
 
@@ -2396,9 +2401,14 @@ class ChatDB:
         return info if isinstance(info, dict) else {}
 
     @classmethod
+    def _camera_setting_is_bool(cls, column: str) -> bool:
+        """a camera setting kept as 0 or 1 and given as true or false"""
+        return column.endswith("_enabled") or column == "flip_upside_down"
+
+    @classmethod
     def camera_settings(cls, row) -> dict:
         """the camera's settings (CAMERA_SETTINGS) of its row, enabled as a bool, the ignore zones as a list"""
-        settings = {column: bool(row[column]) if column.endswith("_enabled") else row[column] for column in cls.CAMERA_SETTINGS}
+        settings = {column: bool(row[column]) if cls._camera_setting_is_bool(column) else row[column] for column in cls.CAMERA_SETTINGS}
         try:
             settings["ignore_zones"] = json.loads(settings["ignore_zones"] or "[]")
         except ValueError:
@@ -2438,7 +2448,8 @@ class ChatDB:
             return None
         camera = {f: row[f] for f in self.CAMERA_FIELDS}
         camera["found_by"] = [f for f in row["found_by"].split(",") if f]
-        return {"camera": camera, "username": row["username"], "password": row["password"]}
+        return {"camera": camera, "username": row["username"], "password": row["password"],
+                "cloud_password": row["cloud_password"]}
 
     def relay_cameras(self) -> list[dict]:
         """#273 every user's cameras with streams, for the relay: [{id, username, password, streams: {kind: url}, feed:
@@ -2461,9 +2472,12 @@ class ChatDB:
         return list(cameras.values())
 
     def update_camera(self, camera_id: int, label: str | None = None, username: str | None = None,
-                      password: str | None = None, enabled: bool | None = None) -> bool:
-        """#273 the label, login and enabled state, None: stays as it is. False for an unknown camera"""
-        changes = {key: value for key, value in (("label", label), ("username", username), ("password", password)) if value is not None}
+                      password: str | None = None, enabled: bool | None = None,
+                      cloud_password: str | None = None) -> bool:
+        """#273 the label, login, enabled state and TP-Link cloud password, None: stays as it is. False for an unknown
+        camera"""
+        changes = {key: value for key, value in (("label", label), ("username", username), ("password", password),
+                                                 ("cloud_password", cloud_password)) if value is not None}
         if enabled is not None:
             changes["enabled"] = int(bool(enabled))
         with self.get_connection() as conn:
@@ -2480,7 +2494,7 @@ class ChatDB:
 
     def update_camera_settings(self, camera_id: int, **settings) -> bool:
         """#273 the camera's settings (CAMERA_SETTINGS) that are given, the others stay. False for an unknown camera"""
-        changes = {key: int(value) if key.endswith("_enabled") else json.dumps(value) if key == "ignore_zones" else value
+        changes = {key: int(value) if self._camera_setting_is_bool(key) else json.dumps(value) if key == "ignore_zones" else value
                    for key, value in settings.items() if key in self.CAMERA_SETTINGS and value is not None}
         with self.get_connection() as conn:
             try:
@@ -2845,7 +2859,7 @@ class ChatDB:
     SETTINGS_EXPORT_VERSION = 1     # the settings json; the export file is a .tar.gz of it (version 2) with the known people (#329)
     # a camera's columns in the export besides its settings (CAMERA_SETTINGS): what a scan found, its name, login,
     # state and its place on the map
-    CAMERA_EXPORT_FIELDS = CAMERA_FIELDS + ("found_by", "mac", "label", "username", "password", "enabled",
+    CAMERA_EXPORT_FIELDS = CAMERA_FIELDS + ("found_by", "mac", "label", "username", "password", "cloud_password", "enabled",
                                            "map_x", "map_y", "map_angle", "map_fov", "map_range")
 
     # ---------------------------------------------------------------- #310 alarm situations, snooze & false alarm
@@ -3208,7 +3222,7 @@ class ChatDB:
                 for key in self.CAMERA_SETTINGS:
                     if key in settings and settings[key] is not None:
                         value = settings[key]
-                        changes[key] = json.dumps(value) if key == "ignore_zones" else int(value) if key.endswith("_enabled") else value
+                        changes[key] = json.dumps(value) if key == "ignore_zones" else int(value) if self._camera_setting_is_bool(key) else value
                 if changes:
                     conn.execute(f"UPDATE cameras SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?",
                                  (*changes.values(), camera_id))
@@ -5109,6 +5123,95 @@ class ChatDB:
 
         return {"range": range_key, "since": since, "summary": summary, "models": models,
                 "users": users, "conversations": conversations, "hosts": hosts}
+
+    # per-host utilization over time: bucket size per window, so every window has 60 to 96 points
+    HOST_HISTORY_MIN_HOURS = 1.0
+    HOST_HISTORY_MAX_HOURS = 24.0
+    HOST_HISTORY_DEFAULT_HOURS = 1.0
+
+    @classmethod
+    def clamp_host_history_hours(cls, hours) -> float:
+        """hours of a host history window, kept within 1..24 (the default when missing or unreadable)"""
+        try:
+            value = float(hours)
+        except (TypeError, ValueError):
+            return cls.HOST_HISTORY_DEFAULT_HOURS
+        if value != value:
+            return cls.HOST_HISTORY_DEFAULT_HOURS
+        return min(cls.HOST_HISTORY_MAX_HOURS, max(cls.HOST_HISTORY_MIN_HOURS, value))
+
+    @staticmethod
+    def host_history_bucket_seconds(hours: float) -> int:
+        """1 minute buckets up to 1 h, 5 minutes up to 6 h, 10 minutes up to 12 h, 15 minutes up to 24 h"""
+        if hours <= 1:
+            return 60
+        if hours <= 6:
+            return 300
+        if hours <= 12:
+            return 600
+        return 900
+
+    def get_host_utilization_history(self, hours=HOST_HISTORY_DEFAULT_HOURS, now: datetime | None = None) -> dict:
+        """GPU, CPU and RAM utilization per host over the last hours (clamped to 1..24), averaged per time bucket
+        from the samples taken at inference end (inference_usage_hosts). Buckets end at now; a bucket without a
+        sample of a value is None (never 0), and a host that reported no GPU sample in the window has has_gpu False.
+        Hosts are those with at least one sample in the window, ordered by hostname like the per-host averages."""
+        hours = self.clamp_host_history_hours(hours)
+        bucket_seconds = self.host_history_bucket_seconds(hours)
+        end = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        start = end - timedelta(hours=hours)
+        count = max(1, int(-(-(hours * 3600) // bucket_seconds)))
+        # buckets counted back from the end, so the last bucket ends exactly at now
+        first = end - timedelta(seconds=count * bucket_seconds)
+        fmt = self.USAGE_TIME_FORMAT
+        with self.get_connection() as conn:
+            rows = conn.execute("""
+                SELECT h.node_id, h.hostname, u.created_at, h.gpu_util_pct, h.cpu_util_pct, h.ram_util_pct
+                FROM inference_usage_hosts h JOIN inference_usage u ON u.id = h.usage_id
+                WHERE u.created_at >= ? AND u.created_at <= ?
+                ORDER BY u.created_at, h.id""", (start.strftime(fmt), end.strftime(fmt))).fetchall()
+
+        hosts: dict[str, dict] = {}
+        for r in rows:
+            try:
+                at = datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=timezone.utc)
+            index = int((at - first).total_seconds() // bucket_seconds)
+            index = min(count - 1, max(0, index))
+            host = hosts.setdefault(r["node_id"], {
+                "node_id": r["node_id"], "hostname": "",
+                "sums": {m: [0.0] * count for m in ("gpu", "cpu", "ram")},
+                "counts": {m: [0] * count for m in ("gpu", "cpu", "ram")},
+            })
+            host["hostname"] = r["hostname"] or host["hostname"]      # rows are oldest first: the latest name wins
+            for metric, column in (("gpu", "gpu_util_pct"), ("cpu", "cpu_util_pct"), ("ram", "ram_util_pct")):
+                if r[column] is not None:
+                    host["sums"][metric][index] += float(r[column])
+                    host["counts"][metric][index] += 1
+
+        result = []
+        for host in hosts.values():
+            entry = {"node_id": host["node_id"], "hostname": host["hostname"] or host["node_id"]}
+            for metric in ("gpu", "cpu", "ram"):
+                entry[metric] = [
+                    round(total / n, 1) if n else None
+                    for total, n in zip(host["sums"][metric], host["counts"][metric])
+                ]
+                entry[metric + "_samples"] = sum(host["counts"][metric])
+            entry["has_gpu"] = entry["gpu_samples"] > 0
+            result.append(entry)
+        result.sort(key=lambda h: (h["hostname"].lower(), h["node_id"]))
+        return {
+            "hours": hours,
+            "bucket_seconds": bucket_seconds,
+            "start": first.strftime(fmt),
+            "end": end.strftime(fmt),
+            "buckets": [(first + timedelta(seconds=i * bucket_seconds)).strftime(fmt) for i in range(count)],
+            "hosts": result,
+        }
 
     ########### #289 the user's notes, lists and bookmarks, see app.utils.user_notes
 

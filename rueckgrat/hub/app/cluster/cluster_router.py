@@ -1344,3 +1344,8 @@ class ClusterRouter:
             if range not in UsageAnalytics.get_ranges():
                 raise HTTPException(status_code=400, detail="range must be one of " + ", ".join(UsageAnalytics.get_ranges()))
             return self._usage_analytics(request).get_analytics(range)
+
+        @router.get("/api/cluster/analytics/hosts")
+        def host_utilization_history(request: Request, hours: float = 1, _username: str = user_dep):
+            """GPU, CPU and RAM utilization per host over time for the last hours (clamped to 1..24), in time buckets"""
+            return self._usage_analytics(request).get_host_history(hours)

@@ -142,6 +142,16 @@ class CameraDetector:
             events = [event.to_dict() for event in self._events.values() if event.revision() > revision]
             return {"boot": self._boot, "revision": self._revision, "events": events}
 
+    def live_detections(self) -> dict:
+        """what the detection found last on each watched camera, for the live view:
+        {"cameras": {camera name: {"boxes": [{kind, label, box, score}]}}}, the faces with their
+        embedding (the hub names them)"""
+        now = self._clock()
+        cameras = {}
+        for name, watch in list(self._watches.items()):
+            cameras[name] = {"boxes": watch.live_boxes(now)}
+        return {"cameras": cameras}
+
     def person_detector(self) -> PersonDetector:
         return self._person
 

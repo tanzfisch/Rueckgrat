@@ -103,5 +103,17 @@ class UsageAnalytics:
             return {"recorded": self._recorded, "failed": self._failed}
 
     def get_analytics(self, range_key: str = DEFAULT_RANGE) -> dict:
-        """the aggregated analytics of a range (24h, 7d, 30d, all); ValueError for another range"""
-        return self._db.get_usage_analytics(range_key)
+        """the aggregated analytics of a range (24h, 7d, 30d, all); ValueError for another range.
+        enriches each host with its latest live GPU, CPU and RAM utilization from the cluster sampler"""
+        data = self._db.get_usage_analytics(range_key)
+        live = {h.get("node_id"): h for h in self._sample_hosts() if isinstance(h, dict) and h.get("node_id")}
+        for host in data.get("hosts") or []:
+            cur = live.get(host.get("node_id")) or {}
+            host["current_gpu_util_pct"] = cur.get("gpu_util_pct")
+            host["current_cpu_util_pct"] = cur.get("cpu_util_pct")
+            host["current_ram_util_pct"] = cur.get("ram_util_pct")
+        return data
+
+    def get_host_history(self, hours=ChatDB.HOST_HISTORY_DEFAULT_HOURS) -> dict:
+        """GPU, CPU and RAM utilization per host over the last hours (clamped to 1..24), bucketed over time"""
+        return self._db.get_host_utilization_history(hours)

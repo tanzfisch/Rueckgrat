@@ -16,6 +16,8 @@ class DashboardPage:
   }
   .stat-label { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; margin-bottom: .35rem; }
   .stat-value { font-size: 1.45rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat-value:has(.status-dot) { display: flex; align-items: center; }
+  .stat-value .status-dot { width: 1rem; height: 1rem; }
   .stat-sub { color: var(--muted); font-size: .82rem; margin-top: .25rem; }
   .stat-sub a, .manage-link { color: var(--accent); text-decoration: none; }
   .stat-sub a:hover, .manage-link:hover { text-decoration: underline; }
@@ -37,7 +39,7 @@ class DashboardPage:
   .dash-node { margin-bottom: 0; }
   .clients-table-wrap { overflow-x: auto; }
   table.clients-table td { vertical-align: middle; padding-top: .35rem; padding-bottom: .35rem; }
-  table.clients-table td.client-dot { width: 1rem; padding-right: 0; }
+  table.clients-table td.client-dot { width: 1.5rem; padding-right: 0; }
   table.clients-table td.client-ident { overflow-wrap: anywhere; }
   table.clients-table td.nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
   @media (max-width: 720px) {
@@ -612,7 +614,7 @@ function renderDashSummary(data) {
   const access = data.access || {};
   const primaryUrl = access.cloudflare_url || access.lan_url || access.chat_url || "";
   const accessVal = access.caddy_enabled
-    ? ('<span style="font-size:1rem;word-break:break-all">' + escapeHtml(primaryUrl || tr("dash.https_enabled")) + '</span>')
+    ? ('<span style="font-size:clamp(.85rem, 1.3vw, 1rem);overflow-wrap:anywhere">' + escapeHtml(primaryUrl || tr("dash.https_enabled")) + '</span>')
     : '<span class="muted" style="font-size:1rem">' + escapeHtml(tr("dash.caddy_disabled")) + '</span>';
   // The certificate fingerprint is not shown here; it stays available in Cluster.
   const accessRows = [];
@@ -810,7 +812,7 @@ function renderDashLlmTelemetry(t) {
     html += '<p class="muted">' + escapeHtml(tr("dash.llm_no_inferences")) + '</p>';
   } else {
     const avgNote = escapeHtml(tr("dash.llm_average_note", { hours: hours }));
-    html += '<table class="svc-table llm-table"><colgroup><col style="width:34%"><col style="width:16%"><col style="width:11%">' +
+    html += '<div class="table-wrap"><table class="svc-table llm-table"><colgroup><col style="width:34%"><col style="width:16%"><col style="width:11%">' +
       '<col style="width:11%"><col style="width:8%"><col style="width:8%"><col style="width:12%"></colgroup>' +
       '<thead><tr><th>' + escapeHtml(tr("dash.llm_col_model")) + '</th><th>' + escapeHtml(tr("dash.llm_col_machine")) + '</th>' +
       '<th class="num">' + escapeHtml(tr("dash.llm_col_tps_last")) + '</th>' +
@@ -830,7 +832,7 @@ function renderDashLlmTelemetry(t) {
           '</tr>'
         );
       }).join("") +
-      '</tbody></table>';
+      '</tbody></table></div>';
   }
   html += renderDashLlmChart(t.series);
   el.innerHTML = html;
@@ -1003,7 +1005,7 @@ function renderDashStorage(storage) {
   )).join("");
 
   parts.push(
-    '<table class="svc-table storage-table">' +
+    '<div class="table-wrap"><table class="svc-table storage-table">' +
       "<thead><tr>" +
         "<th>" + escapeHtml(tr("dash.storage_col_kind")) + "</th>" +
         '<th class="num">' + escapeHtml(tr("dash.storage_col_size")) + "</th>" +
@@ -1012,7 +1014,7 @@ function renderDashStorage(storage) {
         "<th>" + escapeHtml(tr("dash.storage_col_limits")) + "</th>" +
       "</tr></thead>" +
       "<tbody>" + rows + "</tbody>" +
-    "</table>"
+    "</table></div>"
   );
 
   const nodes = Array.isArray(storage.nodes) ? storage.nodes : [];

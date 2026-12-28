@@ -70,10 +70,12 @@ class DebugPage:
     <section id="debugMaintenance">
       <div class="dbg-head"><h2>{{i18n:debug.maint_title}}</h2><span class="dbg-state" id="maintState"></span></div>
       <p class="dbg-hint" id="maintWindow">{{i18n:common.loading}}</p>
+      <div class="table-wrap">
       <table class="dbg-table" id="maintJobs">
         <thead><tr><th>{{i18n:debug.col_job}}</th><th>{{i18n:debug.col_done}}</th><th>{{i18n:debug.col_waiting}}</th><th>{{i18n:debug.col_details}}</th></tr></thead>
         <tbody><tr><td colspan="4" class="dbg-empty">{{i18n:common.loading}}</td></tr></tbody>
       </table>
+      </div>
       <div class="dbg-filters">
         <label class="field">{{i18n:debug.col_job}}
           <select id="maintJob"><option value="">{{i18n:debug.all_jobs}}</option></select>

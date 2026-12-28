@@ -55,6 +55,7 @@ class CameraWatch:
     FEED_SECONDS = 10.0
     STREAM_LOST = "stream lost"
     ANIMAL_OVERLAP = 0.3    # #304 an animal seen again overlapping the one of the analysis before by more than this
+    LIVE_STALE_SECONDS = 3.0    # live boxes older than this (and than 2.5 detection intervals) are not shown any more
 
     def __init__(self, camera: str, grabber, detector, gate: MotionGate | None = None, clock=time.time, audio=None,
                  fire: FireDetector | None = None):
@@ -90,6 +91,12 @@ class CameraWatch:
         self._restart = threading.Event()       # #302 the grabber's rate changed: start it again without the restart wait
         self._thread: threading.Thread | None = None
         self._grabber.set_fps(self._settings.grab_fps())
+        # what the detection found last, for the live view: the objects (people, animals) and faces of the last
+        # analysis, the fire of the last fire check, each with when, None while there is none
+        self._live_lock = threading.Lock()
+        self._live_objects: tuple[float, list[dict]] | None = None
+        self._live_faces: tuple[float, list[dict]] | None = None
+        self._live_fire: tuple[float, list[dict]] | None = None
 
     def camera(self) -> str:
         return self._camera
@@ -124,6 +131,36 @@ class CameraWatch:
     def audio_events(self) -> dict[str, CameraEvent]:
         """the open sound events by their category"""
         return dict(self._audio_events)
+
+    def live_boxes(self, now: float) -> list[dict]:
+        """what the detection found last on this camera, for the live view: [{kind, label, box, score}], the faces
+        with their embedding (the hub names them). objects and faces not newer than LIVE_STALE_SECONDS (2.5 detection
+        intervals if longer) are left out, so boxes of something gone disappear; none while nothing moves, the movement's
+        end clears them"""
+        stale = max(self.LIVE_STALE_SECONDS, 2.5 * self._settings.detection_seconds())
+        with self._live_lock:
+            objects = self._live_objects if self._live_objects and now - self._live_objects[0] <= stale else None
+            faces = self._live_faces if objects and self._live_faces and now - self._live_faces[0] <= stale else None
+            fire = self._live_fire if self._live_fire and now - self._live_fire[0] <= stale else None
+        boxes = [dict(b) for b in (objects[1] if objects else [])]
+        boxes += [dict(b) for b in (fire[1] if fire else [])]
+        boxes += [dict(f) for f in (faces[1] if faces else [])]
+        return boxes
+
+    def _set_live(self, objects: list[dict] | None = None, faces: list[dict] | None = None,
+                  fire: list[dict] | None = None, now: float = 0.0, clear_objects: bool = False) -> None:
+        """keeps what an analysis found (None: unchanged). clear_objects: the movement ended, objects and faces go"""
+        with self._live_lock:
+            if clear_objects:
+                self._live_objects = self._live_faces = None
+            if objects is not None:
+                self._live_objects = (now, [dict(b) for b in objects])
+                if not any(b["kind"] == CameraEvent.PERSON for b in objects):
+                    self._live_faces = None
+            if faces is not None:
+                self._live_faces = (now, [dict(f) for f in faces]) if faces else None
+            if fire is not None:
+                self._live_fire = (now, [dict(b) for b in fire]) if fire else None
 
     def settings(self) -> DetectionSettings:
         return self._settings
@@ -201,6 +238,7 @@ class CameraWatch:
             self._check_fire(image, jpeg, now)
         if self._event is not None and not moving:
             self._end(now)
+            self._set_live(clear_objects=True)      # nothing moves any more: no live boxes of the movement
         if not moving:
             return
         if self._event is None:
@@ -254,18 +292,23 @@ class CameraWatch:
         faces of the people"""
         settings = self._settings
         if not settings.objects_wanted():
+            self._set_live(clear_objects=True)
             return
         found = self._detector.person_detector().detect_objects(np.asarray(image.convert("RGB")))
         zones = settings.zones()
         people = zones.keep("person", found["people"]) if settings.enabled("person") else []
         animals = zones.keep("animal", found["animals"]) if settings.enabled("animal") else []
         animals, self._last_animals = self._confirmed_animals(animals, self._last_animals), animals     # #304
+        self._set_live(objects=CameraEvent.object_boxes(people, animals), now=now)     # this frame's, for the live view
         changed = self._event.found_people(people, jpeg, animals, now)
         if people and settings.enabled("face") and now - self._last_face >= self.FACE_SECONDS and \
                 self._detector.face_detector().available():
             self._last_face = now
             sharp, sharp_jpeg = self._sharp(image, jpeg)
             faces = self._detector.face_detector().detect(np.asarray(sharp.convert("RGB")), people)
+            self._set_live(faces=[{"kind": CameraEvent.FACE, "label": CameraEvent.FACE, "box": list(f["box"]),
+                                   "score": f["score"], "embedding": list(f.get("embedding") or [])}
+                                  for f in faces[:CameraEvent.MAX_FACES]], now=now)
             changed = self._event.found_faces(faces, people, sharp_jpeg, now) or changed      # #302 this frame's time
         if changed:
             self._publish(self._event)
@@ -304,6 +347,7 @@ class CameraWatch:
         """flames or smoke in the frame (FireDetector, outside the fire's ignore zones): the FIRE event opens or goes on,
         FIRE_QUIET_SECONDS without them end it"""
         found = self._settings.keep_fire(self._fire.detect(image, self._settings.zones()))     # smoke from its threshold on
+        self._set_live(fire=found, now=now)          # this frame's fire, for the live view
         event = self._fire_event
         if found and event is None:                 # #288 a fire is one event until it stops, however long
             self._fire_event = CameraEvent.detected(self._camera, CameraEvent.FIRE, now, jpeg, found)

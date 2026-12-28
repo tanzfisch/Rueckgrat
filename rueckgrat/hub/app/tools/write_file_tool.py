@@ -44,10 +44,13 @@ class WriteFileTool(ShareFileTool):
 #    ]    
 
     question_llm = [
-        "The user asks you to write one small plain text file for them right away: a text, csv, markdown or json file. "
-        "Yes: 'give me the guest list as a csv I can open in Excel'. "
-        "No for several files, a program or project, code or a script, an image or any non-text file, "
-        "joining existing files, or a file that comes at the end of research or a longer job.",
+        "The user explicitly asks for a downloadable plain text file right away: a txt, csv, markdown or json file to save or download. "
+        "Yes: 'give me the guest list as a csv I can open in Excel', 'create a markdown file I can download', "
+        "'erstelle mir eine CSV-Datei', 'créame un archivo txt'. "
+        "No for taking a note, checklist, shopping list, or to-do list "
+        "('create a note', 'crea una nota', 'erstelle eine Notiz', 'prends une note'), "
+        "no for several files, a program or project, code or a script, an image or any non-text file, "
+        "joining existing files, a file that comes at the end of research or a longer job, or text only shown in the chat.",
     ]
 
     @classmethod

@@ -13,9 +13,11 @@ class TaskTool(Tool):
     detection = "llm"
 
     question_llm = [
-        "The user asks you to do something at a named later time or interval (at 6, tomorrow, in an hour, every night, daily). "
-        "Yes: 'remind me at 7 to put the bins out', 'empty the downloads folder every Friday'. "
-        "No when no time or interval is named, or the time only describes the user's life ('I do yoga every Sunday'). "
+        "The user explicitly asks you to remind them, wake them up, notify them, or run an action at a named later time or repeating interval "
+        "(at 6, tomorrow, in an hour, every night, daily). "
+        "Yes: 'remind me at 7 to put the bins out', 'wecke mich um 7 Uhr', 'erinnere mich morgen um 9', 'empty the downloads folder every Friday'. "
+        "No when no time or interval is named, or when the user is only telling you a personal habit, routine, or fact to remember "
+        "('I do yoga every Sunday', 'I wake up at 7', 'Bitte merk dir, dass ich morgens um 7 Uhr aufstehe', 'recuerda que me levanto a las 7'). "
         "No for anything to do right now, like looking up a price or turning notes into a document.",
     ]    
     tasks: UserTasks = None

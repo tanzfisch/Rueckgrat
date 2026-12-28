@@ -109,6 +109,7 @@ class HubShell:
   a, a:visited { color: #60a5fa; text-decoration: none; }
   a:hover { text-decoration: underline; }
   .row { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
+  .table-wrap { overflow-x: auto; max-width: 100%; }
   .grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
   label.field { display: flex; flex-direction: column; gap: .3rem; font-size: .82rem; color: var(--muted); }
   input, select, button {
@@ -139,10 +140,12 @@ class HubShell:
   .dbg-text-wrap > button.copy-log-btn { float: right; margin: 0 0 .15rem .5rem; }
   .status-dot {
     display: inline-block;
-    width: 8px;
-    height: 8px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     margin-right: .4rem;
+    flex-shrink: 0;
+    vertical-align: middle;
   }
   .dot-ok { background: var(--ok); }
   .dot-off { background: var(--muted); }
@@ -373,7 +376,8 @@ class HubShell:
   .model-field select.model-select {
     font-size: .82rem;
     padding: .28rem .45rem;
-    max-width: 340px;
+    min-width: 0;
+    max-width: min(340px, 100%);
   }
   .adv-group {
     margin-top: .9rem;
@@ -496,9 +500,10 @@ class HubShell:
   }
   .resource-hint { color: var(--muted); font-size: .8rem; white-space: nowrap; text-align: right; }
   .feature-name { font-weight: 500; cursor: pointer; }
-  @media (max-width: 760px) {
+  .tree-child select { min-width: 0; max-width: 100%; }
+  @media (max-width: 900px) {
     .tree-child {
-      grid-template-columns: 16px 1fr;
+      grid-template-columns: 16px minmax(0, 1fr);
       grid-template-areas:
         "check name"
         ". desc"
@@ -506,15 +511,20 @@ class HubShell:
         ". node"
         ". models";
     }
-    .resource-hint { text-align: left; }
-    .tree-parent { grid-template-columns: 20px auto 1fr; }
+    .tree-child select, .model-field select.model-select { width: 100%; max-width: 100%; }
+    .model-field { flex: 1 1 100%; min-width: 0; }
+    .resource-hint { text-align: left; white-space: normal; }
+    .tree-parent { grid-template-columns: 20px auto minmax(0, 1fr); }
     .tree-summary { grid-column: 3; text-align: left; }
+  }
+  @media (max-width: 540px) {
+    .tree-children { margin-left: 16px; }
   }
   .role-pills { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 .8rem; }
   .role-dot {
     display: inline-block;
-    width: 8px;
-    height: 8px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     margin-right: .4rem;
     flex-shrink: 0;
@@ -562,7 +572,7 @@ class HubShell:
   .dot-err { background: var(--err); }
   header { gap: 1rem; flex-wrap: wrap; }
   .brand { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
-  .site-nav { display: flex; gap: .25rem; }
+  .site-nav { display: flex; gap: .25rem; flex-wrap: wrap; }
   .site-nav a {
     color: var(--muted);
     text-decoration: none;
@@ -575,7 +585,18 @@ class HubShell:
   .site-nav a.active { color: var(--text); background: #1d2636; box-shadow: inset 0 -2px 0 var(--accent); }
   .header-actions { display: flex; align-items: center; gap: .6rem; }
   /* same padding, font size, line height and radius as the header buttons, so the language select and Sign out are the same height */
-  .lang-select { padding: .5rem 1.1rem .5rem .7rem; font-size: .9rem; line-height: 1.45; border-radius: 7px; height: calc(1.45 * .9rem + 1rem + 2px); font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif; }
+  .lang-select {
+    appearance: none; -webkit-appearance: none;
+    padding: .5rem 2.2rem .5rem .75rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23e6edf3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.25L6 7.75L9.5 4.25'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right .75rem center;
+    background-size: 12px 12px;
+    font-size: .9rem; line-height: 1.45; border-radius: 7px;
+    height: calc(1.45 * .9rem + 1rem + 2px);
+    cursor: pointer;
+    font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif;
+  }
   .lang-select option { font-family: "Rueckgrat Flags", system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif; }"""
 
     _LOGIN = r"""  <section id="loginBox" class="hidden">
@@ -1039,6 +1060,8 @@ function renderNodeStackLine(n, withCancel) {
   else if (canceled || canceling) dot = "dot-warn";
   else if (!synced) dot = status === "Pending" ? "dot-off" : "dot-warn";
   else if (!n.online) dot = "dot-off";
+  // Deployed, but the node is still initialising (or its stack stopped): not ready yet, so amber instead of green.
+  else if (n.runtime_state === "initialising" || n.runtime_state === "stopped") dot = "dot-warn";
 
   let phase = escapeHtml(nodeStackPhase(status));
   if (failed) phase = '<span class="txt-err">' + phase + '</span>';

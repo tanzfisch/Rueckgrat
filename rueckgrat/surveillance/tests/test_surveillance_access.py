@@ -75,13 +75,13 @@ def app(monkeypatch):
     app = SurveillanceApp(FakePage(), SimpleNamespace(has_config=lambda: True))
 
     async def trusted():
-        return True
+        pass
 
     async def no_loop():
         pass
-    monkeypatch.setattr(app, "_trusted", trusted)
+    monkeypatch.setattr(app._checks, "check_trust", trusted)
     monkeypatch.setattr(app, "_refresh_loop", no_loop)
-    monkeypatch.setattr(app, "_check_update", no_loop)     # #285 no heartbeat to a hub
+    monkeypatch.setattr(app, "_refresh_loop", no_loop)     # #285 no heartbeat to a hub
     return app
 
 
@@ -141,6 +141,11 @@ def test_the_access_taken_away_while_the_app_runs_is_noticed_at_the_next_refresh
             raise asyncio.CancelledError
 
     monkeypatch.setattr(surveillance.asyncio, "sleep", sleep)
+
+    async def no_health(trust=True):
+        pass
+    monkeypatch.setattr(app._checks, "check_health", no_health)     # no heartbeat to a hub
+    monkeypatch.setattr(app._checks, "heartbeat", no_health)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(SurveillanceApp._refresh_loop(app))        # the real one: the fixture made it a no-op
     assert hub.logouts == 1 and isinstance(shown(app), Login) and shown(app).message == NO_ACCESS

@@ -7,12 +7,12 @@ import flet as ft
 from rueckgrat_client.common import get_logger, set_log_level
 from rueckgrat_client.common.i18n import set_language, t
 from rueckgrat_client.utils.hub import Hub
-from rueckgrat_client.utils.hub_trust import HubTrust
+from rueckgrat_client.utils.hub_startup_checks import HubStartupChecks
 from rueckgrat_client.utils.client_update import ClientUpdate
 from rueckgrat_client.utils.notifier import Notifier
 from rueckgrat_client.utils.camera_alarm_controller import CameraAlarmController
 from rueckgrat_client.ui import theme
-from rueckgrat_client.ui.app_dialog import AppDialog
+from rueckgrat_client.ui.doc_settings_page import DocSettingsPage
 from app.surveillance_config import SurveillanceConfig
 from app.ui import HubAddressView, LoginView, CamerasPage, SettingsPage
 
@@ -33,6 +33,8 @@ class SurveillanceApp:
         page.title = t("auth.surveillance_title")
         page.padding = 0
         self._update = ClientUpdate.for_platform("surveillance", config, page)     # #285 the app updates itself from GitHub
+        # #251/#285 the hub's certificate and version, checked like in the chat (HubStartupChecks)
+        self._checks = HubStartupChecks(page, self._update, DocSettingsPage.release_version)
         self._settings_open = False
         # #286 the network settings switched to another hub: its login, its certificate first
         Hub.register_hub_switch(lambda: page.run_task(self._hub_switched))
@@ -41,9 +43,7 @@ class SurveillanceApp:
     async def _start(self):
         if not self._config.has_config():
             await self._ask_hub()
-        if not await self._trusted():
-            self._page.add(ft.Text(t("auth.cert_not_trusted")))
-            return
+        await self._checks.check_trust()     # #251 the hub's certificate first, like the chat
         refreshed = await Hub.refresh_session() if Hub.has_stored_session() else False
         if refreshed is False:
             self._show(LoginView(self._login))
@@ -81,9 +81,8 @@ class SurveillanceApp:
     async def _close_settings(self):
         """back to the cameras. a forgotten certificate (#251) is asked again first, the hub may have been changed"""
         self._settings_open = False
-        if Hub.hub_trust().pending() and not await self._trusted():
-            self._show(ft.Text(t("auth.cert_not_trusted")))
-            return
+        if Hub.hub_trust().pending():
+            await self._checks.check_trust()
         if Hub.access_token or Hub.has_stored_session():
             self._show(self._cameras())
         else:     # the network settings switched to another hub
@@ -102,8 +101,9 @@ class SurveillanceApp:
         is checked like at a start"""
         if not self._settings_open:
             self._show(LoginView(self._login))
-        if not await self._trusted() and not self._settings_open:
-            self._show(ft.Text(t("auth.cert_not_trusted")))
+        self._checks.hub_changed()
+        await self._checks.check_trust()
+        await self._checks.check_health()
 
     async def _show_cameras(self) -> str | None:
         """the cameras for a user who may use the surveillance tool (Hub.surveillance_allowed): None. for the others: they are
@@ -135,44 +135,6 @@ class SurveillanceApp:
         self._page.controls = [view]
         self._page.update()
 
-    async def _trusted(self) -> bool:
-        state = await asyncio.to_thread(Hub.check_trust)
-        trust = Hub.hub_trust()
-        if state == HubTrust.UNKNOWN:
-            if await self._ask(f"First connection to the hub {trust.key()}. Check that this is your hub's certificate:\n\n"
-                               f"SHA-256 {trust.fingerprint()}", "New hub certificate", "Trust"):
-                return Hub.trust_certificate()
-            Hub.decline_certificate()
-            return False
-        if state == HubTrust.CHANGED:
-            if await self._ask(f"The hub {trust.key()} shows a different certificate than the one trusted before.\n\n"
-                               f"trusted: SHA-256 {trust.pinned_fingerprint()}\nshown now: SHA-256 {trust.fingerprint()}\n\n"
-                               f"Forget the old one only if the hub got a new certificate on purpose.",
-                               "Hub certificate changed", "Forget the old one"):
-                Hub.forget_certificate()
-                return await self._trusted()
-            return False
-        if state == HubTrust.INVALID:
-            await self._ask(f"The certificate of the hub {trust.key()} can not be used: {trust.error()}", "Hub certificate")
-            return False
-        return True
-
-    async def _ask(self, message: str, title: str, ok_text: str = "") -> bool:
-        """a dialog with Ok (and Cancel when ok_text is given), True for ok_text"""
-        answer = asyncio.get_running_loop().create_future()
-
-        def close(result):
-            dialog.open = False
-            self._page.update()
-            if not answer.done():
-                answer.set_result(result)
-
-        actions = [ft.TextButton(ok_text, on_click=lambda e: close(True)), ft.TextButton(t("common.cancel"), on_click=lambda e: close(False))] \
-            if ok_text else [ft.TextButton(t("common.ok"), on_click=lambda e: close(False))]
-        dialog = AppDialog(fit_width=False, modal=False, on_dismiss=lambda e: close(False), title=ft.Text(title), content=ft.Text(message, selectable=True), actions=actions)
-        self._page.show_dialog(dialog)
-        return await answer
-
     async def _login(self, name: str, password: str) -> str | None:
         message = Hub.login_user(name, password)
         if message is None:
@@ -183,16 +145,13 @@ class SurveillanceApp:
         await Hub.logout()
         self._show(LoginView(self._login))
 
-    async def _check_update(self):
-        """#285 the hub's heartbeat brings its version: a newer build in its GitHub release is downloaded and installed
-        beside the loop"""
-        await asyncio.to_thread(Hub.check_health)
-        self._page.run_task(self._update.check)
-
     async def _refresh_loop(self):
+        # the heartbeat, like the chat's: right away (the hub's certificate again when it was not reachable, its version
+        # and a newer build of the app), then every few seconds
+        await self._checks.check_health()
         while True:
-            await asyncio.sleep(60)
-            await self._check_update()
+            await asyncio.sleep(HubStartupChecks.HEARTBEAT_SECONDS)
+            await self._checks.heartbeat()
             if Hub.refresh_token and (not Hub.access_token or time.time() - Hub.token_time > TOKEN_REFRESH_SECONDS):   # none: the hub refused it (401)
                 refreshed = await Hub.refresh_session()
                 if refreshed is False:

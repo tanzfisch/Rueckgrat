@@ -1,6 +1,8 @@
 #include "hardware_probe.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <cctype>
@@ -107,6 +109,7 @@ nlohmann::json HardwareProbe::Snapshot::toJson() const {
 
     return nlohmann::json{
         {"cpu_cores", cpuCores},
+        {"cpu_gflops", cpuGflops.has_value() ? nlohmann::json(*cpuGflops) : nlohmann::json(nullptr)},
         {"ram_total_mb", ramTotalMb},
         {"ram_free_mb", ramFreeMb},
         {"cpu_util_pct", cpuUtilizationPct.has_value() ? nlohmann::json(*cpuUtilizationPct) : nlohmann::json(nullptr)},
@@ -126,6 +129,9 @@ HardwareProbe::Snapshot HardwareProbe::Snapshot::fromJson(const nlohmann::json& 
     }
 
     snap.cpuCores = data.value("cpu_cores", uint32_t{0});
+    if (data.contains("cpu_gflops") && data["cpu_gflops"].is_number()) {
+        snap.cpuGflops = data["cpu_gflops"].get<double>();
+    }
     snap.ramTotalMb = data.value("ram_total_mb", uint64_t{0});
     snap.ramFreeMb = data.value("ram_free_mb", uint64_t{0});
     if (data.contains("cpu_util_pct") && data["cpu_util_pct"].is_number()) {
@@ -145,6 +151,111 @@ HardwareProbe::Snapshot HardwareProbe::Snapshot::fromJson(const nlohmann::json& 
     return snap;
 }
 
+namespace {
+
+// FP32 multiply-add micro-benchmark: every thread keeps independent accumulators in registers and repeats
+// x = x * m + a, so the result measures the FP32 throughput of all cores (clock, SIMD width and core count).
+constexpr size_t kGflopsAccumulators = 8;
+constexpr uint64_t kGflopsBlockIterations = 64;          // iterations between two clock reads
+constexpr auto kGflopsWarmup = std::chrono::milliseconds(20);
+constexpr auto kGflopsMeasure = std::chrono::milliseconds(150);
+
+struct GflopsThreadResult {
+    uint64_t flops = 0;
+    float checksum = 0.0f;
+};
+
+// Runs the multiply-add loop until the deadline; returns the number of FP32 operations performed.
+uint64_t runGflopsLoop(std::chrono::steady_clock::time_point deadline, float seed, float& checksum) {
+    std::array<float, kGflopsAccumulators> x{};
+    for (size_t i = 0; i < kGflopsAccumulators; ++i) {
+        x[i] = seed + static_cast<float>(i) * 0.001f;
+    }
+    const float m = 0.9999999f;
+    const float a = 0.0000001f;
+    uint64_t iterations = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        for (uint64_t k = 0; k < kGflopsBlockIterations; ++k) {
+            for (size_t i = 0; i < kGflopsAccumulators; ++i) {
+                x[i] = x[i] * m + a;
+            }
+        }
+        iterations += kGflopsBlockIterations;
+    }
+    float sum = 0.0f;
+    for (const float v : x) {
+        sum += v;
+    }
+    checksum = sum;
+    return iterations * kGflopsAccumulators * 2;   // one multiply and one add per accumulator update
+}
+
+double measureCpuGflops() {
+    const unsigned int threadCount = std::max(1u, std::thread::hardware_concurrency());
+    std::vector<GflopsThreadResult> results(threadCount);
+    std::vector<std::thread> threads;
+    threads.reserve(threadCount);
+    std::chrono::steady_clock::time_point start;
+    std::chrono::steady_clock::time_point end;
+    try {
+        // Warm-up brings the cores to their working clock before the timed run
+        {
+            const auto warmupEnd = std::chrono::steady_clock::now() + kGflopsWarmup;
+            std::vector<std::thread> warmup;
+            for (unsigned int t = 0; t < threadCount; ++t) {
+                warmup.emplace_back([warmupEnd, t] {
+                    float checksum = 0.0f;
+                    runGflopsLoop(warmupEnd, 1.0f + static_cast<float>(t) * 0.01f, checksum);
+                });
+            }
+            for (auto& th : warmup) {
+                th.join();
+            }
+        }
+        const auto deadline = std::chrono::steady_clock::now() + kGflopsMeasure;
+        start = std::chrono::steady_clock::now();
+        for (unsigned int t = 0; t < threadCount; ++t) {
+            threads.emplace_back([&results, deadline, t] {
+                auto& result = results[t];
+                result.flops = runGflopsLoop(deadline, 1.0f + static_cast<float>(t) * 0.01f, result.checksum);
+            });
+        }
+        for (auto& th : threads) {
+            th.join();
+        }
+        end = std::chrono::steady_clock::now();
+    } catch (const std::exception&) {
+        for (auto& th : threads) {
+            if (th.joinable()) {
+                th.join();
+            }
+        }
+        return 0.0;
+    }
+    // Keep the accumulators observable so the compiler cannot drop the loop
+    volatile float sink = 0.0f;
+    uint64_t totalFlops = 0;
+    for (const auto& result : results) {
+        sink = sink + result.checksum;
+        totalFlops += result.flops;
+    }
+    (void)sink;
+    const double seconds = std::chrono::duration<double>(end - start).count();
+    if (seconds <= 0.0 || totalFlops == 0) {
+        return 0.0;
+    }
+    return std::round(static_cast<double>(totalFlops) / (seconds * 1e9) * 10.0) / 10.0;
+}
+
+} // namespace
+
+double HardwareProbe::cpuGflops() {
+    static std::once_flag once;
+    static double cached = 0.0;
+    std::call_once(once, [] { cached = measureCpuGflops(); });
+    return cached;
+}
+
 HardwareProbe::HardwareProbe(const CommandRunner& runner,
                              std::filesystem::path diskPath,
                              std::filesystem::path drmPath,
@@ -159,6 +270,10 @@ HardwareProbe::HardwareProbe(const CommandRunner& runner,
 HardwareProbe::Snapshot HardwareProbe::probe() const {
     Snapshot snapshot;
     snapshot.cpuCores = std::thread::hardware_concurrency();
+    const double gflops = cpuGflops();
+    if (gflops > 0.0) {
+        snapshot.cpuGflops = gflops;
+    }
     probeMemory(snapshot);
     probeCpu(snapshot);
     probeDisk(snapshot);
