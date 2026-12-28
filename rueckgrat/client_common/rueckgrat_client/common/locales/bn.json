@@ -103,6 +103,8 @@
   "auth.password": "পাসওয়ার্ড",
   "auth.login": "লগ ইন",
   "auth.add_user": "ব্যবহারকারী যোগ করুন",
+  "auth.sign_up": "সাইন আপ করুন",
+  "auth.change_user": "ব্যবহারকারী পরিবর্তন করুন",
   "auth.create": "তৈরি করুন",
   "auth.invite_code": "আমন্ত্রণ কোড",
   "auth.invite_email": "ইমেইল (আমন্ত্রণ ইমেইলের জন্য হলে)",

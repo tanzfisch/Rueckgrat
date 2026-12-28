@@ -103,6 +103,8 @@
   "auth.password": "Пароль",
   "auth.login": "Войти",
   "auth.add_user": "Добавить пользователя",
+  "auth.sign_up": "Зарегистрироваться",
+  "auth.change_user": "Сменить пользователя",
   "auth.create": "Создать",
   "auth.invite_code": "Код приглашения",
   "auth.invite_email": "Эл. почта (если приглашение привязано к ней)",

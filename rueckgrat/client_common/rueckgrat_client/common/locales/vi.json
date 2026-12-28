@@ -103,6 +103,8 @@
   "auth.password": "Mật khẩu",
   "auth.login": "Đăng nhập",
   "auth.add_user": "Thêm người dùng",
+  "auth.sign_up": "Đăng ký",
+  "auth.change_user": "Đổi người dùng",
   "auth.create": "Tạo",
   "auth.invite_code": "Mã mời",
   "auth.invite_email": "Email (nếu lời mời dành cho email)",

@@ -6,6 +6,7 @@ start in English unless explicitly switched.
 """
 from __future__ import annotations
 
+import importlib.resources
 import json
 import locale
 import os
@@ -39,7 +40,8 @@ class I18n:
     """loads JSON translation catalogs on demand and resolves keys with fallback to English"""
 
     def __init__(self, locales_dir: Path | None = None, language: str = DEFAULT_LANGUAGE):
-        self._locales_dir = Path(locales_dir) if locales_dir is not None else Path(__file__).resolve().parent / "locales"
+        # None: the bundled locales, read as package data so they also load from a zip (Android sitepackages.zip)
+        self._locales_dir = Path(locales_dir) if locales_dir is not None else None
         self._catalogs: dict[str, dict[str, str]] = {}
         self._configured_language: str = DEFAULT_LANGUAGE
         self._language: str = DEFAULT_LANGUAGE
@@ -134,16 +136,19 @@ class I18n:
                 self._language = DEFAULT_LANGUAGE
         return self._language
 
+    def _read_catalog(self, code: str) -> str:
+        """returns the JSON text of locales/<code>.json: from the custom locales directory, or from the bundled
+        package data (works on the file system and inside a zip archive, e.g. the Android APK)"""
+        if self._locales_dir is not None:
+            return (self._locales_dir / f"{code}.json").read_text(encoding="utf-8")
+        resource = importlib.resources.files(__package__).joinpath("locales", f"{code}.json")
+        return resource.read_text(encoding="utf-8")
+
     def _load_catalog(self, code: str) -> dict[str, str]:
         if code in self._catalogs:
             return self._catalogs[code]
-        path = self._locales_dir / f"{code}.json"
-        if not path.is_file():
-            self._catalogs[code] = {}
-            return self._catalogs[code]
         try:
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
+            data = json.loads(self._read_catalog(code))
             catalog = {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
         except (OSError, ValueError):
             catalog = {}

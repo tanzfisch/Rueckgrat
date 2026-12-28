@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.62.2
+------
+
+- fixed translation bug in apk ui
+
 0.62.1
 ------
 

@@ -103,6 +103,8 @@
   "auth.password": "Hasło",
   "auth.login": "Zaloguj",
   "auth.add_user": "Dodaj użytkownika",
+  "auth.sign_up": "Zarejestruj się",
+  "auth.change_user": "Zmień użytkownika",
   "auth.create": "Utwórz",
   "auth.invite_code": "Kod zaproszenia",
   "auth.invite_email": "E-mail (jeśli zaproszenie jest na adres)",
