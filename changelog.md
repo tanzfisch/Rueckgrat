@@ -1,6 +1,11 @@
 Changelog
 =========
 
+0.62.3
+------
+
+- small screen layout
+
 0.62.2
 ------
 
