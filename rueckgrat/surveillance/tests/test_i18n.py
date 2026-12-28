@@ -196,3 +196,39 @@ def test_surveillance_language_picker_shows_a_flag_for_every_language(tmp_path, 
     for code in SUPPORTED_UI_LANGUAGES:
         assert texts[code] == f"{EXPECTED_FLAGS[code]} {I18n.native_name(code)}"
     assert theme.FLAG_FONT in prefs.language_edit.text_style.font_family_fallback
+
+
+def test_bundled_catalogs_load_from_a_zip_like_the_android_apk(tmp_path):
+    """flet build apk packs rueckgrat_client into assets/sitepackages.zip, where Path(__file__) is not a real file"""
+    import shutil
+    import subprocess
+    import sys
+    import zipfile
+
+    package_root = Path(__file__).resolve().parents[2] / "client_common"
+    staging = tmp_path / "src"
+    shutil.copytree(package_root / "rueckgrat_client", staging / "rueckgrat_client",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    zip_path = tmp_path / "sitepackages.zip"
+    shutil.make_archive(str(tmp_path / "sitepackages"), "zip", staging)
+    with zipfile.ZipFile(zip_path) as archive:
+        assert "rueckgrat_client/common/locales/en.json" in archive.namelist()
+
+    script = (
+        "import sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import rueckgrat_client.common.i18n as i18n\n"
+        "assert isinstance(i18n.__loader__, __import__('zipimport').zipimporter), i18n.__file__\n"
+        "de = i18n.I18n(language='de')\n"
+        "assert de.translate('auth.login') == 'Anmelden', de.translate('auth.login')\n"
+        "assert de.translate('auth.sign_up') == 'Registrieren', de.translate('auth.sign_up')\n"
+        "vi = i18n.I18n(language='vi')\n"
+        "assert vi.translate('auth.change_user') == 'Đổi người dùng', vi.translate('auth.change_user')\n"
+        "assert vi.translate('common.save') != 'common.save'\n"
+        "en = i18n.I18n(language='en')\n"
+        "assert en.translate('auth.login') == 'Login'\n"
+        "print('zip ok')\n"
+    )
+    result = subprocess.run([sys.executable, "-I", "-c", script, str(zip_path)], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "zip ok" in result.stdout

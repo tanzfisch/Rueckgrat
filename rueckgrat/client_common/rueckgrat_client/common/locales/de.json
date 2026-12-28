@@ -103,6 +103,8 @@
   "auth.password": "Passwort",
   "auth.login": "Anmelden",
   "auth.add_user": "Benutzer hinzufügen",
+  "auth.sign_up": "Registrieren",
+  "auth.change_user": "Benutzer wechseln",
   "auth.create": "Erstellen",
   "auth.invite_code": "Einladungscode",
   "auth.invite_email": "E-Mail (falls die Einladung dafür gilt)",

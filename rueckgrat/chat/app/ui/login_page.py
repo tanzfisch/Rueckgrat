@@ -82,7 +82,7 @@ class PasswordPage(ft.Container):
                     ft.Container(expand=True),
                     ft.Row(
                         controls=[
-                            ft.Button("Sign Up" if ask_name else "Change User", expand=True, on_click=lambda e: goto_select(), **theme.STYLES["button"]),
+                            ft.Button(t("auth.sign_up") if ask_name else t("auth.change_user"), expand=True, on_click=lambda e: goto_select(), **theme.STYLES["button"]),
                             ft.Button(t("auth.login"), expand=True, on_click=lambda e: check_login(), **theme.STYLES["button"]),
                         ]
                     ),
