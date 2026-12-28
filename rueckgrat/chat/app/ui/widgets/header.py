@@ -56,7 +56,8 @@ class Header(ft.Row):
             fit=ft.BoxFit.COVER,
         )
 
-        self.contact_name = ft.Text("...")
+        # a long name, a narrow screen or large text: the name gives way (ellipsis), the buttons at the right stay on screen
+        self.contact_name = ft.Text("...", expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
         self.menu_btn = ft.IconButton(
             icon=ft.Image(
@@ -75,6 +76,7 @@ class Header(ft.Row):
         if back_button:
             controls.append(self.back_btn)
         if selected_contact:
+            # takes the room between the back button and the buttons at the right, the name ends in an ellipsis if needed
             controls.append(
                 ft.GestureDetector(
                     content=ft.Row(
@@ -83,10 +85,15 @@ class Header(ft.Row):
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     on_tap=self._open_profile,
+                    expand=True,
                 )
             )
-        controls.append(ft.Container(expand=True))
-        controls.extend(actions or [])
+        else:
+            controls.append(ft.Container(expand=True))
+        if actions:
+            # the page's buttons scroll sideways when they and the other buttons are wider than the screen (the transcribe
+            # page has up to six), so the tools and menu buttons stay on screen. loose: only as wide as its buttons
+            controls.append(ft.Row(list(actions), spacing=kwargs.get("spacing", 10), scroll=ft.ScrollMode.AUTO, expand=True, expand_loose=True, alignment=ft.MainAxisAlignment.END))
 
         self._tools_btn = None
         if Hub.access_token:
