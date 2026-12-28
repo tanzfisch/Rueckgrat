@@ -256,7 +256,8 @@ def test_cameras_page_has_no_cameras_label(hub, page):
 
 def test_reload_button_is_in_the_header_and_reloads(hub, page):
     tool = CameraViewerPage(Navigator())
-    assert tool.reload_button() in tool._header.controls
+    actions = tool._header.controls[2]      # back, the spacer, the page's buttons (a row of their own), tools, menu
+    assert isinstance(actions, ft.Row) and tool.reload_button() in actions.controls
     assert ft.Icons.REFRESH not in icons(bar(tool.cameras()))
     tool.reload_button().on_click(None)
     assert (tool.cameras().reload, ()) in page.tasks

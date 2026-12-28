@@ -33,6 +33,7 @@ class ContactList(ft.ListView):
         self._cards: dict[int, ContactCard] = {}       # contact id -> its card, for its mark
         self._new: dict[int, int] = {}                  # contact id -> replies that came while the list is shown
         self._contact_of: dict[int, int] = {}           # conversation id -> its contact id, asked once per conversation
+        self._prev_resize = None
 
     def did_mount(self):
         Hub.register_incomming_message(self.on_incomming_message)
@@ -49,6 +50,37 @@ class ContactList(ft.ListView):
     def _update(self) -> None:
         if self._page():
             self.update()
+
+    def attach(self) -> None:
+        """the contacts page shows: the cards' images follow the window's width (chained to the resize listeners before,
+        like SideMenu)"""
+        page = self._page()
+        if page and page.on_resize != self._on_resize:
+            self._prev_resize = page.on_resize
+            page.on_resize = self._on_resize
+        self._fit_images()
+
+    def detach(self) -> None:
+        """the contacts page leaves: the resize listener before it is given back"""
+        page = self._page()
+        if page and page.on_resize == self._on_resize:
+            page.on_resize = self._prev_resize
+
+    def _page_width(self) -> float | None:
+        page = self._page()
+        return page.width if page else None
+
+    def _fit_images(self) -> None:
+        """the images of the cards for the window's width, smaller on a narrow screen (ContactCard.image_size)"""
+        size = ContactCard.image_size(self._page_width())
+        if any([card.set_image_size(size) for card in self._cards.values()]):
+            self._update()
+
+    def _on_resize(self, e) -> None:
+        if self._page():
+            self._fit_images()
+        if self._prev_resize:
+            self._prev_resize(e)
 
     def new_count(self, contact_id: int) -> int:
         return self._new.get(contact_id, 0)
@@ -111,7 +143,7 @@ class ContactList(ft.ListView):
                 Hub.download_file(f"images/{profile_image_name}", Paths.get_image_path(), 0)
 
         cid = contact.get_id()
-        card = ContactCard(contact, wrap=self._wrap)
+        card = ContactCard(contact, wrap=self._wrap, image_size=None if self._wrap else ContactCard.image_size(self._page_width()))
         card.on_clicked = lambda e, i=cid: self._navigator("conversations", contact_id=i)
         if cid == self._selected:
             card.border = ft.Border.all(2, theme.ACCENT)
@@ -210,9 +242,11 @@ class ContactsPage(BasePage):
 
     def on_enter(self, **kwargs):
         self.side_menu.attach()
+        self.list_view.attach()     # after the side menu, detached before it
         self.load_contacts()
 
     def on_leave(self):
+        self.list_view.detach()
         self.side_menu.detach()
 
     def _on_add_contact(self, text=None, data=None):
