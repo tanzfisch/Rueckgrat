@@ -28,6 +28,7 @@ public:
 
     struct Snapshot {
         uint32_t cpuCores = 0;
+        std::optional<double> cpuGflops;          // multi-core FP32 GFLOPS measured once per agent process, empty when not measured
         uint64_t ramTotalMb = 0;
         uint64_t ramFreeMb = 0;
         std::optional<double> cpuUtilizationPct;  // live CPU utilization in percent since the previous probe, empty on the first
@@ -54,6 +55,8 @@ public:
     static std::string parseAmdGfxTargetVersion(uint64_t targetVersion);
     static std::string normalizeArch(const std::string& machine);
     static std::string detectArch();
+    // Multi-core FP32 GFLOPS micro-benchmark; measured on the first call and cached for the lifetime of the process
+    static double cpuGflops();
 
 private:
     void probeMemory(Snapshot& snapshot) const;

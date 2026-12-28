@@ -27,6 +27,7 @@ STREAM_TIMEOUT = (5, 30)    # connect, then the longest gap between two pieces o
 TALK_START_TIMEOUT = 30     # the node's go2rtc connects to the camera and asks for its backchannel
 TALK_TIMEOUT = (5, 60)      # connect, then the longest wait for the node's answer after the talk's audio ended
 ZOOM_TIMEOUT = 30           # #309 the node asks the camera over ONVIF and waits for the lens to arrive
+PRIVACY_TIMEOUT = 30        # the node logs in to the camera (a Tapo: its local API) and switches its privacy mode
 EVENTS_POLL_SECONDS = 5     # #273 how often the hub fetches the detection's events from the node
 EVENTS_TIMEOUT = 30
 EVENT_DAYS = float(os.getenv("HUB_CAMERA_EVENT_DAYS", "14"))   # events (and their snapshots) older than this are deleted
@@ -535,19 +536,28 @@ class CameraBroker:
         return event_id
 
     def update(self, camera_id: int, label: Optional[str] = None, username: Optional[str] = None,
-               password: Optional[str] = None, enabled: Optional[bool] = None) -> Optional[dict]:
-        """the label, login and enabled state. a new login resolves the streams again. toggling enabled logs
-        camera_disabled / camera_enabled events and syncs the relay. None for unknown cameras"""
+               password: Optional[str] = None, enabled: Optional[bool] = None,
+               cloud_password: Optional[str] = None) -> Optional[dict]:
+        """the label, login, enabled state and TP-Link cloud password. a new login resolves the streams again. toggling
+        enabled logs camera_disabled / camera_enabled events and syncs the relay, and switches the camera's own privacy
+        mode if its vendor has one (a Tapo): off before it is enabled again, on after it is disabled. None for unknown
+        cameras"""
         before = self._db.get_camera(camera_id)
-        if before is None or not self._db.update_camera(camera_id, label, username, password, enabled):
+        if before is None:
             return None
         was_enabled = bool(before.get("enabled", True))
         now_enabled = was_enabled if enabled is None else bool(enabled)
+        if not was_enabled and now_enabled:
+            self._privacy_mode(camera_id, False, username=username, password=password,
+                               cloud_password=cloud_password)     # lens open before its stream is relayed
+        if not self._db.update_camera(camera_id, label, username, password, enabled, cloud_password):
+            return None
         if was_enabled and not now_enabled:
             now = time.time()
             self._db.close_open_camera_events(camera_id, now)
             self._record_state_event(camera_id, CAMERA_DISABLED, now, None)
             self.sync()
+            self._privacy_mode(camera_id, True)
         elif not was_enabled and now_enabled:
             now = time.time()
             self._db.close_open_camera_events(camera_id, now, (CAMERA_DISABLED,))
@@ -688,6 +698,57 @@ class CameraBroker:
             return None
         return response.json()
 
+    def flip(self, camera_id: int, flipped: Optional[bool] = None) -> Optional[dict]:
+        """whether the camera turns its picture by 180 degrees itself (mounted upside down), set so first if flipped is
+        given. the node asks the camera (its vendor command or ONVIF) with its login, which the hub keeps
+        (camera_source). {"supported", "flipped", "detail"}: supported False if the camera has no ONVIF or no rotation
+        setting, or did not take it. a state the camera reports is kept as its setting flip_upside_down. None for an
+        unknown camera or no camera relay, or if the node refused"""
+        if self._db.get_camera(camera_id) is None:
+            return None
+        source = self._db.camera_source(camera_id)
+        if source is None:
+            return None
+        if not source["camera"].get("onvif_url"):
+            return {"supported": False, "flipped": None, "detail": "the camera has no ONVIF"}
+        response = self._infrastructure.cameras("post", "/cameras/flip", timeout=ZOOM_TIMEOUT,
+                                                json={**source, "flipped": flipped})
+        if response is None or response.status_code != 200:
+            logger.info(f"flip of camera {camera_id} failed: {response.status_code if response is not None else 'no relay'}")
+            return None
+        answer = response.json()
+        result = {"supported": bool(answer.get("supported")), "flipped": answer.get("flipped"),
+                  "detail": str(answer.get("detail") or "")}
+        if result["supported"] and result["flipped"] is not None:
+            self._db.update_camera_settings(camera_id, flip_upside_down=bool(result["flipped"]))
+        return result
+
+    def _privacy_mode(self, camera_id: int, privacy: bool, username: Optional[str] = None,
+                      password: Optional[str] = None, cloud_password: Optional[str] = None) -> None:
+        """the camera's own privacy mode on or off, through the node (POST /cameras/privacy). best effort: a camera
+        whose vendor has no privacy mode, or that does not take it, is enabled and disabled as before"""
+        try:
+            source = self._db.camera_source(camera_id)
+            if source is None:
+                return
+            if username is not None:
+                source["username"] = username
+            if password is not None:
+                source["password"] = password
+            if cloud_password is not None:
+                source["cloud_password"] = cloud_password
+            response = self._infrastructure.cameras("post", "/cameras/privacy", timeout=PRIVACY_TIMEOUT,
+                                                    json={**source, "privacy": privacy})
+            if response is None or response.status_code != 200:
+                logger.warning(f"privacy mode of camera {camera_id} not switched: "
+                               f"{response.status_code if response is not None else 'no relay'}")
+                return
+            answer = response.json()
+            if not answer.get("supported"):
+                logger.warning(f"privacy mode of camera {camera_id} not switched: {answer.get('detail') or 'not supported'}")
+        except Exception as e:
+            logger.warning(f"privacy mode of camera {camera_id} not switched: {type(e).__name__}")
+
     def sync(self) -> bool:
         """the relay gets every camera with streams, with their logins"""
         cameras = [{"name": self.stream_name(camera["id"]), "username": camera["username"], "password": camera["password"],
@@ -715,6 +776,32 @@ class CameraBroker:
     def stream_name(camera_id: int) -> str:
         """the camera's name at the relay"""
         return f"cam{camera_id}"
+
+    def live_detections(self) -> dict:
+        """what the detection found last on each camera, for the live view: {"cameras": {camera id: [{kind, label,
+        box, score}]}}, the faces with their names (unknown: "face", as the node's label). a camera that is disabled or
+        gone is left out, its boxes are never shown. no camera relay or no detection: no cameras"""
+        response = self._infrastructure.cameras("get", "/cameras/detections", timeout=EVENTS_TIMEOUT)
+        if response is None or response.status_code != 200:
+            return {"cameras": {}, "detection": False}
+        data = response.json()
+        enabled = {self.stream_name(c["id"]): c["id"] for c in self._db.get_cameras() if c.get("enabled", True)}
+        cameras = {}
+        for name, found in (data.get("cameras") or {}).items():
+            if name not in enabled:
+                continue
+            boxes = []
+            for box in found.get("boxes") or []:
+                if len(box.get("box") or []) != 4:
+                    continue
+                item = {k: v for k, v in box.items() if k != "embedding"}
+                if box.get("kind") == "face" and box.get("embedding"):
+                    known = self._db.match_camera_face(array("f", box["embedding"]).tobytes(), FACE_MATCH_DISTANCE)
+                    if known and known[1]:
+                        item["label"] = known[1]
+                boxes.append(item)
+            cameras[str(enabled[name])] = boxes
+        return {"cameras": cameras, "detection": bool(data.get("detection", True))}
 
     def _fetch_events(self, revision: int) -> Optional[dict]:
         response = self._infrastructure.cameras("get", f"/cameras/events?since={int(revision)}", timeout=EVENTS_TIMEOUT)

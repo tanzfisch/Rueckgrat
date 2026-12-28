@@ -42,3 +42,19 @@ def test_the_profile_image_view_placeholder_follows_the_gender():
     assert view.content.src == theme.profile_placeholder("female")
     view.set_gender("male")
     assert view.content.src == theme.profile_placeholder("male")
+
+
+def test_the_header_uses_the_same_fallback_as_the_contact_list_for_a_female_contact(monkeypatch):
+    """the contact list gets GET /contacts (gender at the top), the chat and conversations header GET /contact/{id}
+    (gender in "identity"). both show the female silhouette for a female contact without a profile image"""
+    listed = {"id": 1, "name": "Ada", "gender": "female", "images": []}
+    fetched = {"identity": {"name": "Ada", "gender": "female", "role": "", "personality": ""}, "profile": {}, "images": []}
+    card = ContactCard(Contact(listed))
+    header = Header(lambda *a, **k: None)
+    monkeypatch.setattr(Header, "page", property(lambda self: SimpleNamespace(web=False)))
+    monkeypatch.setattr(header, "update", lambda: None)
+    header.set_contact(Contact(fetched))
+
+    assert Contact(fetched).get_gender() == "female"
+    assert card.content.controls[0].src == theme.profile_placeholder("female")
+    assert header.profile_label.src == card.content.controls[0].src

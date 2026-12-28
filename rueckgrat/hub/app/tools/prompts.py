@@ -546,7 +546,8 @@ REMEMBER_DESCRIPTION = "save one short lasting fact about the user, their life, 
 REMEMBER_PROMPT = """
 REMEMBER:
 
-Store a fact that will still matter in later conversations: who the user is, their life and people, a lasting preference, or something they named or own.
+Store a fact that will still matter in later conversations: who the user is, their life and people, a lasting preference, a daily routine, or something they named or own.
+Call this whenever the user explicitly asks you to remember something about them in any language (e.g. "remember that...", "merk dir...", "recuerda que...", "retiens que...").
 Do not store what they asked for this turn, the details of a task, a file path or a working directory, or what you did.
 
 Write in third person. Max 200 characters. One fact only.

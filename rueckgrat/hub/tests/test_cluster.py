@@ -620,6 +620,29 @@ def test_planner_loads_registry_estimates():
     assert estimates["stt"]["models"] == ["faster-whisper-medium", "faster-whisper-small"]
     assert estimates["cameras"]["models"] == ["camera-detection", "camera-faces", "camera-audio", "camera-fire"]
 
+
+def test_cpu_only_models_and_services_estimate_no_vram(tmp_path):
+    """camera detection, faces, audio and fire, the embeddings and the SDXL config files run on the CPU."""
+    from app.cluster.cluster_planner import ClusterPlanner
+
+    registry_path = Path(__file__).resolve().parents[2] / "node" / "data" / "registry.json"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    cpu_models = [name for name in registry if name.startswith("camera-")] + ["bge-small-en-v1.5", "sdxl-base-config"]
+    assert len(cpu_models) == 26
+    for name in cpu_models:
+        assert registry[name]["resources"]["vram_gb"] == 0.0, name
+
+    planner = ClusterPlanner(registry_path)
+    estimates = planner.get_role_estimates()
+    assert estimates["cameras"]["vram_gb"] == 0.0
+    assert estimates["embedding"]["vram_gb"] == 0.0
+    for choice in planner.get_model_choices()["camera_detection"]:
+        assert choice["vram_gb"] == 0.0, choice["id"]
+
+    fallback = ClusterPlanner(tmp_path / "missing" / "registry.json").get_role_estimates()
+    assert fallback["cameras"]["vram_gb"] == 0.0
+    assert fallback["embedding"]["vram_gb"] == 0.0
+
     # Default lookup finds the repo's registry.json as well
     assert ClusterPlanner().get_estimates_source() == "registry.json"
 
@@ -3174,6 +3197,92 @@ def test_export_import_enabled_roles_survive_unmatched_nodes(client, db, manager
     assert listed["enabled_roles"] == ["llama"]
     assert "tts" not in listed["active_role_assignments"]
     assert client.get("/api/cluster/settings/export", headers=headers).json()["cluster"]["enabled_roles"] == ["llama"]
+
+
+def test_agent_sandboxes_settings_export_import_round_trip(client, db, manager):
+    headers = _settings_transfer_setup(client, db)
+    applied = client.post("/api/cluster/plan/apply", headers=headers, json={
+        "role_assignments": {"llama": "hub-amd", "tts": "worker-nv", "sandbox": ["hub-amd", "worker-nv"]},
+    })
+    assert applied.status_code == 200, applied.text
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert "sandbox" in doc["cluster"]["enabled_roles"]
+    assert {n["node_id"] for n in doc["nodes"] if "sandbox" in n["roles"]} == {"hub-amd", "worker-nv"}
+
+    # turn sandboxes off, then restore from the export
+    assert client.post("/api/cluster/plan/apply", headers=headers,
+                       json={"role_assignments": {"llama": "hub-amd", "tts": "worker-nv"}}).status_code == 200
+    assert client.post("/api/cluster/settings/import", headers=headers, json=doc).status_code == 200
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert "sandbox" in listed["enabled_roles"]
+    assert sorted(listed["active_role_assignments"]["sandbox"]) == ["hub-amd", "worker-nv"]
+    again = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert again["cluster"] == doc["cluster"]
+    assert again["nodes"] == doc["nodes"]
+
+
+def test_agent_sandboxes_autosaved_selection_is_exported_and_imported(client, db, manager):
+    headers = _settings_transfer_setup(client, db)
+    # Agent Sandboxes ticked on both nodes in Cluster Setup, auto-saved but not applied yet
+    saved = client.put("/api/cluster/settings", headers=headers, json={
+        "defer_deploy": True,
+        "setup_role_assignments": {"llama": "hub-amd", "tts": "worker-nv", "sandbox": ["hub-amd", "worker-nv"]},
+    })
+    assert saved.status_code == 200, saved.text
+    assert manager.get_setup_draft() is not None
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert "sandbox" in doc["cluster"]["enabled_roles"]
+    nodes = {n["node_id"]: n for n in doc["nodes"]}
+    assert nodes["hub-amd"]["roles"] == ["hub", "llama", "sandbox"]
+    assert nodes["worker-nv"]["roles"] == ["tts", "sandbox"]
+    # exporting does not apply the draft
+    assert manager.get_setup_draft() is not None
+
+    client.put("/api/cluster/settings", headers=headers,
+               json={"defer_deploy": True, "setup_role_assignments": {"llama": "hub-amd"}})
+    assert client.post("/api/cluster/settings/import", headers=headers, json=doc).status_code == 200
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert manager.get_setup_draft() is None
+    assert "sandbox" in listed["enabled_roles"]
+    assert sorted(listed["active_role_assignments"]["sandbox"]) == ["hub-amd", "worker-nv"]
+    assert listed["active_role_assignments"]["llama"] == "hub-amd"
+    assert listed["active_role_assignments"]["tts"] == "worker-nv"
+
+    # a draft that unticks Agent Sandboxes is exported without them, even while the nodes still run them
+    assert client.post("/api/cluster/plan/apply", headers=headers, json={
+        "role_assignments": {"llama": "hub-amd", "sandbox": ["worker-nv"]}, "enabled_roles": ["llama", "sandbox"],
+    }).status_code == 200
+    client.put("/api/cluster/settings", headers=headers,
+               json={"defer_deploy": True, "setup_role_assignments": {"llama": "hub-amd"}})
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert "sandbox" not in doc["cluster"]["enabled_roles"]
+    assert all("sandbox" not in n["roles"] for n in doc["nodes"])
+
+
+def test_agent_sandboxes_disabled_or_absent_in_export(client, db, manager):
+    headers = _settings_transfer_setup(client, db)
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert "sandbox" not in doc["cluster"]["enabled_roles"]
+    assert all("sandbox" not in n["roles"] for n in doc["nodes"])
+
+    # enabled but not assigned to a node: stays ticked without nodes after the round trip
+    assert client.post("/api/cluster/plan/apply", headers=headers,
+                       json={"role_assignments": {"llama": "hub-amd", "sandbox": []}}).status_code == 200
+    doc = client.get("/api/cluster/settings/export", headers=headers).json()
+    assert "sandbox" in doc["cluster"]["enabled_roles"]
+    assert client.post("/api/cluster/plan/apply", headers=headers,
+                       json={"role_assignments": {"llama": "hub-amd"}}).status_code == 200
+    assert client.post("/api/cluster/settings/import", headers=headers, json=doc).status_code == 200
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert listed["active_role_assignments"].get("sandbox") == []
+
+    # older export without enabled_roles and without sandboxes: imports and leaves sandboxes off
+    legacy = json.loads(json.dumps(doc))
+    legacy["cluster"].pop("enabled_roles")
+    assert client.post("/api/cluster/settings/import", headers=headers, json=legacy).status_code == 200
+    listed = client.get("/api/cluster/nodes", headers=headers).json()
+    assert "sandbox" not in listed["enabled_roles"]
+    assert "sandbox" not in listed["active_role_assignments"]
 
 
 def _fake_github(monkeypatch, calls, tag="v0.52.0"):

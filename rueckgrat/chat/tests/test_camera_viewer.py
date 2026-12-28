@@ -366,7 +366,8 @@ def test_a_camera_with_settings_gets_a_feed_card_inside_its_dialog_as_wide_as_th
     dialog = CameraDialog(WITH_SETTINGS, nothing, on_delete=nothing)
     card = feed_card(dialog)
     assert isinstance(card, ft.Container) and dialog.content.width == CameraDialog.WIDTH and dialog.content.controls[-1] is card
-    assert dialog.content.controls[-4:-1] == [dialog._label, dialog._username, dialog._password]       # the existing fields stay
+    expected = [dialog._label, dialog._username, dialog._password] + ([dialog._cloud_password] if dialog._cloud_password is not None else [])
+    assert dialog.content.controls[-1 - len(expected):-1] == expected       # the existing fields stay (a Tapo also gets its cloud password)
     fields = feed_fields(dialog)
     assert [f.label for f in fields] == ["Escalate after (min)", "Black level (0-50)"]       # no importance fields
     assert all(f.expand and f.counter == "" for f in fields)                    # two of equal width, aligned with each other

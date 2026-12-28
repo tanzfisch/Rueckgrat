@@ -386,7 +386,15 @@ class ClusterPage:
     _SCRIPT = r"""function fmtHardware(hw) {
   if (!hw || !Object.keys(hw).length) return tr("cluster.hw_pending");
   const parts = [];
-  if (hw.cpu_cores) parts.push(tr("cluster.hw_cpu", { count: hw.cpu_cores }));
+  if (hw.cpu_cores) {
+    let cpu = tr("cluster.hw_cpu", { count: hw.cpu_cores });
+    const gflops = Number(hw.cpu_gflops);
+    // older agents do not report cpu_gflops: show the CPU count alone, never "0 GFLOPS"
+    if (hw.cpu_gflops !== null && hw.cpu_gflops !== undefined && Number.isFinite(gflops) && gflops > 0) {
+      cpu += " · " + tr("cluster.hw_gflops", { gflops: gflops >= 100 ? String(Math.round(gflops)) : gflops.toFixed(1) });
+    }
+    parts.push(cpu);
+  }
   const ramMb = hw.ram_total_mb || hw.memory_total_mb || 0;
   if (ramMb) parts.push(tr("cluster.hw_ram", { gb: (ramMb / 1024).toFixed(1) }));
   const diskFreeGb = hw.disk_free_gb || (hw.disk_free_mb ? hw.disk_free_mb / 1024 : 0);

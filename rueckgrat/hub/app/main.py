@@ -14,7 +14,8 @@ import numpy as np
 import torch
 
 from fastapi.responses import StreamingResponse, Response, FileResponse, HTMLResponse
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, WebSocketException, HTTPException, Depends, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, WebSocketException, HTTPException, Depends, Request, Body
+from pydantic import ValidationError
 from fastapi.security import HTTPBearer
 from fastapi.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketState
@@ -39,6 +40,7 @@ from app.utils.tts_stream import TtsStreams
 from app.utils.sandbox_volume import SandboxVolume
 from app.utils.contact_model import Contact
 from app.utils.default_contact import DefaultContact
+from app.utils.profile_image_refresh import ProfileImageRefresh
 from app.utils.voices import Voices
 from app.utils.sandbox_container import SandboxReaper
 from app.utils.file_share import FileShare
@@ -104,6 +106,7 @@ async def lifespan(app: FastAPI):
         logger.info(f"{old_protocols} old job protocol(s) deleted")
     app.state.image_store = ImageStore(app.state.db, app.state.infrastructure)
     app.state.task_queue = TaskQueue(max_parallel = 10)
+    app.state.profile_image_refresh = ProfileImageRefresh(app.state.db, app.state.infrastructure, app.state.task_queue)
     app.state.turns = Turns(app.state.db)
 
     app.state.map_tiles = MapTiles(app.state.infrastructure)
@@ -806,6 +809,14 @@ def get_capabilities():
     return {**app.state.infrastructure.capabilities(), "expected": app.state.infrastructure.expected(),
             "internet_mode": app.state.infrastructure.internet_mode()}
 
+def profile_image_refresh() -> ProfileImageRefresh:
+    """the hub's ProfileImageRefresh (made at startup, or here for an app started without its lifespan)"""
+    refresh = getattr(app.state, "profile_image_refresh", None)
+    if refresh is None:
+        refresh = app.state.profile_image_refresh = ProfileImageRefresh(
+            app.state.db, app.state.infrastructure, app.state.task_queue)
+    return refresh
+
 ########### contact handling
 @app.get("/contacts")
 def get_contacts(username: str = Depends(get_current_user)):
@@ -816,6 +827,9 @@ def get_contacts(username: str = Depends(get_current_user)):
         for contact in contacts:
             images = app.state.db.get_contact_images(contact["id"])
             contact["images"] = images
+
+        # contacts still on the fallback profile picture get one in the background if image generation is online now
+        profile_image_refresh().refresh_missing(user_id, [contact["id"] for contact in contacts])
 
         return {"contacts": contacts}
 
@@ -828,6 +842,8 @@ def get_contact(contact_id: int, username: str = Depends(get_current_user)):
         contact = app.state.db.get_contact_by_id(contact_id)
         images = app.state.db.get_contact_images(contact_id)
         contact["images"] = images
+
+        profile_image_refresh().refresh_missing(user_id, [contact_id])
 
         return {"contact": contact}
 
@@ -1188,12 +1204,18 @@ def delete_conversation(conversation_id: int, username: str = Depends(get_curren
             return {"status": "failed to delete conversation"}
 
 @app.get("/conversations/{conversation_id}/messages")
-def get_messages(conversation_id: int, request: GetMessagesRequest, username: str = Depends(get_current_user)):
+def get_messages(
+    conversation_id: int,
+    max_messages: int | None = None,
+    request: GetMessagesRequest | None = Body(default=None),
+    username: str = Depends(get_current_user),
+):
     user_id = app.state.db.get_user_id(username)
+    limit = max_messages if max_messages is not None else (request.max_messages if request is not None else 100)
     with logger_context(user_id):
         if not app.state.db.owns_conversation(user_id, conversation_id):
             raise HTTPException(status_code=404, detail="conversation not found")
-        messages = app.state.db.get_messages_by_conversation(conversation_id, request.max_messages) or []
+        messages = app.state.db.get_messages_by_conversation(conversation_id, limit) or []
         attachments = app.state.db.get_attachments_for_messages([message["id"] for message in messages])
         from app.utils.text_files import payloads_for_messages
         text_files = payloads_for_messages(app.state.db, [message["id"] for message in messages])
@@ -1630,6 +1652,7 @@ class UpdateCameraRequest(BaseModel):
     username: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
     password: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)
     enabled: bool | None = None
+    cloud_password: str | None = Field(default=None, max_length=CAMERA_LOGIN_MAX)   # a Tapo's TP-Link cloud password
 CAMERA_EVENTS_DEFAULT_SECONDS = 24 * 3600
 
 CameraLogMode = Literal["images", "text", "none"]
@@ -1717,10 +1740,20 @@ class CameraSettingsRequest(BaseModel):
     recording_fps: int | None = Field(default=None, ge=1, le=15)         # #302 frames a second its clips keep
     detection_ms: int | None = Field(default=None, ge=200, le=10000)     # #302 every how many ms people and fire are looked for
     ignore_zones: list[CameraIgnoreZone] | None = Field(default=None, max_length=32)
+    flip_upside_down: bool | None = None                                 # a camera mounted upside down: it turns its picture by 180 degrees itself
 
 class UpdateCameraFaceRequest(BaseModel):
     name: str | None = None
     group_id: int | None = None         # 0: no group
+
+@app.get("/cameras/detections")
+def camera_live_detections(username: str = Depends(get_camera_user)):
+    """what the detection found last on each camera, for the live view: {"cameras": {camera id: [{kind, label,
+    box, score}]}}, the faces with their names. the apps ask while a live view shows the detection boxes"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        return app.state.cameras.live_detections()
+
 
 @app.get("/cameras/events")
 def get_camera_events(since: float | None = None, until: float | None = None, camera_id: int | None = None,
@@ -2222,7 +2255,8 @@ def update_camera(camera_id: int, request: UpdateCameraRequest, username: str = 
         label = None if request.label is None else request.label.strip()[:CAMERA_LABEL_MAX]
         login_name = None if request.username is None else request.username.strip()[:CAMERA_LOGIN_MAX]
         password = None if request.password is None else request.password[:CAMERA_LOGIN_MAX]
-        camera = app.state.cameras.update(camera_id, label, login_name, password, request.enabled)
+        cloud_password = None if request.cloud_password is None else request.cloud_password[:CAMERA_LOGIN_MAX]
+        camera = app.state.cameras.update(camera_id, label, login_name, password, request.enabled, cloud_password)
         if camera is None:
             raise HTTPException(status_code=404, detail="camera not found")
         return {"camera": camera}
@@ -2233,10 +2267,31 @@ def update_camera_settings(camera_id: int, request: CameraSettingsRequest, usern
     the ones given), the camera's "settings" say them, the node's detection hears of them: {"camera"}"""
     user_id = app.state.db.get_user_id(username)
     with logger_context(user_id):
-        camera = app.state.cameras.update_settings(camera_id, **request.model_dump(exclude_none=True))
+        settings = request.model_dump(exclude_none=True)
+        if "flip_upside_down" in settings:
+            # the camera turns its picture itself (its own rotation setting), not the node in software. not supported or
+            # not taken: nothing is saved, the app puts its switch back
+            flip = app.state.cameras.flip(camera_id, bool(settings.pop("flip_upside_down")))
+            if flip is None:
+                raise HTTPException(status_code=404, detail="camera not found or no camera relay")
+            if not flip["supported"]:
+                raise HTTPException(status_code=409, detail=flip["detail"] or "the camera cannot flip its picture")
+        camera = app.state.cameras.update_settings(camera_id, **settings) if settings else app.state.db.get_camera(camera_id)
         if camera is None:
             raise HTTPException(status_code=404, detail="camera not found")
         return {"camera": camera}
+
+@app.get("/cameras/{camera_id}/flip")
+def get_camera_flip(camera_id: int, username: str = Depends(get_surveillance_manager)):
+    """a camera mounted upside down: whether it turns its picture by 180 degrees itself (its own rotation setting):
+    {"supported", "flipped", "detail"}"""
+    user_id = app.state.db.get_user_id(username)
+    with logger_context(user_id):
+        flip = app.state.cameras.flip(camera_id)
+        if flip is None:
+            raise HTTPException(status_code=404, detail="camera not found or no camera relay")
+        return flip
+
 
 @app.post("/cameras/{camera_id}/resolve")
 def resolve_camera(camera_id: int, username: str = Depends(get_surveillance_manager)):
@@ -2582,10 +2637,28 @@ async def websocket_endpoint(websocket: WebSocket, username: str = Depends(get_c
                 while not closed.is_set():
                     text = await websocket.receive_text()
                     app.state.online_clients.seen(online_client)
-                    data = json.loads(text)
+                    try:
+                        data = json.loads(text)
+                    except json.JSONDecodeError:
+                        logger.warning(f"user {user_id}: malformed JSON on /ws")
+                        await websocket.send_text(json.dumps({"error": "invalid json"}))
+                        continue
+                    if not isinstance(data, dict):
+                        logger.warning(f"user {user_id}: non-object JSON frame on /ws")
+                        await websocket.send_text(json.dumps({"error": "invalid request"}))
+                        continue
 
                     if "chat" in data:
-                        chat_request = ChatRequest(**data["chat"])
+                        if not isinstance(data["chat"], dict):
+                            logger.warning(f"user {user_id}: non-object chat payload on /ws")
+                            await websocket.send_text(json.dumps({"error": "invalid chat request"}))
+                            continue
+                        try:
+                            chat_request = ChatRequest(**data["chat"])
+                        except (ValidationError, TypeError) as e:
+                            logger.warning(f"user {user_id}: invalid chat request on /ws: {e}")
+                            await websocket.send_text(json.dumps({"error": "invalid chat request"}))
+                            continue
 
                         # conversation and contact ids come from the client: only their owner may write into them
                         # (and get the replies, the contact's profile and memories that go into them)

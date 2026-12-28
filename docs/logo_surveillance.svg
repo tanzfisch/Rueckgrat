@@ -21,7 +21,7 @@
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
      inkscape:zoom="2.796875"
-     inkscape:cx="262.43575"
+     inkscape:cx="262.7933"
      inkscape:cy="243.12849"
      inkscape:window-width="3072"
      inkscape:window-height="1643"
@@ -32,55 +32,56 @@
   <defs
      id="defs3">
     <mask
-       id="cutS"
        maskUnits="userSpaceOnUse"
-       x="0"
-       y="0"
-       width="512"
-       height="512">
-      <rect
-         width="512"
-         height="512"
-         fill="#fff"
-         id="rect1" />
+       id="mask1">
       <g
-         transform="translate(-26 0)"
-         id="g3">
+         id="g10">
+        <rect
+           width="512"
+           height="512"
+           fill="#ffffff"
+           id="rect3"
+           x="0"
+           y="0" />
         <g
-           transform="translate(768 0) scale(-1 1)"
-           id="g2">
-          <rect
-             x="262"
-             y="306"
-             width="164"
-             height="150"
-             rx="30"
-             fill="#000"
-             stroke="#000"
-             stroke-width="76"
-             stroke-linejoin="round"
-             id="rect2" />
-          <path
-             d="M426,330 L506,284 V478 L426,432 Z"
-             fill="#000"
-             stroke="#000"
-             stroke-width="76"
-             stroke-linejoin="round"
-             id="path2" />
-          <circle
-             cx="384"
-             cy="272"
-             r="31"
-             fill="#000"
-             stroke="#000"
-             stroke-width="44"
-             id="circle2" />
+           transform="translate(-26,-52)"
+           id="g9">
+          <g
+             transform="matrix(-1,0,0,1,768,0)"
+             id="g6">
+            <rect
+               x="262"
+               y="306"
+               width="164"
+               height="150"
+               rx="30"
+               fill="#000000"
+               stroke="#000000"
+               stroke-width="76"
+               stroke-linejoin="round"
+               id="rect4" />
+            <path
+               d="m 426,330 80,-46 v 194 l -80,-46 z"
+               fill="#000000"
+               stroke="#000000"
+               stroke-width="76"
+               stroke-linejoin="round"
+               id="path4" />
+            <circle
+               cx="384"
+               cy="272"
+               r="31"
+               fill="#000000"
+               stroke="#000000"
+               stroke-width="44"
+               id="circle4" />
+          </g>
         </g>
       </g>
     </mask>
   </defs>
   <g
-     mask="url(#cutS)"
+     mask="url(#mask1)"
      id="g5">
     <g
        transform="translate(0.0 0.0) scale(1.0)"
@@ -93,10 +94,11 @@
     </g>
   </g>
   <g
-     transform="translate(-26 0)"
-     id="g8">
+     transform="translate(-26,-52)"
+     id="g8"
+     style="display:inline">
     <g
-       transform="translate(768 0) scale(-1 1)"
+       transform="matrix(-1,0,0,1,768,0)"
        id="g7">
       <rect
          x="262"
@@ -123,11 +125,11 @@
          width="164"
          height="150"
          rx="30"
-         fill="#FFFFFF"
+         fill="#ffffff"
          id="rect6" />
       <path
-         d="M414,326 L506,284 V478 L414,436 Z"
-         fill="#FFFFFF"
+         d="m 414,326 92,-42 v 194 l -92,-42 z"
+         fill="#ffffff"
          id="path6" />
       <circle
          cx="344"
@@ -139,7 +141,7 @@
          cx="384"
          cy="272"
          r="24"
-         fill="#E53935"
+         fill="#e53935"
          stroke="#000000"
          stroke-width="14"
          id="circle7" />

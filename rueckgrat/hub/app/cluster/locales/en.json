@@ -496,6 +496,7 @@
   "cluster.gb_vram": "{gb} GB VRAM",
   "cluster.gpu_type": "GPU type",
   "cluster.hw_cpu": "{count} CPU",
+  "cluster.hw_gflops": "{gflops} GFLOPS",
   "cluster.hw_disk_free": "{gb} GB free",
   "cluster.hw_none": "No hardware data",
   "cluster.hw_pending": "Hardware pending first heartbeat",
@@ -802,5 +803,11 @@
   "catalog.feature.sandbox": "Agent Sandboxes",
   "catalog.feature_desc.sandbox": "Isolated per-contact Docker containers for code & files (can run on one or more nodes)",
   "catalog.role.sandbox": "Agent sandboxes",
-  "catalog.role_desc.sandbox": "Isolated per-contact Docker containers for code & files. Assign one or more nodes; contacts are spread across them and stay pinned to their node."
+  "catalog.role_desc.sandbox": "Isolated per-contact Docker containers for code & files. Assign one or more nodes; contacts are spread across them and stay pinned to their node.",
+  "analytics.host_window": "Graph time range",
+  "analytics.history_none": "No samples",
+  "analytics.history_tip": "{metric} {value}% at {time}",
+  "analytics.history_tip_none": "No {metric} sample at {time}",
+  "analytics.util_now": "now",
+  "analytics.util_avg": "avg"
 }

@@ -7,3 +7,5 @@ opencv-python-headless
 # #273 the camera sound detection (AudioDetector): CED-Mini (#306, was YAMNet) as ONNX on the cpu, the model is the registry's camera-audio
 # #304 also the person and animal detection (PersonDetector): D-FINE-S as ONNX
 onnxruntime
+# Tapo privacy mode (TapoCameraPrivacy): Tapo local API on port 443, with the logins of its firmware versions
+pytapo

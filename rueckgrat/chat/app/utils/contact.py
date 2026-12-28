@@ -9,16 +9,20 @@ class Contact:
         return Utils.get_nested_value(self.data, ["id"], 0)
 
     def get_name(self) -> str:
-        return Utils.get_nested_value(self.data, ["name"], "")
+        return self._identity_value("name")
 
     def get_role(self) -> str:
-        return Utils.get_nested_value(self.data, ["role"], "")
+        return self._identity_value("role")
 
     def get_persona(self) -> str:
-        return Utils.get_nested_value(self.data, ["personality"], "")
+        return self._identity_value("personality")
 
     def get_gender(self) -> str:
-        return Utils.get_nested_value(self.data, ["gender"], "")
+        return self._identity_value("gender")
+
+    def _identity_value(self, key: str) -> str:
+        # GET /contacts gives the identity fields at the top, GET /contact/{id} in "identity"
+        return Utils.get_nested_value(self.data, [key], "") or Utils.get_nested_value(self.data, ["identity", key], "")
 
     def get_voice_id(self) -> str:
         return Utils.get_nested_value(

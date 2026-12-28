@@ -136,3 +136,53 @@ def test_dashboard_and_cluster_pages_render_runtime_badge(tmp_path):
                     capture_output=True, text=True, timeout=20,
                 )
                 assert check.returncode == 0 and "SyntaxError" not in check.stderr, check.stderr
+
+
+def _stack_lines(tmp_path, page_html):
+    """render the Stack line of a deployed node for each runtime state, via gjs"""
+    import json
+    gjs = shutil.which("gjs")
+    if not gjs:
+        pytest.skip("gjs not installed")
+    scripts = "\n".join(re.findall(r"<script>(.*?)</script>", page_html, re.S))
+    start = scripts.index("const SELF_UPDATE_ERROR_PREFIX")
+    end = scripts.index("function infoHintHtml")
+    end = scripts.index("\n}\n", end) + 3
+    catalog_start = scripts.index("const RG_I18N = ") + len("const RG_I18N = ")
+    catalog = scripts[catalog_start:scripts.index("\n", catalog_start)].rstrip(";")
+    calls = r"""
+const base = { node_id: "devbox", online: true, synced: true, deploy_status: "Synced", deploy: {} };
+const out = {};
+for (const state of ["initialising", "ready", "stopped"]) {
+  out[state] = renderNodeStackLine({ ...base, runtime_state: state }, false);
+}
+out.offline = renderNodeStackLine({ ...base, online: false, runtime_state: "stopped" }, false);
+out.building = renderNodeStackLine({ ...base, synced: false, deploy_status: "Building", runtime_state: "initialising" }, false);
+print(JSON.stringify(out));
+"""
+    harness = (
+        "const RG_I18N = " + catalog + ";\nconst RG_LANG = 'en';\n"
+        "function tr(key, vars) { let s = RG_I18N[key] || key; if (vars) for (const k of Object.keys(vars))"
+        " s = s.replaceAll('{' + k + '}', String(vars[k])); return s; }\n"
+        "function escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')"
+        ".replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n"
+        + scripts[start:end] + "\n" + calls
+    )
+    path = tmp_path / "stack_lines.js"
+    path.write_text(harness)
+    run = subprocess.run([gjs, str(path)], capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def test_stack_dot_is_amber_while_deployed_node_is_initialising(tmp_path):
+    from app.cluster.cluster_page import ClusterPage
+    for page in (DashboardPage(), ClusterPage()):
+        out = _stack_lines(tmp_path, page.render())
+        init = out["initialising"]
+        assert "Deployed" in init and "Initialising" in init
+        assert "dot-warn" in init and "dot-ok" not in init
+        assert "dot-warn" in out["stopped"] and "dot-ok" not in out["stopped"]
+        assert "dot-ok" in out["ready"] and "dot-warn" not in out["ready"]
+        assert "dot-off" in out["offline"] and "dot-warn" not in out["offline"]
+        assert "dot-warn" in out["building"]

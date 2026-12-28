@@ -855,6 +855,12 @@ class Hub:
         return cls._json(requests.delete, f"/cameras/{camera_id}") is not None
 
     @classmethod
+    def get_camera_flip(cls, camera_id: int) -> dict | None:
+        """whether the camera turns its picture by 180 degrees itself (mounted upside down): {"supported", "flipped",
+        "detail"}, None on an error"""
+        return cls._json(requests.get, f"/cameras/{camera_id}/flip", timeout=30)
+
+    @classmethod
     def get_camera_zoom(cls, camera_id: int) -> dict | None:
         """#309 whether the camera has an optical zoom and where it is: {"supported", "position"} (0.0 wide to 1.0 tele),
         None on an error"""
@@ -888,6 +894,13 @@ class Hub:
         except Exception as e:
             logger.debug(f"camera snapshot failed {repr(e)}")
         return None
+
+    @classmethod
+    def get_camera_detections(cls) -> dict | None:
+        """what the detection found last on each camera, for the live view: {camera id: [{kind, label, box,
+        score}]}, the faces with their names. None on an error"""
+        data = cls._json(requests.get, "/cameras/detections", timeout=10)
+        return data.get("cameras", {}) if data else None
 
     @classmethod
     def get_camera_events(cls, since: float, until: float, camera_id: int | None = None) -> list | None:

@@ -103,6 +103,14 @@ class CameraTile(ft.Container):
         is not the frame they were detected on (#302)"""
         self._boxes.show(boxes, self._image.src if self._image.visible and isinstance(self._image.src, bytes) else None, faded)
 
+    def show_live_boxes(self, boxes: list[dict] | None, picture: bytes | None) -> None:
+        """the detection's boxes of the live picture (stream or stills), drawn while boxes_showing, in the same
+        style as the timeline's. picture: a still of the camera (JPEG), for where the picture is in the tile (letterboxed
+        like the stills, BoxFit.CONTAIN); the still shown now if it shows one"""
+        if self._image.visible and isinstance(self._image.src, bytes) and self._image.src:
+            picture = self._image.src
+        self._boxes.show(boxes if not self._camera_disabled else None, picture)
+
     def set_boxes_showing(self, showing: bool) -> None:
         self._boxes.set_showing(showing)
 

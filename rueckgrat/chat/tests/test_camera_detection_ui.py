@@ -160,7 +160,7 @@ def test_the_boxes_toggle_switches_every_cells_overlay(page):
     assert cameras.toggle_boxes() and all(c.boxes_showing() for c in cells) and cameras.boxes_button().selected
     assert not cameras.toggle_boxes() and not any(c.boxes_showing() for c in cells)
     cameras.show_live()
-    assert not cameras.boxes_button().visible
+    assert cameras.boxes_button().visible      # the toggle shows in Live too
 
 
 def test_deleting_asks_first_then_the_hub_deletes_and_the_timeline_drops_it(page, monkeypatch):

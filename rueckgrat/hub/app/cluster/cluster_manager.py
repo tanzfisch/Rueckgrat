@@ -766,6 +766,20 @@ class ClusterManager:
         return out
 
 
+    @staticmethod
+    def _draft_node_roles(nodes: list[dict], draft: dict[str, str | list[str]]) -> dict[str, list[str]]:
+        """Per-node roles of the auto-saved Cluster Setup selection; nodes that are gone are skipped."""
+        from .cluster_planner import ClusterPlanner
+
+        node_ids = {node["node_id"] for node in nodes}
+        known: dict[str, str | list[str]] = {}
+        for role, target in draft.items():
+            if isinstance(target, list):
+                known[role] = [n for n in target if n in node_ids]
+            else:
+                known[role] = target if target in node_ids else ""
+        return ClusterPlanner().build_node_roles_from_role_assignments(nodes, known)
+
     def export_settings(self, *, include_secrets: bool = False) -> dict:
         """Cluster and per-node configuration as a versioned document. Secrets only on request;
         agent auth tokens, TLS private keys and runtime state are never exported."""
@@ -780,14 +794,22 @@ class ClusterManager:
             key: ((raw.get(key) or "").strip() if include_secrets else None)
             for key in self.SECRET_KEYS
         }
+        # Cluster Setup auto-saves its selection as a draft until Apply & Deploy: export what Cluster Setup shows
+        node_list = self.list_nodes()
+        draft = self.get_setup_draft()
+        draft_roles = None if draft is None else self._draft_node_roles(node_list, draft)
+        enabled_roles = (
+            self.get_enabled_roles() if draft is None
+            else [role for role in StackRenderer.VALID_ROLES if role in draft and role != "hub"]
+        )
         nodes = []
-        for node in self.list_nodes():
+        for node in node_list:
             nodes.append({
                 "node_id": node["node_id"],
                 "hostname": node["hostname"],
                 "ip": node["ip"],
                 "mode": node["mode"],
-                "roles": list(node["roles"]),
+                "roles": list(node["roles"]) if draft_roles is None else draft_roles[node["node_id"]],
                 "gpu_backend": node["gpu_backend"],
                 "source_url": node["source_url"],
                 "source_sha256": node["source_sha256"],
@@ -805,7 +827,7 @@ class ClusterManager:
                 "models": dict(settings["models"]),
                 "advanced": advanced,
                 "service_settings": settings["service_settings"],
-                "enabled_roles": self.get_enabled_roles(),
+                "enabled_roles": enabled_roles,
                 "secrets": secrets_out,
             },
             "nodes": nodes,
