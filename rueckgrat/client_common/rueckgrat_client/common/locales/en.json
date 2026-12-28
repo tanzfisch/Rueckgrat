@@ -103,6 +103,8 @@
   "auth.password": "Password",
   "auth.login": "Login",
   "auth.add_user": "Add User",
+  "auth.sign_up": "Sign Up",
+  "auth.change_user": "Change User",
   "auth.create": "Create",
   "auth.invite_code": "Invite code",
   "auth.invite_email": "Email (if the invite is for one)",

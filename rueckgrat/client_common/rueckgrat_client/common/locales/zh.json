@@ -103,6 +103,8 @@
   "auth.password": "密码",
   "auth.login": "登录",
   "auth.add_user": "添加用户",
+  "auth.sign_up": "注册",
+  "auth.change_user": "切换用户",
   "auth.create": "创建",
   "auth.invite_code": "邀请码",
   "auth.invite_email": "电子邮件（若邀请码绑定邮箱）",
