@@ -1356,7 +1356,7 @@ function renderNodes(nodes, validBackends) {
     const effectiveGpu = (draft && draft.gpu !== undefined) ? draft.gpu : n.gpu_backend;
     const effectiveSrc = (draft && draft.src !== undefined) ? draft.src : (n.source_url || "");
     const ns = (draft && draft.settings) ? draft.settings : (n.settings || {});
-    const dotClass = n.online ? "dot-ok" : "dot-offline";
+    const dotClass = nodeHeadDotClass(n);
     const statusText = n.online ? tr("nodes.online") : tr("nodes.offline");
     const backendOpts = validBackends.map(b =>
       '<option value="' + escapeHtml(b) + '" ' + (effectiveGpu === b ? "selected" : "") + '>' + escapeHtml(b) + '</option>'
@@ -1379,6 +1379,7 @@ function renderNodes(nodes, validBackends) {
         '<div class="meta-line">' +
           escapeHtml(fmtHardware(n.hardware)) + '<br>' +
           fmtNodeContainers(n.containers) +
+          nodeContainerControlsHtml(n) +
           ((ns.host_models_dir || (n.roles || []).some(r => r !== "hub"))
             ? '<br>' + escapeHtml(tr("cluster.models_dir")) + ' <code>' + escapeHtml(ns.host_models_dir || "/var/lib/Rueckgrat/models") + '</code>' +
               (ns.host_models_dir ? ' <span class="muted">(' + escapeHtml(tr("cluster.custom")) + ')</span>' : '')
@@ -1735,6 +1736,44 @@ async function toggleCompose(nodeId) {
     pre.textContent = "# source: " + data.source_url + "\n\n" + data.compose_yml + "\n# .env\n" + data.env_file;
   } catch (err) {
     pre.textContent = tr("common.error_prefix", { err: err.message });
+  }
+}
+
+// One line per container of a node's stack, with a Stop or Start button. The command goes to the node's agent
+// with its next heartbeat (within about 10 s), so the list shows the new state shortly after.
+function nodeContainerControlsHtml(n) {
+  const list = Array.isArray(n.containers) ? n.containers.filter(c => c && typeof c === "object") : [];
+  if (!list.length) return "";
+  const pending = {};
+  (Array.isArray(n.container_commands) ? n.container_commands : []).forEach(c => { if (c && c.service) pending[c.service] = c.action; });
+  const nid = escapeHtml(n.node_id);
+  return '<div class="node-containers">' + list.map(c => {
+    const service = String(c.service || c.name || "").replace(/^\//, "");
+    const name = String(c.name || c.service || "?").replace(/^\//, "");
+    const running = nodeContainerRunning(c);
+    const state = String(c.state || c.status || "unknown");
+    const action = running ? "stop" : "start";
+    const waiting = pending[service];
+    const label = waiting ? tr(waiting === "stop" ? "cluster.container_stopping" : "cluster.container_starting")
+                          : tr(running ? "cluster.container_stop" : "cluster.container_start");
+    const button = '<button type="button" class="secondary node-container-btn" data-container-node="' + nid +
+      '" data-container-service="' + escapeHtml(service) + '" data-container-action="' + action + '"' +
+      (waiting || !n.online ? " disabled" : "") + '>' + escapeHtml(label) + '</button>';
+    return '<div class="node-container-row"><span class="status-dot ' + (running ? "dot-ok" : "dot-warn") + '"></span>' +
+      '<span class="node-container-name">' + escapeHtml(name) + '</span>' +
+      '<span class="muted">' + escapeHtml(state) + '</span>' + button + '</div>';
+  }).join("") + '</div>';
+}
+
+async function controlNodeContainer(nodeId, service, action, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await apiFetch("/api/cluster/nodes/" + encodeURIComponent(nodeId) + "/containers/" +
+      encodeURIComponent(service) + "/" + encodeURIComponent(action), { method: "POST" });
+    await loadState();
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    alert(tr("cluster.container_action_failed", { err: err.message }));
   }
 }
 
@@ -2383,6 +2422,7 @@ document.addEventListener("click", e => {
   if (!btn) return;
   if (btn.hasAttribute("data-pair-url")) pairHost(btn.getAttribute("data-pair-url"), btn.getAttribute("data-code-input"));
   else if (btn.hasAttribute("data-cancel-node")) cancelNodeDeploy(btn.getAttribute("data-cancel-node"), btn);
+  else if (btn.hasAttribute("data-container-node")) controlNodeContainer(btn.getAttribute("data-container-node"), btn.getAttribute("data-container-service"), btn.getAttribute("data-container-action"), btn);
   else if (btn.hasAttribute("data-update-node")) updateAgents(btn.getAttribute("data-update-node"));
   else if (btn.hasAttribute("data-remove-node")) removeNode(btn.getAttribute("data-remove-node"));
   else if (btn.hasAttribute("data-compose-node")) toggleCompose(btn.getAttribute("data-compose-node"));

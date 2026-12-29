@@ -20,6 +20,11 @@ public:
         std::string hubCertFingerprint;
     };
 
+    struct ContainerCommand {
+        std::string service;
+        std::string action;  // "start" or "stop"
+    };
+
     struct HeartbeatResponse {
         bool ok = false;
         int httpStatus = 0;
@@ -28,6 +33,7 @@ public:
         std::optional<SelfUpdater::UpdateDirective> updateDirective;
         std::optional<HubEndpoint> hubEndpoint;
         int cancelRevision = 0;
+        std::vector<ContainerCommand> containerCommands;
         bool certMismatch = false;
     };
 

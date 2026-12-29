@@ -986,6 +986,14 @@ class ClusterRouter:
             except ClusterError as exc:
                 raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
 
+        @router.post("/api/cluster/nodes/{node_id}/containers/{service}/{action}")
+        def control_cluster_node_container(node_id: str, service: str, action: str, _username: str = user_dep):
+            """Queues a start or stop of one container of the node's stack, delivered with the agent's heartbeats."""
+            try:
+                return self._get_manager().request_container_action(node_id, service, action)
+            except ClusterError as exc:
+                raise HTTPException(status_code=exc.get_status_code(), detail=str(exc)) from exc
+
         @router.delete("/api/cluster/nodes/{node_id}")
         def delete_cluster_node(node_id: str, _username: str = user_dep):
             manager = self._get_manager()
@@ -1102,6 +1110,9 @@ class ClusterRouter:
                 node["agent_update_waiting"] = node["node_id"] in waiting_agent_updates
             settings = manager.get_settings()
             models = settings.get("models") or self._planner.get_default_models()
+            hub_info = self._hub_info(request)
+            if hub_info["status"] == "ok" and any(NodeReadiness.is_degraded(n) for n in nodes):
+                hub_info["status"] = "degraded"
             containers = [c for n in nodes for c in (n.get("containers") or []) if isinstance(c, dict)]
             deploy = {"synced": 0, "deploying": 0, "pending": 0, "failed": 0, "canceled": 0}
             for node in nodes:
@@ -1117,7 +1128,7 @@ class ClusterRouter:
                 else:
                     deploy["deploying"] += 1
             return {
-                "hub": self._hub_info(request),
+                "hub": hub_info,
                 "access": manager.get_hub_access_info(settings, nodes),
                 "cluster": {
                     "name": settings.get("cluster_name", ""),
