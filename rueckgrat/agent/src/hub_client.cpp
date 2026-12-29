@@ -172,6 +172,20 @@ HubClient::HeartbeatResponse HubClient::parseHeartbeatResponse(const std::string
         }
     }
 
+    if (data.contains("container_commands") && data["container_commands"].is_array()) {
+        for (const auto& item : data["container_commands"]) {
+            if (!item.is_object()) {
+                continue;
+            }
+            ContainerCommand cmd;
+            cmd.service = item.value("service", std::string{});
+            cmd.action = item.value("action", std::string{});
+            if (!cmd.service.empty() && (cmd.action == "start" || cmd.action == "stop")) {
+                result.containerCommands.push_back(std::move(cmd));
+            }
+        }
+    }
+
     if (data.contains("hub_endpoint") && data["hub_endpoint"].is_object()) {
         const auto& epJson = data["hub_endpoint"];
         HubEndpoint ep;
