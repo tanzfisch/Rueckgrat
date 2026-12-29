@@ -287,6 +287,11 @@ class HubShell:
     0% { left: -35%; }
     100% { left: 100%; }
   }
+  .node-containers { margin-top: .35rem; display: flex; flex-direction: column; gap: .2rem; }
+  .node-container-row { display: flex; align-items: center; gap: .45rem; font-size: .84rem; }
+  .node-container-row .status-dot { flex: none; }
+  .node-container-name { overflow-wrap: anywhere; }
+  .node-container-btn { margin-left: auto; padding: .12rem .5rem; font-size: .76rem; }
   .node-status-line { display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; font-size: .86rem; margin: .15rem 0; }
   .node-status-line .status-dot { align-self: center; }
   .node-status-label { font-weight: 600; min-width: 3.2rem; }
@@ -1061,12 +1066,12 @@ function renderNodeStackLine(n, withCancel) {
   else if (!synced) dot = status === "Pending" ? "dot-off" : "dot-warn";
   else if (!n.online) dot = "dot-off";
   // Deployed, but the node is still initialising (or its stack stopped): not ready yet, so amber instead of green.
-  else if (n.runtime_state === "initialising" || n.runtime_state === "stopped") dot = "dot-warn";
+  else if (n.runtime_state === "initialising" || n.runtime_state === "stopped" || n.runtime_state === "degraded") dot = "dot-warn";
 
   let phase = escapeHtml(nodeStackPhase(status));
   if (failed) phase = '<span class="txt-err">' + phase + '</span>';
   const parts = [phase];
-  const runtime = { stopped: "nodes.runtime_stopped", initialising: "nodes.runtime_initialising", ready: "nodes.runtime_ready" };
+  const runtime = { stopped: "nodes.runtime_stopped", initialising: "nodes.runtime_initialising", ready: "nodes.runtime_ready", degraded: "nodes.runtime_degraded" };
   if (synced && runtime[n.runtime_state]) parts.push(escapeHtml(tr(runtime[n.runtime_state])));
 
   let message = translateDeployMessage(d.message || "");
@@ -1105,6 +1110,13 @@ function fmtNodeContainers(list) {
   const tip = list.map(c => (c.name || c.service || "?") + ": " + (c.state || c.status || "unknown")).join(" \u00b7 ");
   return '<span title="' + escapeHtml(tip) + '">' +
     escapeHtml(tr("nodes.containers_count", { running: running, total: list.length })) + '</span>';
+}
+
+// The dot of a node's name: grey when offline, amber when the node is deployed but one of its stack containers
+// is stopped (degraded), green otherwise.
+function nodeHeadDotClass(n) {
+  if (!n.online) return "dot-offline";
+  return n.runtime_state === "degraded" ? "dot-warn" : "dot-ok";
 }
 
 // Shared info icon (i) next to a label: the button holds its translated text in .info-hint-text.

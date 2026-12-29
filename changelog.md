@@ -1,6 +1,13 @@
 Changelog
 =========
 
+0.62.4
+------
+
+- Hub Management Cluster page: each node card lists the containers of its stack with their state and a Stop or Start button per container. The request is stored on the hub and handed to the node's agent in its heartbeat responses (within about 10 s), and the agent runs `docker compose stop|start <service>` for that service of its own stack only. The command is sent again until the container reports the requested state, and dropped after 2 minutes. Needs the updated agent on the nodes
+- Hub Management Dashboard and Cluster page: a deployed, online node with a stopped container of its stack (e.g. the LLM stopped by hand to free memory) is now shown as Degraded (amber dot and "Degraded" on the Stack line, amber dot next to the node name), and the Dashboard's Hub status shows Degraded
+- rueckgrat-agent: the heartbeat now reports stopped containers too (`docker compose ps -a`), so a stopped container no longer just disappears from the node's container list
+
 0.62.3
 ------
 

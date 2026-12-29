@@ -178,6 +178,10 @@ class ClusterManager:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN pending_deploy INTEGER NOT NULL DEFAULT 0")
             if "last_error_at" not in columns:
                 conn.execute("ALTER TABLE cluster_nodes ADD COLUMN last_error_at TEXT NOT NULL DEFAULT ''")
+            if "container_commands_json" not in columns:
+                conn.execute(
+                    "ALTER TABLE cluster_nodes ADD COLUMN container_commands_json TEXT NOT NULL DEFAULT '[]'"
+                )
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS cluster_node_logs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1709,7 +1713,90 @@ class ClusterManager:
             if pending_update is not None:
                 response["agent_update"] = pending_update
 
+        container_commands = self._settle_container_commands(node_id, containers)
+        if container_commands:
+            response["container_commands"] = container_commands
+
         return response
+
+    # ---- container start/stop from Hub Management ---------------------------------------------
+
+    CONTAINER_COMMAND_ACTIONS = ("start", "stop")
+    CONTAINER_COMMAND_TTL_SECONDS = 120.0   # an agent that does not carry a command out drops it after this
+
+    @staticmethod
+    def _container_service(container: dict) -> str:
+        service = str(container.get("service") or "").strip()
+        if service:
+            return service
+        return str(container.get("name") or "").strip().lstrip("/")
+
+    @staticmethod
+    def _container_is_running(container: dict) -> bool:
+        state = str(container.get("state") or container.get("status") or "").strip().lower()
+        return state == "running" or state.startswith("running") or state == "up" or state.startswith("up ")
+
+    @classmethod
+    def _container_command_done(cls, command: dict, containers: list) -> bool:
+        """a stop is done once the service's container is no longer running (or gone), a start once it runs"""
+        service = command.get("service")
+        matching = [c for c in containers if isinstance(c, dict) and cls._container_service(c) == service]
+        if command.get("action") == "start":
+            return any(cls._container_is_running(c) for c in matching)
+        return not any(cls._container_is_running(c) for c in matching)
+
+    def _settle_container_commands(self, node_id: str, containers: list) -> list[dict]:
+        """Drops the node's pending container commands that the reported containers show as done or that expired,
+        and returns the rest ({"service", "action"}) for the heartbeat response. They are sent again on every
+        heartbeat until then, so a lost response does not lose the command."""
+        now = time.time()
+        with self._db.get_connection() as conn:
+            row = conn.execute(
+                "SELECT container_commands_json FROM cluster_nodes WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            if row is None:
+                return []
+            pending = self._parse_json_list(row["container_commands_json"])
+            kept = [
+                c for c in pending
+                if isinstance(c, dict)
+                and now - float(c.get("requested_at") or 0) < self.CONTAINER_COMMAND_TTL_SECONDS
+                and not self._container_command_done(c, containers)
+            ]
+            if kept != pending:
+                conn.execute(
+                    "UPDATE cluster_nodes SET container_commands_json = ? WHERE node_id = ?",
+                    (json.dumps(kept), node_id),
+                )
+                conn.commit()
+        return [{"service": c["service"], "action": c["action"]} for c in kept]
+
+    def request_container_action(self, node_id: str, service: str, action: str) -> dict:
+        """Queues a start or stop of one container of a node's stack. The node's agent gets it with its next
+        heartbeat responses until the container reports the requested state (or the command expires)."""
+        service = str(service or "").strip()
+        action = str(action or "").strip().lower()
+        if action not in self.CONTAINER_COMMAND_ACTIONS:
+            raise ClusterError(f"Unknown container action: {action}", status_code=400)
+        with self._db.get_connection() as conn:
+            row = conn.execute("SELECT * FROM cluster_nodes WHERE node_id = ?", (node_id,)).fetchone()
+            if row is None:
+                raise ClusterError(f"Unknown node: {node_id}", status_code=404)
+            containers = self._parse_json_list(row["containers_json"])
+            if not service or service not in {
+                self._container_service(c) for c in containers if isinstance(c, dict)
+            }:
+                raise ClusterError(f"Unknown container on node {node_id}: {service}", status_code=404)
+            pending = self._parse_json_list(row["container_commands_json"]) if "container_commands_json" in row.keys() else []
+            # a newer request for the same container replaces an older one
+            pending = [c for c in pending if isinstance(c, dict) and c.get("service") != service]
+            pending.append({"service": service, "action": action, "requested_at": time.time()})
+            conn.execute(
+                "UPDATE cluster_nodes SET container_commands_json = ? WHERE node_id = ?",
+                (json.dumps(pending), node_id),
+            )
+            conn.commit()
+        return {"ok": True, "node_id": node_id, "service": service, "action": action}
 
     # ---- #337 GitHub branches for the source branch pickers ------------------------------------
 
@@ -2691,6 +2778,11 @@ class ClusterManager:
             ),
             "hardware": self._parse_json_dict(row["hardware_json"]),
             "containers": self._parse_json_list(row["containers_json"]),
+            "container_commands": [
+                {"service": c.get("service"), "action": c.get("action")}
+                for c in (self._parse_json_list(row["container_commands_json"]) if "container_commands_json" in row.keys() else [])
+                if isinstance(c, dict)
+            ],
             "deploy": self._parse_json_dict(row["deploy_json"]) if "deploy_json" in row.keys() else {},
             "last_seen_at": last_seen_at,
             "online": online,

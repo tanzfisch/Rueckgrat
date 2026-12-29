@@ -154,6 +154,16 @@ void Agent::performHeartbeatTick() {
         }
     }
 
+    for (const auto& cmd : response.containerCommands) {
+        const auto controlRes = m_stackManager.controlContainer(cmd.service, cmd.action);
+        if (!controlRes.ok) {
+            std::cerr << "[rueckgrat-agent] Container " << cmd.action << " " << cmd.service
+                      << " failed: " << controlRes.error << "\n";
+        } else {
+            std::cout << "[rueckgrat-agent] Container " << cmd.service << ": " << cmd.action << " done\n";
+        }
+    }
+
     if (response.cancelRevision > 0) {
         m_stackManager.cancel(response.cancelRevision);
     }

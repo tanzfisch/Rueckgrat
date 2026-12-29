@@ -97,6 +97,15 @@ public:
     // Queues files for apply() on the background deploy worker and returns immediately.
     // Applies never overlap: while one runs, only the newest queued revision is kept and applied next.
     void requestApply(const StackFiles& files);
+    struct ContainerControlResult {
+        bool ok = false;
+        std::string error;
+    };
+    // Starts or stops one container of the deployed stack (docker compose start|stop <service>),
+    // requested from Hub Management through the heartbeat response.
+    ContainerControlResult controlContainer(const std::string& service, const std::string& action) const;
+    static bool isValidServiceName(const std::string& service);
+
     // Cancels an active or queued deploy. When revision == 0, cancels whatever is active/queued.
     // When revision > 0, cancels any active/queued deploy with numeric revision <= revision and
     // ignores future requestApply() calls for revisions <= revision.

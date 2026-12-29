@@ -14,6 +14,7 @@ class NodeReadiness:
     STOPPED = "stopped"
     INITIALISING = "initialising"
     READY = "ready"
+    DEGRADED = "degraded"   # the node runs, but a container of its deployed stack is stopped
 
     NODE_CONTAINER = "rueckgrat_node"
     NODE_ROLES = ("image_gen", "tts", "stt", "embedding", "decision", "cameras", "llama", "instruct_llama")
@@ -58,7 +59,29 @@ class NodeReadiness:
         except Exception:
             return None
 
+    @classmethod
+    def _has_stopped_container(cls, node: dict) -> bool:
+        """a container of the node's stack that is neither running nor on its way up (e.g. exited after docker stop)"""
+        containers = [c for c in (node.get("containers") or []) if isinstance(c, dict)]
+        return any(not cls._active(c) for c in containers)
+
+    @classmethod
+    def is_degraded(cls, node: dict) -> bool:
+        """the node is online, deployed, and one of its stack containers is stopped"""
+        status = node.get("deploy_status") or ("Synced" if node.get("synced") else "Pending")
+        return bool(node.get("online")) and status == "Synced" and node.get("runtime_state") == cls.DEGRADED
+
     def state_of(self, node: dict) -> str:
+        state = self._node_state(node)
+        if state not in (self.READY, self.INITIALISING):
+            return state
+        status = node.get("deploy_status") or ("Synced" if node.get("synced") else "Pending")
+        # Only a deployed stack is expected to have all its containers running; during a deploy they come and go.
+        if status == "Synced" and self._has_stopped_container(node):
+            return self.DEGRADED
+        return state
+
+    def _node_state(self, node: dict) -> str:
         if not node.get("online"):
             return self.STOPPED
         containers = [c for c in (node.get("containers") or []) if isinstance(c, dict)]

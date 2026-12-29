@@ -939,6 +939,69 @@ bool StackManager::composeHasServices(const std::string& composeYml) {
     return false;
 }
 
+bool StackManager::isValidServiceName(const std::string& service) {
+    if (service.empty() || service.size() > 128) {
+        return false;
+    }
+    for (const unsigned char c : service) {
+        if (!std::isalnum(c) && c != '_' && c != '-' && c != '.') {
+            return false;
+        }
+    }
+    return std::isalnum(static_cast<unsigned char>(service.front())) != 0;
+}
+
+StackManager::ContainerControlResult StackManager::controlContainer(const std::string& service,
+                                                                   const std::string& action) const {
+    ContainerControlResult result;
+    if (action != "start" && action != "stop") {
+        result.error = "Unknown container action: " + action;
+        return result;
+    }
+    if (!isValidServiceName(service)) {
+        result.error = "Invalid container service name";
+        return result;
+    }
+    std::error_code ec;
+    const auto composePath = m_stackDir / "compose.yml";
+    if (!std::filesystem::exists(composePath, ec)) {
+        result.error = "No deployed stack";
+        return result;
+    }
+    // Only services of this node's stack, never other containers on the host.
+    {
+        std::ifstream in(composePath, std::ios::binary);
+        const std::string composeYml{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        bool found = false;
+        std::istringstream lines(composeYml);
+        std::string line;
+        while (std::getline(lines, line)) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            if (line == "  " + service + ":") {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            result.error = "Unknown stack service: " + service;
+            return result;
+        }
+    }
+    const auto res = m_runner.run(
+        {"docker", "compose", "-f", composePath.string(), action, service}, m_stackDir);
+    if (res.exitCode != 0) {
+        result.error = "docker compose " + action + " " + service + " failed (exit " + std::to_string(res.exitCode) + ")";
+        if (!res.output.empty()) {
+            result.error += ": " + res.output.substr(0, 300);
+        }
+        return result;
+    }
+    result.ok = true;
+    return result;
+}
+
 std::vector<StackManager::ContainerStatus> StackManager::getContainerStatuses() const {
     std::vector<ContainerStatus> statuses;
     std::error_code ec;
@@ -956,7 +1019,7 @@ std::vector<StackManager::ContainerStatus> StackManager::getContainerStatuses() 
     }
 
     const auto res = m_runner.run(
-        {"docker", "compose", "-f", composePath.string(), "ps", "--format", "json"},
+        {"docker", "compose", "-f", composePath.string(), "ps", "-a", "--format", "json"},
         m_stackDir);
     if (res.exitCode != 0 || res.output.empty()) {
         return statuses;

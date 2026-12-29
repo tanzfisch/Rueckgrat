@@ -851,7 +851,7 @@ function renderDashNodes(nodes, gpuTelemetry) {
       '<div class="node-card dash-node" data-node="' + escapeHtml(n.node_id) + '">' +
         '<div class="node-head">' +
           '<div>' +
-            '<span class="status-dot ' + (n.online ? "dot-ok" : "dot-offline") + '"></span>' +
+            '<span class="status-dot ' + nodeHeadDotClass(n) + '"></span>' +
             '<strong>' + escapeHtml(n.hostname || n.node_id) + '</strong>' +
             (n.ip ? ' <span class="muted">&middot; ' + escapeHtml(n.ip) + '</span>' : '') +
           '</div>' +
